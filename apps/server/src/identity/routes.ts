@@ -119,8 +119,9 @@ export function registerIdentityRoutes(router: Router, services: Services): void
     return { status: "ready" as const };
   });
 
-  router.publicRoute(authRoutes.status, async ({ subject, c }) => {
-    const setupRequired = !(await hasUsers(services.db));
+  router.publicRoute(authRoutes.status, async ({ subject, session, c }) => {
+    // Someone signed in is a user: only without one is there anything to ask.
+    const setupRequired = subject === null && !(await hasUsers(services.db));
     const arriving = subject === null && !setupRequired ? await arrivingMethod(services, c) : null;
     const methods = await signInMethods(services);
     return {
@@ -128,6 +129,7 @@ export function registerIdentityRoutes(router: Router, services: Services): void
       signedIn: subject !== null,
       siteName: (await readInstanceSettings(services.db)).siteName,
       methods: arriving ? [arriving, ...methods] : methods,
+      ...(subject && session ? { me: await describeMe(services, subject, session.expiresAt) } : {}),
     };
   });
 

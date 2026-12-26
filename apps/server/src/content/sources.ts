@@ -1,18 +1,22 @@
 import { querySchema, type SourceQuestion, SQL_LANGUAGE } from "@novi/core";
+import { takesBuiltQuestions } from "@novi/query";
 import { and, eq, ilike, isNull, or, type SQL, sql } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows, unseenSource } from "../access/checker.ts";
 import { canChangeQuery, queryAccess } from "../access/query-access.ts";
+import { onSteadyAccess } from "../access/steady.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import { storedColumnsSchema } from "../db/result-columns.ts";
 import { byBytes, dataSources, questions } from "../db/schema.ts";
 import { queryLanguage } from "../engines.ts";
 import { offersColumns } from "../pipeline/native-names.ts";
+import { scopeFor } from "../pipeline/scope.ts";
 import type { Services } from "../services.ts";
 import {
   DEFAULT_PART,
   inReadersTrees,
   placeAllows,
+  type QuestionRow,
   readsAllow,
   trashedCollections,
 } from "./items.ts";
@@ -62,7 +66,15 @@ type Row = {
  * is read is judged again, as search is. A source they may not use answers
  * as one that does not exist.
  */
-export async function questionSources(
+export const questionSources = (
+  services: Pick<Services, "db" | "secrets" | "logger" | "engines">,
+  checker: AccessChecker,
+  datasourceId: string,
+  input: { q?: string | undefined; cursor?: string | undefined; limit?: number | undefined },
+): Promise<{ questions: SourceQuestion[]; nextCursor: string | null }> =>
+  onSteadyAccess(checker, () => questionSourcesOnce(services, checker, datasourceId, input));
+
+async function questionSourcesOnce(
   services: Pick<Services, "db" | "secrets" | "logger" | "engines">,
   checker: AccessChecker,
   datasourceId: string,
@@ -76,7 +88,7 @@ export async function questionSources(
     .where(eq(dataSources.id, datasourceId));
   if (!source) throw unseenSource();
   const engine = services.engines.get(source.engine);
-  if (!engine?.dialect || !engine.driver.capabilities.structured) {
+  if (!engine || !takesBuiltQuestions(engine.driver.capabilities)) {
     return { questions: [], nextCursor: null };
   }
   const parts: KeyPart[] = [
@@ -114,8 +126,8 @@ export async function questionSources(
       if (rows.length > 0) {
         await checker.collectionLevels(rows.flatMap((row) => row.collectionId ?? []));
       }
-      return Promise.all(
-        rows.map(async (row): Promise<SourceQuestion | null> => {
+      const read = await Promise.all(
+        rows.map(async (row): Promise<Pick<QuestionRow, "query" | "resultColumns"> | null> => {
           const facts = await questionFacts(checker, row, null);
           if (!contentAllows(facts.level, "view") || isTrashed(facts.trash)) return null;
           const query = querySchema.safeParse(row.query);
@@ -124,24 +136,27 @@ export async function questionSources(
             noteLeftOut(services.logger, "question", row.id);
             return null;
           }
-          const native = query.data.type === "native";
-          if (
-            query.data.type === "native" &&
+          return query.data.type === "native" &&
             queryLanguage(engine, query.data.language)?.id !== SQL_LANGUAGE
-          ) {
-            return null;
-          }
-          if (!canChangeQuery(await queryAccess(services, checker, query.data))) return null;
+            ? null
+            : { query: query.data, resultColumns: stored.data };
+        }),
+      );
+      // Administrators' access reads no table (`queryAccess`).
+      if (!checker.isAdmin) {
+        await scopeFor(services, checker).loadTablesOf(read.flatMap((each) => each?.query ?? []));
+      }
+      return Promise.all(
+        rows.map(async (row, index): Promise<SourceQuestion | null> => {
+          const own = read[index] ?? null;
+          if (own === null) return null;
+          if (!canChangeQuery(await queryAccess(services, checker, own.query))) return null;
           return {
             id: row.id,
             name: row.name,
             description: row.description,
-            native,
-            columnsKnown: offersColumns({
-              id: row.id,
-              query: query.data,
-              resultColumns: stored.data,
-            }),
+            native: own.query.type === "native",
+            columnsKnown: offersColumns({ id: row.id, ...own }),
           };
         }),
       );

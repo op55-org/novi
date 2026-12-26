@@ -4,8 +4,9 @@ import {
   nativeQuerySchema,
   type Question,
   type TableMetadata,
+  toRelationInfo,
 } from "@novi/core";
-import { requiredMetadata } from "@novi/query";
+import { mainTimeColumn, requiredMetadata } from "@novi/query";
 import { questionMetadata } from "../src/features/questions/metadata.ts";
 import { type Answer, type Call, listScope, ok, type PartOptions, partOf, refuse } from "./wire.ts";
 
@@ -28,9 +29,30 @@ const byPlace = (a: TableMetadata, b: TableMetadata) => {
   return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 };
 
+/**
+ * A table as the server tells the person of it: under a row policy, not how
+ * many rows it has; and that it is large only where they may build on it,
+ * it is not hidden, and it has a main time to open on.
+ */
+const told = (table: TableMetadata): TableMetadata => ({
+  ...table,
+  rowEstimate: table.access.rowsLimited ? null : table.rowEstimate,
+  large:
+    table.large &&
+    table.visible &&
+    table.access.level === "query" &&
+    mainTimeColumn(toRelationInfo(table)) !== undefined,
+});
+
 /** What a list's row holds: a table without its fields. */
 function summary(table: TableMetadata) {
-  const { fields: _fields, accessKey: _accessKey, unreadReason: _reason, ...rest } = table;
+  const {
+    fields: _fields,
+    large: _large,
+    accessKey: _accessKey,
+    unreadReason: _reason,
+    ...rest
+  } = told(table);
   return rest;
 }
 
@@ -96,7 +118,7 @@ export function tableFieldsAnswer(
     ...tables.filter((table) => ids.includes(table.id)),
     ...tables.filter((table) => !ids.includes(table.id) && named(table)),
   ];
-  return ok({ tables: found.filter(seen) });
+  return ok({ tables: found.filter(seen).map(told) });
 }
 
 /** The saved questions the picker can build on, by name and description. */

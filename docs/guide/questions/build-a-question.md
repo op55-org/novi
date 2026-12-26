@@ -18,6 +18,21 @@ Where you may see saved questions on some data but not build your own, its
 tables are not offered, and **Browse data** says so. An administrator can let
 your group build questions on it.
 
+### A very large table
+
+A very large table opens on its recent rows: "where Created at is in the
+previous 30 days and today". It is a filter like any other. Choose it to
+take another period, or remove it to ask about every date, which can take a
+while.
+
+- **Show all dates** removes it when nothing is that recent.
+- The period moves with the calendar. A question saved with it always reads
+  the latest days.
+- A saved question, and a card on a dashboard, is never given one.
+
+What counts as large, and the period, are
+[settings](../admin/settings.md#large-tables).
+
 ## Add to it
 
 Quiet words in the sentence, such as **group by**, add the most common

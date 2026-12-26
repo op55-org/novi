@@ -120,7 +120,7 @@ The application database holds:
 | Public link | A label, a hashed token, a publisher, a versioned copy of one question or dashboard, a publication id and revision, a cache lifetime, an optional end day and the last day used. Revocation keeps the row for the execution and audit records. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
-| Setting | Instance settings by key: site name, report time zone, week start, the optional base map, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
+| Setting | Instance settings by key: site name, report time zone, week start, the optional base map, how many days runs' records and the audit trail are kept, and from how many rows a table counts as large (which only administrators read) with the period one [opens on](#opening-a-large-table). Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
 | Revision | [History](#history) holds a snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
 | Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. Kept for the days an administrator sets, at least 30 (730 unless changed; or all of it): Activity, its only reader, goes back no further. |
@@ -583,7 +583,7 @@ written with no order, and which rows come is the engine's choice:
 | SQLite, PostgreSQL | The primary key, where it is one column (SQLite's rowid, or the key's index read in order, which stops at the limit) |
 | MariaDB, MySQL | The primary key, where it is one column (InnoDB keeps rows in its order) |
 | ClickHouse | The table's sort key (`ORDER BY`), read in order |
-| DuckDB, Redshift, InfluxDB, Trino, Amazon Athena | None: every order is a sort of every row read |
+| DuckDB, Redshift, Databricks, InfluxDB, Trino, Amazon Athena | None: every order is a sort of every row read |
 
 Groupings alone with no sort under a limit, as a value list asks, are
 written `SELECT DISTINCT`, which MariaDB, MySQL, DuckDB, and
@@ -686,7 +686,7 @@ never infinite or not a number in an answer, and never so to a later step:
 it is missing, or the question fails with the message for a number too
 large. Which, depends on where it is computed:
 
-| Computed | Engines that hold infinity (SQLite, DuckDB, ClickHouse) | Engines that fail (PostgreSQL, Redshift, MySQL, MariaDB) |
+| Computed | Engines that hold infinity (SQLite, DuckDB, ClickHouse, Databricks) | Engines that fail (PostgreSQL, Redshift, MySQL, MariaDB) |
 | --- | --- | --- |
 | For each row: `+`, `-`, `*`, `/` of doubles | The engine's own operator; past the range, missing; too near zero, zero | The engine's own operator; past the range, the question fails (`NUMBER_OVERFLOW`); too near zero, it fails on PostgreSQL and Redshift (`NUMBER_UNDERFLOW`) and is zero on MySQL and MariaDB |
 | For each row: `to-number`, `power`, `exp`, `log`, `sqrt` | Missing past the range, zero below it | The same, never failing |
@@ -897,7 +897,7 @@ pass, 1.3 times the plain statement's time on 200,000 rows); a double
 with an index of its own that is not the table's key, which the metadata
 does not report (one pass: PostgreSQL 17 59 ms on three million rows,
 MariaDB 2.8 s and ClickHouse 21 million rows read on twenty million);
-and DuckDB, Redshift, InfluxDB, Trino, and Athena, which keep no order to read. The cost
+and DuckDB, Redshift, Databricks, InfluxDB, Trino, and Athena, which keep no order to read. The cost
 test holds both plans on every engine. Aggregates read the column as stored, so they cost what the
 plain aggregate does: each is missing over such a value, or the answer
 over the finite values, as the table above says. A hand-written question run on its own returns what the database
@@ -928,6 +928,7 @@ the widest type the dialect computes it in holds:
 | PostgreSQL, Redshift, Trino, Amazon Athena | `bigint` | Fails with `NUMBER_OVERFLOW` |
 | DuckDB | `HUGEINT` (128 bits), which every sum, difference, and bin of 64-bit numbers fits | Fails with `NUMBER_OVERFLOW`; `UHUGEINT` columns are not offered |
 | ClickHouse | `Int64` to `Int256` and `Decimal64` to `Decimal256`, chosen by the operands' digits | Refused before it runs, past 76 digits |
+| Databricks | `DECIMAL(38, 0)`, since its whole numbers wrap where `ANSI_MODE` is off, which a statement cannot ask | Fails with `NUMBER_OVERFLOW` past 38 digits, whichever way `ANSI_MODE` is set |
 | InfluxDB | `DECIMAL(38, 0)`, and sums `DECIMAL(76, 0)`, since DataFusion's whole numbers and sums wrap | Fails with `NUMBER_OVERFLOW` past 38 digits |
 | MySQL, MariaDB | As their row in [Data sources](#data-sources) says | |
 
@@ -996,7 +997,9 @@ each other too deeply for Amazon Redshift to compute. Use fewer steps in
 one formula, or compute part of it in a custom column of a step before."
 On the PostgreSQL stand-in for Redshift, that allows three moves of an
 instant or two of a wall-clock time in a zone, five guarded sums of aggregates, two products, and three
-quotients; without the refusal, the stand-in ran out of memory on eight
+quotients; Databricks, whose optimizer merges projections and is
+documented to respect nothing that stops it, is held to the same. Without
+the refusal, the stand-in ran out of memory on eight
 sums, four products, five quotients, or four moved times. Over a million
 rows the stand-in takes 9.4 s for the latest instant moved once in a zone,
 71 s for twice, and 44 s for a wall-clock time moved once, where
@@ -1649,6 +1652,7 @@ Engine requirements the dialects rely on:
 | MySQL, MariaDB | One family module writes both dialects (`dialects/mysql-family.ts`), and one the drivers (`drivers/mysql-family/`); each product's own file says what differs. MySQL 8.0.28 or later on a 64-bit server, MariaDB 10.6 or later, and the server's time zone tables; `test()` tells the products apart by what each answers, not by its version string: probes only one answers (MySQL's `ICU_VERSION()`, `REGEXP_LIKE` with `c`, and `CONVERT_TZ` past 2038, which needs 8.0.28 on 64 bits; MariaDB's dynamic columns and `utf8mb4_nopad_bin`), with the version as a second opinion where it names MariaDB. It refuses the other product's server (naming the engine to choose), a server neither vouches for (saying the version it reported), an older version, and a server without the tables (with the command that loads them). Each run sets the session to UTC, the SQL mode `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` (backslash escapes and double-quoted strings are as the statement gate reads them; a mode that changes them is refused), and a binary collation that keeps trailing spaces (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`). Comments the server runs (`/*! … */`, `/*M! … */`) are refused. Text is read as `utf8mb4` under that collation whatever the column's character set and collation, so comparison, grouping, sorting, and distinct counts are by code point with trailing spaces, as on the other engines; `ENUM` and `SET` sort by their text, not their number. A filter for one value compares the stored column first, so its index serves it, then the text exactly; for a column in another character set the value is converted to it. Case is mapped with the tables of a collation fixed by name, plus `ß` to `ẞ` and the fold's exceptions, so it does not depend on a column's collation or the server's version: neither product has `TRANSLATE`, and a chain of `REPLACE` the size of the shared tables overflows MariaDB's stack. That is a difference from the other engines, accepted: MySQL's case follows Unicode 9.0 (`utf8mb4_0900_bin`), so a letter given a case later keeps its own (`upper('ა')` is `ა`, where the others give `Ა`); MariaDB's follows Unicode 5.2 (`utf8mb4_unicode_520_ci`), so `contains('Ɦ', 'ɦ')` ignoring case is false there and true elsewhere. `packages/sql/test/engines/mysql-family.ts` lists every such letter of the shared tables (each product's `differences.caseDiffers`), which `text.test.ts` reads. A regular expression's `$` is written so it matches only at the end (both products' match before a final newline). Exact numbers are bound as a `DECIMAL` of their own digits up to the product's scale (30, 38) and refused past it. Both servers multiply decimals in nine words of nine digits counted from each operand's declared digits, and where a product needs more words, or more than 65 digits or the product's places, they drop digits without an error (`12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)` is wrong in its whole part). A sum or a difference is computed in words too (the larger whole part's, one for a carry, and the places'), and drops places past nine without an error: `0.9999999999` plus 65 nines loses its last place. A result past 65 digits is given whole, but a select that passes it on keeps the type's largest value instead, without an error (the largest `DECIMAL(65, 30)` doubled in a subquery comes back unchanged). So the dialect works out the digits each product, sum, difference, and total of decimals needs from its operands' declared precision and scale (`dialects/mysql-exact.ts`: a product's whole digits in words and each operand's places in words, a sum's larger whole part, a carry, and its places, at most nine words, 65 digits, and the product's places; a total with 15 more whole digits, for up to 10^15 rows) and refuses before it runs one it cannot compute exactly, naming the columns whose declared digits add up past it (Numbers past what an engine holds): a `DECIMAL(38, 10)` squared, and a `DECIMAL(65, 30)` doubled or totalled, are refused whatever their values. The servers count the digits of the type they declare for a value, which for a computed one (a total, a rounded or floored value, a choice between values) may be more than it can hold, so such a value is cast to the digits the dialect worked out for it before it is multiplied or added. On MariaDB the rule was held against the server for every pair of 116 types (`decimals.test.ts` keeps a generated sample): it never allowed a near number; of the products it refuses, 1,284 of 7,535 were exact for the values tried, and of the sums 2,322 of 3,420. A hand-written question's decimal column has the digits the protocol reports for it; one whose digits are not reported is not computed with; whole-number arithmetic on unsigned columns is computed as `DECIMAL(20, 0)`; doubles are rounded through their shortest text as a decimal below 1e35, and kept as they are above it. `CONVERT_TZ` converts with a named zone only within a range (MariaDB 10.6: 1970 to 2038-01-19; MySQL 8.0.28 on 64 bits: 1970 to 3000) and returns its input unchanged outside it: there, a time read in a zone is missing (the instant is checked with `UNIX_TIMESTAMP` and `FROM_UNIXTIME` once, so a moved time grows the statement by a step), and so is its bucket. A filter on a bucket or a day that reaches outside the span every server converts (`ZONED_EVERYWHERE`, 1970 to 2038-01-19) keeps the server's range as bounds on the stored column (`TimeDialect.zoneRange`), and a click on such a bucket filters the bucket, so both select exactly the rows whose bucket is shown. A bucket that holds the first instant the servers convert but starts before it (Berlin's 1 January 1970 begins an hour earlier) keeps the first moment core works out for it, so it is shown, moved, compared, filtered on, and clicked as on the other engines. A wall-clock reading is read as an instant from the offset a day before and a day after (R2), since neither product documents what a conversion from a zone gives at a clock change; where the two offsets agree (away from a change) the reading is read with that one and the checks of which reading each candidate shows are skipped; a day before or after past an end of the range is probed at that end, so a reading is missing only where its own instant is outside the range. `TIMESTAMP` is an instant and `DATETIME` a wall clock, through hand-written questions too (`nativeTimes`); a `TIMESTAMP` or `DATETIME` of four to six digits of a second is compared with a shown time by its millisecond (`TimeDialect.finerThanMilliseconds`). `ORDER BY` refers to outputs by their expressions (`orderByOutputs`): MariaDB reads an alias inside an expression as the input's column. Median and percentiles are not offered: MySQL has no such aggregate, and MariaDB's are window functions only. MariaDB's dialect runs against a server in the tests; MySQL's is written from its documentation and has not. |
 | ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text, each as a field of the request's form beside the statement's; ClickHouse's HTTP interface takes 1,000 values and fields of 128 KiB (its server settings `http_max_fields` and `http_max_field_value_size`, which a request cannot raise), so the dialect states those limits (`maxParams`, `maxStatementBytes`) and the driver refuses past them before sending; the choices of a list (`in`, `not-in`) are one `Array` value (`x IN {p1:Array(Int64)}`), so a list of any length is one of the 1,000, and one longer than 128 KiB of text is refused in the person's words; numbers compared with a column of a known number type are written in the column's own type (`Array(UInt64)`, `Array(Decimal(19, 4))`; `Float64` for doubles), so the index serves them and a large identifier is compared exactly, and a choice that is no value of the type (a fraction against whole numbers, a number past the type's range, more places than its scale) is left out, since it matches nothing and ClickHouse would read it as another value (300 as an `Int8` is 44; 1.00005 as a `Decimal(19, 4)` is 1.0000); days and times are lists of `Date32` and `DateTime64(3, 'UTC')` against the stored column, which ClickHouse converts to the column's type exactly or leaves out; a whole number compared with a double column is bound as a `Float64`, since ClickHouse uses a `Float64` sort key only against one. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
 | Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 2 (a double arrives as it is stored; rounding and text work on its 15 significant digits, as Redshift shows it, apart from that setting), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, products, and bins are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement, and none beside a distinct count, which is refused before it runs. Text is matched under one collation on both sides, with no length cast that could cut a pattern; a `CHAR` column is read as text without its padding. A `REAL` is sent as the double that is exactly its value, since its eight digits do not always identify it. An exact number is bound as a `DECIMAL` that holds it (20 digits where 19 exceed 64 bits). An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
+| Databricks | A SQL warehouse of any kind, over Unity Catalog, whose schemas are named by their catalog and themselves (`main.sales`, `NativeSyntax.catalogs`), through the Statement Execution API; written from Databricks' reference, and not run against a warehouse. The API takes no settings with a statement, and an administrator may have changed the two that would change its meaning (`TIMEZONE`, and `ANSI_MODE`, off in older accounts), so the SQL depends on neither: a `TIMESTAMP` (an instant) is compared and counted in microseconds since 1970 (`UNIX_MICROS`, `TIMESTAMP_MICROS`) and never converted, truncated, or taken apart, since those read the session's zone; every wall-clock time is a `TIMESTAMP_NTZ`, on which nothing reads one; text is cast with `TRY_CAST`; and a division by zero is made missing first. Times are handed over as text of UTC's clock, since how the API writes a `TIMESTAMP` is not documented. Values are typed named parameters (`:p1`, each with its type beside it), a decimal bound as text and cast where it stands to the digits it has; a fraction of a percentile is a literal, checked, since `PERCENTILE_CONT` takes no other. A decimal holds 38 digits, and the common type of two that need more drops places and rounds, without an error; what a sum or a product then keeps is not documented; whole numbers wrap where `ANSI_MODE` is off. So whole numbers are computed as decimals, and the operands of a sum, a difference, or a product of decimals with places whose type would pass 38 digits give up digits before the point until it does not, and never one after it (`dialects/databricks-exact.ts`). A sum's keep one digit less than the largest sum has; a product's share what its places leave, and it is refused before it runs, naming the column with the most places, where a factor would keep fewer than 8 (and fewer than its type has): `DECIMAL(38, 18)` times `DECIMAL(10, 2)` is computed, and times itself refused. A choice of decimals no one decimal holds is refused. A value that needs a digit given up, and a result that may pass 38 digits though its type has no places to lose (whole numbers, a total), fail with `NUMBER_OVERFLOW` whichever way the mode is set: what is then missing, the statement raises the error for (`RAISE_ERROR`). A stored number is compared as it is, never cast to a type it may not fit, with the digits a constant was written with: a constant with more places than the column is brought to the column's own (`> 10.5` on whole numbers is `> 10`), one past all the column holds is true of every value or of none, and numbers no decimal holds together in any other shape (two columns, a column among the numbers a constant is looked for in, constants alone) are refused, saying what to write instead. A decimal is put in bins of a whole width from its whole part. A conversion from a zone is not documented at a clock change, so a wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked). A `FLOAT` is read as the double that is exactly its value; not a number, which sorts above every number, and the infinities are missing where they are used. Text compares by its bytes; a column of another collation is read under `UTF8_BINARY`, and compared for one value as stored beside. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`); matching is `CONTAINS`, `STARTSWITH`, and `ENDSWITH`, which take no pattern. Medians and percentiles are `PERCENTILE_CONT` of doubles, an approximate distinct count `APPROX_COUNT_DISTINCT`. Variance and standard deviation are not offered (the reference promises no stable computation). Both quotes make strings, a backslash escaping in each but the raw ones (`r'…'`, `NativeSyntax.rawStrings`). Nothing but the account's grants keeps a statement from writing (`capabilities.readOnly` is `none`): the driver lets through statements that only read, a `WITH` judged by what follows its named queries. |
 | InfluxDB | InfluxDB 3 Core or Enterprise, whose SQL is Apache DataFusion's, over the HTTP query API; `test()` checks the product and version (`/ping`) and that the token reads the database. Values are `$n` parameters in the request's JSON body, each cast to its type in the statement. Rows arrive as JSON lines named by column, so a statement is first described (`DESCRIBE`) for its columns' types, and one with two columns of a name is refused. A table's `time` holds nanoseconds, from 1677-09-21 to 2262-04-11, and DataFusion's arithmetic on nanoseconds wraps past them without an error (`date_trunc`, `date_bin`, `AT TIME ZONE`, and a cast from milliseconds all go through them), so every time Novi computes is a `Timestamp(ms)`, which holds every instant stored and every bucket, move, and constant around them. `time` is read cut to its millisecond by dividing its nanoseconds toward the past, and compared as stored with a constant written in its own nanoseconds (`TimeDialect.storedInstant`), a constant past what it holds deciding the comparison outright; equality with a shown time is the range to the next millisecond (`TimeDialect.finerThanMilliseconds`), so a click on a shown time selects every row it stands for ([InfluxDB](running.md#influxdb)). A timestamp without a zone is an instant on UTC. A reading on a zone's clock is `to_local_time` of a millisecond timestamp marked with the zone; buckets are built from a time's parts and its date (`make_date`, `floor` of its seconds since 1970); a bound time is read from its text, years 1 to 9999 (one outside is refused), and so is text marked as a time, at the instant it names for every text of the grammar, an offset carrying it past year 1 or 9999 included. A zone's name is written into the statement as a literal, since no conversion takes one as a parameter (`AT TIME ZONE`, `from_unixtime`, and the type `arrow_cast` takes are literals; `tz()` is InfluxQL's): the name from Node's own list that the zone resolves to, never the text supplied, checked again against a grammar with no quote ([Security](#security)). InfluxDB's zone data (chrono-tz) holds each zone's rules through 2099 and reads a zone that changes its clocks as on standard time from 2100 on, where Node's reads its rules on (every one of Node's 418 zones agrees with Node from 1678 through 2099 but `America/Tijuana`'s history in 1965, a difference of zone data versions), so from 2100-01-01 a time is read on no zone's clock but UTC's: there its reading is missing, and so is its bucket and a move of it, as on MariaDB past its range (`TimeDialect.zoneRange`, `exact`, since every server has the same data); a filter on a bucket or a day that reaches past it keeps the range as bounds on `time`, and one wholly past it is false. InfluxDB refuses a statement whose conditions on `time` leave no time (from one day to an earlier one) rather than answer it with no rows, and Novi says so in the person's words. A wall-clock reading is read as an instant with conversions from UTC only (the offset a day before and a day after), since DataFusion's conversion from a zone fails on a reading a clock change skips or shows twice; an interval is read from text, since DataFusion multiplies none by a number. Whole-number arithmetic, rounding, and bins are computed as `DECIMAL(38, 0)` and sums of exact numbers as `DECIMAL(76, s)`, since DataFusion's whole numbers and sums wrap without an error. DataFusion compares, groups, and sorts doubles by IEEE 754's total order (`-0` below `0`, not a number equal to itself and above infinity): a double is made finite with zero's sign dropped where it is used (`finite`), a stored double is compared with a constant by its value and never compared as a key or with a list as stored, and a double beside a decimal in a comparison, `COALESCE`, or `CASE` is compared as a double (DataFusion makes both decimals there, and fails on a large double). Case is mapped one character to one around `UPPER` and `LOWER`, which apply Unicode's full mappings: `İ` and `Σ` are replaced by code point before `LOWER`, and the letters whose full uppercase is several are set aside before `UPPER` with `TRANSLATE`, which replaces grapheme clusters, so each is first fenced off as a cluster of its own, and the noncharacter its stand-ins begin with is escaped where the text holds it, so no stored text stands for anything. Matching that ignores case is one `regexp_like` of the needle's text, escaped in the statement and bound: Rust's `regex` matches without case by simple case folding one character at a time, as the shared tables do for every character with a case but the 56 whose case arrived in Unicode 17. Matching with case is `strpos`, `starts_with`, and `ends_with`, which take no pattern. A double is rounded through its shortest text, taken apart where DataFusion writes it with an exponent. Medians and percentiles are `median` and `percentile_cont` of doubles; an approximate distinct count is `approx_distinct`. Variance and standard deviation are not offered: DataFusion's `var_samp` loses digits far from zero (1e14 + 1, 2, and 4 give 2.3398 for 2.3333). `ORDER BY` keys that are not outputs are computed in a select of their own (`orderByInputs`), since DataFusion finds an output's name ambiguous beside an input column of that name. A statement is parsed at most 50 levels deep, so the time writers name a time once where they can and nest as little as they can. The query API plans reads only. InfluxDB has no time limit for a statement and cannot confirm a stop, so a stopped statement's place is held until the run's own time limit has passed (`capabilities.cancellation` is `disconnect`). Hand-written questions may also be InfluxQL (`influxql`, sent to `/api/v3/query_influxql`): `SELECT` and `SHOW` only, values as `$n` parameters (text, numbers, true or false, and times as ISO text; whole numbers from -2^63 to 2^64 - 1, the range its endpoint takes, those past 2^53 sent as JSON numbers, which InfluxDB reads as 64-bit integers, signed or not), and its columns' types from the plan's schema (`EXPLAIN VERBOSE`), since InfluxQL has no `DESCRIBE`; a column name that makes that list readable two ways is refused. A `SHOW` statement's columns are its answer's, which the driver holds for each class InfluxDB 3 answers (`SHOW MEASUREMENTS`, `FIELD KEYS`, `TAG KEYS`, `TAG VALUES`, and `RETENTION POLICIES`, whose plan names columns its answer does not have); `SHOW DATABASES` is refused, since it lists the server's other databases, and every other `SHOW` of InfluxQL's reference is refused before it is sent, naming the five. Regular expressions (`/…/`) are text no tag is found in. |
 | Trino | Trino 418 or later (the first with `EXECUTE IMMEDIATE`), over its HTTP client protocol; `test()` checks the version (`/v1/info`), that the account may set the limits every statement carries, and that the catalog answers. One family module writes this dialect and the SQL of services built on Trino (`dialects/trino-family.ts`); each product's own file says what differs. A statement's `?`s are bound in order, each inside a cast to its type; Trino has no typed parameters, so the driver gives the values as constants beside the statement (`EXECUTE IMMEDIATE … USING`), written by one function (`trino-family/constants.ts`): text between single quotes with each quote doubled, the one escape such a string has, whole numbers as digits, doubles with an exponent. Sessions run in UTC (`X-Trino-Time-Zone`), which the driver sends itself. Times are held to the picosecond and a cast to fewer digits rounds, so a time is cut with `DATE_TRUNC('millisecond', …)` before every conversion. A wall-clock reading is read as an instant with conversions from UTC only (the offset a day before and a day after, checked), since Trino does not document what `with_timezone` gives for a reading a clock change skips or shows twice; an instant is sent as its reading on UTC. Whole-number arithmetic is computed in `bigint`, where Trino would compute two `tinyint`s in a `tinyint` and fail; a `real` is read as the double that is exactly its value; a stored double that is not finite is missing. `TRIM` takes away every kind of white space in Trino, so Novi's is a regular expression of spaces, whose ends are written `\A` and `\z`, since `$` also matches before a final line's end. A double as text is written plainly between 0.0001 and 10^15, where Trino writes an exponent (`1.5E0`). Text is compared by code point, an interval's as it is cast to `varchar`. A count since 1970 is added as hours and the milliseconds left, since `date_add` takes no more than 32 bits of a count before version 480. A statement longer than 1,000,000 characters as it is sent, with its values, is refused before it is sent. Median and percentiles are not offered: Trino only approximates them. Nor are variance and standard deviation: Trino's `var_samp` loses digits far from zero (1e14 + 1, 2, and 4 give 2.3398 for 2.3333). `OFFSET` comes before `LIMIT` (`Dialect.offsetFirst`), and a column Trino names itself (`_col0`) is read by its place (`NativeColumns.unnamed`). The dialect is tested on DuckDB with stand-ins for Trino's functions (`packages/sql/test/engines/trino-stand-ins.ts`) and has not run on a Trino server. |
 | Amazon Athena | A workgroup of engine version 3, over Athena's API; `test()` checks the workgroup (turned on, its engine, a place for results), that the catalog can be read, and that a query with a value runs. Its SQL is the Trino family's (`dialects/trino-family.ts`), whose statements it writes letter for letter but for a nested value, sent as `CAST(… AS json)`: Athena writes one as text that is not JSON. Values are its execution parameters, the same constants as Trino's beside the statement (`trino-family/constants.ts`), each of 1,024 characters at most; one longer is refused before it is sent, and so is a statement past 262,144 bytes. A query is started with a token of its own, so one sent twice starts once. Results are text; whole numbers and decimals are kept as written, and a value not written as its column's type is ends the run. What Athena does not say is not guessed at: a result whose statement's kind it does not tell is refused, since its first row may be a header or data, and bytes it does not tell are missing, not 0. An Iceberg table whose own columns Athena cannot give is listed as not read ([Sync](#sync)), rather than with AWS Glue's; where one of a page fails the query for all of them, the page is asked again by halves until that one is known. Requests are signed by Novi (`packages/connectors/src/aws/sigv4.ts`, Signature Version 4), with no SDK. |
@@ -1803,13 +1807,13 @@ to comparisons of the column as it is stored with bound constants, with no
 function or cast around the column, for every way of storing time whose
 stored order is time order:
 
-| Storage | PostgreSQL | DuckDB | MySQL, MariaDB | SQLite | ClickHouse | Redshift | Trino, Amazon Athena |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| instant | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column | range on the column |
-| local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column | range on the column |
-| date | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
-| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
-| ISO text | converted | converted | converted | converted | converted | converted | converted |
+| Storage | PostgreSQL | DuckDB | MySQL, MariaDB | SQLite | ClickHouse | Redshift | Databricks | Trino, Amazon Athena |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| instant | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column | range on the column | range on the column |
+| local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column | range on the column | range on the column |
+| date | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
+| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
+| ISO text | converted | converted | converted | converted | converted | converted | converted | converted |
 
 "Converted" storage kinds are text that may not sort as its time does
 (offsets and forms may be mixed), so no range on the raw text is correct:
@@ -1924,10 +1928,34 @@ written in, registered with the server as one entry
   enforces is `primaryKey`, and only it is trusted to be unique (the
   warning that a join repeats rows relies on it). A key a table declares
   without the engine enforcing it is `declaredPrimaryKey`, shown as
-  declared only (Redshift's primary keys, and its foreign keys, which are
-  reported as not enforced). A sort key that is not unique (ClickHouse's
+  declared only (Redshift's and Databricks' primary keys, and their foreign
+  keys, which are reported as not enforced). A sort key that is not unique (ClickHouse's
   primary key, Redshift's sort key) is a sort key, not a primary key. Sync stores each table's partition and
   sort columns.
+- A driver names each table's **main time column** (`mainTime`): the date
+  or date and time the engine partitions the table by, or else sorts it
+  by, as `timeOfKeys` finds it among the keys; null where the engine keeps
+  the table by no time or does not say, never a guess from a name. Sync
+  reads it knowing no engine.
+
+  | Driver | Reports |
+  | --- | --- |
+  | `clickhouse` | The partition key's first time (`toYYYYMM(day)`: `day`), else the sort key's, inside a function too (`toStartOfHour(at)`: `at`). A part of a key that names two times says neither. |
+  | `redshift` | The sort key's first time, compound or interleaved; of an external table, the partition key's. |
+  | `influxdb` | `time`, which every table has. |
+  | `postgres` | The partition key's first time, of a partitioned table; no key written as an expression. |
+  | `mysql`, `mariadb` | The first time among the columns the partition expression names (``to_days(`at`)``: `at`), and not a column named like a word of the expression (`year`). |
+  | `databricks` | The partition key's first time. |
+  | `trino`, `athena` | The first time a Hive table is partitioned by; none of an Iceberg or Delta table, whose partitions their catalogs do not tell so. |
+  | `sqlite`, `duckdb`, synced sources | None: they keep a table by no time. |
+
+- A row estimate is the engine's own statistic. PostgreSQL's of a
+  partitioned table is its partitions' together (`reltuples`, at any
+  depth), since autovacuum counts them and not it. MySQL's and MariaDB's
+  is the catalog's `TABLE_ROWS`, for engines that keep a count of their
+  own (InnoDB, MyISAM, Aria, RocksDB): exact for some, and for InnoDB a
+  guess from a few pages, often within half of the count and far off for
+  a table changed much since it was sampled, which `ANALYZE TABLE` mends.
 - One shared normalizer turns driver values into result columns (below), so
   every engine's numbers, booleans, and times arrive alike.
 - Connections return to the pool with their session state reset.
@@ -1957,10 +1985,11 @@ written in, registered with the server as one entry
   dropped unheld, so the connection stays usable. MySQL's and MariaDB's
   watch packets the same way (`packet-gate.ts`), and count a row exactly
   once their library has parsed it. ClickHouse's and InfluxDB's read the response's lines
-  on only with room for another piece, and Trino's and Athena's the rows of the
-  one JSON document a page is (`json-rows.ts`), a row at a time in the same way, refusing a
+  on only with room for another piece (`Lines`). Trino's, Athena's, and Databricks'
+  read the rows of a JSON document a row at a time in the same way (`JsonRows`), and refuse a
   document that has its rows twice, not as a list, or not a comma apart; what lies
-  under the same keys inside of a list is not taken for them. A page that describes the
+  under the same keys inside of a list is not taken for them. Databricks' documents come
+  one part of a result after another. A page of Trino's or Athena's that describes the
   result's columns otherwise than the first did, in any part, is refused, and so are rows
   of Trino's that come before their page has described them. SQLite and DuckDB read in their
   [engine hosts](#engine-hosts), outside the server's memory: with each
@@ -1995,9 +2024,20 @@ written in, registered with the server as one entry
   how the query is doing until it says that it ended; a query whose
   start is still on its way is first waited for, since Athena may have
   started it.
+  Databricks is sent a cancel
+  request and asked for the statement's state until that is one the API
+  documents as an end; a statement it does not know, a state nobody
+  documented, or an answer that says two things confirms nothing. A
+  statement stopped while its start is on its way is stopped once that is
+  answered, since the answer names it; one whose answer never came, or is
+  neither that nor the API's own refusal, is looked for by its label in the
+  query history, where the credentials may read it. Every request that starts, stops, or
+  refuses is bounded to the last byte of its answer, and closed as the
+  bound of the stop passes.
   A stop not confirmed within 5 seconds (10 for Trino and Athena), or whose connection was cut,
   keeps the places until the engine's own time limit for the statement
-  has passed; where the engine has none (InfluxDB, Athena), until the run's own
+  has passed; where the engine has none (InfluxDB, Athena), or takes none with a
+  statement (Databricks), until the run's own
   time limit with its margin has passed (`RunControl.engineLimit`), the
   longest Novi would have let the statement run. Where servers share a
   source's limit, the place stays this server's part meanwhile, and a run
@@ -2034,11 +2074,12 @@ says how to add one.
 | `mariadb` | MariaDB 10.6 and later | First release, tested against a MariaDB 10.6 server |
 | `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release |
 | `redshift` | Amazon Redshift, provisioned and serverless, over its PostgreSQL protocol | First release, experimental until tested against a cluster |
+| `databricks` | Databricks SQL warehouses over Unity Catalog, through the SQL Statement Execution API | Written, not yet run against the service |
 | `influxdb` | InfluxDB 3 Core and Enterprise over HTTP, with SQL, and InfluxQL for hand-written questions | First release, tested against InfluxDB 3 Core 3.12 |
 | | InfluxDB 1 and 2 with InfluxQL; InfluxDB Cloud (Arrow Flight) | Planned |
 | `trino` | Trino 418 and later, one catalog a data source, over its HTTP client protocol | Written, not yet run against a Trino server |
 | `athena` | Amazon Athena with engine version 3, one data catalog a data source (AWS Glue's, with its Iceberg tables, a bucket of S3 Tables, or one registered in Athena), over its API with an access key | Written, not yet run against Athena |
-| `bigquery`, `snowflake`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
+| `bigquery`, `snowflake`, `mssql` | | [Roadmap](roadmap.md) |
 
 #### Engine hosts
 
@@ -2252,7 +2293,8 @@ folder's path knowing that it shows.
 link-local and cloud metadata addresses, checked on the resolved address.
 An operator may list the hosts and networks sources may use
 (`NOVI_ALLOWED_HOSTS`). Requests over HTTP (a sign-in provider's, a synced
-source's service's) go through one module, `packages/connectors/src/outbound.ts`,
+source's service's, those to the storage a data source's service leaves
+its results in) go through one module, `packages/connectors/src/outbound.ts`,
 which states each caller's rules in one table: what it reaches by default,
 what the operator adds, where plain `http` may go, and whether answers are
 decompressed and waits honoured. A client of another protocol (an email
@@ -2271,7 +2313,8 @@ explore. It is offered once; deleting it does not bring it back.
 After a source is added, and on a schedule, Novi:
 
 1. **Introspects** it and upserts tables and fields, with each table's
-   partition and sort columns and which keys the engine enforces. New fields get a
+   partition and sort columns, its main time column, and which keys the
+   engine enforces. New fields get a
    humanized display name and an inferred semantic type. Tables and fields
    that disappear are marked inactive; one that returns under the same name
    is the same table, with its metadata and grants.
@@ -2365,7 +2408,8 @@ After a source is added, and on a schedule, Novi:
      none.
 
 Admins can edit display names, descriptions, semantic types, visibility,
-displays, how a column stores times, and foreign keys. A working key the
+displays, how a column stores times, foreign keys, and a table's main
+time column: any of its fields that hold dates or times, or none. A working key the
 database declares is read-only. An unusable one can be cleared or redirected.
 A key can be saved only to an active column in the source that passes
 `keyMatch` with the referencing field. When asked for `checkKeys`, the table
@@ -2379,15 +2423,15 @@ administrator check the data model as for a hidden target. A table read
 by id carries its own link issues, independent of any list. The agents' `describe_table`
 marks each visible link with `usable`.
 
-A field PATCH includes `expected`, the identity, stored type, editable
-values and edit marks the administrator saw. Under the source lock the
-server compares that snapshot with the current field. Object member
-order is immaterial, including in nested display settings. Array order,
-types and text must match. A difference returns a 409 with the current
-values in `details.current`. The draft keeps its snapshot
-through a background read. A successful save advances other edits in the
-same queue only when based on that same snapshot. Undo uses the field
-returned by the save.
+A table's or a field's PATCH includes `expected`, the identity, editable
+values and edit marks the administrator saw (and a field's stored type).
+Under the source lock the server compares that snapshot with the current
+table or field. Object member order is immaterial, including in nested
+display settings. Array order, types and text must match. A difference
+returns a 409 with the current values in `details.current`.
+The draft keeps its snapshot through a background read. A successful save
+advances other edits in the same queue only when based on that same
+snapshot. Undo uses the table or field returned by the save.
 
 A sync never overwrites an edit: every change to a source's tables
 and fields (a sync's page, an edit, putting a property back) holds the
@@ -2395,10 +2439,14 @@ source's row first and reads what it changes after, so a page and an edit
 wait for each other and an edit committed at any moment is kept. The lock
 is `FOR NO KEY UPDATE`, so a run recording an execution on the source does
 not wait for a page. Sync also records what it read
-from the database (comments, how times are stored, declared keys), so an
-edit can be put back to what sync found, one property at a time; sync then
-keeps that property current again. Administrators see which properties are
-edits.
+from the database (comments, how times are stored, declared keys, main
+time columns), so an edit can be put back to what sync found, one property
+at a time; sync then keeps that property current again. Administrators see
+which properties are edits. An administrator's main time column outlasts a
+sync that reports another, and so does having none; a table synced before
+Novi kept it has none until its next sync. The data model offers "From the
+database" beside the columns and "None", so choosing the column sync found,
+or none where it found none, is a choice that later syncs leave alone.
 
 Field visibility tidies what people see. It does not protect data: anyone
 who may query a table may read all of its fields. To keep columns from a
@@ -3192,7 +3240,7 @@ each person's runs are.
   protocol lets a driver see a row's size before taking it in, and leave
   it at the engine meanwhile (PostgreSQL's and Redshift's through their
   gate, MySQL's and MariaDB's through theirs, SQLite's and DuckDB's in
-  their engine hosts, ClickHouse's, InfluxDB's, Trino's, and Athena's HTTP streams), the
+  their engine hosts, ClickHouse's, InfluxDB's, Databricks', Trino's, and Athena's HTTP streams), the
   driver asks for its room and waits,
   its statement's rows unread at the engine (backpressure), then takes
   that row in: room is granted as far as the result's limit, and what a
@@ -3897,12 +3945,13 @@ match ignoring case) where either declares `case`:
 | --- | --- | --- |
 | PostgreSQL | `text-order`, `case` | Its database's collation and character tables |
 | Redshift | `text-order`, `text-equality`, `case` | Its collation: trailing spaces, `CASE_INSENSITIVE` databases |
+| Databricks | `text-order`, `text-equality` | A hand-written question's column may have a collation its result does not name |
 | MySQL, MariaDB | `case` | Unicode 9.0 and 5.2 case tables |
 | InfluxDB | `case` | The 56 letters whose case arrived in Unicode 17 |
 | SQLite, DuckDB, ClickHouse, Trino, Amazon Athena | None | |
 
 So a filter of equal text, the most common, moves on every engine but
-Redshift. The tests of `plan.test.ts` hold every join kind with a filter
+Redshift and Databricks. The tests of `plan.test.ts` hold every join kind with a filter
 on each side over rows on which moving it would change the answer, and
 show the filter moved exactly where the rows answer alike.
 
@@ -4269,7 +4318,8 @@ whose last stage has no order: [Some rows](#structured-queries)) carries
 table whole (`wholeTable`: one stage, no filter of the question's, a
 dashboard's, or a drill's, no join, grouping, or limit) and the person
 sees every row of it (`seesAllRows`), and null otherwise, as a reading's
-estimate ([Large tables](#large-tables)). Where a limit cut it, the answer's
+estimate ([Large tables](#large-tables)). It is null for every visitor of
+a [public link](#public-requests), whoever published it. Where a limit cut it, the answer's
 footer says "2,000 of about 1.2 billion rows, in no particular order"
 where the estimate is more than the rows shown, and "The first 2,000 rows
 the database returned" where none is known; a drawing's notice says the
@@ -4295,7 +4345,7 @@ bounded.
 | Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. A bucket a clock change sends readings back across the edge of is compared as computed, with a range of the stored column that surely holds it beside it. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. A double read with its infinities as missing is compared as stored with the infinity beside it as a second bound ([Stored values read as missing](#structured-queries)). | Exists; asserted per storage kind and dialect, and checked in DuckDB's and ClickHouse's plans |
 | The database reduces | Grouping, bucketing, binning, sorting, and limits are always in the statement. No chart is fed raw rows to reduce in the browser beyond the row limit. | Exists |
 | A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. | Planned, first release |
-| Big tables open small | A table whose row estimate passes a threshold, and that has a main time column (the partition or sort key where the engine reports one; an administrator can set it), opens in the builder with a recent period already in the sentence. | Planned, first release |
+| Big tables open small | A table whose row estimate reaches a threshold, and that has a main time column (the partition or sort key where the engine reports one; an administrator can set it), opens in the builder with a recent period already in the sentence ([Opening a large table](#opening-a-large-table)). | Exists |
 | Answers are bounded | Row, byte, and time limits on every run, with the engine's own limits set too where it has them; batches and single values bounded by bytes before they are held; a limit on what the whole process holds in results at once; results written in pieces with back-pressure; downloads streamed from the driver without being held. | Exists |
 | A statement runs once | Identical statements share one execution: within a dashboard, across requests, and across servers, claimed in the application database with a lease. Each person waiting can leave on their own, and the statement is cancelled when nobody is waiting on any server. Results are cached, for sources that allow it, in the application database for every server (sealed, bounded, least recently used evicted), with small ones also in each server's memory; an entry about to expire while in demand is recomputed once. Refresh replaces it for everyone. | Exists ([Several servers](#several-servers)) |
 | Limits hold however many servers run | How many statements a source runs at once is a setting of the source (a warehouse with five slots is given five), divided among the servers that are up, by demand, with part of it kept for people's questions ahead of downloads and maintenance. | Exists ([Several servers](#several-servers)) |
@@ -4370,6 +4420,88 @@ before it answers (`apps/server/src/db/sort-keys.ts`).
   the rules above ("a statement runs once", "limits hold however many
   servers run") are what keep more servers from meaning more load on the
   warehouse ([Several servers](#several-servers)).
+
+### Opening a large table
+
+A new question on a table of billions of rows would, with its first
+measure, read all of them. Where Novi knows that a table is large and
+which of its columns says when, the question opens on a recent period
+instead: an ordinary filter, "Created at is in the previous 30 days and
+today", in the sentence and in its SQL, which the person changes or
+removes like any other. Nothing is added to a statement that the
+sentence does not show.
+
+| It takes | From |
+| --- | --- |
+| A large table | The engine's row estimate as sync read it, never a count, against the instance's setting (`largeTableRows`, 10 million at first; null when no table is large). The server compares them (`isLargeTable`) and tells the page the answer with the table (`TableMetadata.large`). |
+| Its main time column | What its driver reports ([Drivers](#drivers)), or what an administrator chose in the data model, none included. It must still be a column of the table that holds dates or times, and not be hidden. |
+| The period | The instance's setting (`largeTablePeriod`, the previous 30 days at first), with the day, week, month, quarter or year it is now. It is relative: a question saved with it goes on reading the latest days. Each unit has its own limit, about a hundred years (`LARGE_TABLE_PERIOD_LIMITS`), so that every engine holds the time it starts at. |
+
+Without any one of them the question opens on the whole table.
+
+**What it tells of a table's size.** How many rows a table has counts
+rows that someone under a row policy may not see, so they are not told it:
+not with the table, not in a list, and not with an answer or a reading.
+A table that many tenants share, each seeing their own rows, is also where
+a period matters most, so one thing is told: that the table is large.
+
+| Said | To whom |
+| --- | --- |
+| That a table is large (`large: true`) | Someone who can build a question on it (`canBuildOn` in `packages/query`, which the pages that offer data ask too: they may query it, it is not hidden in the data model, and its data source's engine takes questions built), where it has a main time column a question can use. A question they start on it shows the period anyway. |
+| `large: false` | Anyone else, whatever the table's size: someone who may only view it, and of a table without such a column, a hidden one, or one of a data source that takes only queries written by hand. |
+| How many rows it has, estimated | Someone who sees every row of it (`seesAllRows`), signed in. Never a visitor of a [public link](#public-requests). |
+| From how many rows a table is large (`largeTableRows`) | Administrators (`GET /api/v1/settings/all`). Everyone else reads the settings without it (`GET /api/v1/settings`), the period included. |
+
+One function decides it (`openingOf` in
+`apps/server/src/datasources/metadata.ts`), for both routes that read a
+table and for both tools of an agent, which says what its person's page
+would.
+
+So someone under a row policy who may build learns that the estimate
+reaches a number they are not told. It is one bit, and it can be more over
+time: whoever knows the setting (a new installation's is 10 million)
+learns that the table has at least about that many rows, or fewer, and
+someone who sees the word change as an administrator moves the setting,
+and is told each value, can narrow the estimate down to between two of
+them. A table whose size must not be guessed at all is kept from this by
+giving it no main time column.
+
+`isLargeTable`, `openingFilter`, and `newQuery` (`packages/query`) hold
+the rule, and nothing else says what large means:
+
+- It applies where a person starts from a table: Browse data, the list of
+  data, a recent table, and choosing another table for a question that is
+  untouched since it opened (`setSource`). A saved question, a question on
+  a question, SQL, and a dashboard's card are never given a period.
+- Untouched is kept with the draft and not read off what it asks
+  (`QuestionDraft.asOpened`, `EditContext.asOpened`): a draft carries it
+  through undo, back and forward, and a reload, and any edit of what the
+  question asks ends it. So a period the person removed stays removed on
+  the next table, one they changed stays theirs though it is the setting's
+  own by then, and a saved question of a whole table stays whole.
+- Each attempt at an opening asks the server for the table and the
+  settings itself (`readOpening`), whatever the page holds of them, and
+  whatever read of them is on its way from before, and runs nothing until
+  both have answered. It opens by that pair. When either cannot be read
+  the other is let go, and the page says so, with Retry, which asks for
+  both again: it does not open the whole table instead, nor by an earlier
+  setting. A question already open is left as it is.
+- A new question's address names the table alone (`?q=start.`), so
+  someone else who opens it gets the period their settings and access come
+  to. Two questions started from one table have the same address and are
+  two starts, told apart by their entries in the browser's history
+  (`usePlace`): each opens by what is so when it is started, and for as
+  long as the app stays loaded, back and forward find each as it opened.
+- An answer without rows whose only filter is a relative period on the
+  main time column (`onlyPeriod`) says "No rows from the previous 30 days
+  and today" and offers "Show all dates", which removes the filter.
+- Rows of a period come in no order the question asks for, so the table
+  shows the first of them and [reads on](#large-tables) once a header
+  sorts it, as any filtered table does. Opened whole, a table with a key
+  reads on by itself. No sort is added to make up for it.
+- An agent is told instead: `list_tables` and `describe_table` say whether
+  a table is large, as its person's page is told, and what its main time
+  column is. Nothing is added to an agent's query.
 
 ### Large tables
 
@@ -4567,7 +4699,7 @@ always one that was asked for (`readingOrder`):
   dialect writes no comparison by bytes, so there a table without a key
   and with text does not read on. So a join and a question in SQL read on
   everywhere else.
-- Where a place stops at the first time (Redshift and InfluxDB, below),
+- Where a place stops at the first time (Redshift, Databricks, and InfluxDB, below),
   it counts the rows that share the keys before it, so text among them is
   followed by its bytes too, and on Redshift such an order is refused.
 - Doubles a person cannot tell apart are equal to the database too: zero
@@ -4660,8 +4792,9 @@ to 2.1 s after a place). So:
   time many rows share (a load that stamped every row with one `now()`, a
   time column holding days) to the keys after it, and counts only rows
   alike in every key: rows of an answer with no key that are equal in
-  every column. Redshift's and InfluxDB's files give no time back so (the
-  first is not run against a server here, the second's is not written):
+  every column. Redshift's, Databricks', and InfluxDB's files give no time
+  back so (the first two are not run against a server here, the third's is
+  not written):
   there a place stops at the first time and counts the rows that share it.
 - A place's values take at most 2,900 bytes as JSON. Where a row's are
   longer, or a number the place would hold has more digits than the
@@ -6800,13 +6933,15 @@ and by the admin screens to explain):
   narrowed there. An installation set up before keeps the grants it has:
   no migration widens anyone's access.
 - **Who can open a collection** is part of every collection the API
-  returns (`audience`): its owner alone for a personal collection,
+  returns (`audience`): its owner for a personal collection,
   everyone when Everyone may see it, or the groups that may (the first
   three by name, and how many more), each decided by `core`'s
-  `groupsThatCanSee`: every group's grants are read once for a request and
-  indexed by collection (`ContentGrantIndex`), and each collection's path
-  is walked once, reading only the grants on it. Screens say it wherever a
-  collection is offered or shown.
+  `groupsThatCanSee`: where the collections are and every group's grants
+  on their paths are read in one statement each time it is said, so it
+  names who could open them at one moment, and reads no other grant.
+  Administrators can open every collection, so `audience` leaves them
+  out; screens say it wherever a collection is offered or shown, and name
+  administrators where nobody but them and an owner can open it.
 - New data sources ask who may use them: everyone may build questions,
   everyone may see saved questions, or administrators only.
 
@@ -6854,6 +6989,26 @@ groups themselves, and API responses carry what the person may do
 rename, edit, move, trash, restore; `canEditQuery`, `canQuery`), decided by
 the same function the routes refuse with (`access/actions.ts`), so the web
 app offers exactly those and never recomputes them.
+
+### Access that stands still
+
+A request reads each grant and each collection's place once and decides
+everything on them, and grants change while it does. Nothing is let out
+on access read before the thing itself, or something made after a grant
+was taken away would show to those who lost it.
+
+| Read | Keeps to it by |
+| --- | --- |
+| Questions, one or several (`readQuestions`); recent items; the data sources | Their order: the things first, where each is after it, then the grants |
+| Every list, the collection tree, and a dashboard with its cards | One last statement (`AccessChecker.stands`): whether the person, their groups, those groups' grants, and the places of the collections walked are what the answer was decided on |
+| Who can open a collection | One statement that reads its path and the grants on it |
+| A change | Its own transaction, under the locks that hold access still |
+
+When the last statement finds a difference, the read is made once more on
+access as it is then; if that moves too, it is refused (`unavailable`,
+"Try again in a moment.") and the web app asks again
+(`access/steady.ts`). A run is decided when it starts, on what is
+committed then.
 
 ### Lists
 
@@ -7166,9 +7321,9 @@ checker decides as for the person, then narrows:
   results may hold: it is how the organization is arranged, not content
   or data, and no tool acts on it.
 - A limit to data sources hides every other source; a limit to
-  collections hides every other collection and what it holds. The
-  person's own collection is not implied: a token limited to Finance does
-  not write to it.
+  collections hides every collection but those and the ones inside them,
+  with what it holds. The person's own collection is not implied: a token
+  limited to Finance does not write to it.
 - Where an agent may write is part of the narrowing, so every change
   decides it as it decides a person's level: inside the change's own
   transaction, under the collection tree's lock. A folder of the person's
@@ -7202,8 +7357,8 @@ checker decides as for the person, then narrows:
 | `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. Only where results may hold rows does it give card text, link addresses and drawings of its own questions and card overrides. |
 | `read_history`, `read_version` | `content:read` | metadata | A question or dashboard's changes, a part at a time, or one revision. Change labels contain names. The two query texts or sentences, filter defaults, chart settings and free text are content. Neither tool runs data or publishes changes. |
 | `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
-| `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
-| `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
+| `list_tables` | `content:read` | metadata | Tables of a source, a part at a time, each with whether it counts as [large](#opening-a-large-table), as its person's page is told, and the main time column a question can use. |
+| `describe_table` | `content:read` | metadata | The same of one table, with its fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
 | `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
 | `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. To keep a drawing, pass it as `visualization`. A measure’s `axis` takes `left`, `right` or `own`. |
@@ -7537,6 +7692,8 @@ The API ignores cookies. A POST needs the site's origin and request header
 and takes at most 64 KiB. Novi checks the link before reading the body
 and again before loading the published copy. No CORS preflight is granted. A visitor can
 supply filter values only, never SQL, a query, wiring or a table window.
+An answer says that its rows are some of a table's and never of how many
+(`someRows.of` is null): what was approved is the rows and their names.
 The page and data responses use `Cache-Control: no-store` to keep private
 answers out of browser and proxy caches, `X-Robots-Tag: noindex, nofollow`
 to discourage indexing and following links, and `Referrer-Policy:
@@ -7550,7 +7707,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Directive | Allows | Why |
 | --- | --- | --- |
-| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
+| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The script that runs before the first paint (the theme, and asking who is signed in) is a file. |
 | `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
 | `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
 | `img-src 'self' blob:` | Images from the site, `blob:` addresses the page's own scripts made, and on a signed-in person's pages with a base map, its tile origins alone | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
@@ -7608,7 +7765,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Area | Route | Purpose |
 | --- | --- | --- |
-| Home | `/` | Recent items; onboarding when empty. Pinning is planned. |
+| Home | `/` | Recent items: what the person opened at its own page, so not the questions a dashboard's cards or another question read; onboarding when empty. Pinning is planned. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Trash | `/trash` | What was put in the trash, to restore. |
@@ -7664,6 +7821,23 @@ Every response carries one (`apps/server/src/http/security.ts`).
   at every end. What this leaves: the text of an unsaved question stays in
   that tab's session storage while nobody is signed in, until the tab
   closes or someone else signs in there. Nothing shows it.
+- A page opens on one answer: the sign-in state, which names the person to
+  their own session. The page's first script (`public/first.js`) asks for
+  it while the app's code is on its way, and the app takes that answer. It
+  listens to the browser's other tabs before it asks, and the app goes on
+  listening on the same channel (`app/tabs.ts`): a sign-out or a sign-in
+  told before the app is here throws the answer away, and the app asks for
+  itself, so no page opens as whoever was signed in before.
+- The code of most pages is loaded when the page is first opened. The
+  routes of a dashboard and a question start reading it at the same moment
+  (`app/readAhead.ts`), under the entry the page reads, so the two trips
+  to the server are one wait. A link that is only pointed at loads the
+  code and reads nothing, since opening is recorded; a page left before
+  its code came stops the read. A question is asked for by itself each
+  time it is opened, since dashboards and other questions read questions
+  beside their own: what the app holds of it, or is still reading, is
+  dropped, and its page shows the answer to its own request alone, which
+  decides that the person may see it and records it as opened.
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, are the person's own: each draft (the
   query, its visualization, and the revision of the saved question it was
@@ -7688,8 +7862,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   question, or a new one, and says nothing of it). One of this session's that the tab does not keep says
   so in a line. A link shared on purpose is a saved question; a new
   question on a table holds nothing of anyone's and has an address of its
-  own (`?q=start.`) that opens anywhere. An address that holds a whole
-  draft, as earlier releases wrote, is not opened.
+  own (`?q=start.`) that opens anywhere; it names the table, and what the
+  question [opens on](#opening-a-large-table) is decided when it is opened.
+  An address that holds a whole draft, as earlier releases wrote, is not
+  opened.
   Editors keep a reducer with undo, whose edits are `@novi/query`'s;
   leaving a saved question with changes asks first.
 - A data source's tables are held one entry each, by data source,
@@ -7710,7 +7886,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
   | --- | --- |
   | New question, a join | Each source's tables a question may be built on, a part at a time with the server's search (`table-list`, `buildable`); recent tables are checked against their entries. |
   | A question | The tables `tablesToRead` names, in rounds until it names none (two for most questions, at most five). An edit that adds a table is applied once those it would need are read: until then its choice shows it is working, and leaving ends it. |
-  | A dashboard | The tables of every card's question, in rounds shared by all of them; no card's drawing waits for them, only a card's click menu. |
+  | A dashboard | Every card's question, in one request once the first answers are in (`POST /api/v1/questions/read`, at most 100, each decided and answered as reading it alone is), the saved questions those are built on the same way, then the tables they read, in rounds shared by all of them; no card's drawing waits for them, only a card's click menu. |
   | The data model | A source's tables a part at a time (100) with a search; the open table by its id. A foreign key's target is a table searched for, then one of its keys. |
   | Data permissions | The tables and schemas the grants name, with the grants; the schemas and tables to add an exception on, a part at a time with a search, once the picker opens; a policy's table when its grant shows. |
   | Browse data | Each source's tables a question may be built on (`table-list`, `buildable`). |
@@ -7766,13 +7942,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
   discards them.
 - **Share**, on a saved question's page and in a dashboard's header,
   says who can open it from the `audience` the server sends with it, and
-  copies its link. It never changes a grant: where only its owner can open
-  it, it moves it to a collection the person may add to and others can
-  open, through the routes Move uses; a dashboard's questions its new
-  readers could not open (each card's question carries its own
-  `audience`) move first, the dashboard last, so its readers never meet a
-  card left behind. The tree's answer says whether the person may add to
-  any shared collection (`canAddShared`), so Share can say whom to ask.
+  copies its link. It never changes a grant: where only its owner and
+  administrators can open it, it moves it to a collection the person may
+  add to and others can open, through the routes Move uses; a dashboard's
+  questions its new readers could not open (each card's question carries
+  its own `audience`) move first, the dashboard last, so its readers never
+  meet a card left behind. The tree's answer says whether the person may
+  add to any shared collection (`canAddShared`), so Share can say whom to
+  ask.
   **Add to dashboard** on a saved question opens a dashboard the person
   may edit, or a new one, in its editor with the question on a new card.
 - The browse, question, and dashboard pages, with the query library and
@@ -8184,7 +8361,10 @@ packages named in configuration is on the [roadmap](roadmap.md).
   stand-ins for the Redshift functions PostgreSQL lacks, or on a cluster
   (`NOVI_TEST_REDSHIFT_URL`), and Trino on DuckDB with stand-ins for
   Trino's, or on a server (`NOVI_TEST_TRINO_URL`). Athena's statements are
-  held to be Trino's (`athena.test.ts`) and are not run again. Instants around clock changes
+  held to be Trino's (`athena.test.ts`) and are not run again. Databricks'
+  SQL runs only on a warehouse (`NOVI_TEST_DATABRICKS_URL`), and is
+  asserted as text without one, its sums and products worked out besides
+  (`scripts/databricks-test-decimals.ts`). Instants around clock changes
   (New York's two, Lord Howe's half hour, Kolkata) are bucketed, filtered,
   compared, moved, and put in relative periods on every engine and in
   `time.ts`, against the same values. The limits of R7 are tested to refuse
@@ -8253,3 +8433,6 @@ packages named in configuration is on the [roadmap](roadmap.md).
   its API, which checks every request's signature apart from the driver's
   signer, and an account named by `NOVI_TEST_ATHENA_REGION` runs tests of
   its own ([Amazon Athena](running.md#amazon-athena)).
+  Databricks' needs a warehouse ([Connecting Databricks](running.md#databricks)):
+  without one, its driver is held to a stand-in for its API that refuses
+  what the API's reference does not allow.

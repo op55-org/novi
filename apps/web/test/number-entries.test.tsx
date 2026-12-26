@@ -40,9 +40,9 @@ const NO_PART = "Type a whole number, like 1000.";
 const ENTRIES: Entry[] = [
   { typed: "600K", stands: "before", says: ANY },
   { typed: "$600,000", stands: "before", says: ANY },
-  { typed: "1e3", stands: 1000 },
+  { typed: "1e3", stands: 1000, whole: { stands: "before", says: WHOLE_ONLY } },
   { typed: "-", stands: "before", says: ANY },
-  { typed: "1.", stands: 1 },
+  { typed: "1.", stands: 1, whole: { stands: "before", says: NO_PART } },
   { typed: ".5", stands: 0.5, whole: { stands: "before", says: NO_PART } },
   { typed: "", stands: null },
   { typed: "1 000", pasted: true, stands: "before", says: ANY },
@@ -326,8 +326,13 @@ describe("a form with an entry that is no number", () => {
 
 describe("a question's row limit", () => {
   const start = () => setLimit(ordersQuery(), 0, 25).query;
+  // A limit has a number, or is taken out of the question.
+  const needed = WHOLE.map(
+    (entry): Entry =>
+      entry.stands === null ? { ...entry, stands: "before", says: "A number is needed." } : entry,
+  );
 
-  it.each(WHOLE)("$typed", async (entry) => {
+  it.each(needed)("$typed", async (entry) => {
     const user = userEvent.setup();
     const view = renderSentence(start());
     const popover = await openLimit(user);

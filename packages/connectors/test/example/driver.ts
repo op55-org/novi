@@ -127,6 +127,7 @@ class ExampleConnection implements Connection {
           foreignKeys: [],
           partitionKey: [],
           sortKey: [],
+          mainTime: null,
         };
         tables.set(key, table);
       }

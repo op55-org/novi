@@ -88,6 +88,8 @@ function tableOf(schema: string, about: unknown): IntrospectedTable {
     foreignKeys: [],
     partitionKey: columns.slice(columns.length - keys.length).map((column) => column.name),
     sortKey: [],
+    // Its columns are judged first, and an Iceberg table's asked for (`judgeColumns`).
+    mainTime: null,
     ...(parts === null ? { unread: MISDESCRIBED } : {}),
   };
 }

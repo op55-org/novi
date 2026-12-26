@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { IntrospectedColumn, IntrospectedTable } from "@novi/connectors";
 import {
   type FieldEdit,
@@ -115,7 +116,11 @@ type Unread = NonNullable<SyncProgress["unread"]>;
 const UNREAD_NAMED = 10;
 const UNREAD_CHARACTERS = 200;
 
+type TableRow = typeof tables.$inferSelect;
 type FieldRow = typeof fields.$inferSelect;
+
+/** Rows one statement inserts, which keeps it under the limit on a statement's parameters. */
+const INSERT_ROWS = 1000;
 
 const edited = <T extends string>(list: readonly string[], property: T) => list.includes(property);
 const tableKey = (schema: string | null, name: string) => JSON.stringify([schema, name]);
@@ -156,6 +161,10 @@ async function applyPage(
   said: (text: string) => string,
 ): Promise<PageResult> {
   if (page.length === 0) return { read: 0, marked: 0, unread: [], changed: false };
+  const foundOf = (table: IntrospectedTable) => ({
+    description: table.description,
+    mainTime: table.mainTime,
+  });
   const names = [...new Set(page.map((table) => table.name))];
   const existing = await tx
     .select()
@@ -166,6 +175,9 @@ async function applyPage(
   let marked = 0;
   const unread: PageResult["unread"] = [];
   const toRead: { tableId: string; table: IntrospectedTable }[] = [];
+  const found: (typeof tables.$inferInsert)[] = [];
+  /** Tables the listing gives as they are held: all of these are marked read together. */
+  const asBefore: string[] = [];
 
   for (const table of page) {
     const prior = byKey.get(tableKey(table.schema, table.name));
@@ -192,25 +204,34 @@ async function applyPage(
     toRead.push({ tableId, table });
     if (prior) {
       if (!prior.active || prior.kind !== table.kind) changed = true;
+      const next: Partial<TableRow> = {
+        kind: table.kind,
+        rowEstimate: table.rowEstimate,
+        partitionKey: table.partitionKey,
+        sortKey: table.sortKey,
+        active: true,
+        ...(table.description !== null && !edited<TableEdit>(prior.edited, "description")
+          ? { description: table.description }
+          : {}),
+        ...(edited<TableEdit>(prior.edited, "mainTime") ? {} : { mainTime: table.mainTime }),
+        found: foundOf(table),
+      };
+      // Not by `same`: PostgreSQL gives a document back with its keys in an order of its own.
+      if (
+        Object.entries(next).every(([key, value]) =>
+          isDeepStrictEqual(prior[key as keyof TableRow], value),
+        )
+      ) {
+        asBefore.push(tableId);
+        continue;
+      }
       await tx
         .update(tables)
-        .set({
-          kind: table.kind,
-          rowEstimate: table.rowEstimate,
-          partitionKey: table.partitionKey,
-          sortKey: table.sortKey,
-          active: true,
-          seenRound: round,
-          ...(table.description !== null && !edited<TableEdit>(prior.edited, "description")
-            ? { description: table.description }
-            : {}),
-          found: { description: table.description },
-          updatedAt: now,
-        })
+        .set({ ...next, seenRound: round, updatedAt: now })
         .where(eq(tables.id, tableId));
     } else {
       changed = true;
-      await tx.insert(tables).values({
+      found.push({
         id: tableId,
         datasourceId,
         schema: table.schema,
@@ -223,9 +244,10 @@ async function applyPage(
         rowEstimate: table.rowEstimate,
         partitionKey: table.partitionKey,
         sortKey: table.sortKey,
+        mainTime: table.mainTime,
         seenRound: round,
         edited: [],
-        found: { description: table.description },
+        found: foundOf(table),
         createdAt: now,
         updatedAt: now,
       });
@@ -233,6 +255,14 @@ async function applyPage(
   }
 
   if (toRead.length === 0) return { read: 0, marked, unread, changed };
+  for (let i = 0; i < found.length; i += INSERT_ROWS)
+    await tx.insert(tables).values(found.slice(i, i + INSERT_ROWS));
+  if (asBefore.length > 0) {
+    await tx
+      .update(tables)
+      .set({ seenRound: round, updatedAt: now })
+      .where(inIds(tables.id, asBefore));
+  }
   const fieldRows = await tx
     .select()
     .from(fields)
@@ -275,9 +305,8 @@ async function applyPage(
     .returning({ id: fields.id });
   if (gone.length > 0) changed = true;
   if (uploaded) for (const field of inserts) field.displayName = field.name;
-  // Stay under the statement parameter limit when the listing holds several wide tables.
-  for (let i = 0; i < inserts.length; i += 1000)
-    await tx.insert(fields).values(inserts.slice(i, i + 1000));
+  for (let i = 0; i < inserts.length; i += INSERT_ROWS)
+    await tx.insert(fields).values(inserts.slice(i, i + INSERT_ROWS));
   return { read: toRead.length, marked, unread, changed };
 }
 

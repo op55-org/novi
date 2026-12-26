@@ -23,6 +23,7 @@ import {
 import { useMediaQuery } from "../../../app/media.ts";
 import { t } from "../../../i18n/index.ts";
 import { Button, cx, Phrase, PhraseAdd, Sentence } from "../../../ui/index.ts";
+import type { QuestionEdit } from "../history.ts";
 import {
   planTables,
   type QuestionMetadata,
@@ -55,8 +56,10 @@ import { JoinEditor } from "./joins.tsx";
 export interface QuestionSentenceProps {
   query: StructuredQuery;
   metadata: QuestionMetadata;
+  /** Whether the question is untouched since it opened (`QuestionDraft.asOpened`). */
+  asOpened?: boolean | undefined;
   /** Applies one of the query library's edits; absent when the person may not change the question. */
-  onEdit?: ((edit: (query: StructuredQuery) => EditResult) => void) | undefined;
+  onEdit?: ((edit: QuestionEdit) => void) | undefined;
   /** The sentence names the page: a heading. */
   as?: "h1" | "p";
   className?: string;
@@ -141,6 +144,7 @@ interface Addition {
 export function QuestionSentence({
   query,
   metadata,
+  asOpened,
   onEdit,
   as = "p",
   className,
@@ -167,6 +171,7 @@ export function QuestionSentence({
       metadata: metadata.provider,
       buildableOnly: true,
       supports: metadata.supports,
+      asOpened,
     };
     const questions = (given: EditContext) => (id: string) => given.metadata.question(id);
     return {
@@ -195,7 +200,7 @@ export function QuestionSentence({
           if (plan.missing.length === 0) {
             const ready = withTables(given, plan.held, result.query.datasourceId);
             focusAfter.current ??= "any";
-            onEdit((current) => edit(current, ready));
+            onEdit((current, now) => edit(current, { ...ready, ...now }));
             return result;
           }
           try {
@@ -215,7 +220,7 @@ export function QuestionSentence({
       },
       timeZone,
     };
-  }, [query, metadata, onEdit, timeZone, queryClient]);
+  }, [query, metadata, asOpened, onEdit, timeZone, queryClient]);
 
   // After an edit, a phrase that had focus may be gone (removed, or a prompt
   // that became a phrase): focus the phrase of the kind changed, so the
@@ -439,7 +444,7 @@ function PromptButton({
           </SentenceEnvironmentProvider>
         )}
       >
-        {prompt.words}
+        {prompt.words === undefined ? undefined : <span>{prompt.words}</span>}
       </PhraseAdd>
       {glued ? null : " "}
     </>

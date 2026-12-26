@@ -137,6 +137,11 @@ export const authStatusSchema = z.strictObject({
   siteName: z.string(),
   /** The provider that says by itself who this request is from, if one does, comes first. */
   methods: z.array(signInMethodSchema),
+  /**
+   * Who is signed in, as `meRoutes.get` answers them, so a page opens on
+   * one answer; absent when no session is active.
+   */
+  me: meSchema.optional(),
 });
 export type AuthStatus = z.infer<typeof authStatusSchema>;
 

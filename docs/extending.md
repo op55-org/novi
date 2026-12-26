@@ -856,12 +856,13 @@ outside the repository needs no import by source path:
 | For | Exported |
 | --- | --- |
 | A run and its stops | `RunControl`, `untilStopped`, `runLabel`, `stoppedError`, `CONFIRMED`, `unconfirmed`, `waitedOut` |
-| Rows | `BatchStream`, `BatchSource`, `COMPLETE`, `cutBy`, `ByteMeter`, `BATCH_BYTES`, `READ_SLACK`, `valueBytes`, `rowBytes`, `droppedRow`, `binaryText`, `Lines`, `TOO_LONG`, `NO_ROOM` |
+| Rows | `BatchStream`, `BatchSource`, `COMPLETE`, `cutBy`, `ByteMeter`, `BATCH_BYTES`, `READ_SLACK`, `valueBytes`, `rowBytes`, `droppedRow`, `binaryText`, `Lines`, `JsonRows`, `UnreadableAnswer`, `TOO_LONG`, `NO_ROOM` |
 | Room | `RunRoom`, `unboundedRoom` |
 | Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `lex`, `leadingKeyword`, `hasWord` |
 | PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
 | Servers and their forms | `serverForm`, `readServerSettings`, `ServerSettings`, `tlsOptions`, `connectChecked`, `checkedSocket`, `checkedAgent`, `ResourcePool` |
-| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `resourcesExhausted`, `isExhausted`, `strayValue`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
+| Addresses a service gives | `prepareOutbound`, `openOutbound` (an answer read as it arrives), `sendOutbound` (one held whole), `STORAGE_CALLER`, `OutboundError`, `trustedBeside` (an authority trusted beside those Node and its operator already trust) |
+| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `certificatesSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `numberOverflow`, `resourcesExhausted`, `isExhausted`, `strayValue`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
 | Limits | `DEFAULT_STATEMENT_LIMIT` |
 
 A dialect is built from `@novi/sql`'s entry point, and the server for a
@@ -1043,6 +1044,22 @@ In short:
   enforces it; a key it only declares is `declaredPrimaryKey`, and a
   foreign key it does not check has `enforced: false`; a sort key that is
   not unique is `sortKey`.
+- **The main time column is one the engine keeps the table by**: `mainTime`
+  names the date or date and time a table is partitioned by, or else
+  sorted by; `timeOfKeys(columns, partitionKey, sortKey)` finds it. Where
+  a part of a key is an expression, give the columns it names
+  (`[["at"], "site"]`), read as the engine writes them: whole names, in
+  the key's order, and no word of the engine's own that a column is also
+  called (`EXTRACT(YEAR FROM placed)` names `placed`, not `year`). A part
+  that names two times is passed over. It is
+  null where the engine keeps the table by no time or does not say: never
+  a guess from a column's name, since a large table opens on a recent
+  period of it ([Large data](architecture.md#large-data)) and a filter on
+  a column the engine does not keep the table by reads all of it. A time
+  the engine keeps as a number or text is an administrator's to name.
+- **Estimates come from the engine's own statistics**: `rowEstimate` is
+  null where it keeps none, and never a count. A table made of partitions
+  has its partitions' together.
 - **One table that cannot be read does not end the listing.** List it with
   `unread`, saying why in the engine's words (through `databaseDetails`, as
   an error's) or your own, and go on: a sync keeps what it has of it. Never
@@ -1158,6 +1175,17 @@ where a wrong value does harm; settings most people never change are
 `advanced`. Sections group settings by space alone: leave out their
 `title` and `description`, since a form has no headings inside it. What each setting means goes in the engine's section of
 `docs/running.md`.
+
+A setting that holds certificates is a `secret` control with
+`certificates: true`, read with `certificatesSetting`: any other text, a
+private key above all, is refused with words when the form is sent, before
+anything is stored.
+
+A secret the service may repeat in an error, as part of its own words,
+declares the fewest characters it has (`minLength`), at least
+`HIDDEN_FROM` (`message.ts`): fewer are not hidden in those words, since
+they would take ordinary ones apart. A shorter one is refused with words
+when the form is sent, before anything is stored.
 
 ### Offering names on a form
 
@@ -1330,8 +1358,8 @@ covers. What most often needs care:
   under a limit) are taken in that order, so a small table with a key
   answers with the same rows each time; elsewhere they are taken in none.
   Cite the engine's documentation in a comment, and give null where
-  every order is a sort of every row read (DuckDB, Redshift, InfluxDB, Trino,
-  Athena),
+  every order is a sort of every row read (DuckDB, Redshift, Databricks,
+  InfluxDB, Trino, Athena),
   or where the metadata does not say which order is kept (a key of
   several columns, whose order the metadata does not give:
   `singleKeyOrder`). A sort by a stored double the table is kept in order
@@ -1363,11 +1391,15 @@ covers. What most often needs care:
   one place (a `LIMIT` on a distributed engine) costs more than it saves.
 - **Native text** (`syntax`, a `NativeSyntax` in `packages/core`): how
   the language writes strings (each quote, and whether a backslash escapes
-  in it), escape strings (`E'…'`), quoted names (`"`, `` ` ``, `[ ]`, and
-  whether a backslash escapes in them), dollar quoting, its own
-  placeholders, comments (`--` and whether it needs a space after it, `#`,
-  nested `/* */`, and comments the server runs, `/*! … */`), and what its
-  text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is
+  in it), escape strings (`E'…'`), raw strings (`r'…'`, where nothing
+  escapes: `rawStrings`), quoted names (`"`, `` ` ``, `[ ]`, and
+  whether a backslash escapes in them), whether its schemas are kept in
+  catalogs, so a table's name has three parts (`catalogs`), dollar
+  quoting, its own placeholders (whether a `:` after a value reads a part
+  of it, `placeholders.paths`, and which `:name` numbers a value in Novi's
+  own statements, `placeholders.numbered`), comments (`--` and whether it
+  needs a space after it, `#`, nested `/* */`, and comments the server
+  runs, `/*! … */`), and what its text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is
   plain data, one declaration for each language, read by everything that
   reads the language's text: the template reader of `@novi/query`, which
   finds tags outside strings, names, and comments; the driver's statement
@@ -1597,6 +1629,7 @@ hash join instead of a lookup by an ordinary index.
 | MariaDB | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. DATETIME and TIMESTAMP stay separate, including precision. |
 | MySQL | Whole numbers of like sign, identical decimals, VARBINARY, matching BIT(1) or TINYINT(1). Text and varchar require known utf8mb4 on both ends. No temporal keys. |
 | Redshift | Whole numbers, booleans, dates, identical decimals with specified precision and scale, and timestamps of the same zone kind. No text or floating keys. |
+| Databricks | Whole numbers, booleans, dates, identical decimals, timestamps of the same zone kind, and `STRING` of the default collation, which compares by bytes. No text of another collation, `CHAR`, or `VARCHAR`, and no floating keys. |
 | Trino, Amazon Athena | Whole numbers, like doubles, booleans, dates, varchar by value, UUID by value, and identical decimals and timestamps. |
 
 For both MariaDB and MySQL a common UTF-8 character set and collation
@@ -1604,7 +1637,7 @@ let ordinary equality serve the index alongside the byte comparison.
 
 Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite, ClickHouse, Trino and
 Athena qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
-MySQL, Redshift, Trino and Athena declarations need verification against those servers.
+MySQL, Redshift, Databricks, Trino and Athena declarations need verification against those servers.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
@@ -1741,6 +1774,7 @@ with ClickHouse's answer and what Novi does about it.
 | What does a read-only account allow? | `readonly = 1` forbids settings; `readonly = 2` allows them | `readonly = 2`, and `test()` explains a user at 1 |
 | Which limits cut silently? | Result limits with `break`; its byte count cannot be related to Novi's (a `FixedString`'s padding) | The row limit with `break`, which returns at least its rows, so fewer means the end was reached; no byte limit; the profile's are overridden |
 | Where are keys and estimates? | `system.tables`: sorting and partition keys, `total_rows` | Read from there, never `COUNT(*)` |
+| Which time is a table kept by? | The partition key's (`toYYYYMM(day)`), or the sort key's, which may read it through a function (`toStartOfHour(at)`) | `is_in_partition_key` and `is_in_sorting_key` in `system.columns` say which columns each key reads: the first that is a time is `mainTime` |
 
 What Redshift taught, beside ClickHouse's answers:
 
@@ -1784,7 +1818,9 @@ What MySQL and MariaDB taught, first run against a server:
 | What is a zero date? | `0000-00-00`, a zero month or day, and with `ALLOW_INVALID_DATES` a day the month does not have, where the SQL mode lets them be stored; the server orders them among real days and compares them in ranges | Missing, by the column's type, in the driver and in SQL (`storedRead`, with the day checked beside each range); text is never looked at |
 | Is a `BOOLEAN` a boolean? | `TINYINT(1)`: any small number, and the server treats any but 0 as true in a condition, but groups and compares the numbers | Read as "not zero" (`storedRead`), so -1, 1, and 2 are one true |
 | How does the client check a certificate for an address? | `mysql2` names no server to TLS for an IP address, so checks against "localhost" | Verified TLS needs a host name |
-| Which catalog reads open tables? | MariaDB scans a whole schema for a list of names, and opens each table's definition for its kind, comment, `TABLE_ROWS`, and keys | Names a page at a time after the last page's, by code point (`Skip_open_table`), then one `SELECT` a table by equality, joined by `UNION ALL`, for that page's kinds, columns, and keys; no row estimates |
+| Which catalog reads open tables? | MariaDB scans a whole schema for a list of names, and opens each table's definition for its kind and comment, and the table itself for its keys and `TABLE_ROWS` | Names a page at a time after the last page's, by code point (`Skip_open_table`), then one `SELECT` a table by equality, joined by `UNION ALL`, for that page's kinds, columns, keys, partitions, and row estimates |
+| What does an estimate of rows cost, and how good is it? | `TABLE_ROWS` reads no rows of the table: InnoDB answers from the statistics it holds (sampled again first, a few pages of each index, where `innodb_stats_on_metadata` is on and a table's statistics are not kept on disk; it is off by default), and MySQL 8 from a copy up to a day old. InnoDB's is often off by up to half, and far off for a table changed much since it was sampled; MyISAM's and Aria's are exact. FEDERATED and Spider ask another server, and CONNECT may read a file | Read for InnoDB, MyISAM, Aria, and RocksDB tables, after the keys, which open the same tables; none said where it is 0. `ANALYZE TABLE` mends one that is far off |
+| How is a partition key read? | `information_schema.PARTITIONS` gives an expression (``to_days(`at`)``), not columns | The columns it names, in its order; the first that is a time is `mainTime` |
 | Does cancelling reach a statement waiting for a connection? | The pool's wait knows nothing of it | The wait ends with the cancel, a connection that arrives later is given back, and the read says it was cancelled |
 
 What InfluxDB taught, beside the others' answers:
@@ -1808,8 +1844,34 @@ What InfluxDB taught, beside the others' answers:
 | Can an error arrive after rows? | Yes: the chunked response ends without its last chunk, and the error is only in the server's log | A response that ends so fails the result |
 | How is a statement stopped? | By closing its request, which the server notices; nothing confirms it, and there is no time limit | Held to the run's own time limit (`StopOutcome` not confirmed) |
 | What does a read-only token allow? | Core has administrator tokens only; Enterprise has tokens for reading a database | The query API plans reads only, whatever the token |
-| Where are keys and estimates? | `information_schema`; files in `system.parquet_files`, partitioned by time and sorted by tags | Partition key `time`, sort key the tags and `time`; row estimates from the files |
+| Where are keys and estimates? | `information_schema`; files in `system.parquet_files`, partitioned by time and sorted by tags | Partition key and main time column `time`, sort key the tags and `time`; row estimates from the files |
 | How does a deleted table look? | Listed as `name-YYYYMMDDTHHMMSS` until removed, which a table may be named too; marked `deleted` in `_internal`'s `system.tables` | Left out by the catalog's mark, never by its name; listed where the token may not read `_internal` |
+
+What Databricks' documentation taught, none of it run against a warehouse:
+
+| Ask | Databricks SQL | Novi |
+| --- | --- | --- |
+| Can a statement ask for its settings? | No: the API takes none, and an administrator may have set the session's zone and `ANSI_MODE` | The SQL depends on neither: instants are compared and counted, never converted; whole numbers are decimals; casts are `TRY_CAST` |
+| How is a name written? | Catalog, schema, table | `NativeSyntax.catalogs`: a schema is `catalog.schema`, each part quoted apart, and completion offers both |
+| What happens past a decimal's digits? | Not documented for sums and products, whose type has at most 38; an overflow is an error, or missing where `ANSI_MODE` is off | The operands of `+`, `-`, and `*` give up digits before the point, never after it, until the type of the result has room (`TRY_CAST`, missing in either mode for a value that does not fit), and the statement raises the error for what went missing (`RAISE_ERROR`). Refused before it runs where a factor would keep fewer than 8 (`databricks-exact.ts`) |
+| Does comparing round? | A common type past 38 digits drops places | A constant beside one column brought to the column's own places, and the column never cast to a type it may not fit; any other numbers that need more (two columns, a constant looked for among columns, constants alone) refused |
+| Do whole numbers wrap? | Where `ANSI_MODE` is off | Computed as decimals |
+| Is a doubled quote a quote? | No: two strings joined; a backslash escapes, but in raw strings (`r'…'`) | No constant of Novi's holds either; `NativeSyntax.rawStrings` |
+| Is `:name` always a placeholder? | Not after a value, where it is a path into it (`doc:owner`) | `placeholders.paths`: the template reader looks at what stands before it, for a language that says so |
+| How is a time written in a result? | Not documented | Novi's own statements ask for text; a hand-written one's is read with its offset, and refused without: what another statement says of its session's zone says nothing of this one's |
+| Is a percentile's fraction a value? | A literal only | A checked literal |
+| Is variance stable? | No promise | Not offered |
+| How do rows arrive? | As links to cloud storage, each a credential of 15 minutes, or from the API up to 25 MiB | `openOutbound` under the storage's own rules (`STORAGE_CALLER`), part after part; the API where the source is set so |
+| How are rows framed? | Arrays in one JSON document | `JsonRows`: a row at a time, the rest of the document around them |
+| What says a result is whole? | An answer names its statement and its state, which may stand after the rows; the manifest lists every part with where it begins and its rows, and each part says the same of itself, with the part after it | All of it held to the statement and the part asked for, and each part to its place in the manifest's list and to the counts of the whole, one of no rows too, which may leave its place out and may not give another; what a later answer, or a link, says beside its part to what the first one said; a part asked for by its number, never by the path an answer gives; no two parts read from one object in storage; anything else fails the result |
+| Is a value always one of its column's type? | Values are text | Text that is no number, no date, or neither `true` nor `false` fails the result; it is never read as a value |
+| Does a run hold a connection? | Not where it is started without waiting (`wait_timeout` `0s`) | Asked for its state after longer and longer waits, up to 5 s |
+| How is a statement stopped? | A cancel request whose answer says only that it was received | Its state asked for until it is a documented end of this statement, in an answer read to its end; a 404, an unknown state, and an answer that names its state or its statement twice confirm nothing; bounded by the run's own limit |
+| What if the answer that names a statement is lost? | It runs until the warehouse's own limit; the query history lists it, under a scope of its own | Found there by the label its text begins with and cancelled; where Novi may not read the history, its place held until the run's own limit, reported as not confirmed |
+| What says a statement was not started? | The API's own error, JSON whose `error_code` is one the reference has for a refusal, under that code's status; it warns that what was away (503), aborted, or out of time may have been done, and a server in between may answer for the API after it took the statement | Such a refusal, and a 401. After any other answer (one without a code, with an empty one, a number, or one nobody knows, and any 503) the statement may be running: it is looked for as one whose answer was lost, and not sent again |
+| What does a read-only credential allow? | A scope exists; its list leaves out reading a state or a result | Grants that only read; the driver's gate reads what follows a `WITH` |
+| What does listing cost? | A filter on catalog and schema is used, a `LIMIT` is not | Schemas first, then their tables, columns, and keys by equality on both; names in pages of a fixed size, by their order. Each page is checked before any of it is given on: its rows are of the catalogs and schemas the statement names, each comes after the one before it and after the page before, the last page's too, and what the reference says is never missing is there. Any other answer fails the sync, which keeps what it knew |
+| Are keys enforced? | Never | `declaredPrimaryKey`, foreign keys `enforced: false`, those of one column alone |
 
 What Trino's documentation and source say, beside the others' answers:
 
@@ -1818,7 +1880,6 @@ What Trino's documentation and source say, beside the others' answers:
 | How are values bound? | By no typed parameter: `EXECUTE IMMEDIATE '…' USING` takes an expression for each `?` | One function writes each value as a constant, held by a test of every kind and of text that tries to end one; the statement casts it |
 | Does a cast between times round? | To the digits kept: `23:59:59.9999` becomes the next day | Cut with `DATE_TRUNC` before every cast |
 | What does a zone conversion give at a clock change? | Not documented from a zone (`with_timezone`); from UTC it is a reading | Conversions from UTC only, checked a day before and after |
-| How far does a time go? | A `date`, a `timestamp`, and a `timestamp(6) with time zone` go past the result's calendar at both ends; a `timestamp(3) with time zone` holds 2^51 milliseconds either way (the year 73326), and a cast of a later one fails | Instants are converted by `TRY_CAST`, and `keyPresent` tests both ends, so a time no result shows is missing everywhere |
 | Do narrow whole numbers overflow? | `tinyint + tinyint` is a `tinyint`, and fails past it | Whole-number arithmetic in `bigint` |
 | What does `TRIM` take away? | Every kind of white space | Spaces alone, by a regular expression |
 | What does a pattern's `$` match? | The end, or just before a final line's end | `\A` and `\z` |
@@ -1969,6 +2030,17 @@ conformance suite runs on a stand-in for its coordinator
 (`support/trino-standin.ts`), which is as strict as the protocol and runs
 statements on DuckDB (`support/trino-engine.ts`). Athena's does the same on
 a stand-in for its API (`support/athena-standin.ts`).
+Databricks runs on a warehouse named by `NOVI_TEST_DATABRICKS_URL`
+([Connecting Databricks](running.md#databricks)); without one, its suites
+are skipped, its SQL is asserted as text, its driver runs on a
+stand-in for its API (`packages/connectors/test/support/databricks-standin.ts`),
+and what its sums and products give is worked out from the reference, with
+`ANSI_MODE` on and off (`scripts/databricks-test-decimals.ts`).
+A live suite works in somebody's account: both of Databricks' ask
+`scripts/databricks-test-warehouse.ts` for their schema, which makes one
+nobody else can have and drops only that. A package's tests may import
+such a file from `scripts/` (`*-test-*`), and nothing else outside their
+package.
 
 | Suite | File | Holds the engine to |
 | --- | --- | --- |
@@ -1995,6 +2067,7 @@ export NOVI_TEST_MARIADB=/path/to/mariadb          # optional: MariaDB's, from a
 export NOVI_TEST_INFLUXDB=/path/to/influxdb3       # optional: InfluxDB's, from its release archive
 export NOVI_TEST_MYSQL_URL=mysql://…               # optional: MySQL's, on a server
 export NOVI_TEST_REDSHIFT_URL=postgres://…         # optional: Redshift's, on a cluster
+export NOVI_TEST_DATABRICKS_URL=https://…          # optional: Databricks', on a warehouse
 export NOVI_TEST_TRINO_URL=http://…                # optional: Trino's, on a server
 pnpm --filter @novi/connectors test                # the drivers
 pnpm --filter @novi/sql test                       # the dialects, on every engine
@@ -2004,7 +2077,7 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 
 An engine that cannot run here is checked as SQL text, through the code
 it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
-(Redshift, Trino, Athena), and says so in its status until it runs against a server.
+(Redshift's functions, Databricks' API, Trino, Athena), and says so in its status until it runs against a server.
 
 ### The engines' example
 

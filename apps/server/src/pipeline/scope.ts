@@ -1,28 +1,51 @@
-import type { InstanceSettings, RelationInfo } from "@novi/core";
+import type { InstanceSettings, Query, RelationInfo } from "@novi/core";
+import { requiredMetadata } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
-import { type AccessChecker, contentAllows } from "../access/checker.ts";
+import { type AccessChecker, contentAllows, type QuestionPlace } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
-import { ownerDashboards, questionTrash } from "../content/placement.ts";
+import {
+  type OwnerDashboard,
+  ownerDashboards,
+  questionPlace,
+  questionTrash,
+} from "../content/placement.ts";
 import { newerVersion } from "../content/unreadable.ts";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
-import { isUnreadableDocument } from "../db/documents.ts";
-import { questions } from "../db/schema.ts";
+import { readEachRow } from "../db/each-row.ts";
+import { dataSources, questions } from "../db/schema.ts";
 import { readInstanceSettings } from "../services/settings.ts";
-import { SourceMetadata } from "./metadata.ts";
+import { SourceMetadata, type TableRef } from "./metadata.ts";
+
+/** What resolving a query reads of a data source's row (`QueryScope.source`). */
+const SOURCE_COLUMNS = {
+  id: dataSources.id,
+  name: dataSources.name,
+  engine: dataSources.engine,
+  settingsVersion: dataSources.settingsVersion,
+  metadataGeneration: dataSources.metadataGeneration,
+  grantsRevision: dataSources.grantsRevision,
+};
+
+/** A data source as resolving a query reads it. */
+export type ScopeSource = Pick<typeof dataSources.$inferSelect, keyof typeof SOURCE_COLUMNS>;
 
 /**
  * What one request (or job) has loaded to decide and run queries: the
- * metadata of each data source it touched, the saved questions it read, and
- * whether the subject may see each of them. Everything is loaded at most
- * once per request, so a dashboard's cards and a listing's questions share
- * the work, and nothing outlives the request: a change of grants or content
- * applies to the next one.
+ * data sources it touched with their metadata, the saved questions it
+ * read, and whether the subject may see each of them. Everything is loaded
+ * at most once per request, so a dashboard's cards and a listing's
+ * questions share the work, and nothing outlives the request: a change of
+ * grants or content applies to the next one.
  */
 export class QueryScope {
   readonly db: Executor;
   readonly checker: AccessChecker;
+  readonly #sources = new Map<string, Promise<ScopeSource | undefined>>();
   readonly #metadata = new Map<string, SourceMetadata>();
+  /** Saved questions as read, by id: null for one that does not exist. */
+  readonly #read = new Map<string, ReadQuestion | null>();
   readonly #questions = new Map<string, Promise<StoredQuestion | undefined>>();
   readonly #viewable = new Map<string, Promise<boolean>>();
   #settings: Promise<InstanceSettings> | undefined;
@@ -40,6 +63,43 @@ export class QueryScope {
   /** A private scope may narrow a table before the query library expands all fields. */
   project(_id: string, relation: RelationInfo): RelationInfo {
     return relation;
+  }
+
+  /**
+   * A data source as it was when this scope first asked for it; undefined
+   * when there is none. It says nothing of access: ask the checker.
+   */
+  source(id: string): Promise<ScopeSource | undefined> {
+    let source = this.#sources.get(id);
+    if (!source) {
+      source = this.db
+        .select(SOURCE_COLUMNS)
+        .from(dataSources)
+        .where(eq(dataSources.id, id))
+        .then(([row]) => row);
+      this.#sources.set(id, source);
+    }
+    return source;
+  }
+
+  /**
+   * Loads together the tables that queries about to be decided name, of
+   * each data source, so that deciding them one by one reads no table of
+   * its own but those reached through foreign keys. It decides and refuses
+   * nothing: a table that cannot be read refuses the query that reads it.
+   * Give it the queries of what the subject may otherwise see.
+   */
+  async loadTablesOf(queries: readonly Query[]): Promise<void> {
+    const named = new Map<string, TableRef[]>();
+    const add = (datasourceId: string, refs: readonly TableRef[]) =>
+      named.set(datasourceId, [...(named.get(datasourceId) ?? []), ...refs]);
+    for (const query of queries) {
+      if (query.type !== "structured") continue;
+      const needs = requiredMetadata(query);
+      add(query.datasourceId, needs.tables);
+      for (const other of needs.sources) add(other.datasourceId, other.tables);
+    }
+    for (const [datasourceId, refs] of named) await this.metadata(datasourceId).prepare(refs);
   }
 
   /** The metadata loaded so far for a data source, with the subject's access to each table. */
@@ -63,43 +123,63 @@ export class QueryScope {
   /**
    * A saved question as stored, and whether it is in the trash (itself, its
    * dashboard, or a collection it is in, as `content/placement.ts` decides
-   * for everything); undefined when there is none.
+   * for everything); undefined when there is none. One whose documents this
+   * version cannot read is refused saying so, to someone who may see where
+   * it is; to anyone else it is as one that does not exist.
    */
   stored(id: string): Promise<StoredQuestion | undefined> {
     let stored = this.#questions.get(id);
     if (!stored) {
-      stored = this.db
-        .select()
-        .from(questions)
-        .where(eq(questions.id, id))
-        .then(
-          async ([row]) => {
-            if (!row) return undefined;
-            const owner = (await ownerDashboards(this.db, [row])).get(row.dashboardId ?? "");
-            return { row, trashed: isTrashed(await questionTrash(this.checker, row, owner)) };
-          },
-          (error: unknown) => this.#unreadable(id, error),
-        );
+      stored = this.#store(id);
       this.#questions.set(id, stored);
     }
     return stored;
   }
 
-  /**
-   * A question whose documents this version cannot read: to someone who may
-   * see where it is, refused saying so; to anyone else, as one that does not
-   * exist.
-   */
-  async #unreadable(id: string, error: unknown): Promise<undefined> {
-    if (!isUnreadableDocument(error)) throw error;
-    const [place] = await this.db
-      .select({ collectionId: questions.collectionId, dashboardId: questions.dashboardId })
-      .from(questions)
-      .where(eq(questions.id, id));
-    if (place && contentAllows(await this.checker.questionContentLevel(place), "view")) {
-      throw newerVersion("question");
-    }
+  async #store(id: string): Promise<StoredQuestion | undefined> {
+    await this.loadQuestions([id]);
+    const read = this.#read.get(id);
+    if (!read) return undefined;
+    const { row, owner, place } = read;
+    if (row) return { row, trashed: isTrashed(await questionTrash(this.checker, row, owner)) };
+    const level = await this.checker.questionContentLevel(place);
+    if (contentAllows(level, "view")) throw newerVersion("question");
     return undefined;
+  }
+
+  /**
+   * Reads together saved questions about to be asked for one by one (a
+   * dashboard's cards), each with the dashboard it belongs to, which is
+   * read after it, and the access their places need. It decides nothing:
+   * a dashboard may move before a question of its is asked for, so where
+   * it is then is asked then (`canViewQuestion`).
+   */
+  async loadQuestions(ids: readonly string[]): Promise<void> {
+    const missing = [...new Set(ids)].filter((id) => !this.#read.has(id));
+    if (missing.length === 0) return;
+    const rows = await readEachRow(this.db, questions, inIds(questions.id, missing));
+    const owners = await ownerDashboards(
+      this.db,
+      rows.map(({ known }) => known),
+    );
+    const read = new Map(
+      rows.map(({ row, known }) => [
+        known.id,
+        {
+          row,
+          owner: owners.get(known.dashboardId ?? ""),
+          place: {
+            collectionId: known.collectionId ?? null,
+            dashboardId: known.dashboardId ?? null,
+          },
+        },
+      ]),
+    );
+    // One read of every path these need.
+    await this.checker.collectionLevels(
+      rows.flatMap(({ known }) => questionPlace(known, owners) ?? []),
+    );
+    for (const id of missing) if (!this.#read.has(id)) this.#read.set(id, read.get(id) ?? null);
   }
 
   /**
@@ -112,7 +192,29 @@ export class QueryScope {
     return stored && !stored.trashed ? stored.row : undefined;
   }
 
-  /** Whether the subject may see a question's collection (or its dashboard's): `view` or more. */
+  /**
+   * Decides together, for questions read together that are all about to be
+   * asked for, what `canViewQuestion` decides of each: where their
+   * dashboards are is read again now, once for all of them.
+   */
+  async decideViewable(ids: readonly string[]): Promise<void> {
+    const undecided = ids.flatMap((id) => {
+      const row = this.#read.get(id)?.row;
+      return row && !this.#viewable.has(id) ? [row] : [];
+    });
+    const owners = await ownerDashboards(this.db, undecided);
+    const placeOf = (row: QuestionRow) => questionPlace(row, owners) ?? "";
+    const levels = await this.checker.collectionLevels(undecided.flatMap((r) => placeOf(r) || []));
+    for (const row of undecided) {
+      const seen = contentAllows(levels.get(placeOf(row)) ?? "none", "view");
+      if (!this.#viewable.has(row.id)) this.#viewable.set(row.id, Promise.resolve(seen));
+    }
+  }
+
+  /**
+   * Whether the subject may see a question's collection (or its dashboard's,
+   * as it is when this is first asked): `view` or more.
+   */
   canViewQuestion(row: QuestionRow): Promise<boolean> {
     let viewable = this.#viewable.get(row.id);
     if (!viewable) {
@@ -123,6 +225,14 @@ export class QueryScope {
     }
     return viewable;
   }
+}
+
+/** A saved question's row (null when this version cannot read it) and where it is. */
+interface ReadQuestion {
+  row: QuestionRow | null;
+  owner: OwnerDashboard | undefined;
+  /** What its row says of where it is. */
+  place: QuestionPlace;
 }
 
 /** A saved question as stored, with whether it is in the trash. */
@@ -144,4 +254,9 @@ export function scopeFor(services: { db: Executor }, checker: AccessChecker): Qu
     scopes.set(checker, scope);
   }
   return scope;
+}
+
+/** Drops what a checker's request has loaded, when its access is read again (`access/steady.ts`). */
+export function forgetScope(checker: AccessChecker): void {
+  scopes.delete(checker);
 }

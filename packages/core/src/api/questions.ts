@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { errorBodySchema } from "../errors.ts";
 import { idSchema } from "../ids.ts";
 import { nameCharacterProblem } from "../names.ts";
 import { tagIssue } from "../parameter-input.ts";
@@ -210,6 +211,19 @@ export const questionDependentsSchema = z.strictObject({
 });
 export type QuestionDependents = z.infer<typeof questionDependentsSchema>;
 
+/** How many questions one request may read. */
+export const QUESTIONS_PER_READ = 100;
+
+/**
+ * One of several questions read together: what reading it alone answers,
+ * the question or the error it is refused with.
+ */
+export const questionReadSchema = z.union([
+  z.strictObject({ question: questionSchema }),
+  z.strictObject({ id: idSchema, error: errorBodySchema.shape.error }),
+]);
+export type QuestionRead = z.infer<typeof questionReadSchema>;
+
 export const questionRoutes = {
   create: defineRoute({
     method: "POST",
@@ -241,6 +255,14 @@ export const questionRoutes = {
     params: idParamsSchema,
     response: questionSchema,
     summary: "One question. Needs `view` on its collection and on every table it reads.",
+  }),
+  read: defineRoute({
+    method: "POST",
+    path: "/api/v1/questions/read",
+    body: z.strictObject({ ids: z.array(idSchema).min(1).max(QUESTIONS_PER_READ) }),
+    response: z.strictObject({ questions: z.array(questionReadSchema) }),
+    summary:
+      "Several questions, in the order asked, each decided as reading it alone is: the question, or the error that would refuse it. Adds none of them to the person's recent items; reading one alone does.",
   }),
   update: defineRoute({
     method: "PATCH",

@@ -160,6 +160,7 @@ function toyDriver(id: string, options: ToyOptions): Driver {
             foreignKeys: [],
             partitionKey: [],
             sortKey: ["sold_at", "id"],
+            mainTime: "sold_at",
           };
           yield [table];
         },
@@ -299,11 +300,12 @@ describe("an engine registered from outside", () => {
     // What its dialect needs of every session reached its driver.
     expect(sessions.at(-1)).toEqual(toyDialect.session?.functions);
 
-    // Synced, with its sort key, and its declared key shown as declared only.
+    // Synced, with its sort key, its main time, and its declared key shown as declared only.
     const tables = await tablesWithFields(admin, source.id);
     const sales = tables.find((table) => table.name === "sales");
     expect(sales?.sortKey).toEqual(["sold_at", "id"]);
     expect(sales?.partitionKey).toEqual([]);
+    expect(sales?.mainTime).toBe("sold_at");
     const id = sales?.fields.find((field) => field.name === "id");
     expect(id).toMatchObject({ primaryKey: false, declaredPrimaryKey: true, semanticType: "key" });
 

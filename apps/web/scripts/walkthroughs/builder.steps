@@ -123,6 +123,29 @@
   wait=600
   shot=11-on-saved
 
+# A filter on the previous months, its number emptied: nothing is applied
+# until there is one, and Escape gives back what was there.
+/question/new
+  fill=role=combobox[name="Search tables and saved questions"]::ord
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Filter"]
+  click=role=option[name=/^Created at/]
+  fill=role=spinbutton[name="How many"]::
+  press=Enter
+  expect=role=dialog >> text=A number is needed.
+  expect-value=role=spinbutton[name="How many"]::
+  expect-none=role=button[name=/^Filter: /]
+  shot=14-number-needed
+  press=Escape
+  expect-none=text=A number is needed.
+  expect-value=role=spinbutton[name="How many"]::3
+  fill=role=spinbutton[name="How many"]::6
+  press=Enter
+  expect=role=button[name="Filter: Created at is in the previous 6 months"]
+  expect=css=.viz-grid
+
 # The columns to show: chosen and ordered.
 /question/new
   # The tables come from the server a part at a time; a search asks it.

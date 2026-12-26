@@ -117,8 +117,12 @@ export interface VisualizationProps {
    * about the answer that was cut gives way to it.
    */
   onReading?: ((reading: boolean) => void) | undefined;
+  /** What a result without rows says, where the page knows why it has none: "No rows match" otherwise. */
+  emptyTitle?: string | undefined;
   /** What the "No rows match" state says under its title: the filters that caused it. */
   emptyDescription?: ReactNode;
+  /** What brings rows back, offered under it. */
+  emptyAction?: ReactNode;
   /** The drawing is on screen: each frame Herceg draws, and each tile drawn. */
   onRender?: (rendered: VisualizationRendered) => void;
   /**
@@ -184,7 +188,9 @@ function Chosen({
   headerSort,
   reads,
   onReading,
+  emptyTitle,
   emptyDescription,
+  emptyAction,
   onRender,
   onPicture,
   className,
@@ -492,7 +498,12 @@ function Chosen({
     case "empty":
       content = (
         <div className="viz-state">
-          <EmptyState size="compact" title={t("No rows match")} description={emptyDescription} />
+          <EmptyState
+            size="compact"
+            title={emptyTitle ?? t("No rows match")}
+            description={emptyDescription}
+            action={emptyAction}
+          />
         </div>
       );
       break;

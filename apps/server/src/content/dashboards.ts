@@ -25,7 +25,7 @@ import {
   targetKey,
   type Visualization,
 } from "@novi/core";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { type AnyColumn, and, asc, eq, isNull, type SQL, sql } from "drizzle-orm";
 import {
   actionsOf,
   type ContentAction,
@@ -41,10 +41,12 @@ import {
   refusal,
   unseen,
 } from "../access/checker.ts";
-import { authorizeWire } from "../access/query-access.ts";
+import { authorizeWire, canSeeData, queryAccess } from "../access/query-access.ts";
+import { onSteadyAccess } from "../access/steady.ts";
 import { inIds, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import { readEachRow } from "../db/each-row.ts";
 import type { QuestionReads } from "../db/question-reads.ts";
 import type { StoredColumns } from "../db/result-columns.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
@@ -52,6 +54,7 @@ import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.
 import type { UserSubject } from "../identity/subject.ts";
 import { lostNames } from "../pipeline/lost-names.ts";
 import { availableColumns, columnsForSave, settingTexts } from "../pipeline/native-names.ts";
+import { scopeFor } from "../pipeline/scope.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { chartToSave, copiedColumns } from "./chart-choices.ts";
@@ -63,6 +66,7 @@ import {
   intoOf,
   makingOf,
   ownerDashboards,
+  questionPlace,
   questionTrash,
   trashWords,
 } from "./placement.ts";
@@ -196,33 +200,27 @@ export async function cardQuestions(
   const unavailable = new Map<string, string>();
   const trashed = new Map<string, string>();
   if (ids.length === 0) return { visible, unavailable, trashed };
-  const wanted = [...new Set(ids)];
-  let rows: QuestionRow[];
-  try {
-    rows = await services.db.select().from(questions).where(inIds(questions.id, wanted));
-  } catch (error) {
-    if (!isUnreadableDocument(error)) throw error;
-    // One this version cannot read is not shown; it says why to someone who may see where it is.
-    rows = [];
-    for (const id of wanted) {
-      try {
-        const [row] = await services.db.select().from(questions).where(eq(questions.id, id));
-        if (row) rows.push(row);
-      } catch (each) {
-        if (!isUnreadableDocument(each)) throw each;
-        const [place] = await services.db
-          .select({ collectionId: questions.collectionId, dashboardId: questions.dashboardId })
-          .from(questions)
-          .where(eq(questions.id, id));
-        if (place && contentAllows(await checker.questionContentLevel(place), "view")) {
-          unavailable.set(id, NEWER_QUESTION);
-        }
-      }
-    }
+  const read = await readEachRow(services.db, questions, inIds(questions.id, [...new Set(ids)]));
+  const owners = await ownerDashboards(
+    services.db,
+    read.map(({ known }) => known),
+  );
+  const placeOf = (known: Partial<QuestionRow>) => questionPlace(known, owners) ?? "";
+  const levels = await checker.collectionLevels(read.flatMap(({ known }) => placeOf(known) || []));
+  // Nothing more is read of one the subject may not open.
+  const open = read.filter(({ known }) =>
+    contentAllows(levels.get(placeOf(known)) ?? "none", "view"),
+  );
+  if (!checker.isAdmin) {
+    await scopeFor(services, checker).loadTablesOf(open.flatMap(({ row }) => row?.query ?? []));
   }
-  const owners = await ownerDashboards(services.db, rows);
-  for (const row of rows) {
-    if (!(await canSeeQuestion(services, checker, row))) continue;
+  for (const { row, known } of open) {
+    if (!row) {
+      // One this version cannot read is not shown; whoever may see where it is is told why.
+      if (known.id) unavailable.set(known.id, NEWER_QUESTION);
+      continue;
+    }
+    if (!canSeeData(await queryAccess(services, checker, row.query))) continue;
     const trash = await questionTrash(checker, row, owners.get(row.dashboardId ?? ""));
     if (isTrashed(trash) && row.dashboardId !== historyOf) {
       const words = trashWords(trash, row.dashboardId !== null);
@@ -230,7 +228,7 @@ export async function cardQuestions(
       trashed.set(row.id, words);
       continue;
     }
-    visible.set(row.id, { row, canEdit: (await checker.questionContentLevel(row)) === "edit" });
+    visible.set(row.id, { row, canEdit: levels.get(placeOf(row)) === "edit" });
   }
   return { visible, unavailable, trashed };
 }
@@ -500,18 +498,21 @@ export async function getDashboard(
   options: { remember?: boolean } = {},
 ): Promise<Dashboard> {
   checker.requireReportItem("dashboard", id);
-  const row = await loadDashboard(services.db, checker, id);
-  await requireLevel(checker, row, "view");
+  const dashboard = await onSteadyAccess(checker, async () => {
+    const row = await loadDashboard(services.db, checker, id);
+    await requireLevel(checker, row, "view");
+    try {
+      return await describeDashboard(services, checker, row);
+    } catch (error) {
+      // A card's own documents this version cannot read: the dashboard cannot be shown whole.
+      if (isUnreadableDocument(error)) throw newerVersion("dashboard");
+      throw error;
+    }
+  });
   if (options.remember !== false) {
     await recordView(services, services.db, subject.userId, "dashboard", id);
   }
-  try {
-    return await describeDashboard(services, checker, row);
-  } catch (error) {
-    // A card's own documents this version cannot read: the dashboard cannot be shown whole.
-    if (isUnreadableDocument(error)) throw newerVersion("dashboard");
-    throw error;
-  }
+  return dashboard;
 }
 
 export async function createDashboard(
@@ -1346,6 +1347,9 @@ export async function saveDashboard(
   return describeDashboard(services, accessFor(services, actor.subject), row);
 }
 
+/** What an insert gave a column of a row that is there already, for writing many rows at once. */
+const given = (column: AnyColumn): SQL => sql`excluded.${sql.identifier(column.name)}`;
+
 /**
  * Writes a dashboard's document in a save's transaction, after its row:
  * its own questions first (so the cards that show them can refer to
@@ -1383,40 +1387,47 @@ async function writeDocument(
         : and(eq(dashboardTabs.dashboardId, id), notInIds(dashboardTabs.id, keepTabs)),
     );
   // A tab or card is written only as this dashboard's: one another dashboard holds is not.
-  for (const [position, tab] of document.tabs.entries()) {
+  if (document.tabs.length > 0) {
     const written = await tx
       .insert(dashboardTabs)
-      .values({ id: tab.id, dashboardId: id, name: tab.name, position })
+      .values(
+        document.tabs.map((tab, position) => ({
+          id: tab.id,
+          dashboardId: id,
+          name: tab.name,
+          position,
+        })),
+      )
       .onConflictDoUpdate({
         target: dashboardTabs.id,
-        set: { name: tab.name, position },
+        set: { name: given(dashboardTabs.name), position: given(dashboardTabs.position) },
         setWhere: eq(dashboardTabs.dashboardId, id),
       })
       .returning({ id: dashboardTabs.id });
-    if (written.length === 0) throw new NoviError("conflict", PART_TAKEN);
+    if (written.length < document.tabs.length) throw new NoviError("conflict", PART_TAKEN);
   }
-  for (const card of rows) {
+  if (rows.length > 0) {
     const written = await tx
       .insert(dashboardCards)
-      .values(card)
+      .values(rows)
       .onConflictDoUpdate({
         target: dashboardCards.id,
         setWhere: eq(dashboardCards.dashboardId, id),
         set: {
-          tabId: card.tabId,
-          kind: card.kind,
-          questionId: card.questionId,
-          x: card.x,
-          y: card.y,
-          w: card.w,
-          h: card.h,
-          content: card.content,
-          overrides: card.overrides,
-          wiring: card.wiring,
+          tabId: given(dashboardCards.tabId),
+          kind: given(dashboardCards.kind),
+          questionId: given(dashboardCards.questionId),
+          x: given(dashboardCards.x),
+          y: given(dashboardCards.y),
+          w: given(dashboardCards.w),
+          h: given(dashboardCards.h),
+          content: given(dashboardCards.content),
+          overrides: given(dashboardCards.overrides),
+          wiring: given(dashboardCards.wiring),
         },
       })
       .returning({ id: dashboardCards.id });
-    if (written.length === 0) throw new NoviError("conflict", PART_TAKEN);
+    if (written.length < rows.length) throw new NoviError("conflict", PART_TAKEN);
   }
 
   // Its questions that the cards read at the revision read showed, and that no card shows now.

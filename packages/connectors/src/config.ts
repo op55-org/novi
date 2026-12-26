@@ -1,4 +1,5 @@
 import type { FormValue } from "@novi/core";
+import { certificatesProblem } from "./certificates.ts";
 import { invalidSetting } from "./errors.ts";
 
 /**
@@ -42,6 +43,22 @@ export function tokenSetting(config: FormValue, key: string, what: string): stri
   if (value !== undefined && value !== value.trim()) {
     throw invalidSetting(`Enter ${what} without the spaces or line breaks around it.`);
   }
+  return value;
+}
+
+/**
+ * Certificates in PEM (a control's `certificates`), trimmed; undefined when
+ * absent or empty. Refuses anything else, as the server did before it stored
+ * them.
+ */
+export function certificatesSetting(
+  config: FormValue,
+  key: string,
+  label: string,
+): string | undefined {
+  const value = textSetting(config, key);
+  const problem = value === undefined ? null : certificatesProblem(value, label);
+  if (problem !== null) throw invalidSetting(problem);
   return value;
 }
 

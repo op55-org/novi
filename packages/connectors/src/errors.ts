@@ -121,6 +121,18 @@ export function queryFailed(
 }
 
 /**
+ * A statement that computed a number past what the data source holds, in the
+ * words the dialects have for it.
+ */
+export function numberOverflow(databaseMessage: string, options: MessageOptions = {}): NoviError {
+  return new NoviError(
+    "query-failed",
+    "A number this question computes is past the largest the database holds. Leave out the largest values, or compute with smaller ones.",
+    { details: databaseDetails(databaseMessage, options) },
+  );
+}
+
+/**
  * A statement the data source could not finish within what it gives one
  * statement (its memory, or the disk its sorts may use): the same statement
  * fails the same way again, and only one that asks less of it can pass.

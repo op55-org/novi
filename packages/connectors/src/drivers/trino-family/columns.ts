@@ -1,5 +1,6 @@
 import { NoviError } from "@novi/core/engine";
 import { UnreadableAnswer } from "../../json-rows.ts";
+import { timeOfKeys } from "../../main-time.ts";
 import type { IntrospectedTable } from "../../types.ts";
 import { trinoBaseType, trinoTemporalStorage } from "./types.ts";
 
@@ -93,10 +94,17 @@ function faultOf(columns: Given["columns"]): string | null {
   return null;
 }
 
-/** Lists `table` as not read where what was given of its columns is not all of them: `silence` says why where nothing was. */
+/**
+ * Ends the reading of a table's columns: finds its main time among those it
+ * is partitioned by, or lists it as not read where what was given of its
+ * columns is not all of them. `silence` says why where nothing was.
+ */
 export function judgeColumns(table: IntrospectedTable, silence: string): void {
   const fault = table.columns.length === 0 ? silence : faultOf(table.columns);
-  if (fault === null) return;
+  if (fault === null) {
+    table.mainTime = timeOfKeys(table.columns, table.partitionKey);
+    return;
+  }
   table.unread ??= fault;
   table.columns = [];
   table.partitionKey = [];

@@ -596,7 +596,7 @@ export function PaletteSelect({
 
 /** A band of a gauge as stored: up to a value, in a color or the automatic one. */
 interface Band {
-  to: number | null;
+  to: number;
   color?: string | undefined;
 }
 
@@ -607,7 +607,7 @@ function readBands(value: unknown): Band[] {
     const { to, color } = entry as { to?: unknown; color?: unknown };
     return [
       {
-        to: typeof to === "number" ? to : null,
+        to: typeof to === "number" ? to : 0,
         color: typeof color === "string" ? color : undefined,
       },
     ];
@@ -617,7 +617,7 @@ function readBands(value: unknown): Band[] {
 /** Bands as they are stored. */
 const storedBands = (bands: readonly Band[]): Json =>
   bands.map((band) => ({
-    to: band.to ?? 0,
+    to: band.to,
     ...(band.color !== undefined ? { color: band.color } : {}),
   }));
 
@@ -647,6 +647,7 @@ export function BandsSetting({
               <NumberField
                 size="compact"
                 aria-label={t("Band {number} ends at", { number: index + 1 })}
+                needed
                 value={band.to}
                 hold={() =>
                   context.hold(path, {

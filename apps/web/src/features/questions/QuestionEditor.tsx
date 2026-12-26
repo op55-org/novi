@@ -18,7 +18,6 @@ import {
   tagParameter,
 } from "@novi/core";
 import {
-  type EditResult,
   hasErrors,
   requiredMetadata,
   resolve,
@@ -110,6 +109,7 @@ import {
   useSaveChanges,
 } from "./dialogs.tsx";
 import {
+  type DraftRead,
   draftAddress,
   draftOf,
   keepAsking,
@@ -122,7 +122,6 @@ import {
   keptRenameKey,
   keptSavedVersion,
   type QuestionDraft,
-  readDraftAddress,
   type SavedVersion,
   sameContent,
   sameDraft,
@@ -131,7 +130,13 @@ import {
   savedVersionKey,
   versionDraft,
 } from "./draft.ts";
-import { carry, type EditNotice, editorReducer, initialEditor } from "./history.ts";
+import {
+  carry,
+  type EditNotice,
+  editorReducer,
+  initialEditor,
+  type QuestionEdit,
+} from "./history.ts";
 import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
 import { PastQuestion } from "./PastQuestion.tsx";
@@ -161,6 +166,17 @@ export interface QuestionEditorProps {
   forDashboard?: string | undefined;
   /** The question of the dashboard's own being changed, as the dashboard's draft has it. */
   owned?: OwnedQuestion | undefined;
+  /**
+   * What names the address the page is at (`usePlace`): its `q`, and for a
+   * new question on a table its entry of the history too. Undefined at an
+   * address that names no draft.
+   */
+  place: string | undefined;
+  /**
+   * What a place names, as the page that holds the editor reads it: a new
+   * question on a table reads as the question it opened as.
+   */
+  readAddress: (place: string) => DraftRead;
 }
 
 /**
@@ -195,14 +211,18 @@ const isTyping = (target: EventTarget | null) =>
  * reload, back, and forward bring it back; leaving a saved question with
  * unsaved changes asks first. What the person may do comes from the API.
  */
-export function QuestionEditor({ initial, question, forDashboard, owned }: QuestionEditorProps) {
+export function QuestionEditor({
+  initial,
+  question,
+  forDashboard,
+  owned,
+  place,
+  readAddress,
+}: QuestionEditorProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const search = useSearch({ strict: false }) as {
-    q?: string | undefined;
-    "~values"?: ParameterValues;
-  };
+  const search = useSearch({ strict: false }) as { "~values"?: ParameterValues };
   const keep = useKeptWork();
   const [state, dispatch] = useReducer(editorReducer, initial, initialEditor);
   const present = state.present;
@@ -312,18 +332,17 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
 
   // -- The address follows the draft, and the draft follows the address (back, forward) --
   // A draft and its revision travel together: each entry of the history names both.
-  const seen = useRef(search.q);
+  const seen = useRef(place);
   const replaceNext = useRef(false);
   useEffect(() => {
-    const q = search.q;
     let holds: boolean;
-    if (!changed && question !== null) holds = q === undefined;
-    else if (q === undefined) holds = false;
+    if (!changed && question !== null) holds = place === undefined;
+    else if (place === undefined) holds = false;
     else {
-      const read = readDraftAddress(keep, q);
+      const read = readAddress(place);
       holds = read.kind === "draft" && sameDraft(read.draft, present);
     }
-    if (holds || q !== seen.current) return;
+    if (holds || place !== seen.current) return;
     const next = question !== null && !changed ? undefined : draftAddress(keep, present);
     seen.current = next;
     void navigate({
@@ -334,10 +353,12 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     replaceNext.current = false;
   }, [present, changed]);
   useEffect(() => {
-    if (search.q === seen.current) return;
-    seen.current = search.q;
-    if (search.q === undefined && latest === null) return;
-    const read = search.q === undefined ? undefined : readDraftAddress(keep, search.q);
+    if (place === seen.current) return;
+    const read = place === undefined ? undefined : readAddress(place);
+    // A table still opening: the page shows that, and gives its question to an editor of its own.
+    if (read?.kind === "start") return;
+    seen.current = place;
+    if (place === undefined && latest === null) return;
     const next = read === undefined ? latest : read.kind === "draft" ? read.draft : null;
     if (next === null) {
       // An address naming nothing this page may open never takes the draft away: it is made to
@@ -352,13 +373,13 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       return;
     }
     if (next && !sameDraft(next, present)) dispatch({ type: "replace", draft: next });
-  }, [search.q]);
+  }, [place]);
 
   // -- Leaving a saved question with unsaved changes asks first --
   // Work this browser keeps in memory alone (its storage refused it) is lost by a reload or by
   // closing the tab: the page asks before either, and says so where the save buttons are.
   const unkept = useUnkeptWork([
-    keptKeyOf(keep, search.q),
+    keptKeyOf(keep, place),
     forDashboard ? stashedEditKey(forDashboard) : null,
   ]);
   const blocker = useBlocker({
@@ -375,13 +396,13 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     return (
       forIt ||
       changed ||
-      (question === null && keptKeyOf(keep, search.q) !== null) ||
+      (question === null && keptKeyOf(keep, place) !== null) ||
       (question !== null && keptRename(keep, question.id) !== undefined)
     );
   });
 
   // -- Editing --
-  const onEdit = useCallback((edit: (query: StructuredQuery) => EditResult) => {
+  const onEdit = useCallback((edit: QuestionEdit) => {
     replaceNext.current = false;
     dispatch({ type: "edit", edit });
   }, []);
@@ -1060,6 +1081,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     <QuestionSentence
       query={structured}
       metadata={metadata}
+      asOpened={present.asOpened}
       timeZone={timeZone}
       problemId={broken ? problemId : undefined}
       onEdit={mayBuild ? onEdit : undefined}

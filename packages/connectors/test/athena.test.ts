@@ -1899,6 +1899,25 @@ describe("a listing", () => {
     expect(standIn.started).toEqual([]);
   });
 
+  it("gives as a table's main time the first it is partitioned by, and none it only holds", async () => {
+    const at = { Name: "at", Type: "timestamp" };
+    const region = { Name: "region", Type: "string" };
+    const day = { Name: "day", Type: "date" };
+    const shop = [
+      { Name: "held", Columns: [at] },
+      { Name: "partitioned", Columns: [at], PartitionKeys: [region, day] },
+      // A day kept as text is an administrator's to name.
+      { Name: "text", Columns: [at], PartitionKeys: [{ Name: "day", Type: "string" }] },
+    ];
+    const standIn = await standInFor({ catalogs: { AwsDataCatalog: { shop } } });
+    const tables = (await all(await connect(standIn))).flat();
+    expect(tables.map(({ name, mainTime }) => [name, mainTime])).toEqual([
+      ["held", null],
+      ["partitioned", "day"],
+      ["text", null],
+    ]);
+  });
+
   it("publishes no field of a table whose description is not of AWS's form, and goes on", async () => {
     const cost = { Name: "cost", Type: "double" };
     const day = { Name: "day", Type: "string" };

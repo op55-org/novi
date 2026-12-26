@@ -61,7 +61,7 @@ export const AUDIENCE_NAMES = 3;
 
 /**
  * Who can open what is in a collection, as the server decides it from the
- * grants: its owner alone (a personal collection), everyone, or the people
+ * grants: its owner (a personal collection), everyone, or the people
  * in some groups. Administrators can open everything and are not named.
  */
 export const collectionAudienceSchema = z.discriminatedUnion("kind", [

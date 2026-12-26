@@ -1,5 +1,5 @@
 import * as core from "@novi/core";
-import { type RouteContract, routeUrl } from "@novi/core";
+import { authRoutes, type RouteContract, routeUrl } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
 import { createTestServer, ORIGIN, type TestServer } from "./support/server.ts";
@@ -81,5 +81,15 @@ describe("a bearer token on the app's own routes", () => {
       }
     }
     expect(differ).toEqual([]);
+  });
+
+  it("names nobody in the sign-in state, which names a session's person", async () => {
+    const client = server.client();
+    const bare = await client.ok(authRoutes.status, {});
+    const headers = { authorization: `Bearer ${secret}` };
+    const withToken = await client.ok(authRoutes.status, {}, { headers });
+    expect(withToken).toEqual(bare);
+    expect(withToken.signedIn).toBe(false);
+    expect("me" in withToken).toBe(false);
   });
 });

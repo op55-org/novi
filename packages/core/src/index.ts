@@ -6,6 +6,7 @@ export * from "./bins.ts";
 export * from "./column-labels.ts";
 export * from "./combined.ts";
 export * from "./dashboard-document.ts";
+export * from "./decimal.ts";
 export * from "./document-size.ts";
 export * from "./duckdb-keys.ts";
 export * from "./errors.ts";

@@ -1,7 +1,9 @@
+import { ROOT_COLLECTION_ID } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { goAway } from "../../src/features/auth/away.ts";
+import { pickCollection } from "../pick.ts";
 import { FakeBrowserNovi, newId } from "./fake.ts";
 import { openTab, remembered } from "./harness.tsx";
 
@@ -192,6 +194,38 @@ describe("making a token", () => {
     await waitFor(() => expect(within(dialog).queryByRole("alert")).toBeNull());
     await user.click(within(dialog).getByRole("button", { name: "Make token" }));
     expect(await screen.findByRole("dialog", { name: "Claude" })).toBeTruthy();
+  });
+
+  it("says of a limit to a collection that it reaches those inside, where it is chosen and in the list", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const sales = api.addCollection("Sales", ROOT_COLLECTION_ID);
+    api.grantEveryone(ROOT_COLLECTION_ID, "view");
+    api.signedIn = ana.id;
+    openTab(api, "/account");
+    const dialog = await newTokenDialog(user, "Claude");
+    await user.click(within(dialog).getByRole("button", { name: "Advanced options" }));
+    // No limit to a data source is said as the choice it is, not as nothing chosen.
+    expect(within(dialog).getByRole("combobox", { name: "Data sources" }).textContent).toBe(
+      "Every data source",
+    );
+    await user.click(
+      within(dialog).getByRole("checkbox", { name: "Only one collection, and those inside it" }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: /^Collection/ }));
+    await pickCollection(user, ["Our analytics", "Sales"]);
+    await user.type(within(dialog).getByLabelText("Your password"), ana.password);
+    await user.click(within(dialog).getByRole("button", { name: "Make token" }));
+    const made = await screen.findByRole("dialog", { name: "Claude" });
+    expect(api.liveTokens(ana)[0]?.collections).toEqual([{ id: sales, name: "Sales" }]);
+    expect(api.callsTo("POST", /^\/api\/v1\/me\/tokens$/).at(-1)?.body).toMatchObject({
+      dataSourceIds: null,
+      collectionIds: [sales],
+    });
+    await user.click(within(made).getByRole("button", { name: "Done" }));
+    const row = (await screen.findByText("Claude")).closest("li");
+    expect(row?.textContent).toContain("Only in Sales, and collections inside");
   });
 
   it("lists each token with when it was made and when it was last used", async () => {

@@ -19,6 +19,7 @@ import {
   setSource,
   underlyingColumn,
 } from "@novi/query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight } from "lucide-react";
 import {
@@ -33,7 +34,9 @@ import { useAttempts } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, IconButton, Link, NumberField, SegmentedControl } from "../../../ui/index.ts";
 import { DataList, type DataOption } from "../DataList.tsx";
-import { sourceFailure, useReadQuestion } from "../sources.ts";
+import { withTables } from "../metadata.ts";
+import { readOpening } from "../opening.ts";
+import { isWithheld, sourceFailure, useReadQuestion } from "../sources.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
 import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
 import { MeasureFormula } from "./formulas.tsx";
@@ -427,14 +430,14 @@ const LIMITS = [10, 100, 1000];
 export function LimitEditor({ stage, close }: EditorProps) {
   const env = useSentenceEnvironment();
   const current = env.query.stages[stage]?.limit;
-  const [value, setValue] = useState<number | null>(current ?? 10);
+  const [value, setValue] = useState(current ?? 10);
   const commit = (limit: number) => {
     env.apply((query) => setLimit(query, stage, limit));
     close();
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (value !== null && value >= 1) commit(value);
+    if (value >= 1) commit(value);
   };
   return (
     <form className="question-limit" onSubmit={submit}>
@@ -460,14 +463,10 @@ export function LimitEditor({ stage, close }: EditorProps) {
           min={1}
           max={1_000_000}
           integer
+          needed
           autoFocus
         />
-        <Button
-          type="submit"
-          variant="primary"
-          size="compact"
-          disabled={value === null || value < 1}
-        >
+        <Button type="submit" variant="primary" size="compact" disabled={value < 1}>
           {current === undefined ? t("Add limit") : t("Update limit")}
         </Button>
       </div>
@@ -485,10 +484,12 @@ export function SourceEditor({ close }: { close: () => void }) {
   const env = useSentenceEnvironment();
   const navigate = useNavigate();
   const readQuestion = useReadQuestion();
+  const queryClient = useQueryClient();
   const attempts = useAttempts();
   const source = env.query.source;
   const [unknown, setUnknown] = useState<SourceQuestion | null>(null);
-  const [problem, setProblem] = useState<string | undefined>();
+  // Why a choice was not made, and the choice, where making it again may work.
+  const [problem, setProblem] = useState<{ text: string; retry?: DataOption } | undefined>();
   // The choice being opened: its tables are read before the question changes.
   const [working, setWorking] = useState<DataOption | undefined>();
 
@@ -510,22 +511,40 @@ export function SourceEditor({ close }: { close: () => void }) {
         await readQuestion(option.question.id);
         next = { type: "question", questionId: option.question.id };
       }
+      // A question untouched since it opened opens on the new table as a new one does, by the
+      // table and the settings as they are now. Any other keeps what it holds, and needs neither.
+      const known =
+        next.type === "table" && env.context.asOpened
+          ? await readOpening(queryClient, env.query.datasourceId, next, attempt.signal)
+          : undefined;
       if (!attempt.current()) return;
       const result = await env.apply(
-        (query, context) => setSource(query, next, context),
+        (query, context) =>
+          setSource(
+            query,
+            next,
+            // By the two answers this choice asked for, whatever the page has read since.
+            known
+              ? {
+                  ...withTables(context, known.tables, query.datasourceId),
+                  opening: known.opening,
+                }
+              : context,
+          ),
         attempt.signal,
       );
       if (!attempt.current() || result === undefined) return;
       setWorking(undefined);
       if (result.refused !== undefined) {
-        setProblem(result.refused);
+        setProblem({ text: result.refused });
         return;
       }
       close();
     } catch (error) {
       if (!attempt.current()) return;
       setWorking(undefined);
-      setProblem(sourceFailure(error, name));
+      const text = sourceFailure(error, name);
+      setProblem(isWithheld(error) ? { text } : { text, retry: option });
     }
   };
 
@@ -547,10 +566,21 @@ export function SourceEditor({ close }: { close: () => void }) {
       />
       {problem ? (
         <p className="question-filter__error" role="alert">
-          {problem}
+          {problem.text}
         </p>
       ) : null}
       <div className="question-editor__aside">
+        {problem?.retry ? (
+          <Button
+            size="compact"
+            variant="secondary"
+            onClick={() => {
+              if (problem.retry) void choose(problem.retry);
+            }}
+          >
+            {t("Retry")}
+          </Button>
+        ) : null}
         <Button
           size="compact"
           variant="quiet"

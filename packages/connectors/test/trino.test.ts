@@ -1716,6 +1716,32 @@ describe("a listing", () => {
     expect([given, stopped]).toEqual([64, true]);
   });
 
+  it("gives as a table's main time the first it is partitioned by, and none it only holds", async () => {
+    const { read } = catalog(3);
+    const partitioned: Record<string, (string | null)[][]> = {
+      t000000: [["at", "timestamp(3)", "YES", "", null]],
+      t000001: [
+        ["at", "timestamp(3)", "YES", "", null],
+        ["region", "varchar", "YES", "", "partition key"],
+        ["day", "date", "YES", "", "partition key"],
+        ["hour", "timestamp(0)", "YES", "", "partition key"],
+      ],
+      // A day kept as text is an administrator's to name.
+      t000002: [["day", "varchar", "YES", "", "partition key"]],
+    };
+    const rows: OwnRows = async (text, params, signal) =>
+      /schema\.columns/.test(text)
+        ? Object.entries(partitioned)
+            .filter(([name]) => params?.includes(name))
+            .flatMap(([name, columns]) => columns.map((column) => [name, ...column]))
+        : read(text, params, signal);
+    const times: Record<string, string | null> = {};
+    for await (const page of tablesOf(own(rows), "lake", {})) {
+      for (const { name, mainTime } of page) if (name in partitioned) times[name] = mainTime;
+    }
+    expect(times).toEqual({ t000000: null, t000001: "day", t000002: null });
+  });
+
   describe("of a table whose columns Trino does not give", () => {
     /** Each table listed: how many columns it has, or why it was not read. */
     const said = async (tables: AsyncIterable<IntrospectedTable[]>) => {

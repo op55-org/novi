@@ -382,3 +382,36 @@ it("keeps each number as the text it was written as, and writes digits as a numb
   expect(JSON.stringify([rawNumber("-9007199254740993")])).toBe("[-9007199254740993]");
   expect(() => rawNumber("1, 2")).toThrow(TypeError);
 });
+
+it("reads a document that is itself the rows, and refuses what is no list of them", async () => {
+  const read = async (text: string, size: number) => {
+    const rows = new JsonRows(pieces(text, size), { rows: [], documentBytes: 1000 });
+    const taken = await all(rows);
+    return { taken, rest: await rows.rest(), found: rows.found };
+  };
+  for (const size of SIZES) {
+    expect(await read(' [ ["1", "],["], [null] ]\n', size)).toEqual({
+      taken: ['["1", "],["]', "[null]"],
+      rest: [],
+      found: true,
+    });
+    expect(await read("[]", size)).toEqual({ taken: [], rest: [], found: true });
+    for (const text of [
+      "",
+      '[["1"]["2"]]',
+      '[["1"],,["2"]]',
+      '[["1"],]',
+      '[,["1"]]',
+      '[["1"]',
+      '[["1"],1]',
+      '[["1"]] [["2"]]',
+      '[["1"]]]',
+      '{"rows":[["1"]]}',
+      "<html></html>",
+    ]) {
+      await expect(read(text, size), `${text} in pieces of ${size}`).rejects.toThrow(
+        UnreadableAnswer,
+      );
+    }
+  }
+});

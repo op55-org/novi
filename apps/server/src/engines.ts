@@ -5,6 +5,7 @@ import {
   type Combiner,
   clickhouseDriver,
   type Driver,
+  databricksDriver,
   duckdbCombiner,
   duckdbDriver,
   influxdbDriver,
@@ -23,6 +24,7 @@ import {
   athena,
   clickhouse,
   type Dialect,
+  databricks,
   duckdb,
   influxdb,
   influxql,
@@ -268,6 +270,7 @@ export function builtinEngines(): EngineDefinition[] {
     { driver: duckdbDriver(), dialect: duckdb, combines: duckdbCombiner() },
     { driver: clickhouseDriver(), dialect: clickhouse },
     { driver: redshiftDriver(), dialect: redshift },
+    { driver: databricksDriver(), dialect: databricks },
     {
       driver: influxdbDriver(),
       dialect: influxdb,

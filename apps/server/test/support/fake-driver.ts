@@ -40,6 +40,9 @@ export interface FakeTable {
   foreignKeys?: IntrospectedTable["foreignKeys"];
   partitionKey?: string[];
   sortKey?: string[];
+  mainTime?: string | null;
+  /** The engine's estimate of its rows; none when absent. */
+  rowEstimate?: number | null;
   /** Why the listing could not read the table: it is listed so, and nothing else of it counts. */
   unread?: string;
 }
@@ -178,7 +181,7 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
             name: table.name,
             kind: table.kind ?? "table",
             description: table.description ?? null,
-            rowEstimate: null,
+            rowEstimate: table.rowEstimate ?? null,
             columns: table.columns.map((column, position) => ({
               name: column.name,
               databaseType:
@@ -194,6 +197,7 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
             foreignKeys: table.foreignKeys ?? [],
             partitionKey: table.partitionKey ?? [],
             sortKey: table.sortKey ?? [],
+            mainTime: table.mainTime ?? null,
             ...(table.unread === undefined ? {} : { unread: table.unread }),
           }));
           const size = state.pageSize ?? Math.max(1, Math.ceil(tables.length / 2));

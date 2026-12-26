@@ -47,7 +47,7 @@ export { useListPlace } from "./listPlace.ts";
 export { Markdown } from "./Markdown.tsx";
 export { ContextMenu, Menu, type MenuEntry, useItemsLoading } from "./Menu.tsx";
 export { Notice } from "./Notice.tsx";
-export { NumberField } from "./NumberField.tsx";
+export { holdsUnreadNumber, NumberField } from "./NumberField.tsx";
 export { PageHeader } from "./PageHeader.tsx";
 export { PasswordField } from "./PasswordField.tsx";
 export { Phrase, PhraseAdd, type PhraseEditorApi, Sentence } from "./Phrase.tsx";

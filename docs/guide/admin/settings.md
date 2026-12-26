@@ -10,8 +10,10 @@
 | **Weeks start on** | The first day, when questions group by week. |
 | **Runs kept (days)** | How long the record of each question's run is kept. 90 unless changed. |
 | **Audit trail kept (days)** | How far back [Activity](activity.md) goes. 730 unless changed, at least 30. |
+| **Rows of a large table** | From how many rows a table opens [on a recent period](#large-tables). 10 million unless changed. |
+| **A large table opens on the previous** | That period. 30 days and today unless changed. |
 
-**Keep everything** keeps either for good.
+**Keep everything** keeps either record for good.
 
 If someone else saved the settings while you had them open, Novi asks which
 changes to keep.
@@ -19,6 +21,21 @@ changes to keep.
 What a server is started with, such as limits on rows, memory, and time, is
 set by [environment variables](../reference/settings.md). **Values combined
 from several data sources** is one of them, shown here to be read.
+
+## Large tables
+
+A question on a table with many rows
+[opens on recent ones](../questions/build-a-question.md#a-very-large-table),
+so that nobody reads years of data by a click.
+
+- The table needs a [main time](data-model.md#main-time).
+- Novi goes by the database's own estimate of its rows and never counts. A
+  table without an estimate opens whole.
+- The period goes up to 10,000 days, 5,200 weeks, 1,200 months, 400
+  quarters, or 100 years.
+- Only administrators can read the number of rows. People who may build
+  questions on a table, but see only some of its rows, can still tell that
+  it is large. To keep that from them, choose **None** as its main time.
 
 ## Which zone a question is counted in
 

@@ -14,7 +14,9 @@ import { fit, misfit } from "../../suitability.ts";
 function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const latitude = columns.find(isLatitude);
   const longitude = columns.find(isLongitude);
-  if (!latitude || !longitude) return misfit("Needs a latitude and a longitude.");
+  if (!latitude && !longitude) return misfit("Needs a latitude and a longitude.");
+  if (!latitude) return misfit("Needs a latitude.");
+  if (!longitude) return misfit("Needs a longitude.");
   const lat = statsOf(stats, latitude.name);
   const lon = statsOf(stats, longitude.name);
   const inRange =

@@ -1,5 +1,5 @@
 import { call, col, custom, lit, metadataFrom, type Stage } from "@novi/core";
-import { resolve } from "@novi/query";
+import { lex, resolve } from "@novi/query";
 import { beforeAll, describe, expect, it as plainIt } from "vitest";
 import { compile, sqlite, tryCompile } from "../src/index.ts";
 import { SQLITE } from "./engines/sqlite.ts";
@@ -23,6 +23,16 @@ describe("SQLite's stored times", () => {
       expect(sqlite.time.ordered.has("local")).toBe(false);
     },
   );
+});
+
+plainIt("binds a `:name` wherever it stands, and reads no path into a value", () => {
+  const { named, paths } = sqlite.syntax.placeholders;
+  expect(named).toContain(":");
+  expect(paths).toBeUndefined();
+  for (const value of ["(x)", "'x'", '"x"', "[x]", "`x`"]) {
+    const { tokens } = lex(`SELECT ${value}:name`, sqlite.syntax);
+    expect(tokens.map(({ kind }) => kind)).toEqual(["text", "placeholder"]);
+  }
 });
 
 forEachEngine(

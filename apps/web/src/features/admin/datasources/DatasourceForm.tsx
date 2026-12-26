@@ -33,6 +33,7 @@ import {
   Field,
   Form,
   formValueToSubmit,
+  holdsUnreadNumber,
   initialFormValue,
   Notice,
   RadioGroup,
@@ -489,6 +490,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     const missing =
       draft.name.trim() === "" ||
       (limit !== null && typeof limit !== "number") ||
+      holdsUnreadNumber(formRef.current) ||
       Object.keys(validateForm(engine.form, draft.settings, secrets)).length > 0;
     if (missing) {
       // After React draws the marks, take the person to the first one.
@@ -785,10 +787,19 @@ function AdvancedSettings({
   );
   const zones = useMemo(
     () => [
-      { value: "", label: t("UTC (the default)") },
-      ...timeZones()
-        .filter((zone) => zone !== "UTC")
-        .map((zone) => ({ value: zone, label: zone.replaceAll("_", " "), keywords: zone })),
+      {
+        // Not UTC chosen, which would count this source's reports in UTC too.
+        value: "",
+        label: t("Not set"),
+        description: t(
+          "Times without a zone are read as UTC, and reports use the site's time zone.",
+        ),
+      },
+      ...timeZones().map((zone) => ({
+        value: zone,
+        label: zone.replaceAll("_", " "),
+        keywords: zone,
+      })),
     ],
     [],
   );

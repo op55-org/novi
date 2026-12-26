@@ -20,6 +20,12 @@ const ALLOWED = {
   "apps/docs": [],
 };
 
+/**
+ * What the tests of every package may share: the servers and warehouses they
+ * run on, which their Vitest configurations name too.
+ */
+const TEST_SERVERS = /^scripts\/[\w-]+-test-[\w-]+\.(?:mjs|ts)$/;
+
 /** Packages that must run in a browser: no Node built-ins. */
 const ISOMORPHIC = ["packages/core", "packages/query", "packages/viz"];
 
@@ -59,7 +65,8 @@ for (const [pkg, allowed] of Object.entries(ALLOWED)) {
         }
       } else if (specifier.startsWith(".")) {
         const target = resolve(dirname(file), specifier);
-        if (!target.startsWith(`${dir}/`) && target !== dir) {
+        const shared = !inSource && TEST_SERVERS.test(relative(root, target));
+        if (!target.startsWith(`${dir}/`) && target !== dir && !shared) {
           problems.push(`${where}, a file outside ${pkg}; import the package by name.`);
         }
       } else if (inSource && ISOMORPHIC.includes(pkg) && specifier.startsWith("node:")) {

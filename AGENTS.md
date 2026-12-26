@@ -67,6 +67,7 @@ pnpm docs:reference:check # fail when those pages are out of date
 pnpm docs:pictures       # make the guide's pictures from the served app
 pnpm walkthroughs        # build, serve on an empty data directory, and walk every screen with --strict
 pnpm several-servers     # real server processes on one PostgreSQL: the limit, takeovers, a suspension, memory
+pnpm measure             # what each screen costs and how long it takes on a large installation, as one table
 pnpm vendor:herceg       # rebuild vendor/ from a Herceg checkout
 pnpm --filter @novi/query test    # one package's tests
 ```

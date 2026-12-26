@@ -69,7 +69,12 @@ export function fixtureListing(tables: readonly IntrospectedTable[]): void {
   ]);
   const orders = tables[3];
   // The column a Hive table is partitioned by, of which nothing else is said.
-  expect(orders).toMatchObject({ partitionKey: ["region"], sortKey: [], description: null });
+  expect(orders).toMatchObject({
+    partitionKey: ["region"],
+    sortKey: [],
+    mainTime: null,
+    description: null,
+  });
   expect(orders?.columns).toMatchObject([
     { name: "id" },
     { name: "customer_id" },

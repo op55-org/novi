@@ -1,10 +1,10 @@
-import { FIELD_EDITS, type FieldState } from "@novi/core";
+import { FIELD_EDITS, type FieldState, TABLE_EDITS, type TableState } from "@novi/core";
 import { databaseName } from "@novi/query";
 import { RotateCcw } from "lucide-react";
 import { useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, InlineTextField, LinkButton, Spinner } from "../../../ui/index.ts";
-import { type PendingSave, useModelSaves } from "./saves.tsx";
+import { type PendingSave, type SaveTarget, useModelSaves } from "./saves.tsx";
 import { meaningLabel, storageChoices, visibilityChoices } from "./words.ts";
 
 /**
@@ -157,13 +157,48 @@ export function EditedMark({ edited, what, busy = false, onPutBack }: EditedMark
   );
 }
 
-/** Show only the saved properties that differ from the draft's starting point. */
-function savedValues(before: FieldState, current: FieldState): string {
+/** The properties of `keys` that are saved now otherwise than where a change was started. */
+function changedKeys<K extends string, T extends { [P in K]?: unknown } & { edited?: K[] }>(
+  keys: readonly K[],
+  before: T,
+  current: T,
+): K[] {
+  return keys.filter(
+    (key) =>
+      JSON.stringify(before[key]) !== JSON.stringify(current[key]) ||
+      before.edited?.includes(key) !== current.edited?.includes(key),
+  );
+}
+
+/** What is saved now of a table or field that changed since a change of it was started. */
+function savedValues(before: SaveTarget, current: SaveTarget): string {
+  const values =
+    before.kind === "table" && current.kind === "table"
+      ? tableValues(before.expected, current.expected)
+      : before.kind === "field" && current.kind === "field"
+        ? fieldValues(before.expected, current.expected)
+        : [];
+  return values.length ? t("Saved now — {values}", { values: values.join(" · ") }) : "";
+}
+
+function tableValues(before: TableState, current: TableState): string[] {
+  const text = {
+    displayName: current.displayName,
+    description: current.description ?? t("No description"),
+    visible: current.visible ? t("People see this table") : t("People do not see this table"),
+    mainTime: current.mainTime ?? t("No main time"),
+  };
+  return changedKeys(TABLE_EDITS, before, current).map((key) => text[key]);
+}
+
+function fieldValues(before: FieldState, current: FieldState): string[] {
   const key = current.foreignKey;
   const text = {
     displayName: current.displayName,
     description: current.description ?? t("No description"),
-    visibility: visibilityChoices().find((option) => option.value === current.visibility)?.label,
+    visibility:
+      visibilityChoices().find((option) => option.value === current.visibility)?.label ??
+      current.visibility,
     semanticType: meaningLabel(current.semanticType),
     temporalStorage: current.temporalStorage
       ? storageChoices()[current.temporalStorage].label
@@ -173,14 +208,10 @@ function savedValues(before: FieldState, current: FieldState): string {
       : t("No link"),
     display: current.display ? JSON.stringify(current.display) : t("Default format"),
   };
-  const values = FIELD_EDITS.filter(
-    (k) =>
-      JSON.stringify(before[k]) !== JSON.stringify(current[k]) ||
-      before.edited?.includes(k) !== current.edited?.includes(k),
-  ).map((k) => text[k]);
+  const values = changedKeys(FIELD_EDITS, before, current).map((k) => text[k]);
   if (!values.length || before.databaseType !== current.databaseType)
     values.push(current.databaseType);
-  return t("Saved now — {values}", { values: values.join(" · ") });
+  return values;
 }
 
 /** Why a change was not saved, with a way to try again or keep what was saved. */
@@ -192,9 +223,7 @@ export function SaveError({ save, id }: { save: PendingSave | undefined; id?: st
     <div className="dm-error" role="alert" id={id}>
       <span>
         {error instanceof Error ? error.message : t("Novi could not save this.")}{" "}
-        {save.current && save.target.kind === "field"
-          ? savedValues(save.target.expected, save.current)
-          : null}{" "}
+        {save.current ? savedValues(save.target, save.current) : null}{" "}
         <Button size="compact" variant="quiet" onClick={() => saves.retry(save)}>
           {save.current ? t("Save my change") : t("Try again")}
         </Button>

@@ -232,10 +232,116 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       expect(odd.big).toEqual(["integer", expect.stringMatching(/^bigint(\(20\))? unsigned$/)]);
       if (target.name === "MariaDB") expect(odd.hidden?.[0]).toBe("integer");
       expect(Object.keys(columns("parted"))).toEqual(["id", "at"]);
+      // Partitioned by YEAR(at): a filter on `at` leaves partitions unread.
+      expect(tables.find((table) => table.name === "parted")).toMatchObject({
+        partitionKey: ["at"],
+        mainTime: "at",
+      });
+      expect(tables.find((table) => table.name === "odd_dates")).toMatchObject({
+        partitionKey: [],
+        mainTime: null,
+      });
       expect(Object.keys(columns("Mixed Case"))).toEqual(["Ünïcode"]);
       expect(tables.map((table) => table.name)).toEqual(
         [...tables.map((table) => table.name)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       );
+    });
+
+    it("takes the time a table is partitioned by, and not a column named like a unit of it", async () => {
+      const by = (expression: string, first: string) =>
+        `ENGINE = InnoDB PARTITION BY RANGE (${expression}) (
+           PARTITION first VALUES LESS THAN (${first}), PARTITION later VALUES LESS THAN MAXVALUE)`;
+      const own = await fixture(target, "partition_keys", (q) => [
+        `CREATE TABLE by_extract (${q("year")} DATE, placed DATE)
+           ${by("EXTRACT(YEAR FROM placed)", "2020")}`,
+        `CREATE TABLE by_year (${q("year")} DATE, placed DATE) ${by("YEAR(placed)", "2020")}`,
+        `CREATE TABLE by_days (${q("days")} DATE, placed DATE) ${by("TO_DAYS(placed)", "700000")}`,
+        "CREATE TABLE by_key (placed DATE) ENGINE = InnoDB PARTITION BY KEY (placed) PARTITIONS 4",
+        `CREATE TABLE by_columns (region INT, ended DATE, placed DATE) ENGINE = InnoDB
+           PARTITION BY RANGE COLUMNS (region, placed) (
+             PARTITION first VALUES LESS THAN (5, '2020-01-01'),
+             PARTITION later VALUES LESS THAN (MAXVALUE, MAXVALUE))`,
+        // Neither time alone says which partition holds a row.
+        `CREATE TABLE by_both (ended DATE, placed DATE) ${by("DATEDIFF(ended, placed)", "30")}`,
+      ]);
+      const source = await target
+        .driver()
+        .connect(settings(target, own.database, own.user), context());
+      try {
+        const listed: Record<string, [string[], string | null]> = {};
+        for await (const page of source.introspect()) {
+          for (const table of page) listed[table.name] = [table.partitionKey, table.mainTime];
+        }
+        expect(listed).toEqual({
+          by_extract: [["placed"], "placed"],
+          by_year: [["placed"], "placed"],
+          by_days: [["placed"], "placed"],
+          by_key: [["placed"], "placed"],
+          by_columns: [["region", "placed"], "placed"],
+          by_both: [["ended", "placed"], null],
+        });
+      } finally {
+        await source.close();
+        await own.drop();
+      }
+    });
+
+    it("estimates a table's rows from what its engine keeps, its partitions' together, reading none", async () => {
+      const rows = 20_000;
+      const own = await fixture(target, "estimates", (q) => [
+        "CREATE TABLE digits (d INT PRIMARY KEY)",
+        "INSERT INTO digits VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9)",
+        "CREATE TABLE guessed (id INT PRIMARY KEY, label VARCHAR(40)) ENGINE = InnoDB",
+        `INSERT INTO guessed ${target.rows(rows, null)}`,
+        "CREATE TABLE exact (id INT, label VARCHAR(40)) ENGINE = MyISAM",
+        `INSERT INTO exact ${target.rows(rows, null)}`,
+        `CREATE TABLE parted (id INT NOT NULL, at DATE NOT NULL, PRIMARY KEY (id, at))
+           ENGINE = InnoDB PARTITION BY RANGE (YEAR(at)) (
+             PARTITION p2023 VALUES LESS THAN (2024), PARTITION p2024 VALUES LESS THAN (2025),
+             PARTITION later VALUES LESS THAN MAXVALUE)`,
+        `INSERT INTO parted
+           SELECT x, DATE_ADD('2023-01-01', INTERVAL x % 1000 DAY) FROM (${target.rows(rows, 0)}) AS t`,
+        "CREATE TABLE none_yet (id INT PRIMARY KEY) ENGINE = InnoDB",
+        "CREATE TABLE in_memory (id INT) ENGINE = MEMORY",
+        "INSERT INTO in_memory VALUES (1), (2)",
+        `CREATE VIEW ${q("a_view")} AS SELECT * FROM guessed`,
+        "ANALYZE TABLE guessed, parted, none_yet",
+      ]);
+      const source = await target
+        .driver()
+        .connect(settings(target, own.database, own.user), context());
+      try {
+        const listed = new Map<string, number | null>();
+        for await (const page of source.introspect()) {
+          for (const table of page) listed.set(table.name, table.rowEstimate);
+        }
+        expect(listed.get("exact")).toBe(rows);
+        // InnoDB samples pages, and is held to no more than being of the right size.
+        for (const name of ["guessed", "parted"]) {
+          expect(listed.get(name)).toBeGreaterThan(rows / 2);
+          expect(listed.get(name)).toBeLessThan(rows * 2);
+        }
+        // No rows when last sampled, an engine whose counts are not read, and a view: none is said.
+        for (const name of ["none_yet", "in_memory", "a_view"]) {
+          expect([name, listed.get(name)]).toEqual([name, null]);
+        }
+
+        // The server's own account of the read: a few rows of its catalog, none of the tables'.
+        await own.admin.query("FLUSH STATUS");
+        await own.admin.query(
+          "SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ('guessed', 'exact', 'parted')",
+          [own.database],
+        );
+        const [status] = await own.admin.query("SHOW SESSION STATUS LIKE 'Handler\\_read%'");
+        const read = (status as { Value: string }[]).reduce(
+          (sum, row) => sum + Number(row.Value),
+          0,
+        );
+        expect(read).toBeLessThan(1000);
+      } finally {
+        await source.close();
+        await own.drop();
+      }
     });
 
     it("reads a partitioned table", async () => {

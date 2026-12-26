@@ -21,6 +21,7 @@ setting the server reads.
 - [Locked out](#locked-out)
 - [When Novi does not start](#when-novi-does-not-start)
 - [On AWS](#on-aws)
+- [Measuring](#measuring)
 
 ## Try it
 
@@ -318,7 +319,7 @@ What each engine's driver holds uncounted, for each statement running:
 | PostgreSQL, Redshift | Waits at the server: the driver reads a row's header and stops reading until it has room | A socket's read, 64 kB |
 | MySQL, MariaDB | Waits at the server, the same way, by its packet's header | A socket's read, 64 kB; a row whose size once parsed passes its packet's (text with many characters to escape) is given room at once or dropped |
 | SQLite, DuckDB, synced sources, the combining step | Stays in the engine's own process while its room is asked for | The message a batch arrives in, while it is read: a batch (4 MB), or one row larger than that, held about twice more beside its rows for that moment (a row of 32 MB took 100 MB of the server's resident memory as it arrived, measured on macOS). What the engine itself holds is in [its own process](#engine-hosts) |
-| ClickHouse, InfluxDB 3, Trino, Amazon Athena | Waits at the server: the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
+| ClickHouse, InfluxDB 3, Databricks, Trino, Amazon Athena | Waits at the server (Databricks' at its storage): the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
 
 Of a message that is not a row (an error, a notice), every engine's
 driver keeps the first 16 kB, however long the engine made it.
@@ -341,7 +342,7 @@ addresses carry the IPv4 address they are delivered to).
 
 ### Who may reach what
 
-The server reaches three kinds of place for people, each held to the
+The server reaches these places for people, each held to the
 same host rules, checked on the address a name resolves to, and sent to
 that address only:
 
@@ -349,6 +350,7 @@ that address only:
 | --- | --- | --- | --- | --- |
 | An email relay | Any host | Yes | Yes | SMTP can be unprotected only on this machine |
 | A database data source | Any host | Yes | Yes | (not HTTP) |
+| The storage a data source's service leaves results in (Databricks) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only where `NOVI_ALLOWED_HOSTS` names it | Never |
 | A synced source's service (Azure DevOps, DynamoDB) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only the places named in `NOVI_SYNC_LOOPBACK_HTTP`, or in `NOVI_ALLOWED_HOSTS` | Only to the places named in `NOVI_SYNC_LOOPBACK_HTTP` |
 | A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true`. A directory (LDAP) can be unencrypted anywhere, where an administrator chooses so. |
 
@@ -572,6 +574,8 @@ or choose "Encrypted, certificate not checked". When the server accepts
 no encryption at all, the ways on are to turn TLS on at the server, or
 to choose "Off".
 
+Databricks offers no choice: it is always encrypted and verified.
+
 ### Stopping queries
 
 A question that is cancelled, or reaches its time limit, ends at once for
@@ -584,6 +588,7 @@ database says the statement has ended.
 | PostgreSQL, Redshift | The protocol's cancel request, on a short connection of its own. |
 | MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". Meanwhile what the statement still sends is read and dropped, then its connection is closed: MariaDB 10.6 can stop with signal 11 when a client closes a connection the server is writing a row to. |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
+| Databricks | The API's cancel request, then the statement's state until it has ended, on two connections kept for stopping, besides "Connections at most". One whose ID never reached Novi is looked for in the query history, where the credentials may read it. The API takes no time limit with a statement: one whose stop is not confirmed keeps its place until the question's own time limit has passed. |
 | InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
 | Trino | `DELETE` of the statement's next page, then its pages until one says it ended, on two connections kept for stopping, besides "Connections at most". That Trino no longer knows the page (404, 410) does not say so: the question then keeps its place until the statement's own time limit has passed. |
 | Amazon Athena | `StopQueryExecution`, then how the query is doing until Athena says it ended, on connections kept for starting and stopping. Where it does not say so, the question keeps its place until its own time limit has passed. |
@@ -603,7 +608,8 @@ PostgreSQL 14 and later (on Linux, macOS, the BSDs, and illumos) end
 them within a second or two: each run asks its statement to check every
 second that its client is still connected (`client_connection_check_interval`).
 On other engines, and older PostgreSQL, a dead server's statements run to
-their own time limit.
+their own time limit; on Databricks, which takes none with a statement, to
+the warehouse's ([Databricks](#databricks)).
 
 ### Type changes and indexes for links
 
@@ -629,6 +635,7 @@ used for matching.
 | SQLite | A BINARY index, for example `CREATE INDEX accounts_code ON accounts(code COLLATE BINARY)`. |
 | ClickHouse, InfluxDB, Trino, and Amazon Athena | These joins have no equivalent single-row B-tree lookup. Limit the input where possible. |
 | Redshift | Text links are unavailable. Use an exact whole-number key. |
+| Databricks | It keeps no index: a lookup reads the files whose ranges may hold the key. Cluster the target table by it. |
 
 ### SQLite
 
@@ -975,8 +982,8 @@ A paused cluster refuses connections until it is resumed; testing the
 connection says so.
 
 **Times.** `TIMESTAMPTZ` columns hold instants. `TIMESTAMP` columns hold
-wall-clock times, read in the data source's zone; where they hold UTC, as
-in many warehouses, set the data source's zone to UTC.
+wall-clock times, read in the data source's zone, and as UTC, which many
+warehouses hold, while it has none.
 
 **Text.** Redshift compares text without regard to trailing spaces, and
 in a database or column created `CASE_INSENSITIVE`, without regard to
@@ -1043,6 +1050,352 @@ a cluster shows:
   exact one;
 - external tables of the current database only.
 
+### Databricks
+
+Not yet run against Databricks: this connection is written from its
+documentation, and tested against a stand-in for its API. A SQL warehouse
+(serverless, pro, or classic), through the SQL Statement Execution API
+(`/api/2.0/sql/statements`), over the tables of Unity Catalog.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Workspace | | The workspace's address, as its browser shows it: `dbc-a1b2c3d4-e5f6.cloud.databricks.com`, `adb-1234567890123456.7.azuredatabricks.net`. `https://` and what follows the host may stay. |
+| SQL warehouse ID | | The last part of the HTTP path on the warehouse's **Connection details** (`/sql/1.0/warehouses/abcdef0123456789`), or the whole path. |
+| Sign in with | A service principal | Or an access token: a personal access token of an account of its own. |
+| Client ID, Client secret | | The service principal's, with the first choice. Novi exchanges them for a token of an hour, kept in memory only, and renews it. A secret of fewer than 4 characters is refused, as is such a token: Novi could not keep it out of what Databricks says of a failure. |
+| Access token | | With the second. |
+| Catalogs, one a line (advanced) | Every catalog the account may see, but `system` and `samples` | The catalogs whose tables are listed. Name `samples` here to try Databricks' example data. |
+| Read results from (advanced) | Cloud storage | Where a question's result is fetched from (below): the cloud storage Databricks leaves it in, or the workspace, which hands over at most 25 MB of one. |
+| CA certificate (PEM) (advanced) | | Only where a proxy inspects encrypted traffic: its authority's certificate, for the workspace and the storage. It is trusted besides the public ones and those the server was started with (`NODE_EXTRA_CA_CERTS`, `--use-system-ca`), so where one of these has it, leave this empty. Certificates only: text that holds a private key, or anything else, is refused and not stored. |
+| Connections at most (advanced) | 10 | How many statements each of Novi's servers runs on the warehouse at once. |
+
+The connection is always encrypted and verified: it carries a credential.
+
+**An account that can only read.** Nothing of the API keeps a statement
+from writing. Novi refuses text that is not a query, and the account's
+grants are what holds: those given to it, and those it has as a member of
+a group. As a workspace administrator:
+
+1. Under **Settings → Identity and access → Service principals → Manage**,
+   add a service principal, with the entitlement **Databricks SQL access**
+   and no other.
+2. On its **Secrets** tab, generate a secret with a lifetime (below). Under
+   **Scopes**, choose `sql` with **Full access**, and `query-history` with
+   **Read**, by which Novi stops a statement whose ID was lost on its way
+   (below). "Restricted query" lets a token start a statement; Databricks'
+   list of what it covers does not have the requests that read its state
+   and its result.
+3. On the warehouse's **Permissions**, give the service principal **Can
+   use**.
+4. In the SQL editor, grant it what people may read, by its application ID
+   (the client ID), in backticks:
+
+```sql
+GRANT USE CATALOG ON CATALOG main TO `fab9e00e-ca35-11ec-9d64-0242ac120002`;
+GRANT USE SCHEMA ON SCHEMA main.sales TO `fab9e00e-ca35-11ec-9d64-0242ac120002`;
+GRANT SELECT ON SCHEMA main.sales TO `fab9e00e-ca35-11ec-9d64-0242ac120002`;
+```
+
+5. Check what it may do in the end (below). Until then it is not known to
+   be read-only.
+
+`SELECT` on a schema covers the tables and views made in it later. Row
+filters and column masks of Unity Catalog hold for Novi as for any
+account: everyone who asks through Novi sees what this one may.
+
+**What it may do in the end.** A new service principal is not without
+grants. It is in the group `account users` and among the workspace's
+users, and has what they have. Where Databricks enabled Unity Catalog by
+itself, that is `CREATE TABLE`, `CREATE VOLUME`, `CREATE FUNCTION`, and
+more on the schema `default` of the workspace's own catalog. So write down
+every group it is in first, and every group those are in, whose rights it
+has too. An administrator lists them with
+
+```sql
+SHOW GROUPS WITH USER `fab9e00e-ca35-11ec-9d64-0242ac120002`;
+```
+
+Databricks describes that for users. Hold the list against each group's
+members in the workspace's settings, whose **Parent group** tab says which
+groups it is in itself, and add `account users` and `users` where it does
+not have them.
+
+Then run these two as an administrator of the metastore: anyone else is
+shown only a part. The first lists every right that is more than reading
+tables, on whatever it was granted and whatever that was inherited from:
+
+```sql
+SELECT grantee, privilege, kind, place, inherited_from
+FROM (
+  SELECT grantee, REPLACE(privilege_type, '_', ' ') AS privilege, 'metastore' AS kind, metastore_id AS place, inherited_from
+  FROM system.information_schema.metastore_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'catalog', catalog_name, inherited_from
+  FROM system.information_schema.catalog_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'schema', CONCAT(catalog_name, '.', schema_name), inherited_from
+  FROM system.information_schema.schema_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'table', CONCAT(table_catalog, '.', table_schema, '.', table_name), inherited_from
+  FROM system.information_schema.table_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'volume', CONCAT(volume_catalog, '.', volume_schema, '.', volume_name), inherited_from
+  FROM system.information_schema.volume_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'routine', CONCAT(specific_catalog, '.', specific_schema, '.', specific_name), inherited_from
+  FROM system.information_schema.routine_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'external location', external_location_name, inherited_from
+  FROM system.information_schema.external_location_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'storage credential', storage_credential_name, inherited_from
+  FROM system.information_schema.storage_credential_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'connection', connection_name, inherited_from
+  FROM system.information_schema.connection_privileges
+) AS granted
+WHERE privilege NOT IN ('USE CATALOG', 'USE SCHEMA', 'SELECT', 'BROWSE')
+ORDER BY grantee, kind, place, privilege;
+```
+
+The second lists who owns anything, how many of each kind, and one of
+them: an owner may do everything with what it owns.
+
+```sql
+SELECT owner, kind, COUNT(*) AS owned, MIN(place) AS one
+FROM (
+  SELECT metastore_owner AS owner, 'metastore' AS kind, metastore_name AS place
+  FROM system.information_schema.metastores
+  UNION ALL
+  SELECT catalog_owner, 'catalog', catalog_name
+  FROM system.information_schema.catalogs
+  UNION ALL
+  SELECT schema_owner, 'schema', CONCAT(catalog_name, '.', schema_name)
+  FROM system.information_schema.schemata
+  UNION ALL
+  SELECT table_owner, 'table', CONCAT(table_catalog, '.', table_schema, '.', table_name)
+  FROM system.information_schema.tables
+  UNION ALL
+  SELECT volume_owner, 'volume', CONCAT(volume_catalog, '.', volume_schema, '.', volume_name)
+  FROM system.information_schema.volumes
+  UNION ALL
+  SELECT external_location_owner, 'external location', external_location_name
+  FROM system.information_schema.external_locations
+  UNION ALL
+  SELECT storage_credential_owner, 'storage credential', storage_credential_name
+  FROM system.information_schema.storage_credentials
+  UNION ALL
+  SELECT connection_owner, 'connection', connection_name
+  FROM system.information_schema.connections
+) AS owners
+GROUP BY owner, kind
+ORDER BY owner, kind;
+```
+
+- A row is the service principal's where its `grantee` or `owner` is the
+  application ID, or any group on your list. A group's name may look like
+  a person's address.
+- `ALL PRIVILEGES`, `MANAGE`, `MODIFY`, `INSERT`, `UPDATE`, `DELETE`,
+  `REFRESH`, `WRITE VOLUME`, `WRITE FILES`, and each `CREATE …` change
+  data or files, or make some. `EXECUTE` runs a function, which may do
+  more than read; `USE CONNECTION` reaches outside the warehouse; `READ
+  VOLUME` and `READ FILES` let a hand-written question read files.
+- Revoke each, or take the service principal out of the group. What a
+  group of everyone has, revoke from the group and grant to those who need
+  it. What the service principal or a group of its owns, give to another
+  owner.
+- ``SHOW GRANTS `fab9e00e-ca35-11ec-9d64-0242ac120002` ON SCHEMA main.sales``
+  shows what it holds on one object.
+
+These are in neither list. Look at each before calling the service
+principal read-only:
+
+| What | Where it is seen |
+| --- | --- |
+| A role as administrator of the account, or of the workspace (the group `admins`); the metastore's administrator is its owner, in the second list | **User management** in the account console. A service principal's own page does not show the roles its groups give it |
+| Who owns a function or a model | **Catalog Explorer**, or `DESCRIBE FUNCTION EXTENDED main.sales.margin` for one |
+| What a function it may run does | Its definition, in **Catalog Explorer** |
+| Rights granted on one secret, service credential, model, feature, flow, service, share, or clean room itself, not on the schema or catalog it is in | **Permissions** on each, in **Catalog Explorer** |
+| What is outside Unity Catalog: tables of `hive_metastore`, files and jobs of the workspace | The workspace's own permissions |
+
+**The secret's lifetime.** A year is the most from March 15, 2027, and two
+years (730 days) until then. One made without a lifetime lasts 14 days in
+an account made on or after December 17, 2026, and in every account from
+March 15, 2027; until then, in an older account, the most there is.
+An account may have a shorter maximum of its own, which then bounds both.
+Databricks deletes a secret nobody used for 90 days. A service principal
+may have five at once: make the next one and save it in Novi before the
+first runs out.
+
+**Where results come from.** Databricks leaves a question's result in the
+workspace's own cloud storage and answers with links to it, each good for
+15 minutes at most. Novi's server fetches them itself. So it must reach
+two hosts, over HTTPS on port 443:
+
+| Host | For |
+| --- | --- |
+| The workspace's | Signing in, statements, and the links |
+| The storage's: an Amazon S3, Azure Storage, or Google Cloud Storage address | Results |
+
+- The connection test fetches a small result and names the storage's host
+  where it cannot. Where the operator limits hosts, add both to
+  `NOVI_ALLOWED_HOSTS` ([What data sources may reach](#what-data-sources-may-reach)).
+- Storage at a private address (a private endpoint) is reached only where
+  `NOVI_ALLOWED_HOSTS` names it or its network, as the addresses of any
+  [service](#who-may-reach-what) are: Databricks names the host, not an
+  administrator of Novi.
+- A storage firewall must let Novi's server in.
+- A link is a credential: Novi sends it to its host alone, without the
+  workspace's token, and keeps it out of logs and errors.
+
+Choose **The workspace** where the storage cannot be reached, or where
+Databricks turned links off for it. A result is then cut at 24 MB as
+Databricks counts it, and says that it was.
+
+Either way Databricks is told how many rows to stop at, and how many
+bytes: somewhat over four times what the question may read, since it
+counts them its own way. Novi counts what it reads itself, and cuts there.
+Neither bounds how long the warehouse runs.
+
+**Tables.** Sync reads `system.information_schema`, which shows the
+account the tables it may use, of every kind (tables, views, materialized
+views, streaming and foreign tables). A schema is named by its catalog
+and itself (`main.sales`). `hive_metastore` is not in it and is not
+listed. Primary and foreign keys are declared, never enforced, and shown
+so; a table's partition columns are recorded, and the columns it is
+clustered by are not there to read, nor is a count of rows. A schema
+whose name and catalog's name are longer than 254 characters together is
+left out: Novi holds the two as one name. Where catalogs are named, a
+schema of another cannot be chosen. Sync asks for the schemas, for their
+tables' names forty schemas at a time, both 5,000 names at a time, and for
+the columns and keys of 500 tables at a time: about 420 statements for
+100,000 tables. One that stopped goes on from where it was.
+
+**What it costs.** A warehouse bills for the time it runs, whatever a
+statement reads: a question, a sync, and a connection test each start a
+stopped one, and it then runs until it has been idle for its **Auto
+stop** (10 minutes on serverless, 45 on the others, unless changed). To
+bound it:
+
+- Lower **Auto stop**, and have Novi's syncs, profiling, and
+  subscriptions run near each other rather than spread over the day.
+- Give Novi a warehouse of its own, small, with one cluster at most.
+  Databricks advises a cluster for each ten queries at once, so Novi runs
+  ten at a time unless the data source's limit says otherwise; more wait
+  in the warehouse's queue.
+- Set the warehouse's own time limit for a statement (below).
+- Name the catalogs to read.
+
+A stopped serverless warehouse starts in seconds; the others take
+minutes. A question asked meanwhile waits, and where its time runs out
+says that it was waiting for the warehouse.
+
+**Times.** `TIMESTAMP` columns hold instants, and `TIMESTAMP_NTZ` columns
+wall-clock times, read in the data source's zone. What Novi writes does
+not depend on the warehouse's `TIMEZONE` or `ANSI_MODE`. A `TIMESTAMP`
+selected in a hand-written question is read where Databricks writes its
+offset. One written without is the clock of the session's zone, which the
+result does not name: Novi refuses it. Select it as text instead,
+`date_format(ordered_at, "yyyy-MM-dd'T'HH:mm:ssXXX")`.
+
+**Numbers.** A decimal holds 38 digits, so columns declared with that many
+leave a sum or a product no room. Novi then keeps every digit after the
+point, and limits what stands before it:
+
+| Question | Each value may be up to |
+| --- | --- |
+| `DECIMAL(38, 18)` + or − `DECIMAL(38, 18)` | 19 digits before the point |
+| `DECIMAL(38, 18)` × `DECIMAL(10, 2)` | 9 digits before the point in the first, 8 in the second |
+| `DECIMAL(38, 18)` × `DECIMAL(38, 18)` | Refused: 36 digits after the point leave no room |
+
+A question that meets a larger value fails, and says that a number is past
+the largest; no value is ever rounded or left out. A product is refused
+where it would leave a column fewer than 8 digits before the point: use
+**Round** on the column with the most digits after the point, in a custom
+column, and multiply that. Columns whose digits do not fit one decimal
+together cannot be compared or chosen between either. Declare columns with
+the digits they need (`DECIMAL(18, 2)`), or use **As a number** to compute
+approximately.
+
+**Text** compares by its bytes. A column of another collation (`STRING
+COLLATE UTF8_LCASE`) is read the same way, so `a` and `A` differ there
+too in Novi's questions.
+
+**Hand-written questions.** `SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW`,
+`DESCRIBE`, and `EXPLAIN`, one statement at a time. Name tables by their
+catalog and schema: without a catalog, the workspace's default one is read
+(`SELECT current_catalog()` says which), and an administrator may change
+it. A `{{tag}}` becomes a
+typed named parameter, and so does Databricks' own `:name` when it is
+written as a tag. A function that reaches outside the warehouse
+(`http_request`, through a connection of Unity Catalog) is not kept from
+running: the account must have no such connection.
+
+**The warehouse's time limit.** Set it, a little above the longest a
+question may run in Novi. The Statement Execution API takes no limit with
+a statement, so the warehouse's is what ends one Novi could not stop: a
+Novi server that dies, or loses its network, cannot cancel what it
+started. Unless it is set, it is two days, and the warehouse bills for
+all of them. It is `STATEMENT_TIMEOUT`, in seconds: for every warehouse
+under **Compute → SQL warehouses → Manage → SQL Configuration Parameters**
+in the workspace's admin settings, or for one through the SQL warehouses
+API.
+
+**Finding Novi's statements.** Each begins with a comment, as **Query
+history** and `system.query.history` show it:
+
+| Statement | Begins with |
+| --- | --- |
+| A question's | `/* novi-run-<run id> <16 letters and digits> */`, the run being the one Novi's log names |
+| A sync's, or a connection test's | `/* novi <16 letters and digits> */` |
+
+To stop what a server left running, open **Query history**, filter by the
+warehouse, the service principal, and the status **Running** or
+**Queued**, and cancel those that begin so. Another Novi server on the
+same data source labels its statements the same way.
+
+Cancelling a question sends Databricks a cancel request, then asks for the
+statement's state until it has ended ([Stopping queries](#stopping-queries)).
+Where the answer to the request that started a statement was lost, or was
+no refusal Databricks documents (a plain 403, say, or any 503), Novi looks
+for the statement in the query history by its comment. That takes one more
+scope, `query-history` with **Read** access; without it the statement runs
+on, its question keeps its place until its own time limit has passed, and
+the log says so.
+
+**Checking Novi against a warehouse.** With an access token of an account
+that may create schemas in the catalog (not the one above):
+
+```sh
+export NOVI_TEST_DATABRICKS_URL='https://token:dapi0123456789@dbc-a1b2c3d4-e5f6.cloud.databricks.com/abcdef0123456789?catalog=main'
+pnpm --filter @novi/sql test          # the compiler's suites on the warehouse
+pnpm --filter @novi/connectors test   # the driver's conformance suite
+```
+
+Each file of tests makes a schema of its own in that catalog, under a
+name no other run has (`novi_test_` and sixteen random digits), drops it
+at the end, and drops nothing else: a schema that could not be made is
+not dropped. One left by a run that was killed says in its comment that
+Novi's tests made it. The address must begin with `https://`. Databricks'
+documentation says what the API takes and answers, what each function
+gives, and which limits hold. Only a run on a warehouse shows:
+
+- how a `TIMESTAMP`, a `BINARY`, and a nested value are written in a
+  result, which is not documented: Novi reads a time with its offset,
+  base64, and JSON, and refuses a time without one;
+- the order of an answer's fields: Novi needs a result's columns before
+  its first row;
+- the storage's host names, and that a small result comes by a link;
+- wall-clock times read as instants at clock changes, against Node's zone
+  data, and months added to a `TIMESTAMP_NTZ`;
+- whether filters written as ranges of a stored column skip files;
+- how custom columns are planned without a fence, and how many parts of a
+  formula may build on each other;
+- whether a token of the scope `sql:restricted-query` may read a state and
+  a result after all;
+- how long the information schema takes in a large metastore;
+- which texts and codes its refusals carry.
+
 ### InfluxDB
 
 InfluxDB 3 Core and Enterprise, over their HTTP query API
@@ -1080,7 +1433,8 @@ be given the server.
 (text, which charts group by), its fields (what is measured, by their
 types), and its `time`. Sync finds new tables and columns. A table's files
 are partitioned by time and sorted by its tags and then time, which Novi
-records as the table's partition and sort keys. A table's row count is
+records as the table's partition and sort keys, and `time` as its main
+time column. A table's row count is
 what InfluxDB has written to files (`system.parquet_files`), which leaves
 out rows still in its write buffer; Novi never counts rows itself. A
 table InfluxDB has deleted but not yet removed is listed by the server
@@ -1282,7 +1636,8 @@ Novi has of it, and the data source's page names it. An Iceberg catalog
 also names its metastore's other tables, which it cannot read: Novi says
 so there and does not add them. Read those through a data source of a
 Hive catalog. A Hive table's partition columns are
-recorded as its partition key; Trino does not say an Iceberg or Delta
+recorded as its partition key, and the first that holds dates or times as
+its main time column; Trino does not say an Iceberg or Delta
 table's that way, and tells of no primary or foreign keys. None of these
 statements reads a table's data.
 
@@ -1483,7 +1838,8 @@ columns Athena cannot read (its metadata file is gone, or the key may not
 read its files), or one the catalog does not describe as AWS says it does,
 keeps the fields Novi has of it, the sync goes on with the others, and the
 data source's page names it and says why. A table's
-partition columns are recorded as its partition key; an Iceberg table's
+partition columns are recorded as its partition key, and the first that
+holds dates or times as its main time column; an Iceberg table's
 partitions are not told that way. A database the key may not read is left
 out.
 Athena tells of no primary or foreign keys. A sync that stopped lists from
@@ -2761,8 +3117,8 @@ last used, and revokes any of them.
 | Save drafts for me to open | `drafts:write` |
 | Publish its drafts | `content:publish`, with the one before: into your own collection and those inside it, or into the collection the token is limited to and those inside that, where you may edit |
 
-Under **Advanced options**: one data source, one collection (and what it
-holds), and how long it lasts. Making it asks for the person's password;
+Under **Advanced options**: one data source, one collection (and those
+inside it), and how long it lasts. Making it asks for the person's password;
 someone who signs in only through a provider must have signed in within
 the last 10 minutes, and signs in through it again if not. The
 token is shown once, with the server's address; copy it then. **Revoke**
@@ -2835,6 +3191,13 @@ terminates TLS in front of it.
   [Node's header limit](https://nodejs.org/docs/latest-v22.x/api/http.html#httpmaxheadersize)
   unchanged (16 KiB by default). At Novi, headers must arrive within
   15 seconds and the entire request within 30 seconds, checked each second.
+- The app's scripts and styles leave Novi compressed, in the form the
+  browser asks for. The API's answers do not; leave them so at the proxy:
+  the length of a compressed answer that holds something secret beside
+  text the request sent in can give the secret away.
+- Pass each line of a run's answer (`application/x-ndjson`) on as it
+  comes. A proxy that gathers lines, to compress them or not, holds back
+  what is ready to show.
 - Allow 4 MiB (4,194,304 bytes) per signed-in API request, including each
   upload part. Novi limits public API requests to 64 KiB, `/unsubscribe`
   to 4 KiB and `/mcp` to 1 MiB. Each limit applies to one body and gives
@@ -3131,3 +3494,71 @@ aws ecs describe-tasks --cluster <Cluster> --tasks "$task" \
   `Environment` in the template.
 - Treat the template as a starting point and review it against your
   account's own rules before relying on it.
+
+## Measuring
+
+`pnpm measure` says what each screen costs on a large installation. It
+builds the web app, serves it on an empty data directory, fills it, walks
+each scene in Chrome, and prints one table, a row for each scene. It takes
+about half an hour, needs Chrome and [PostgreSQL's programs](#postgresql),
+and writes under 1 GB.
+
+It reads and writes only what it made: databases on a PostgreSQL server it
+starts for itself, and an installation in a new folder of its own, whatever
+`NOVI_DATABASE_URL`, `NOVI_TEST_POSTGRES_URL`, or other settings it finds
+around it. When it ends, by itself, by an error, or by Ctrl-C, the server
+is stopped and the data is removed; the folder keeps the table
+(`table.txt`), the logs, and each scene's details.
+
+| Option | Does |
+| --- | --- |
+| `--only <scenes>`, `--list` | Some scenes; `--list` prints them all |
+| `--postgres` | Keeps the application database on PostgreSQL, as production does; embedded otherwise |
+| `--times <n>` | Timed passes of each scene, 5 unless given and never fewer; `0` for the counts alone |
+| `--out <folder>` | Where the run's own folder is made, `tmp/perf` unless given; nothing there already is touched |
+| `--no-build` | Uses `apps/web/dist` as it is |
+| `--hold` | Fills the installation, says whom to sign in as, and serves it until Ctrl-C, for looking around |
+
+**What it holds**
+
+| Thing | Size | Made |
+| --- | --- | --- |
+| A data source on PostgreSQL | 2,000 tables, 40,000 fields | By its sync |
+| Orders, in a DuckDB file and on PostgreSQL | 1,000,000 rows of 12 columns in each | |
+| People | 2,000 in 100 groups | In the application database, but for three |
+| Questions | 5,000 in 300 collections, 2,000 of them in one | 52 through the API, all in that one; the rest in the application database, as copies of 49 of those |
+| Grants | 402 on collections, 203 on data, 101 of them with a row policy | Through the API |
+| Dashboards | One on each engine: 24 cards, 4 filters | Through the API |
+
+Three people walk it: an administrator, an analyst who may query
+everything, and a member whose row policy keeps 12 of 20 countries.
+
+**What a row says.** Counts come from one pass that notes everything, and
+hold at any load. Times come from passes of their own, each in a new
+browser context with an empty cache, and are the median with the least and
+the most in parentheses. All passes share one server, whose caches hold
+what the passes before them asked for: a time is that of a server in use,
+not of one just started. The lines above the table say what the
+installation holds and give the machine's load: on a busy machine compare
+counts.
+
+| Column | Is |
+| --- | --- |
+| `requests`, `API` | Requests the network carried, and those to `/api/` |
+| `wire KB`, `whole KB` | Bytes as sent, and once decompressed |
+| `app SQL` | Statements the server's queries sent to the application database, without those that begin and end a transaction, nor what jobs sent (but in the sync's scenes and the start's) |
+| `source runs` | Statements given to data sources' drivers to run, and readings of a whole catalog, each as one: a sync's reading counts once, however many statements its driver sends |
+| `rows read` | Rows data sources returned; of a catalog, its tables |
+| `rows sent` | Rows in the answers the browser took to runs and to windows of a table, and in a downloaded file; not the items of lists |
+| `heap MB`, `grew MB` | The largest of the samples of the server's heap, one every 10 ms and after each statement, garbage included, and how far that is above its heap at the start; a shorter peak can be missed |
+| `CPU ms` | Processor time of the server's process |
+| `script KB`, `run KB`, `used KB` | Script fetched, script of the files that ran, and the part of it inside functions that ran, each as bytes once decompressed |
+| `renders` | Components React rendered, read from React's own record of each commit, which another version may keep differently |
+| `of its parts` | Of those, renders of the component that draws the scene's parts (a dashboard's cards, a list's rows), and how many parts there are |
+| `long tasks` | Times the page did not answer for more than 50 ms |
+| `content ms` | Until the first sign of what was asked for: the browser's first contentful paint where the scene opens an address |
+| `usable ms` | Until the next thing can be done |
+| `answer ms` | Until what was asked for is shown |
+
+Beside the table, a file for each scene lists its requests, the scripts
+that ran, and every statement by the route that sent it.

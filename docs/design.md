@@ -264,6 +264,10 @@ A question is shown, and edited, as a sentence of parts:
   by the app.
 - The sentence is the question's default name, so a chart always says
   what it measures.
+- A large table opens with a recent period in the sentence
+  ([Opening a large table](architecture.md#opening-a-large-table)): a
+  phrase like any other, changed and removed as one. No notice explains
+  it; an answer it leaves without rows says so.
 - The result is drawn under the sentence and updates as the sentence
   changes. A visualization is suggested from the result; a picker beside
   it offers the others, best fit first.
@@ -369,17 +373,17 @@ A question is shown, and edited, as a sentence of parts:
   page: who can open it, in one sentence, which also says who of them can
   see its data where some cannot ("Everyone can open this question, but
   only Analysts and Sales can see its data"); its link to copy; and, where
-  only its owner can open it, a move to a collection others can open,
-  chosen there. The questions on it that its new readers could not open
-  are listed and move with it, in the same act: the person's own checked,
-  someone else's unchecked, saying when that person would no longer be
-  able to open it. What the server would refuse is said under the place
-  chosen, and Move waits. While a shared dashboard holds questions its
-  readers cannot open, its editors see it said once, above the cards,
-  with Share. Where the person may add to no shared collection, Share
-  says to ask an administrator. Move, for one thing, says the same of the
-  place chosen: who could see its data there, whose items it would leave,
-  and a refusal.
+  only its owner and administrators can open it, a move to a collection
+  others can open, chosen there. The questions on it that its new readers
+  could not open are listed and move with it, in the same act: the
+  person's own checked, someone else's unchecked, saying when that person
+  would no longer be able to open it. What the server would refuse is
+  said under the place chosen, and Move waits. While a shared dashboard
+  holds questions its readers cannot open, its editors see it said once,
+  above the cards, with Share. Where the person may add to no shared
+  collection, Share says to ask an administrator. Move, for one thing,
+  says the same of the place chosen: who could see its data there, whose
+  items it would leave, and a refusal.
 - **Clicking a chart** opens a small menu at the point clicked: filter this
   dashboard by the value first, then, for people who may build questions,
   see the rows, zoom in, or split by another field.
@@ -427,7 +431,7 @@ the label, preserving blanks, with publisher, day and state.
 - Empty screens invite, in one line with one action: "No dashboards yet."
   and **New dashboard**.
 - **Who can open it** is said wherever a collection is offered or shown,
-  in a word or two: "Only you", "Everyone", or the groups' names. A
+  in a word or two: "You and admins", "Everyone", or the groups' names. A
   picker says it of what is chosen and beside each choice; the sidebar
   beside each collection at the top (the root first, by its name, open to
   what it holds) and where it differs from the collection above; a
@@ -470,7 +474,7 @@ alone, and its one action.
 | --- | --- |
 | Loading | A skeleton of the final shape after 200 ms; never a spinner over nothing |
 | Empty | What would be here and the action that creates it |
-| No results | "No rows match", with the filters that caused it |
+| No results | "No rows match", with the filters that caused it. When a table's recent period is the only one: "No rows from the previous 30 days and today", and Show all dates |
 | Error | What failed, why, and Retry; technical detail behind "Show details". In a box too small for that (a small card), the title and Retry on one line, why behind "Why?" |
 | No access | What is restricted and who can grant it |
 | Truncated | "Showing the first 2,000 rows" with a way to download all. Rows in no particular order say so under the answer, "2,000 of about 1.2 billion rows, in no particular order", or "The first 2,000 rows the database returned" where the count is not known, and a drawing's notice says the same: "Showing 2,000 rows, in no particular order.", "Showing the first 2,000 rows the database returned." |
@@ -493,15 +497,24 @@ When a list fails, Retry returns focus to the search. A changed form says
 to reopen it, and a request limit says how long to wait. Names can still
 be typed in each case.
 
-A number field takes a plain number: digits, a point, a sign, an
-exponent, and no more digits than can be kept. Any other entry changes
-nothing, `600K`, `$600,000`, and `1 000` included: the page keeps the value
-from before the edit, not the part of the entry that is a number. The
-entry stays in the field to be mended, also once the field is left, and a
-few words under it say what to type: "Type the number with digits only,
-like 1000." A form around it is not sent until it is mended or dropped.
-Escape drops the edit and leaves open what the field is in; the next
-closes it.
+A number field takes a plain number: digits, a point, a sign, and an
+exponent, where it can be kept as written: not with too many digits, too
+large, or too close to zero. One that takes whole numbers takes digits and
+a sign, so not `1e3` or `1.5`. Blanks around a number are dropped. Any
+other entry changes nothing, `600K`, `$600,000`, and `1 000` included: the
+page keeps the value from before the edit, not the part of the entry that
+is a number. The entry stays in the field to be mended, also once the
+field is left, and a few words under it say what is wrong or what to type:
+"Type the number with digits only, like 1000." A form around it is not
+sent until it is mended or dropped.
+Escape drops the edit, a number or not, and leaves open what the field is
+in; the next closes it. What Enter finished is where the next edit begins.
+A field whose page saves each value gives it once it is finished, never a
+number on the way to it.
+
+Where a number is needed, as in the previous 30 days, a field left empty
+is such an entry too, and says "A number is needed." Where nothing means
+something, as an automatic number of decimals, it is a value.
 
 A refusal withdraws the table’s fields and any list offering it, including
 recent choices, until the server answers again. A result kept on screen

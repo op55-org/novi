@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   type Collected,
   type CollectedColumn,
@@ -3395,7 +3396,7 @@ async function keepColumns(
   question: QuestionRow,
   columns: StoredColumns,
 ): Promise<void> {
-  if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;
+  if (sameJson(columns, question.resultColumns)) return;
   // Take the database release fence too. A migration can start while
   // the source is answering, before this request learns the layout.
   await transaction(context.env.services.db, async (tx) => {
@@ -3411,6 +3412,14 @@ async function keepColumns(
       );
   });
 }
+
+/**
+ * Whether a value written as JSON would say what a stored document says.
+ * The database keeps a document's keys in an order of its own, so their
+ * texts differ where nothing else does.
+ */
+const sameJson = (value: unknown, stored: unknown): boolean =>
+  isDeepStrictEqual(JSON.parse(JSON.stringify(value)), stored);
 
 /** Detail keys anyone may receive; the rest (the database's own words) only people who may write SQL. */
 const PUBLIC_DETAILS = new Set([

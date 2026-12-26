@@ -39,7 +39,8 @@ import {
   spaced,
 } from "./common.ts";
 import { groupArithmetic, rootOfVariance } from "./doubles.ts";
-import { exactProduct, exactResults, exactSum, exactTotal } from "./mysql-exact.ts";
+import { exactResults } from "./exact.ts";
+import { digitsOf, exactProduct, exactSum, exactTotal } from "./mysql-exact.ts";
 
 /**
  * What MySQL and MariaDB share: the SQL both products run with the same
@@ -442,16 +443,19 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
   const writer = (name: string) => functions[name] as FunctionWriter;
   Object.assign(
     functions,
-    exactResults({
-      abs: writer("abs"),
-      min: writer("min"),
-      max: writer("max"),
-      round: writer("round"),
-      floor: writer("floor"),
-      ceil: writer("ceil"),
-      coalesce: writer("coalesce"),
-      case: writer("case"),
-    }),
+    exactResults(
+      {
+        abs: writer("abs"),
+        min: writer("min"),
+        max: writer("max"),
+        round: writer("round"),
+        floor: writer("floor"),
+        ceil: writer("ceil"),
+        coalesce: writer("coalesce"),
+        case: writer("case"),
+      },
+      digitsOf,
+    ),
   );
 
   /**

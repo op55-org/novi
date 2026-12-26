@@ -370,6 +370,12 @@ export const nativeSyntaxSchema = z.strictObject({
   strings: z.array(z.strictObject({ quote: z.enum(["'", '"']), backslash: z.boolean() })).max(2),
   /** `E'…'` strings, where a backslash escapes. */
   escapeStrings: z.boolean(),
+  /**
+   * `r'…'` and `r"…"` strings (either case), for each quote `strings` lists:
+   * nothing escapes in them, so a backslash is itself and the string ends at
+   * the first quote. Absent where the engine has none.
+   */
+  rawStrings: z.boolean().optional(),
   /** `$tag$ … $tag$` strings. */
   dollarQuotes: z.boolean(),
   /** Identifier quotes, the one names are written with first: `"…"`, `` `…` ``, `[…]`. */
@@ -379,6 +385,12 @@ export const nativeSyntaxSchema = z.strictObject({
     .max(3),
   /** Catalog names are exact unless bare names fold to lower case or all names ignore ASCII case. */
   identifierCase: z.enum(["exact", "lower", "insensitive"]).optional(),
+  /**
+   * A schema's name is its catalog's and its own joined by a dot
+   * (`main.sales`), which neither may hold, and each is a name of its own in
+   * the text (`main.sales.orders`). Absent where a schema has one name.
+   */
+  catalogs: z.boolean().optional(),
   /** A backslash escapes the next character inside `"…"` and `` `…` `` names. */
   identifierBackslash: z.boolean().optional(),
   /** `--` starts a comment only before a space. */
@@ -414,6 +426,23 @@ export const nativeSyntaxSchema = z.strictObject({
     dollarNumber: z.boolean(),
     /** `:name`, `@name`, `$name` */
     named: z.array(z.enum([":", "@", "$"])).max(3),
+    /**
+     * What Novi's own statements number their values with, where it is a
+     * `:name`: `:p`, for `:p1` and `:p2`. Any other `:name`, and every one
+     * where this is absent, is a variable's name whatever digits it holds
+     * (`:year2024`).
+     */
+    numbered: z
+      .string()
+      .regex(/^:[A-Za-z_]+$/)
+      .max(16)
+      .optional(),
+    /**
+     * A `:` straight after a value or a quoted name reads a part of it
+     * (`parse_json(text):owner`, `"doc":owner`), so it begins no
+     * placeholder there. Absent where such a `:name` is a placeholder too.
+     */
+    paths: z.boolean().optional(),
     /** `{name:Type}` */
     braces: z.boolean().optional(),
   }),

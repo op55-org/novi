@@ -15,6 +15,8 @@
   shot=01-what-data
   click=role=option[name="Orders"]
   expect=css=.viz-grid
+  # "pick what to measure", "group by" and "filter" sit in their boxes as "add" does.
+  eval=(() => { const spaceIn = (button) => { const range = document.createRange(); range.selectNodeContents(button); const words = range.getBoundingClientRect(); const box = button.getBoundingClientRect(); return [words.left - box.left, box.right - words.right]; }; const add = spaceIn(document.querySelector(".question-sentence__add")); const prompts = [...document.querySelectorAll(".question-sentence__prompt")]; if (prompts.length !== 3) throw new Error(`Expected three prompts, not ${prompts.length}.`); for (const prompt of prompts) { const own = spaceIn(prompt); if (own.some((space, side) => Math.abs(space - add[side]) > 0.5)) throw new Error(`“${prompt.textContent}” has ${own.join(" and ")} px beside it in its box, where “add” has ${add.join(" and ")}.`); } })()
   shot=02-orders
   click=role=button[name="Add a measure"]
   expect=role=option[name="Count of rows"]
@@ -24,6 +26,8 @@
   shot=04-measure-column
   click=role=option[name="Total"]
   expect=css=.viz-tile
+  # A plus alone is as wide as it is tall.
+  eval=(() => { const { width, height } = document.querySelector('[aria-label="Add another measure"]').getBoundingClientRect(); if (Math.abs(width - height) > 0.5) throw new Error(`The plus is ${width} by ${height} px.`); })()
   shot=05-sum-of-total
   click=role=button[name="Add a grouping"]
   expect=role=option[name=/^Created at/]

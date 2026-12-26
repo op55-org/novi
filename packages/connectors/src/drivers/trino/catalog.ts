@@ -136,6 +136,7 @@ export async function* tablesOf(
             foreignKeys: [],
             partitionKey: [],
             sortKey: [],
+            mainTime: null,
           }),
         );
         await columns.read(schema, page, signal);

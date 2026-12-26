@@ -7,8 +7,9 @@ import type { RunRoom } from "./room.ts";
 export interface JsonRowsOptions {
   /**
    * Where the rows are: the keys from the document's object to the array of
-   * them (`["ResultSet", "Rows"]`), each of an object within the one before.
-   * What an array holds has no such path, whatever its keys.
+   * them (`["ResultSet", "Rows"]`), each of an object within the one before;
+   * none where the document is itself that array. What an array holds has no
+   * such path, whatever its keys.
    */
   rows: readonly string[];
   /** Values read past and left out of the document, `null` in their place: each the keys to it, as those of `rows`. */
@@ -370,8 +371,11 @@ export class JsonRows {
     let key: number[] | null = null;
     /** The value being skipped; null while none is. */
     let skipped: ReadPast | null = null;
-    /** Whether a value of an object starts at the next byte that is no space. */
-    let valued = false;
+    /**
+     * Whether a value of an object, or the document's own, starts at the
+     * next byte that is no space.
+     */
+    let valued = this.#keptBytes === 0;
     for (;;) {
       const piece = this.#piece;
       if (piece === null) {
