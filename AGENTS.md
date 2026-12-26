@@ -55,7 +55,7 @@ pnpm start               # run the server, which serves the built web app
 pnpm typecheck           # type-check every package
 pnpm lint                # biome: lint and format check
 pnpm format              # biome: apply formatting and safe fixes
-pnpm test                # the fixtures check, then every package's tests
+pnpm test                # the fixtures check, then every package's tests in one run
 pnpm boundaries          # check the import rules above, and that shared code names no function
 pnpm fixtures            # write the web app's engine fixtures from the server's engines
 pnpm fixtures:check      # fail when those fixtures are out of date
@@ -208,15 +208,18 @@ These hold on every screen; each was a real defect found in review.
   server that takes it over from one killed. It also checks subscription
   handoffs through process stops, a crossed due time, unanswered relay
   acceptance and the shared minute limit. `--only <names>` runs some of its checks
-  and `--lanes <n>` that many at the same time. Run it after a change to how servers
+  and `--lanes <n>` that many at the same time (four, unless it says). Run it after a change to how servers
   share a source's limit, statements, results, a synced source's copy,
   a question over several data sources, or what a result holds in memory.
 - The web app is checked as it is served, not only in the dev server, which
   sends no content security policy and serves unbuilt code:
-  `pnpm walkthroughs` builds it, starts the server on an empty data
-  directory, and runs every walkthrough in `apps/web/scripts/walkthroughs/`
-  with `--strict` on that new installation (`--themes light,dark` for
-  both, and `--together` for both at once; `--only <names>` for some). A
+  `pnpm walkthroughs` builds it, starts servers on empty data
+  directories, and runs every walkthrough in `apps/web/scripts/walkthroughs/`
+  with `--strict` on those new installations, four of them at a time
+  (`--lanes <n>`; `--themes light,dark` for both, and `--together` for
+  both at once; `--only <names>` for some). A walkthrough passes on a new
+  installation with only those it `needs` before it, whichever others
+  its installation has walked. A
   walkthrough added there is added to the list in
   `scripts/walkthroughs.mjs`; one of an engine or a synced source, to that
   source's file in `sources/` beside it.

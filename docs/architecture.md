@@ -9373,10 +9373,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   running beside it (the sign-in walkthrough's provider, an InfluxDB),
   started first, whose printed variables the preparation and the steps
   read, and stopped when it ends; one that needs the server started another
-  way starts its own (`startServer`). `pnpm walkthroughs` builds the app, starts the
-  server on an empty data directory, and runs them all with `--strict` on
-  that one new installation, in the order that lets each build on the
-  last. A step that fails keeps the window's picture and tree beside its
+  way starts its own (`startServer`). `pnpm walkthroughs` builds the app, starts
+  servers on empty data directories, and divides them all over these new
+  installations, with `--strict`: each runs after those it `needs`, on the
+  same one, and beside any others. A step that fails keeps the window's picture and tree beside its
   log (`failed-step.ts`), without what a secret field holds: a password,
   a key, and what the app made and shows only to be copied.
 - Every string goes through one translation function, and every control is

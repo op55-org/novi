@@ -13,7 +13,11 @@
 //   --themes <list>   light, dark (default: light); each theme gets an
 //                     installation of its own, since setting up works once
 //   --together        walk the themes at the same time, not one after the
-//                     other: half as long, with a server and a browser each
+//                     other
+//   --lanes <n>       installations a theme's walkthroughs are divided over,
+//                     each with a server and a browser of its own, walked at
+//                     the same time (default: 4); what needs another
+//                     walkthrough runs after it on the same one
 //   --only <list>     walkthroughs by name; what they need runs first
 //   --out <dir>       pictures and logs (default: tmp/walkthroughs)
 //   --keep            leave each data directory in place afterwards
@@ -54,14 +58,15 @@ const SOURCES = join(WEB, "scripts/walkthroughs/sources");
  * server's address, whose printed variables are given to the preparation
  * and the steps once it prints `ready`, or which prints `skip` and why when what it
  * serves is not on this machine (a database server's binary), so the
- * walkthrough is skipped as that engine's tests are; `setsUp` marks the
+ * walkthrough is skipped as that engine's tests are; `long` marks one that
+ * takes minutes, which starts before the short ones; `setsUp` marks the
  * one that creates the administrator through the setup page (it signs in
  * by itself and takes no session). A walkthrough of one engine or one kind
  * of synced source is listed in a file of its own (`withSources`).
  */
 const WALKTHROUGHS = [
   { name: "foundation", script: "foundation.steps", sizes: "desktop", setsUp: true },
-  { name: "question", script: "question.txt", sizes: "desktop", viewportOnly: true },
+  { name: "question", long: true, script: "question.txt", sizes: "desktop", viewportOnly: true },
   { name: "builder", script: "builder.steps", sizes: "desktop", viewportOnly: true },
   { name: "builder-narrow", script: "builder-narrow.steps", sizes: "narrow", viewportOnly: true },
   { name: "builder-phone", script: "builder-phone.steps", sizes: "phone", viewportOnly: true },
@@ -288,6 +293,7 @@ const WALKTHROUGHS = [
   },
   {
     name: "large-tables",
+    long: true,
     script: "large-tables.steps",
     sizes: "desktop",
     viewportOnly: true,
@@ -316,6 +322,7 @@ const WALKTHROUGHS = [
   },
   {
     name: "base-map",
+    long: true,
     script: "base-map.steps",
     sizes: "desktop",
     viewportOnly: true,
@@ -338,7 +345,7 @@ const WALKTHROUGHS = [
     viewportOnly: true,
   },
   { name: "changed-person", script: "changed-person.mjs" },
-  { name: "public-links", script: "public-links.mjs" },
+  { name: "public-links", long: true, script: "public-links.mjs" },
   { name: "distribution-relations", script: "distribution-relations.mjs" },
   {
     name: "subscriptions",
@@ -353,6 +360,7 @@ const WALKTHROUGHS = [
   },
   {
     name: "time-and-place-charts",
+    long: true,
     script: "time-and-place-charts.mjs",
     prepare: { script: "time-and-place-charts-prepare.mjs", dataDir: true },
   },
@@ -411,6 +419,7 @@ function parseArgs(argv) {
     themes: ["light"],
     only: null,
     together: false,
+    lanes: 4,
     out: join(ROOT, "tmp/walkthroughs"),
     keep: false,
   };
@@ -430,7 +439,12 @@ function parseArgs(argv) {
           "walkthrough",
         );
       } else if (arg === "--out") options.out = resolve(value);
-      else throw new Error(`Unknown or incomplete option ${arg}.`);
+      else if (arg === "--lanes") {
+        options.lanes = Number(value);
+        if (!Number.isInteger(options.lanes) || options.lanes < 1) {
+          throw new Error("--lanes takes how many installations to walk at once: 1 or more.");
+        }
+      } else throw new Error(`Unknown or incomplete option ${arg}.`);
     }
   }
   return options;
@@ -460,6 +474,24 @@ function chosen(only) {
     if (names.has(each.name)) for (const needed of each.needs ?? []) names.add(needed);
   }
   return ALL.filter((each) => names.has(each.name));
+}
+
+/**
+ * The walkthroughs as what one installation walks whole: each that needs no
+ * other, followed by those that need it, in their order. The one that sets
+ * the installation up is first, then those that take minutes.
+ */
+function chains(walkthroughs) {
+  const chains = [];
+  for (const each of walkthroughs) {
+    const needed = chains.find((chain) =>
+      chain.some((earlier) => each.needs?.includes(earlier.name)),
+    );
+    if (needed) needed.push(each);
+    else chains.push([each]);
+  }
+  const rank = ([first]) => (first.setsUp ? 0 : first.long ? 1 : 2);
+  return chains.sort((a, b) => rank(a) - rank(b));
 }
 
 /**
@@ -548,16 +580,28 @@ function exported(printed) {
   return variables;
 }
 
-/** Runs the chosen walkthroughs on one new installation; returns each one's outcome. */
-async function installation(theme, walkthroughs, options) {
+/** Walks a theme: its lanes take what waits, chain by chain; returns each walkthrough's outcome. */
+async function walkTheme(theme, walkthroughs, options) {
   const out = join(options.out, theme);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  const dataDir = join(out, "data");
-  const serverLog = join(out, "server.log");
-  // Themes walked together take the port asked for, and those after it.
+  const waiting = chains(walkthroughs);
+  const lanes = Math.min(options.lanes, waiting.length);
+  // Each lane starts with a chain of its own: the first has the one that sets up.
+  const walks = waiting
+    .splice(0, lanes)
+    .map((chain, lane) => installation({ theme, out, lane, chain, waiting }, options));
+  return (await Promise.all(walks)).flat();
+}
+
+/** Walks `chain` on one new installation, then what still waits; returns each one's outcome. */
+async function installation({ theme, out, lane, chain, waiting }, options) {
+  const dataDir = join(out, `data-${lane}`);
+  const serverLog = join(out, `server-${lane}.log`);
+  // Installations walked at once take the port asked for, and those after it.
   const asked = Number(process.env.NOVI_WALKTHROUGH_PORT) || 0;
-  const port = asked && options.together ? asked + options.themes.indexOf(theme) : asked;
+  const before = options.together ? options.themes.indexOf(theme) * options.lanes : 0;
+  const port = asked ? asked + before + lane : 0;
   const server = await startServer(dataDir, serverLog, port ? { NOVI_PORT: String(port) } : {});
   if (server.token === null) {
     await server.stop();
@@ -571,12 +615,16 @@ async function installation(theme, walkthroughs, options) {
   const outcomes = [];
   try {
     // Where no walkthrough does it through the page.
-    if (!walkthroughs.some((each) => each.setsUp)) {
+    if (!chain.some((each) => each.setsUp)) {
       await setUp(server.base, server.token);
       await sampleRead(server.base);
     }
     const failed = new Set();
-    for (const each of walkthroughs) {
+    const walkthroughs = [...chain];
+    for (;;) {
+      if (walkthroughs.length === 0) walkthroughs.push(...(waiting.shift() ?? []));
+      const each = walkthroughs.shift();
+      if (each === undefined) break;
       const log = join(out, `${each.name}.log`);
       const started = Date.now();
       const outcome = (ok, why) => {
@@ -721,7 +769,7 @@ async function main() {
     await buildWebApp(options.out);
   }
   const outcomes = [];
-  const walk = (theme) => installation(theme, walkthroughs, options);
+  const walk = (theme) => walkTheme(theme, walkthroughs, options);
   if (options.together) outcomes.push(...(await Promise.all(options.themes.map(walk))).flat());
   else for (const theme of options.themes) outcomes.push(...(await walk(theme)));
   const failed = outcomes.filter((each) => !each.ok);

@@ -57,7 +57,7 @@ function run(command, args, cwd) {
 function compile(config) {
   let account;
   try {
-    account = execFileSync("npx", ["tsc", "-p", config, "--explainFiles"], {
+    account = execFileSync("npx", ["tsc", "-p", config, "--explainFiles", "--pretty", "false"], {
       cwd: checkout,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "inherit"],

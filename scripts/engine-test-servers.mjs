@@ -66,6 +66,9 @@ export async function checkStartedFor(file, startedFor) {
   }
 }
 
+/** The projects whose servers were started: one that extends its package's setup names this file twice. */
+const ready = new WeakSet();
+
 /**
  * Starts the servers the tests of `project` run on, one after another, and
  * returns what stops them. Refuses a server's file that does not say what it
@@ -73,9 +76,16 @@ export async function checkStartedFor(file, startedFor) {
  * be skipped for want of it.
  */
 export default async function setup(project) {
+  if (ready.has(project)) return;
+  ready.add(project);
   const home = relative(ROOT, project.config.root);
-  // A package's own setup runs once for all its projects.
-  const here = project.isRootProject() ? home : `${home}:${project.name}`;
+  const known = await served();
+  // Named with its package in a run of every package (`pnpm test`): `@novi/server (engines)`.
+  const own = `${home}:${/\((.+)\)$/.exec(project.name)?.[1] ?? project.name}`;
+  // In a package's own run, its setup runs once for all its projects, beside one's own. In a
+  // run of every package there is no setup but each project's.
+  const alone = project.vitest.config.root === project.config.root;
+  const names = known.includes(own) ? (alone ? [own] : [home, own]) : [home];
   const started = [];
   const stop = async () => {
     for (const server of started.reverse()) await server.teardown();
@@ -87,11 +97,12 @@ export default async function setup(project) {
       const own = `?project=${encodeURIComponent(project.name)}`;
       const server = await import(`${pathToFileURL(join(HERE, name)).href}${own}`);
       await checkStartedFor(name, server.startedFor);
-      if (!server.startedFor.includes(here)) continue;
+      if (!server.startedFor.some((name) => names.includes(name))) continue;
       started.push(server);
       await server.setup(project);
     }
-    if (started.length === 0) throw new Error(`No server is started for the tests of ${here}.`);
+    if (started.length === 0)
+      throw new Error(`No server is started for the tests of ${names.join(" and ")}.`);
   } catch (error) {
     await stop();
     throw error;
