@@ -1,4 +1,4 @@
-import { formatLocal, type NativeSyntax, NoviError } from "@novi/core";
+import { formatLocal, type NativeSyntax, NoviError, readableCalendar } from "@novi/core";
 import {
   binWriter,
   roundDigits,
@@ -70,6 +70,13 @@ import {
  * 32 bits (`toIntExact`), which 25 days of milliseconds are: a count that may
  * be larger is added in two units (`fromEpoch`, `addMinutes`). Days and
  * months past 32 bits are past every time Trino holds.
+ *
+ * A `timestamp(3) with time zone`, which every instant here is converted to,
+ * ends in the year 73326 (`CLOCK_END`), well before a `date`, a `timestamp`,
+ * or a finer `timestamp with time zone` does, and a cast of a later one
+ * fails the statement. So a conversion gives a missing value for it
+ * (`TRY_CAST`), and a stored time counts as missing where a result shows
+ * none (`keyPresent`).
  */
 
 /** What differs between the products this module writes for. */
@@ -87,13 +94,19 @@ export interface TrinoProduct {
 const UTC = raw("'UTC'");
 const zone = (name: string): Sql => param(name, "zone");
 
-/** A wall-clock time cut to the millisecond, as a `timestamp(3)`: a cast alone would round it. */
-const milliseconds = (local: Sql): Sql =>
-  sql`CAST(DATE_TRUNC('millisecond', ${local}) AS timestamp(3))`;
-
-/** An instant cut to the millisecond, as a `timestamp(3) with time zone`; one held as its UTC reading gets its zone. */
+/**
+ * An instant cut to the millisecond, as a `timestamp(3) with time zone`, or
+ * missing where that type does not reach it; one held as its UTC reading
+ * gets its zone.
+ */
 const zoned = (instant: Sql): Sql =>
-  sql`CAST(DATE_TRUNC('millisecond', ${instant}) AS timestamp(3) with time zone)`;
+  sql`TRY_CAST(DATE_TRUNC('millisecond', ${instant}) AS timestamp(3) with time zone)`;
+
+/**
+ * A wall-clock time cut to the millisecond, as a `timestamp(3)`, or missing
+ * where no instant it could name is one `zoned` reaches.
+ */
+const convertible = (local: Sql): Sql => sql`CAST(${zoned(local)} AS timestamp(3))`;
 
 /** An instant with its zone as the reading of `at`'s clock. */
 const reading = (instant: Sql, at: Sql): Sql =>
@@ -124,8 +137,8 @@ function readWithOffsets(local: Sql, name: string): { first: Sql; second: Sql; a
  * neither, and `first` is the reading with the offset before the change.
  */
 function fromLocal(local: Sql, name: string): Sql {
-  if (name === "UTC") return onUtc(local);
-  const cut = milliseconds(local);
+  if (name === "UTC") return zoned(local);
+  const cut = convertible(local);
   const { first, second, at } = readWithOffsets(cut, name);
   return onUtc(
     sql`(CASE WHEN ${reading(onUtc(first), at)} <> ${cut} AND ${reading(onUtc(second), at)} = ${cut} THEN ${second} ELSE ${first} END)`,
@@ -142,12 +155,13 @@ function fromLocal(local: Sql, name: string): Sql {
  */
 function shownLocal(local: Sql, name: string): Sql {
   if (name === "UTC") return local;
-  const cut = milliseconds(local);
+  const cut = convertible(local);
   const { first, second, at } = readWithOffsets(cut, name);
   return sql`(CASE WHEN ${reading(onUtc(second), at)} = ${cut} THEN ${cut} ELSE ${reading(onUtc(first), at)} END)`;
 }
 
 /** The milliseconds from 1970, either way, that a `timestamp(3) with time zone` holds: 2^51. */
+const CLOCK_END = 2 ** 51;
 const EPOCH_BOUND = raw("2.251799813685248E15");
 const HOUR_MS = raw("3600000");
 
@@ -338,6 +352,48 @@ function storedRead(column: Sql, stored: { databaseType: string | undefined }): 
   return finiteRead(read, raw("-INFINITY()"), raw("INFINITY()"), undefined, true);
 }
 
+/** Milliseconds since 1970 as a UTC reading Trino casts to a time or, its day alone, to a date. */
+const readingText = (at: number): string =>
+  spaced(new Date(at).toISOString().replace(/^\+0*/, "").replace("Z", ""));
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Whether a time kept as `field` says is one a result shows
+ * (`Dialect.keyPresent`): a day or a reading within the result's calendar,
+ * which Trino's go past at both ends, or an instant `zoned` reaches. The
+ * bounds are constants of the column's own kind, so the column is compared
+ * as it is stored.
+ */
+const keyPresent: NonNullable<Dialect["keyPresent"]> = (value, field, settings) => {
+  const { baseType, temporalStorage: storage } = field;
+  if (baseType === "date") {
+    const [start, end] = readableCalendar(settings.reportTimeZone);
+    const day = (index: number) => param(readingText(index * DAY_MS).replace(/ .*$/, ""), "date");
+    return sql`(${value} BETWEEN ${day(Math.ceil(start / DAY_MS))} AND ${day(Math.floor(end / DAY_MS))})`;
+  }
+  if (baseType !== "datetime") return undefined;
+  if (storage === "iso-text" || storage === "epoch-ms" || storage === "epoch-seconds") {
+    return undefined;
+  }
+  const type = field.databaseType ?? "";
+  // This type is `zoned`'s own, and holds nothing past it.
+  if (/^timestamp\([0-3]\) with time zone$/i.test(type)) return undefined;
+  const withZone = /timestamptz|with time zone/i.test(type);
+  // Up to the next millisecond, for the digits a finer time has past the last. A zone's
+  // calendar ends on a whole second, and the millisecond after it may be past JavaScript's dates.
+  let [start, past] = [readingText(-CLOCK_END), readingText(CLOCK_END)];
+  if (!withZone && storage !== "instant") {
+    const [first, last] = readableCalendar(settings.sourceTimeZone);
+    [start, past] = [readingText(first), readingText(last).replace(/000$/, "001")];
+  }
+  const bound = (text: string) =>
+    withZone
+      ? sql`CAST(${param(`${text} UTC`, "text")} AS timestamp(6) with time zone)`
+      : param(text, "local");
+  return sql`(${value} >= ${bound(start)} AND ${value} < ${bound(past)})`;
+};
+
 /** The digits of a second a type of time holds: 3 where the type does not say. */
 function secondDigits(databaseType: string): number {
   const found = /^timestamp(?:\((\d{1,2})\))?/i.exec(databaseType);
@@ -461,6 +517,7 @@ export function trinoFamily(product: TrinoProduct): Dialect {
         }
       },
       ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+      readableWithinCalendar: true,
       finerThanMilliseconds: (type) => !/^timestamp/i.test(type) || secondDigits(type) > 3,
       storedInstant: null,
       // A named zone's text has one reading for two instants when clocks go back, so an instant
@@ -537,6 +594,7 @@ export function trinoFamily(product: TrinoProduct): Dialect {
     limit: limitClause,
     offset: offsetClause,
     offsetFirst: true,
+    keyPresent,
     keyTypes: [
       { baseType: "integer", pattern: "tinyint|smallint|integer|int|bigint", group: "whole" },
       {

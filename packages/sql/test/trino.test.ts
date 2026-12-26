@@ -1,10 +1,12 @@
 import type {
+  BaseType,
   ColumnInfo,
   Expr,
   NativeQuery,
   QueryColumn,
   Stage,
   StructuredQuery,
+  TemporalStorage,
 } from "@novi/core";
 import { call, col, custom, lit, metadataFrom, type RelationInfo } from "@novi/core";
 import { lex, resolve } from "@novi/query";
@@ -337,6 +339,65 @@ describe("Trino statements", { meta: { engine: "trino" } }, () => {
     expect(alike.request.text).toMatch(/ \(c0, \w+\) AS \(/);
   });
 
+  it("read a stored time as missing past what a result, or the type instants are converted to, holds", () => {
+    const zones = {
+      reportTimeZone: "America/New_York",
+      sourceTimeZone: "UTC",
+      weekStart: 1,
+    } as const;
+    const present = (
+      baseType: BaseType,
+      databaseType: string,
+      temporalStorage: TemporalStorage,
+    ) => {
+      const kept = { baseType, databaseType, temporalStorage };
+      const test = trino.keyPresent?.(raw("t"), kept, zones, "reference");
+      if (test === undefined) return undefined;
+      const { text, params } = render(test, trino);
+      return [text, ...params];
+    };
+    expect(present("date", "date", "date")).toEqual([
+      "(t BETWEEN CAST(? AS date) AND CAST(? AS date))",
+      "-271821-04-22",
+      "275760-09-12",
+    ]);
+    const readings = "(t >= CAST(? AS timestamp(3)) AND t < CAST(? AS timestamp(3)))";
+    expect(present("datetime", "timestamp(6)", "local")).toEqual([
+      readings,
+      "-271821-04-20 00:00:00.000",
+      "275760-09-13 00:00:00.001",
+    ]);
+    // 2^51 milliseconds from 1970, either way.
+    const ends = ["-069387-04-22 03:45:14.752", "73326-09-11 20:14:45.248"];
+    expect(present("datetime", "timestamp(6)", "instant")).toEqual([readings, ...ends]);
+    const bound = "CAST(CAST(? AS varchar) AS timestamp(6) with time zone)";
+    expect(present("datetime", "timestamp(6) with time zone", "instant")).toEqual([
+      `(t >= ${bound} AND t < ${bound})`,
+      ...ends.map((end) => `${end} UTC`),
+    ]);
+    // The type itself holds none past them.
+    expect(present("datetime", "timestamp(3) with time zone", "instant")).toBeUndefined();
+  });
+
+  it("convert to an instant by a cast that gives a missing value where it cannot", () => {
+    const { time } = trino;
+    const of = (value: Sql) => render(value, trino).text;
+    const local = raw("t");
+    for (const text of [
+      of(time.output(local, "instant")),
+      of(time.toLocal(local, "Europe/Paris")),
+      of(time.epochMilliseconds(local)),
+      ...["UTC", "Europe/Paris"].map((zone) => of(time.fromLocal(local, zone))),
+      of(time.shownLocal(local, "Europe/Paris")),
+    ]) {
+      expect(text).toContain(
+        "TRY_CAST(DATE_TRUNC('millisecond', t) AS timestamp(3) with time zone)",
+      );
+      // Nothing reads the time but that cast: every other step takes what it gives.
+      expect(text.replaceAll("TRY_CAST(DATE_TRUNC('millisecond', t)", "")).not.toMatch(/\bt\b/);
+    }
+  });
+
   it("are read by its own lexer: `?` a placeholder, no comment within a comment, `$$` strings", () => {
     const kinds = lex(
       "SELECT ? , 'it''s ?', \"a?b\" /* /* ? */ , $$ ? $$",
@@ -403,9 +464,9 @@ describe("the stand-ins", { meta: { engine: "trino" } }, () => {
     );
     expect(
       onDuckdb(
-        "CAST(AT_TIMEZONE(CAST(DATE_TRUNC('millisecond', x) AS timestamp(3) with time zone), CAST(? AS varchar)) AS timestamp(3))",
+        "CAST(AT_TIMEZONE(TRY_CAST(DATE_TRUNC('millisecond', x) AS timestamp(3) with time zone), CAST(? AS varchar)) AS timestamp(3))",
       ),
-    ).toBe("TIMEZONE(CAST($1 AS varchar), CAST(DATE_TRUNC('millisecond', x) AS TIMESTAMPTZ))");
+    ).toBe("TIMEZONE(CAST($1 AS varchar), TRY_CAST(DATE_TRUNC('millisecond', x) AS TIMESTAMPTZ))");
     // Values keep the places they are bound in, though the calls name them in another order.
     expect(onDuckdb("SELECT '?', WITH_TIMEZONE(CAST(? AS timestamp(3)), ?), ?")).toBe(
       "SELECT '?', TIMEZONE($2, CAST($1 AS TIMESTAMP)), $3",

@@ -1818,6 +1818,7 @@ What Trino's documentation and source say, beside the others' answers:
 | How are values bound? | By no typed parameter: `EXECUTE IMMEDIATE '…' USING` takes an expression for each `?` | One function writes each value as a constant, held by a test of every kind and of text that tries to end one; the statement casts it |
 | Does a cast between times round? | To the digits kept: `23:59:59.9999` becomes the next day | Cut with `DATE_TRUNC` before every cast |
 | What does a zone conversion give at a clock change? | Not documented from a zone (`with_timezone`); from UTC it is a reading | Conversions from UTC only, checked a day before and after |
+| How far does a time go? | A `date`, a `timestamp`, and a `timestamp(6) with time zone` go past the result's calendar at both ends; a `timestamp(3) with time zone` holds 2^51 milliseconds either way (the year 73326), and a cast of a later one fails | Instants are converted by `TRY_CAST`, and `keyPresent` tests both ends, so a time no result shows is missing everywhere |
 | Do narrow whole numbers overflow? | `tinyint + tinyint` is a `tinyint`, and fails past it | Whole-number arithmetic in `bigint` |
 | What does `TRIM` take away? | Every kind of white space | Spaces alone, by a regular expression |
 | What does a pattern's `$` match? | The end, or just before a final line's end | `\A` and `\z` |

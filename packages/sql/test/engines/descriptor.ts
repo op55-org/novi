@@ -35,8 +35,11 @@ export interface EngineDescriptor {
   keys: {
     /** Present counts (seconds, milliseconds) shown as missing, or why none can be stored. */
     blankEpoch: [NonNullable<SqlParam>, NonNullable<SqlParam>] | string;
-    /** A day, local time and instant read as missing, or why those cases do not exist. */
-    blankCalendar: [NonNullable<SqlParam>, NonNullable<SqlParam>, NonNullable<SqlParam>] | string;
+    /**
+     * A day, local time and instant read as missing, or why those cases do not exist. An
+     * instant is null where its usual type holds none; `blankEnds` then names the type that does.
+     */
+    blankCalendar: [NonNullable<SqlParam>, NonNullable<SqlParam>, SqlParam] | string;
     /** Types of time that keep more than one value read as missing, such as either infinity. */
     blankEnds?: readonly {
       name: string;

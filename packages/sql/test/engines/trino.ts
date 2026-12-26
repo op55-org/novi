@@ -203,6 +203,41 @@ export const TRINO: EngineDescriptor = {
       ["datetime", "timestamptz", "timestamptz"],
       ["json", null, "json", "array(bigint)", "map(varchar, bigint)", "row(a bigint)"],
     ],
+    // Within the result's calendar, and past the last instant of a `timestamp(3) with time zone`.
+    blankEpoch: [3_000_000_000_000, 3_000_000_000_000_000],
+    // That type ends in the year 73326: only a finer one holds an instant no result shows.
+    blankCalendar: ["300000-01-01", "290000-01-01 00:00:00", null],
+    // Trino's times go past the result's calendar at its start too.
+    blankEnds: [
+      {
+        name: "ends_date",
+        base: "date",
+        type: "date",
+        storage: "date",
+        blanks: ["-300000-01-01", "300000-01-01"],
+      },
+      {
+        name: "ends_local",
+        base: "datetime",
+        type: "timestamp(6)",
+        storage: "local",
+        blanks: ["-280000-01-01 00:00:00", "290000-01-01 00:00:00"],
+      },
+      {
+        name: "ends_utc_reading",
+        base: "datetime",
+        type: "timestamp(6)",
+        storage: "instant",
+        blanks: ["-280000-01-01 00:00:00", "290000-01-01 00:00:00"],
+      },
+      {
+        name: "ends_instant",
+        base: "datetime",
+        type: "timestamp(6) with time zone",
+        storage: "instant",
+        blanks: ["-280000-01-01 00:00:00 UTC", "290000-01-01 00:00:00 UTC"],
+      },
+    ],
     doubles: true,
     numbers: "whole",
   },

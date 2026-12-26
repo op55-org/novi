@@ -26,7 +26,8 @@
  * | `SELECT * FROM (…) AS d LIMIT 0` | `(…) LIMIT 0`: DuckDB renames a name a subquery repeats, and Trino keeps both |
  *
  * What DuckDB does differently and the stand-ins cannot show: Trino's casts
- * round a time to fewer digits, its decimals' types grow with arithmetic
+ * round a time to fewer digits, and fail for an instant past the year 73326
+ * cast to three (`TRY_CAST` gives a missing value), its decimals' types grow with arithmetic
  * and fail past 38 digits, its sums of whole numbers fail past 64 bits,
  * comparisons with not-a-number are false there, and its regular
  * expressions are Java's.
