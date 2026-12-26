@@ -12,11 +12,7 @@ const say = (said: Said) => parentPort?.postMessage(said);
 
 parentPort?.on("message", async (request: PictureRequest) => {
   try {
-    const charts = await registry;
-    // Loaded before the drawing's time begins. What is wrong with it, the drawing says.
-    await charts.load(request.choice.type).catch(() => {});
-    say(DRAWING_BEGINS);
-    say(await draw(charts, request, coverage));
+    say(await draw(await registry, request, coverage, () => say(DRAWING_BEGINS)));
   } catch {
     say(null);
   }

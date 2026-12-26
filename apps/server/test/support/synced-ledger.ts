@@ -211,7 +211,7 @@ export function ledgerServer() {
     return row;
   }
 
-  /** One pass of the source's sync, as its job runs it. */
+  /** One pass of the source's sync, as its job runs it: its outcome, or the error it threw. */
   const pass = (id: string, budgetMs?: number) =>
     syncCopy(server.services, id, {
       jobId: "0193b000-0000-7000-8000-0000000000c1",

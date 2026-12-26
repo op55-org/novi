@@ -5,13 +5,14 @@ import {
   drawPicture,
   drawsAsPicture,
   drawVisualization,
+  drawWith,
   gridModelOptions,
+  loadChosen,
   noticeTexts,
   pivotModelOptions,
   TABLE_VISUALIZATION,
   type ToldAsTable,
   toHercegTable,
-  upgradeSettings,
   type VisualizationRegistry,
 } from "@novi/viz";
 import { Resvg } from "@resvg/resvg-js";
@@ -35,11 +36,15 @@ export function rasterize(svg: string) {
   return image.render().asPng();
 }
 
-/** Build a drawing from a result that was authorized for this recipient, with the server's visualizations. */
+/**
+ * Build a drawing from a result that was authorized for this recipient, with the server's
+ * visualizations. `begins` is called once all it may be drawn with is loaded.
+ */
 export async function draw(
   registry: VisualizationRegistry,
   { title, result, choice, locale }: PictureRequest,
   coverage: Uint8Array = fontCoverage(),
+  begins: () => void = () => {},
 ): Promise<Answer> {
   const context = {
     theme: "light" as const,
@@ -49,22 +54,23 @@ export async function draw(
     timeZone: result.timeZone,
     mode: "static" as const,
   };
-  const drawn = await drawVisualization(registry, result, choice, context);
-  const { type } = drawn;
+  const { type, implementation, settings, stats } = await loadChosen(registry, result, choice);
+  // What a picture that cannot write all its text is shown as.
+  if (registry.get(TABLE_VISUALIZATION)) await registry.load(TABLE_VISUALIZATION);
+  begins();
+  const drawn = drawWith(implementation, type, result, settings, context, stats);
   let { drawing } = drawn;
   let chart: ToldAsTable | null = null;
   if (drawsAsPicture(drawing)) {
-    const impl = await registry.load(type);
-    const stored = upgradeSettings(impl, choice.settings, choice.version);
     const picture = drawPicture(
-      impl,
+      implementation,
       type,
       result,
-      stored,
+      settings,
       { ...context, title, separateNotes: true },
-      drawn.stats,
+      stats,
     );
-    chart = asTable(impl, drawn, result, stored);
+    chart = asTable(implementation, drawn, result, settings);
     const shown = new Set(chart.columns);
     const labelsFit = result.data.every((data, i) => {
       if (!shown.has(result.columns[i]?.name ?? "")) return true;
