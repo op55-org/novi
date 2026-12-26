@@ -173,14 +173,10 @@ export function ticksOf(read: DrawingRead, side: boolean): Writing[] {
 
 /** A category's keys in the result's order: as rows first hold them, the empty group last. */
 export function keysInOrder(result: ResultSet, field: string): string[] {
-  const keys: string[] = [];
-  for (let row = 0; row < result.rowCount; row++) {
-    const key = keyOf(rowValue(result, field, row));
-    if (!keys.includes(key)) keys.push(key);
-  }
-  const empty = keys.indexOf(EMPTY);
-  if (empty >= 0) keys.push(...keys.splice(empty, 1));
-  return keys;
+  const keys = new Set<string>();
+  for (let row = 0; row < result.rowCount; row++) keys.add(keyOf(rowValue(result, field, row)));
+  if (keys.delete(EMPTY)) keys.add(EMPTY);
+  return [...keys];
 }
 
 const asNumber = (text: string | undefined): number | undefined =>
