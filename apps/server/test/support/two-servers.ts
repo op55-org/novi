@@ -6,8 +6,10 @@ import {
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
+import { DATABASE_LIMITS } from "../../src/db/limits.ts";
 import { auditEvents, subscriptions } from "../../src/db/schema.ts";
 import { type ClusterDatabaseKind, startCluster } from "./cluster.ts";
+import "./drawing.ts";
 import { manualClock } from "./server.ts";
 import { smtpServer } from "./smtp.ts";
 import { confirmed } from "./subscribing.ts";
@@ -19,6 +21,13 @@ import { confirmed } from "./subscribing.ts";
  * London and UTC agree; the queue and the database keep the real time.
  */
 export async function twoServers(database: ClusterDatabaseKind) {
+  // The tests hold a transaction of one server while the other sends: the database ends it for
+  // nothing but a test that hangs.
+  vi.spyOn(
+    DATABASE_LIMITS as { idleInTransactionMs: number },
+    "idleInTransactionMs",
+    "get",
+  ).mockReturnValue(120_000);
   const c = await startCluster({ servers: 2, database, statementLimit: 4, delayMs: 1 });
   const options: Parameters<typeof smtpServer>[0] = {};
   const relay = await smtpServer(options);

@@ -10,23 +10,19 @@ import { CLUSTER_DATABASES } from "./support/cluster.ts";
 import { manualClock } from "./support/server.ts";
 import { confirmed } from "./support/subscribing.ts";
 import { type TwoServers, twoServers } from "./support/two-servers.ts";
-import { opening } from "./support/waiting.ts";
+import { opening, waitFor } from "./support/waiting.ts";
 
 // What one server leaves to another: a copy on its way, a time it sent, and what it promised.
 
 const test = (name: string, run: (w: TwoServers) => Promise<void>) =>
-  it.each(CLUSTER_DATABASES)(
-    `${name} on %s`,
-    async (database) => {
-      const w = await twoServers(database);
-      try {
-        await run(w);
-      } finally {
-        await w.close();
-      }
-    },
-    90_000,
-  );
+  it.each(CLUSTER_DATABASES)(`${name} on %s`, async (database) => {
+    const w = await twoServers(database);
+    try {
+      await run(w);
+    } finally {
+      await w.close();
+    }
+  });
 
 const DOUBTFUL = "0 of 1 sent. 1 not confirmed. A message may have arrived.";
 const sendNow = ({ admin, id }: TwoServers) =>
@@ -104,7 +100,7 @@ test("a copy the relay never had when its server stopped is sent by the next", a
   options.holdData = true;
   await sendNow(w);
   const first = a.jobs.runNext();
-  await vi.waitFor(() => expect(asked()).toBe(before + 1), { timeout: 30_000, interval: 20 });
+  await waitFor(() => asked() === before + 1, "the copy's handoff");
   await a.jobs.stop();
   await first;
   // Its server says so, and that is what lets the next one send it.
@@ -124,14 +120,14 @@ test("a copy sent a second time and cut off again is not sent a third time", asy
   options.holdData = true;
   await sendNow(w);
   const first = a.jobs.runNext();
-  await vi.waitFor(() => expect(asked()).toBe(before + 1), { timeout: 30_000, interval: 20 });
+  await waitFor(() => asked() === before + 1, "the copy's handoff");
   await a.jobs.stop();
   await first;
   options.holdData = false;
   options.holdAnswer = true;
   const second = takeOver(w);
   // The first message is the channel's own test.
-  await vi.waitFor(() => expect(relay.messages).toHaveLength(2), { timeout: 30_000, interval: 20 });
+  await waitFor(() => relay.messages.length === 2, "the relay's copy");
   await b.jobs.stop();
   await second;
   // What the first server wrote says nothing of the second copy.
@@ -149,7 +145,7 @@ test("a copy the relay had and had not answered when its server stopped is not s
   await sendNow(w);
   const first = a.jobs.runNext();
   // The first message is the channel's own test.
-  await vi.waitFor(() => expect(relay.messages).toHaveLength(2), { timeout: 30_000, interval: 20 });
+  await waitFor(() => relay.messages.length === 2, "the relay's copy");
   await a.jobs.stop();
   await first;
   expect(await receipts(w)).toEqual([{ outcome: null, finishedAt: null, retryTokenHash: null }]);
@@ -227,7 +223,7 @@ test("what a server saw of its own handoff says nothing of the one another serve
     const offers = () => relay.commands.filter((command) => command === "DATA").length;
     const before = offers();
     const first = a.jobs.runNext();
-    await vi.waitFor(() => expect(offers()).toBe(before + 1), { timeout: 25_000 });
+    await waitFor(() => offers() === before + 1, "the copy's handoff");
     // Stopped before the relay had the message, it writes "failed", and never hears that it did.
     vi.spyOn(a.db, "transaction").mockImplementation(async (work, settings) => {
       if (lost) await resume.promise;
@@ -239,12 +235,12 @@ test("what a server saw of its own handoff says nothing of the one another serve
       return result;
     });
     const stopping = a.jobs.stop();
-    await vi.waitFor(() => expect(lost).toBe(true), { timeout: 10_000 });
+    await waitFor(() => lost, "the lost answer");
     options.holdData = false;
     options.holdAnswer = true;
     const second = takeOver(w);
     try {
-      await vi.waitFor(() => expect(relay.messages).toHaveLength(2), { timeout: 25_000 });
+      await waitFor(() => relay.messages.length === 2, "the relay's copy");
       resume.open();
       await Promise.all([first, stopping]);
       expect(await receipts(w)).toMatchObject([{ outcome: null, finishedAt: null }]);

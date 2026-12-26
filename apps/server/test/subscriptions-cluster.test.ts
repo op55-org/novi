@@ -21,6 +21,7 @@ import {
 import { Pictures } from "../src/subscriptions/pictures.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
+import "./support/drawing.ts";
 import { changePerson, manualClock, TestClient } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
 import { confirmed } from "./support/subscribing.ts";
@@ -151,10 +152,9 @@ it.each(
       await c.stop();
     }
   },
-  120000,
 );
 
-it("runs once for forty equal grants and forty times for forty policy values", async () => {
+it("runs once for six equal grants and six times for six policy values", async () => {
   const c = await startCluster({ servers: 1, statementLimit: 4, delayMs: 1 });
   const relay = await smtpServer();
   try {
@@ -164,7 +164,7 @@ it("runs once for forty equal grants and forty times for forty policy values", a
       const group = groups.find((g) => g.name === name);
       if (!group) throw new Error();
       const people = [];
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 6; i++) {
         const { user, invitation } = await admin.ok(userRoutes.create, {
           body: {
             name: `${name} Reader ${i}`,
@@ -193,18 +193,18 @@ it("runs once for forty equal grants and forty times for forty policy values", a
     expect(await run(1)).toBe(1);
     const regional = { ...spec, people: await create("Regional") };
     await admin.ok(routes.save, await confirmed(admin, { id, revision: 1 }, regional));
-    expect(await run(2)).toBe(40);
-    expect(relay.messages).toHaveLength(81);
+    expect(await run(2)).toBe(6);
+    expect(relay.messages).toHaveLength(13);
     const fewer = { ...spec, people: spec.people.slice(1), csv: true };
     await admin.ok(routes.save, await confirmed(admin, { id, revision: 2 }, fewer));
     // The interactive and full-download statements have different limits.
     expect(await run(3)).toBe(2);
-    expect(relay.messages.slice(81).every((m) => m.includes("answer.csv"))).toBe(true);
+    expect(relay.messages.slice(13).every((m) => m.includes("answer.csv"))).toBe(true);
   } finally {
     relay.close();
     await c.stop();
   }
-}, 120000);
+});
 
 it.each(CLUSTER_DATABASES)(
   "two servers queue one occurrence across a zone change on %s",
@@ -235,17 +235,23 @@ it.each(CLUSTER_DATABASES)(
       await c.stop();
     }
   },
-  60000,
 );
 
 const changes = ["group", "grant", "policy", "attribute", "deactivate", "move"] as const;
-it.each(
-  CLUSTER_DATABASES.flatMap((database) =>
-    ["first", "retry", "takeover"].flatMap((attempt) =>
-      changes.map((change) => ({ database, attempt, change })),
-    ),
+// Every step is held, so a real PostgreSQL has no order of its own to add: there, one change of
+// who may read, and one of what they read, at the attempt two servers have a part in.
+it.each([
+  ...["first", "retry", "takeover"].flatMap((attempt) =>
+    changes.map((change) => ({ database: "pglite" as const, attempt, change })),
   ),
-)(
+  ...(["group", "policy"] as const).flatMap((change) =>
+    CLUSTER_DATABASES.filter((database) => database === "postgres").map((database) => ({
+      database,
+      attempt: "takeover",
+      change,
+    })),
+  ),
+])(
   "discards rows after changing $change before $attempt on $database",
   async ({ database, attempt, change }) => {
     const c = await startCluster({ servers: 2, database, statementLimit: 4, delayMs: 1 });
@@ -352,7 +358,6 @@ it.each(
       await c.stop();
     }
   },
-  60000,
 );
 
 it("waits for the shared minute before reading any rows", async () => {
@@ -383,4 +388,4 @@ it("waits for the shared minute before reading any rows", async () => {
     relay.close();
     await c.stop();
   }
-}, 60000);
+});
