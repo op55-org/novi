@@ -444,7 +444,8 @@ describe("a combined download", () => {
   beforeAll(async () => {
     world = await buildCombinedWorld({
       numbers: 5_000,
-      runLimits: { maxResultBytes: 2_000_000, queueWaitMs: 2_000 },
+      // Two at once wait for each other, which nothing here is to end.
+      runLimits: { maxResultBytes: 2_000_000, queueWaitMs: 120_000 },
     });
   });
   afterAll(() => world?.stop());
