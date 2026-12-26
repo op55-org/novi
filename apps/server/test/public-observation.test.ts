@@ -21,7 +21,7 @@ describe("SQL at publication", () => {
     db = new DatabaseSync(world.samplePath);
     db.exec("CREATE TABLE weeks(day DATE); INSERT INTO weeks VALUES ('2026-03-01')");
     await syncDatasource(world.server.services, world.ids.source);
-  }, 60000);
+  });
   afterAll(async () => {
     db?.close();
     await world?.stop();

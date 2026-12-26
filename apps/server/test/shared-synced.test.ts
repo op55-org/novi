@@ -22,7 +22,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { dataSources, storedResults } from "../src/db/schema.ts";
 import { type EngineDefinition, syncedEngine } from "../src/engines.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
-import { opening, run, waitFor } from "./support/cluster-runs.ts";
+import { run } from "./support/cluster-runs.ts";
+import { opening, waitFor } from "./support/waiting.ts";
 
 /**
  * A synced source on servers that share the application database and the
@@ -192,9 +193,7 @@ async function withLedger(options: {
 
 for (const database of CLUSTER_DATABASES) {
   describe(`a synced source on two servers sharing its copies, on ${database}`, () => {
-    it("holds its statement limit on each server, which reads the copy on its own disk", {
-      timeout: 120_000,
-    }, async () => {
+    it("holds its statement limit on each server, which reads the copy on its own disk", async () => {
       const LIMIT = 2;
       const { on, id, ask } = await withLedger({ database, statementLimit: LIMIT });
       const gate = opening();
@@ -203,7 +202,7 @@ for (const database of CLUSTER_DATABASES) {
         ask(index % 2, `SELECT count(*) + ${index} AS n FROM entries`),
       );
       // Each server runs its limit at once: nothing they share is divided.
-      await waitFor(() => statements.running === 2 * LIMIT, 60_000);
+      await waitFor(() => statements.running === 2 * LIMIT);
       const eachThen = on.servers.map((server) =>
         server.novi.services.pipeline.gate.running(`source:${id}`),
       );
@@ -217,9 +216,7 @@ for (const database of CLUSTER_DATABASES) {
       expect(on.servers.every((server) => !server.dead)).toBe(true);
     });
 
-    it("serves no result of the copy before as the next copy's, on the server that synced or another", {
-      timeout: 120_000,
-    }, async () => {
+    it("serves no result of the copy before as the next copy's, on the server that synced or another", async () => {
       const { ask, syncAgain } = await withLedger({
         database,
         statementLimit: 4,
@@ -241,9 +238,7 @@ for (const database of CLUSTER_DATABASES) {
       }
     });
 
-    it("ends a window's reading on a copy published while the window waited, before its statement runs", {
-      timeout: 120_000,
-    }, async () => {
+    it("ends a window's reading on a copy published while the window waited, before its statement runs", async () => {
       const { on, id, native, syncAgain, ask } = await withLedger({ database, statementLimit: 1 });
       const client = on.client(1, "admin");
       const query = native("SELECT id, amount FROM entries");
@@ -279,10 +274,10 @@ for (const database of CLUSTER_DATABASES) {
       const gate = opening();
       statements.holdNext = gate.promise;
       const holding = ask(1, "SELECT 'holds the place' AS seen");
-      await waitFor(() => statements.running === 1, 60_000);
+      await waitFor(() => statements.running === 1);
       const gateOf1 = on.servers[1]?.novi.services.pipeline.gate;
       const waiting = window(first.next, first.reading.token);
-      await waitFor(() => gateOf1?.waiting(`source:${id}`) === 1, 60_000);
+      await waitFor(() => gateOf1?.waiting(`source:${id}`) === 1);
       // Server 0 publishes the next copy while it waits.
       service.rows.push({ id: 3, amount: 30 });
       await syncAgain(0);
@@ -297,9 +292,7 @@ for (const database of CLUSTER_DATABASES) {
       expect(statements.started).toBe(before);
     });
 
-    it("answers a run that waited through a publish from the copy it read, and keeps it for no copy", {
-      timeout: 120_000,
-    }, async () => {
+    it("answers a run that waited through a publish from the copy it read, and keeps it for no copy", async () => {
       const { on, id, ask, syncAgain, copy } = await withLedger({
         database,
         statementLimit: 1,
@@ -310,10 +303,10 @@ for (const database of CLUSTER_DATABASES) {
       const gate = opening();
       statements.holdNext = gate.promise;
       const holding = ask(1, "SELECT 'holds the place' AS seen");
-      await waitFor(() => statements.running === 1, 60_000);
+      await waitFor(() => statements.running === 1);
       const gateOf1 = on.servers[1]?.novi.services.pipeline.gate;
       const waiting = ask(1, "SELECT count(*) AS n FROM entries");
-      await waitFor(() => gateOf1?.waiting(`source:${id}`) === 1, 60_000);
+      await waitFor(() => gateOf1?.waiting(`source:${id}`) === 1);
 
       // Server 0 publishes the next copy while the question waits, having read the source before it.
       service.rows.push({ id: 3, amount: 30 });

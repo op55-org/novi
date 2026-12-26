@@ -5,7 +5,7 @@ import { beforeAll, describe, expect } from "vitest";
 import { NUMBER_OVERFLOW, NUMBER_UNDERFLOW } from "../src/dialects/common.ts";
 import { compile, type SqlParam, tryCompile } from "../src/index.ts";
 import { type Engine, forEachEngine, run, type Value } from "./engines.ts";
-import { DATASOURCE, type EngineId, nativeTable, schemaOf } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, type EngineId, nativeTable, schemaOf } from "./fixtures.ts";
 import { bindsOrRefuses } from "./harness.ts";
 import { mulberry32 } from "./random.ts";
 
@@ -56,19 +56,8 @@ const COLUMNS: [string, Kind, SqlParam][] = [
 
 function relation(engine: Engine): RelationInfo {
   const types = typesOf(engine);
-  const info = (name: string, kind: Kind): ColumnInfo => ({
-    name,
-    displayName: name,
-    baseType: BASE[kind],
-    databaseType: types[kind],
-    semanticType: null,
-    temporalStorage: null,
-    primaryKey: name === "id",
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
+  const info = (name: string, kind: Kind): ColumnInfo =>
+    describedColumn(name, BASE[kind], types[kind]);
   return {
     schema: schemaOf(engine.id),
     name: TABLE,
@@ -95,7 +84,7 @@ forEachEngine(({ engines, it }) => {
         [COLUMNS.map(([, , value]) => value)],
       );
     }
-  }, 60_000);
+  });
 
   type Outcome = { rows: Value[][] } | { refused: string } | { failed: unknown };
 

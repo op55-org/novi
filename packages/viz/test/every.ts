@@ -28,11 +28,11 @@ import {
 import { ISSUE_MESSAGES, SAID_FOR_ROOM } from "../src/issues.ts";
 import { account, readText, specOf, writesKey } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
-import { readDrawing } from "./drawn.ts";
+import { decoded, readDrawing } from "./drawn.ts";
 import { fixtureResults, render, staticContext, withResources } from "./helpers.ts";
 import { KNOWN, type KnownFault, knows } from "./known.ts";
 import { NOTICES } from "./notices.ts";
-import { decoded, reported } from "./omissions.ts";
+import { reported } from "./omissions.ts";
 import { colorScaleOf } from "./placed.ts";
 import { drawingFaults, MARK_KINDS, MARKS_READ, SIZE } from "./read.ts";
 import { columnsRead, columnsTold, roleFaults } from "./roles.ts";
@@ -1119,8 +1119,7 @@ export function describeEveryVisualization(
             "named as drawing itself, yet it draws marks",
           ).toBeUndefined();
         }
-        // An area chart, with the most results and settings, takes minutes on a busy machine.
-      }, 600_000);
+      });
     }
 
     if (only === undefined) {
@@ -1130,7 +1129,10 @@ export function describeEveryVisualization(
         expect([...said].filter((source) => !known.has(source))).toEqual([]);
         expect(said.size).toBeGreaterThan(part === undefined ? 20 : 0);
       });
+    }
 
+    // One part draws them for the whole suite.
+    if (only === undefined && (part === undefined || part === 0)) {
       it("draws every result as its automatic choice", async () => {
         const failures: string[] = [];
         for (const { name, result } of results) {

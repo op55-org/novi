@@ -136,7 +136,7 @@ describe("a chart of several series, at every size", () => {
       }
       expect(faults).toEqual([]);
       if (checked === 0) expect(definition.id).toBeTypeOf("string");
-    }, 120_000);
+    });
   }
 });
 

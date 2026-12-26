@@ -121,4 +121,4 @@ it("retains a declared text-to-integer key, protects its name, and revives the s
   } finally {
     await world.stop();
   }
-}, 60000);
+});

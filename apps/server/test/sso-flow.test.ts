@@ -484,7 +484,7 @@ describe("limits", () => {
     } finally {
       await limited.stop();
     }
-  }, 120_000);
+  });
 
   it("count the starts from an address that did not end in a sign-in, and an IPv6 address as its /64", async () => {
     const limited = await ssoWorld({ admission: { newPeople: "anyone" } });
@@ -512,5 +512,5 @@ describe("limits", () => {
     } finally {
       await limited.stop();
     }
-  }, 120_000);
+  });
 });

@@ -1,6 +1,5 @@
 import { EventEmitter } from "node:events";
-import { createServer } from "node:net";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BATCH_BYTES, ByteMeter, READ_SLACK } from "../src/batch-bytes.ts";
 import { MARIADB_SERVER } from "../src/drivers/mariadb/driver.ts";
 import { MYSQL_SERVER } from "../src/drivers/mysql/driver.ts";
@@ -21,28 +20,20 @@ import {
   mysqlValue,
   namesADay,
 } from "../src/drivers/mysql-family/types.ts";
-import { type DriverValue, mariadbDriver, mysqlDriver } from "../src/index.ts";
+import { type DriverValue, mariadbDriver, mysqlDriver, type StopOutcome } from "../src/index.ts";
 import { type RunRoom, unboundedRoom } from "../src/room.ts";
 import { RunControl } from "../src/run-control.ts";
 import { contextFor } from "./support/languages.ts";
+import { closedPort } from "./support/loopback.ts";
+import { splits } from "./support/random.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
+import { processorMs, until } from "./support/waiting.ts";
 
 /**
  * The MySQL and MariaDB drivers without a server: what they share, checked
  * on its own. What needs a server is in `mariadb.test.ts`.
  */
-
-function closedPort(): Promise<number> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address !== null ? address.port : 1;
-      server.close(() => resolve(port));
-    });
-  });
-}
 
 const config = (port: number) => ({
   host: "127.0.0.1",
@@ -472,7 +463,7 @@ describe("reading MySQL's rows in batches", () => {
 
   it("reads ahead of the driver by bytes, pausing the connection past READ_SLACK", async () => {
     const { queue, connection } = statement(500, 10_000);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => connection.paused, "the connection is paused");
     // Ten-kilobyte rows: the connection stops after READ_SLACK of them, not 64.
     expect(connection.sent).toBe(Math.floor(READ_SLACK / 10_003) + 1);
     expect(queue.bytes).toBeLessThanOrEqual(READ_SLACK + 10_003);
@@ -488,12 +479,11 @@ describe("reading MySQL's rows in batches", () => {
     expect(connection.pauses).toBeGreaterThan(10);
   });
 
-  it("reads ahead at most READ_AHEAD_ROWS rows however small, and takes each at once", async () => {
+  it("reads ahead at most READ_AHEAD_ROWS rows however small", async () => {
     // One digit a row, as a column of zeros and ones arrives: four bytes to Novi.
     const { queue, connection } = statement(200_000, 0, (n) => [String(n % 2)]);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => connection.paused, "the connection is paused");
     expect(connection.sent).toBe(READ_AHEAD_ROWS + 1);
-    const started = Date.now();
     const meter = new ByteMeter(undefined);
     let read = 0;
     for (;;) {
@@ -503,8 +493,29 @@ describe("reading MySQL's rows in batches", () => {
       if (batch.done) break;
     }
     expect(read).toBe(200_000);
-    // Taking a row does not move the rows behind it.
-    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("takes a row without moving the rows read ahead behind it", async () => {
+    /** What reading 100,000 rows costs where `ahead` of them are read ahead: the least of three. */
+    const cost = async (width: number, ahead: (rows: number) => void) => {
+      const value = "x".repeat(width);
+      let least = Number.POSITIVE_INFINITY;
+      for (let round = 0; round < 3; round++) {
+        const { queue, connection } = statement(100_000, 0, () => [value]);
+        await until(() => connection.paused, "the connection is paused");
+        ahead(queue.length);
+        const took = await processorMs(async () => {
+          const meter = new ByteMeter(undefined);
+          while (!(await readRows(queue, 2000, meter)).done);
+        });
+        least = Math.min(least, took);
+      }
+      return least;
+    };
+    const many = await cost(1, (rows) => expect(rows).toBeGreaterThan(8_000));
+    const few = await cost(100, (rows) => expect(rows).toBeLessThan(700));
+    // A third of the few's, whose rows are longer; twice it, were the many moved for each.
+    expect(many / few).toBeLessThan(1);
   });
 
   it("ends a batch at about BATCH_BYTES, whatever its row count", async () => {
@@ -569,15 +580,6 @@ describe("the MySQL packet gate", () => {
     return Buffer.concat([head, payload]);
   }
 
-  /** A small random number generator, so a failure can be run again. */
-  function random(seed: number): () => number {
-    let state = seed;
-    return () => {
-      state = (state * 1103515245 + 12345) % 2147483648;
-      return state / 2147483648;
-    };
-  }
-
   function gated(limit = Number.MAX_SAFE_INTEGER) {
     const out: Buffer[] = [];
     const socket = { paused: false, pause() {}, resume() {} };
@@ -617,14 +619,14 @@ describe("the MySQL packet gate", () => {
     const stream = Buffer.concat([packet(Buffer.from("fields")), packet(Buffer.alloc(5000, 1))]);
     for (let seed = 1; seed < 50; seed++) {
       const { gate, passed } = gated();
-      feed(gate, stream, random(seed));
+      feed(gate, stream, splits(seed));
       expect(passed().equals(stream)).toBe(true);
     }
   });
 
   it("holds a packet the room has no space for at the server, and passes it once there is", () => {
     for (let seed = 1; seed < 200; seed++) {
-      const next = random(seed);
+      const next = splits(seed);
       const sizes = Array.from({ length: 12 }, () => Math.floor(next() * 900));
       const input = Buffer.concat(sizes.map((size, n) => packet(Buffer.alloc(size, n), n)));
       const room = new RecordingRoom(300 + Math.floor(next() * 400));
@@ -805,10 +807,25 @@ describe("stopping a statement", () => {
         "The database refused the request to stop the statement: Too many connections. Novi waited out the statement's own time limit.",
     });
     const silent = killer(() => new Promise<unknown[][]>(() => undefined), []);
-    const started = Date.now();
-    const outcome = await stopThread(silent.ask, 42, { graceMs: 50 });
-    expect(outcome.confirmed).toBe(false);
-    expect(Date.now() - started).toBeLessThan(1000);
+    // Its grace ends the wait, five seconds unless it is given another: the answer never comes.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      for (const [given, graceMs] of [
+        [{ graceMs: 50 }, 50],
+        [{}, 5_000],
+      ] as const) {
+        let outcome: StopOutcome | undefined;
+        void stopThread(silent.ask, 42, given).then((ended) => {
+          outcome = ended;
+        });
+        await vi.advanceTimersByTimeAsync(graceMs - 1);
+        expect(outcome).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(outcome?.confirmed).toBe(false);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not confirm a stop whose process list could not be read", async () => {

@@ -7,10 +7,10 @@ import { applicationDatabaseError, CommitUnknown } from "../src/db/errors.ts";
 import { auditEvents, deliveries, jobs, sendings, subscriptions } from "../src/db/schema.ts";
 import * as calendar from "../src/subscriptions/schedule.ts";
 import { CLUSTER_DATABASES } from "./support/cluster.ts";
-import { opening } from "./support/cluster-runs.ts";
 import { manualClock } from "./support/server.ts";
 import { confirmed } from "./support/subscribing.ts";
 import { type TwoServers, twoServers } from "./support/two-servers.ts";
+import { opening } from "./support/waiting.ts";
 
 // What one server leaves to another: a copy on its way, a time it sent, and what it promised.
 

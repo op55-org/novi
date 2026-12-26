@@ -207,7 +207,7 @@ describe.each(CLUSTER_DATABASES)("two servers pruning at once, on %s", (kind) =>
     cluster = null;
   });
 
-  it("remove each old row once, and none of the newer", { timeout: 60_000 }, async () => {
+  it("remove each old row once, and none of the newer", async () => {
     cluster = await startCluster({ servers: 2, statementLimit: 1, database: kind });
     const now = new Date();
     const old = Array.from({ length: 1200 }, (_, index) => 91 + (index % 300));
@@ -232,7 +232,6 @@ describe(ON_POSTGRES, () => {
 
   it.skipIf(!CLUSTER_DATABASES.includes("postgres"))(
     "a sweep passes over rows another server's sweep holds, never waiting for them",
-    { timeout: 60_000 },
     async () => {
       cluster = await startCluster({ servers: 1, statementLimit: 1, database: "postgres" });
       const on = cluster;

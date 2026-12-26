@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { NoviError } from "@novi/core";
 import type { SyncedContext } from "../../src/synced/types.ts";
+import { mulberry32 } from "./random.ts";
 
 /**
  * A stand-in for Azure DevOps Analytics (OData v2.0) and Microsoft Entra's
@@ -35,18 +36,6 @@ import type { SyncedContext } from "../../src/synced/types.ts";
  */
 
 const RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798";
-
-/** A seeded random number generator (mulberry32), so a dataset is the same every time. */
-function random(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /** A GUID made from numbers, so keys are stable. */
 const guid = (kind: number, n: number) =>
@@ -159,7 +148,7 @@ export class Organization {
   constructor(options: DatasetOptions) {
     this.options = { extraFields: 0, seed: 7, ...options };
     this.now = options.now;
-    this.#rng = random(this.options.seed);
+    this.#rng = mulberry32(this.options.seed);
     for (const [name, display, type] of [
       ["Custom_RiskLevel", "Risk Level", "Edm.String"],
       ["Custom_Customer", "Customer", "Edm.String"],

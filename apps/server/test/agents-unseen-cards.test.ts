@@ -74,7 +74,7 @@ beforeAll(async () => {
       body: { name: "Customers by plan", collectionId: world.ids.shared, query: byPlan() },
     })
   ).id;
-}, 120_000);
+});
 
 afterAll(async () => {
   await agent?.close();

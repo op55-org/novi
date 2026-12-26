@@ -77,7 +77,7 @@ describe("two cards of one question that changes between them", () => {
         ],
       },
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   const byStatus = (): Query => ({

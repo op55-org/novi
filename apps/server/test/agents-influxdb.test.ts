@@ -9,6 +9,7 @@ import {
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
+import { influxdbAdmin } from "./support/influxdb.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
@@ -28,17 +29,6 @@ declare module "vitest" {
 const influxdb = inject("influxdb");
 const DATABASE = `novi_agents_${process.pid}`;
 
-/** One request to InfluxDB's API as its administrator. */
-async function admin(method: string, path: string, body: unknown): Promise<void> {
-  const response = await fetch(`${influxdb.url}${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${influxdb.token}`, "Content-Type": "application/json" },
-    body: typeof body === "string" ? body : JSON.stringify(body),
-  });
-  if (!response.ok)
-    throw new Error(`${method} ${path}: ${response.status} ${await response.text()}`);
-}
-
 describe.skipIf(influxdb.url === null)(
   influxdb.reason ?? "a question in InfluxQL, run by an agent",
   () => {
@@ -48,14 +38,14 @@ describe.skipIf(influxdb.url === null)(
     let datasourceId: string;
 
     beforeAll(async () => {
-      await admin("POST", "/api/v3/configure/database", { db: DATABASE });
-      await admin("POST", "/api/v3/configure/table", {
+      await influxdbAdmin("POST", "/api/v3/configure/database", { db: DATABASE });
+      await influxdbAdmin("POST", "/api/v3/configure/table", {
         db: DATABASE,
         table: "cpu",
         tags: ["host"],
         fields: [{ name: "usage", type: "float64" }],
       });
-      await admin(
+      await influxdbAdmin(
         "POST",
         `/api/v3/write_lp?db=${DATABASE}&precision=nanosecond`,
         [
@@ -93,7 +83,7 @@ describe.skipIf(influxdb.url === null)(
     afterAll(async () => {
       await agent?.close();
       await server?.stop();
-      await admin(
+      await influxdbAdmin(
         "DELETE",
         `/api/v3/configure/database?db=${DATABASE}&hard_delete_at=now`,
         "",
@@ -186,7 +176,7 @@ describe.skipIf(influxdb.url === null)(
         });
         links.push(await makeLink(person, { kind: "question", id: q.id }));
       }
-      await admin(
+      await influxdbAdmin(
         "POST",
         `/api/v3/write_lp?db=${DATABASE}&precision=nanosecond`,
         "cpu,host=gamma usage=51,internal_note=86753 1772326800000000001",

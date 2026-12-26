@@ -1,5 +1,5 @@
 import { ResourcePool, RunControl } from "@novi/connectors";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type MemoryPerson, MemoryRefusal, ResultMemory } from "../src/pipeline/memory.ts";
 import { type Attempt, ServerRoom, WaitBudget, withRoom } from "../src/pipeline/room.ts";
 
@@ -36,12 +36,16 @@ async function holding(memory: ResultMemory, person: MemoryPerson, bytes: number
   return room;
 }
 
-/** Blocks this thread until `until` has passed: no timer fires meanwhile. */
-function busyUntil(until: number): void {
-  while (Date.now() <= until) {
-    // Waiting on purpose.
-  }
+/** The clocks as `ms` later, with no timer fired meanwhile: what a server busy that long reads. */
+function busyFor(ms: number): void {
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + ms);
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + ms);
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("a refusal of room", () => {
   it("charges successful growth before the next wait for room", async () => {
@@ -72,7 +76,7 @@ describe("a refusal of room", () => {
     const memory = new ResultMemory(100, 600_000, 10);
     const older = await holding(memory, "bo", 30);
     // Its wait to grow is bounded by its deadline, sooner than its budget.
-    const deadline = Date.now() + 50;
+    const deadline = Date.now() + 60_000;
     const younger = await holding(memory, "ada", 60, { deadline: () => deadline });
     const waits = younger.ask(40).then(
       () => null,
@@ -81,7 +85,7 @@ describe("a refusal of room", () => {
     expect(memory.growing).toBe(1);
     // Past the deadline, and before the wait's timer can fire, the older grows too: every byte
     // held waits to grow, and the standstill chooses the younger.
-    busyUntil(deadline + 5);
+    busyFor(60_005);
     const olderGrows = older.ask(20);
     const refusal = await waits;
     expect(refusal).toBeInstanceOf(MemoryRefusal);
@@ -97,18 +101,22 @@ describe("a refusal of room", () => {
   });
 
   it("is the statement's time when its run's deadline bounded its wait, and the server's busy words when its budget did", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
     const memory = new ResultMemory(100, 600_000, 10);
     const others = await memory.reserve(null, 70, never);
     const deadline = Date.now() + 100;
     const byDeadline = await holding(memory, "ada", 20, { deadline: () => deadline });
-    const timedOut = await byDeadline.ask(30).catch((error: unknown) => error);
-    expect(timedOut).toMatchObject({ code: "query-timeout" });
+    const timing = byDeadline.ask(30).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await timing).toMatchObject({ code: "query-timeout" });
     // Its run's time, not a refusal of room: the run does not run again for it.
     expect(byDeadline.refusal).toBeNull();
     byDeadline.release();
 
     const byBudget = await holding(memory, "ada", 20, { budget: new WaitBudget(30) });
-    const refused = await byBudget.ask(30).catch((error: unknown) => error);
+    const refusing = byBudget.ask(30).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(30);
+    const refused = await refusing;
     expect(refused).toBeInstanceOf(MemoryRefusal);
     expect(refused).toMatchObject({
       code: "rate-limited",

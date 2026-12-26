@@ -297,26 +297,26 @@ describe("the click contract", () => {
 describe("which clicks are taken", () => {
   useBoxes();
 
-  /** Moves the pointer across the chart until it shows the pointer cursor; where, or null. */
-  async function pointerOver(container: HTMLElement): Promise<{ x: number; y: number } | null> {
-    const box = container.querySelector<HTMLElement>(".viz-chart");
+  /** Moves the pointer across the chart, a frame drawn at each place, until `seen`; whether it was. */
+  async function pointerAcross(container: HTMLElement, seen: () => boolean): Promise<boolean> {
     const figure = figureOf(container);
-    if (box === null) throw new Error("No chart box.");
-    // Herceg loads what takes the pointer on its first move, and plays the move then.
-    fireEvent.pointerMove(figure, { clientX: 1, clientY: 1, pointerType: "mouse" });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    for (let x = 20; x < 640; x += 20) {
-      for (let y = 380; y > 20; y -= 20) {
+    for (let x = 20; x < 640; x += 40) {
+      for (let y = 380; y > 20; y -= 40) {
         fireEvent.pointerMove(figure, { clientX: x, clientY: y, pointerType: "mouse" });
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        // Herceg shows it on the elements of its own that take the pointer.
-        const shown = [box, ...box.querySelectorAll<HTMLElement>("*")].some(
-          (element) => element.style.cursor === "pointer",
-        );
-        if (shown) return { x, y };
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        if (seen()) return true;
       }
     }
-    return null;
+    return false;
+  }
+
+  /** Whether the pointer cursor shows: Herceg sets it on the elements of its own that take the pointer. */
+  function pointerShows(container: HTMLElement): boolean {
+    const box = container.querySelector<HTMLElement>(".viz-chart");
+    if (box === null) throw new Error("No chart box.");
+    return [box, ...box.querySelectorAll<HTMLElement>("*")].some(
+      (element) => element.style.cursor === "pointer",
+    );
   }
 
   it("a chart's item the page takes nothing for reports no click", async () => {
@@ -334,12 +334,18 @@ describe("which clicks are taken", () => {
     ]);
   });
 
-  it("the pointer shows over an item only where its click is taken", async () => {
-    const taken = await drawn("orders-by-status", "bar", () => true);
-    const at = await pointerOver(taken.container);
-    expect(at).not.toBeNull();
-    const refused = await drawn("orders-by-status", "bar", () => false);
-    expect(await pointerOver(refused.container)).toBeNull();
+  it.each([
+    { click: "taken", takes: true },
+    { click: "not taken", takes: false },
+  ])("over an item whose click is $click, the pointer shows: $takes", async ({ takes }) => {
+    const asked = vi.fn<TakesClick>(() => takes);
+    const { container } = await drawn("orders-by-status", "bar", asked);
+    // What takes the pointer is loaded as it first moves, and what finds the item under it after
+    // that: until the page has been asked about one, a chart that shows nothing has said nothing.
+    await waitFor(async () => {
+      expect(await pointerAcross(container, () => asked.mock.calls.length > 0)).toBe(true);
+    });
+    expect(await pointerAcross(container, () => pointerShows(container))).toBe(takes);
   });
 
   it("the keyboard's cursor says Enter acts only where the click is taken", async () => {
@@ -348,8 +354,10 @@ describe("which clicks are taken", () => {
       const { container } = await drawn("orders-by-status", "bar", () => takes);
       figureOf(container).focus();
       await userEvent.setup().keyboard("{ArrowRight}");
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      return [...container.querySelectorAll("[aria-live]")].map((one) => one.textContent).join(" ");
+      const words = () =>
+        [...container.querySelectorAll("[aria-live]")].map((one) => one.textContent).join(" ");
+      await waitFor(() => expect(words()).toContain("Delivered"));
+      return words();
     };
     expect(await said(true)).toContain("Press Enter to activate.");
     expect(await said(false)).not.toContain("Press Enter to activate.");

@@ -7,7 +7,6 @@ import { createSampleDatabase, duckdbCombiner, type EngineEnd, WorkingCopy } fro
 
 it.each(["sample", "writer", "combiner"] as const)(
   "reports a %s startup failure and delays retries of that work alone",
-  { timeout: 20_000 },
   async (kind) => {
     const folder = await mkdtemp(join(tmpdir(), "novi-host-"));
     const combiner = duckdbCombiner();

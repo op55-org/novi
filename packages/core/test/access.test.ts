@@ -18,6 +18,7 @@ import {
   resolveTableAccess,
   widerLevel,
 } from "../src/index.ts";
+import { mulberry32 } from "./random.ts";
 
 const everyone = "g-everyone";
 const sales = "g-sales";
@@ -365,14 +366,9 @@ describe("groupsThatCanSee", () => {
     const levels: ContentLevel[] = ["none", "view", "edit"];
     const seen = new Set<string>();
     const grants: ContentGrant[] = [];
-    let state = 7;
-    const next = (n: number) => {
-      state = (state + 0x6d2b79f5) >>> 0;
-      let t = state;
-      t = Math.imul(t ^ (t >>> 15), t | 1);
-      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-      return ((t ^ (t >>> 14)) >>> 0) % n;
-    };
+    const random = mulberry32(7);
+    // The remainder of its 32 bits: which grants seed 7 draws, refusals among them, hangs on it.
+    const next = (n: number) => (random() * 2 ** 32) % n;
     while (grants.length < count) {
       const groupId = `g${next(groups)}`;
       const collectionId = `c${next(collections)}`;

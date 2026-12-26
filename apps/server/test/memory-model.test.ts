@@ -8,6 +8,7 @@ import {
   ResultMemory,
 } from "../src/pipeline/memory.ts";
 import { type Attempt, type ServerRoom, WaitBudget, withRoom } from "../src/pipeline/room.ts";
+import { mulberry32 } from "./support/random.ts";
 
 /**
  * A model of the server's result memory as runs use it, with the real
@@ -43,18 +44,6 @@ const PEOPLE: MemoryPerson[] = ["ada", "bo", "cy", "dee", null];
 const NEVER_MS = 3_600_000;
 /** Steps past which a trial is taken to go round for ever. */
 const MOST_STEPS = 200_000;
-
-/** A generator of numbers in [0, 1) that gives the same numbers for the same seed. */
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let mixed = state;
-    mixed = Math.imul(mixed ^ (mixed >>> 15), mixed | 1);
-    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296;
-  };
-}
 
 /** A memory that notes each grant of room ahead of need made while a run waited to start. */
 class WatchedMemory extends ResultMemory {
@@ -135,7 +124,7 @@ interface Seen {
 }
 
 async function trial(setup: Trial, seen: Seen): Promise<void> {
-  const random = seeded(setup.seed);
+  const random = mulberry32(setup.seed);
   const upTo = (most: number) => Math.floor(random() * (most + 1));
   const memory = new WatchedMemory(setup.limit, NEVER_MS, GRANT);
   const pool = new ResourcePool<symbol>(setup.connections, {
@@ -396,9 +385,7 @@ async function trial(setup: Trial, seen: Seen): Promise<void> {
 }
 
 describe("the server's result memory, its rooms, and a source's connections together", () => {
-  it("hold their rules at every step of every seeded trial, and no trial stands still", {
-    timeout: 300_000,
-  }, async () => {
+  it("hold their rules at every step of every seeded trial, and no trial stands still", async () => {
     const seen: Seen = {
       steps: 0,
       checks: 0,

@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { NUMBER_OVERFLOW, NUMBER_UNDERFLOW } from "../src/dialects/common.ts";
 import { compile, type SqlParam, tryCompile } from "../src/index.ts";
 import { type Engine, forEachEngine, run, type Value } from "./engines.ts";
-import { DATASOURCE, schemaOf } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, schemaOf } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
 /**
@@ -300,19 +300,12 @@ function closeTo(got: number | null, want: number): boolean {
 
 function relation(engine: Engine, name: string, columns: string[]): RelationInfo {
   const { integer, double } = engine.descriptor.types;
-  const column = (column: string): ColumnInfo => ({
-    name: column,
-    displayName: column,
-    baseType: column === "id" || column === "g" ? "integer" : "float",
-    databaseType: column === "id" || column === "g" ? integer : double,
-    semanticType: null,
-    temporalStorage: null,
-    primaryKey: column === "id",
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
+  const column = (column: string): ColumnInfo =>
+    describedColumn(
+      column,
+      column === "id" || column === "g" ? "integer" : "float",
+      column === "id" || column === "g" ? integer : double,
+    );
   return { schema: schemaOf(engine.id), name, displayName: name, columns: columns.map(column) };
 }
 
@@ -556,7 +549,7 @@ forEachEngine(({ engines, it }) => {
           });
         }
       }
-    }, 300_000);
+    });
 
     it("add, subtract, multiply, and divide once for each group exactly: missing past the range", async () => {
       for (const engine of engines) {
@@ -570,7 +563,7 @@ forEachEngine(({ engines, it }) => {
           });
         }
       }
-    }, 300_000);
+    });
 
     it("compute the same through a chain of operations, each pair computed once", async () => {
       const pickFrom = mulberry32(11);
@@ -603,7 +596,7 @@ forEachEngine(({ engines, it }) => {
           });
         }
       }
-    }, 300_000);
+    });
 
     it("sum and average as the engine does: near their exact value, and never missing or failing where no running total leaves the range", async () => {
       for (const engine of engines) {
@@ -629,7 +622,7 @@ forEachEngine(({ engines, it }) => {
         }
         expect({ engine: engine.name, differ }).toEqual({ engine: engine.name, differ: [] });
       }
-    }, 300_000);
+    });
 
     it("raise to a power and exponentiate near the range's edges, missing past it and never failing", async () => {
       for (const engine of engines) {
@@ -664,6 +657,6 @@ forEachEngine(({ engines, it }) => {
         });
         expect({ engine: engine.name, differ }).toEqual({ engine: engine.name, differ: [] });
       }
-    }, 300_000);
+    });
   });
 });

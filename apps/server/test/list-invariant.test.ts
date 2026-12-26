@@ -194,7 +194,7 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
       const answer = outcome.output as { data: { items: unknown[] }; nextCursor: string | null };
       return { items: answer.data.items, nextCursor: answer.nextCursor };
     };
-  }, 300_000);
+  });
 
   afterAll(async () => {
     await world.server.stop();

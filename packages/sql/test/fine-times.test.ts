@@ -5,7 +5,7 @@ import { beforeAll, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 import { type FineTime, isLacking, type Lacking } from "./engines/descriptor.ts";
 import { type Engine, forEachEngine, run } from "./engines.ts";
-import { DATASOURCE, schemaOf } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, schemaOf } from "./fixtures.ts";
 
 /**
  * A time stored finer than the millisecond is carried cut to the
@@ -40,19 +40,7 @@ const info = (
   baseType: ColumnInfo["baseType"],
   type: string,
   storage: TemporalStorage | null = null,
-): ColumnInfo => ({
-  name,
-  displayName: name,
-  baseType,
-  databaseType: type,
-  semanticType: null,
-  temporalStorage: storage,
-  primaryKey: false,
-  foreignKey: null,
-  visibility: "visible",
-  display: null,
-  fingerprint: null,
-});
+): ColumnInfo => describedColumn(name, baseType, type, storage, false);
 
 /**
  * Whether the metadata names the time's type as the driver reports it, or

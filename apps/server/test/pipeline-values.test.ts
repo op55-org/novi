@@ -15,7 +15,8 @@ import {
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fields, tables } from "../src/db/schema.ts";
-import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
+import { sampleWorld } from "./support/sample-copies.ts";
+import type { SampleWorld } from "./support/sample-world.ts";
 
 /**
  * Value lists for filter widgets: their own time and row limits, the
@@ -30,14 +31,14 @@ describe("value lists", () => {
   /** The statements value lists sent to the data source, in order. */
   const statements: string[] = [];
   beforeAll(async () => {
-    world = await buildSampleWorld();
+    world = await sampleWorld();
     world.server.services.pipeline.hooks.add("afterCompile", (view) => {
       if (view.kind === "field-values" || view.kind === "parameter-values") {
         statements.push(view.statement.text);
       }
       return undefined;
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   const sql = (text: string, ...params: (string | number)[]) =>
@@ -438,8 +439,8 @@ describe("value lists", () => {
 describe("a value list out of time", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld({ runLimits: { valuesTimeoutMs: 1 } });
-  }, 120_000);
+    world = await sampleWorld({ runLimits: { valuesTimeoutMs: 1 } });
+  });
   afterAll(() => world?.stop());
 
   it("is incomplete, not an error, and the widget becomes a search", async () => {

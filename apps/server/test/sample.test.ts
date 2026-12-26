@@ -7,20 +7,20 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { ensureSampleDatasource } from "../src/datasources/sample.ts";
-import { type DatabaseHandle, openEmbeddedDatabase } from "../src/db/database.ts";
+import type { DatabaseHandle } from "../src/db/database.ts";
 import { settings } from "../src/db/schema.ts";
 import { builtinEngines } from "../src/engines.ts";
 import { ensureSetupLink } from "../src/identity/accounts.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createPasswordHasher } from "../src/platform/passwords.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
+import { testDatabase } from "./support/embedded.ts";
 import { ORIGIN, TEST_KEY, TestClient } from "./support/server.ts";
 import { tablesWithFields } from "./support/tables.ts";
 
 /** A server with the real drivers and the real file rules, over a data directory of its own. */
 async function realServer(dataDir: string, shared?: DatabaseHandle) {
-  const database = shared ?? (await openEmbeddedDatabase(null));
-  if (!shared) await database.migrate();
+  const database = shared ?? (await testDatabase());
   const config = loadConfig({
     NOVI_SITE_URL: ORIGIN,
     NOVI_SECRET_KEY: TEST_KEY.toString("base64"),
@@ -127,8 +127,7 @@ describe("the sample data source", () => {
 
   it("is added once when servers sharing a database start at the same moment", async () => {
     const shared = mkdtempSync(join(tmpdir(), "novi-sample-shared-"));
-    const database = await openEmbeddedDatabase(null);
-    await database.migrate();
+    const database = await testDatabase();
     const first = await realServer(shared, database);
     const second = await realServer(shared, database);
     try {

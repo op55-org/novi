@@ -9,9 +9,10 @@ import { DatabaseResultStore, TIDY_EVERY_MS, tidyStoredResults } from "../src/pi
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { type Cluster, startCluster } from "./support/cluster.ts";
-import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { run } from "./support/cluster-runs.ts";
 import { deleteForGood, trash } from "./support/deletions.ts";
 import { changeSource, TEST_KEY } from "./support/server.ts";
+import { opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * The results kept in the application database for every server: what a
@@ -139,9 +140,7 @@ const setGeneration = (on: Cluster, generation: number) =>
   );
 
 describe("the shared result store", () => {
-  it("keeps the current generation's entries when a run of an older one writes late, and keeps nothing for it", {
-    timeout: 60_000,
-  }, async () => {
+  it("keeps the current generation's entries when a run of an older one writes late, and keeps nothing for it", async () => {
     cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
     const on = cluster;
     const { store } = storeOn(on);
@@ -163,9 +162,7 @@ describe("the shared result store", () => {
     expect(kept.map((row) => Number(row.g))).toEqual([older + 1, older + 1]);
   });
 
-  it("removes only the entries of an older connection or metadata when it tidies", {
-    timeout: 60_000,
-  }, async () => {
+  it("removes only the entries of an older connection or metadata when it tidies", async () => {
     cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
     const on = cluster;
     const { store } = storeOn(on);
@@ -180,9 +177,7 @@ describe("the shared result store", () => {
     expect(kept.map((row) => Number(row.g))).toEqual([first + 1]);
   });
 
-  it("keeps a handed-over result larger than the bound for its waiters, and evicts only cached ones", {
-    timeout: 60_000,
-  }, async () => {
+  it("keeps a handed-over result larger than the bound for its waiters, and evicts only cached ones", async () => {
     cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
     const on = cluster;
     const { store } = storeOn(on, { maxBytes: 1024 * 1024 });
@@ -211,9 +206,7 @@ describe("the shared result store", () => {
     expect(await store.write("too large", resultOf(noise(3_000_000)), await metaOf(on))).toBeNull();
   });
 
-  it("gives one execution to three servers waiting when the store is smaller than the result", {
-    timeout: 60_000,
-  }, async () => {
+  it("gives one execution to three servers waiting when the store is smaller than the result", async () => {
     cluster = await startCluster({
       servers: 3,
       statementLimit: 5,
@@ -235,9 +228,7 @@ describe("the shared result store", () => {
     expect(on.source.received).toHaveLength(1);
   });
 
-  it("opens an entry only under its own key: rows moved under another key are not read", {
-    timeout: 60_000,
-  }, async () => {
+  it("opens an entry only under its own key: rows moved under another key are not read", async () => {
     cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
     const on = cluster;
     const { store } = storeOn(on);
@@ -263,9 +254,7 @@ describe("the shared result store", () => {
     expect(kept && (await other.read(kept))).toBeNull();
   });
 
-  it("does not serve a result that holds a number no result may, and removes it", {
-    timeout: 60_000,
-  }, async () => {
+  it("does not serve a result that holds a number no result may, and removes it", async () => {
     cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
     const on = cluster;
     const { store } = storeOn(on);
@@ -296,9 +285,7 @@ describe("the shared result store", () => {
     }
   });
 
-  it("runs a question again when what is stored for it holds a number no result may", {
-    timeout: 60_000,
-  }, async () => {
+  it("runs a question again when what is stored for it holds a number no result may", async () => {
     cluster = await startCluster({
       servers: 2,
       statementLimit: 5,
@@ -343,13 +330,11 @@ describe("the shared result store", () => {
     }
   });
 
-  it("times entries by the database's clock, whatever the clock of the server that wrote them", {
-    timeout: 60_000,
-  }, async () => {
-    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 2 });
+  it("times entries by the database's clock, whatever the clock of the server that wrote them", async () => {
+    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
     const on = cluster;
     const right = storeOn(on).store;
-    // A server whose clock is an hour ahead keeps a result with a lifetime of 2 seconds.
+    // A server whose clock is an hour ahead keeps a result with a lifetime of ten minutes.
     const hour = 60 * 60_000;
     const ahead = storeOn(on, { aheadMs: hour }).store;
     const computed = Date.now() + hour;
@@ -366,17 +351,17 @@ describe("the shared result store", () => {
     // Each is served now, by a server with the right clock, with what is left of its life.
     const found = await right.find("ahead");
     expect(found).not.toBeNull();
-    expect((found?.expiresAt ?? 0) - Date.now()).toBeLessThanOrEqual(2_000);
+    expect((found?.expiresAt ?? 0) - Date.now()).toBeLessThanOrEqual(600_000);
     expect(await right.find("behind")).not.toBeNull();
-    await sleep(2_500);
-    // And neither once its lifetime has passed.
+    // And neither once the database's clock has passed its lifetime.
+    await on.db.execute(
+      sql`update stored_results set expires_at = expires_at - interval '10 minutes'`,
+    );
     expect(await right.find("ahead")).toBeNull();
     expect(await right.find("behind")).toBeNull();
   });
 
-  it("serves nothing kept under a lifetime that was lowered or turned off", {
-    timeout: 60_000,
-  }, async () => {
+  it("serves nothing kept under a lifetime that was lowered or turned off", async () => {
     cluster = await startCluster({
       servers: 2,
       statementLimit: 5,
@@ -410,9 +395,7 @@ describe("the shared result store", () => {
     expect(on.source.received).toHaveLength(5);
   });
 
-  it("counts what it would serve of a question deleted for good, which goes with it, and no other's", {
-    timeout: 60_000,
-  }, async () => {
+  it("counts what it would serve of a question deleted for good, which goes with it, and no other's", async () => {
     cluster = await startCluster({ servers: 2, statementLimit: 5, cacheTtlSeconds: 600 });
     const on = cluster;
     const [first] = on.servers;
@@ -443,9 +426,7 @@ describe("the shared result store", () => {
     expect(await count(on)).toBe(1);
   });
 
-  it("tidies in the background, at most once in its interval, and a failed tidy fails no write", {
-    timeout: 60_000,
-  }, async () => {
+  it("tidies in the background, at most once in its interval, and a failed tidy fails no write", async () => {
     cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
     const on = cluster;
     let tidies = 0;
@@ -485,9 +466,7 @@ describe("the shared result store", () => {
     expect(await count(on)).toBe(3);
   });
 
-  it("tidies at once when a quarter of its bound was written since, so it overshoots by about that", {
-    timeout: 60_000,
-  }, async () => {
+  it("tidies at once when a quarter of its bound was written since, so it overshoots by about that", async () => {
     cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
     const on = cluster;
     // Results that do not compress, each about a tenth of the bound as stored.
@@ -502,24 +481,26 @@ describe("the shared result store", () => {
         )[0]?.n,
       );
     let most = 0;
-    let entry = 0;
-    // Thirty of them, well within one interval: three times the bound.
-    const until = performance.now() + TIDY_EVERY_MS;
-    for (; entry < 30; entry++) {
-      const text = noise(30 * 1024);
-      expect(await store.write(`many-${entry}`, resultOf(text), await metaOf(on))).not.toBeNull();
-      most = Math.max(most, await stored());
+    // Thirty of them: three times the bound. The clock is held, so the interval never comes round
+    // and only what was written asks for a tidy: a timer due at once, let go after each write.
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    try {
+      for (let entry = 0; entry < 30; entry++) {
+        const text = noise(30 * 1024);
+        expect(await store.write(`many-${entry}`, resultOf(text), await metaOf(on))).not.toBeNull();
+        most = Math.max(most, await stored());
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      await store.stop();
+    } finally {
+      vi.useRealTimers();
     }
-    expect(performance.now()).toBeLessThan(until);
-    await store.stop();
     // At most the bound, a quarter of it written since a tidy began, and one entry more.
     expect(most).toBeLessThanOrEqual(maxBytes + maxBytes / 4 + maxBytes / 8);
     expect(await stored()).toBeLessThanOrEqual(maxBytes + maxBytes / 4 + maxBytes / 8);
   });
 
-  it("keeps apart results of values bound differently, though their text is the same", {
-    timeout: 60_000,
-  }, async () => {
+  it("keeps apart results of values bound differently, though their text is the same", async () => {
     // An engine whose driver types each parameter from its kind: the text says nothing of it.
     const typedByDriver: Dialect = {
       ...postgres,

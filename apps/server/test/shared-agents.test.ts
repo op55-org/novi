@@ -3,7 +3,7 @@ import { call, col, lit } from "@novi/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
-import { opening, waitFor } from "./support/cluster-runs.ts";
+import { opening, waitFor } from "./support/waiting.ts";
 
 /**
  * Agents' runs in the pipeline several servers share: a run asked through
@@ -75,9 +75,7 @@ async function withAgents(options: {
 
 for (const database of CLUSTER_DATABASES) {
   describe(`agents on two servers on ${database}`, () => {
-    it("take a place and a turn like any run: the limit holds for runs through tokens", {
-      timeout: 120_000,
-    }, async () => {
+    it("take a place and a turn like any run: the limit holds for runs through tokens", async () => {
       const LIMIT = 2;
       const { on, clients, runQuery } = await withAgents({ database, statementLimit: LIMIT });
       // Statements wait at the source until every call is waiting for one or for a place.
@@ -86,7 +84,7 @@ for (const database of CLUSTER_DATABASES) {
       const calls = Array.from({ length: 12 }, (_, index) =>
         runQuery(clients[index % 2], `region ${index}`),
       );
-      await waitFor(() => on.source.running === LIMIT, 60_000);
+      await waitFor(() => on.source.running === LIMIT);
       const runningThen = on.source.running;
       gate.open();
       const answers = await Promise.all(calls);
@@ -96,9 +94,7 @@ for (const database of CLUSTER_DATABASES) {
       expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
     });
 
-    it("pass a budget of calls on neither server: two servers count one budget", {
-      timeout: 120_000,
-    }, async () => {
+    it("pass a budget of calls on neither server: two servers count one budget", async () => {
       const BUDGET_CALLS = 6;
       const { clients, runQuery } = await withAgents({
         database,
@@ -117,9 +113,7 @@ for (const database of CLUSTER_DATABASES) {
       }
     });
 
-    it("hear from a run cut by its server stopping that it is restarting, and to run it again", {
-      timeout: 60_000,
-    }, async () => {
+    it("hear from a run cut by its server stopping that it is restarting, and to run it again", async () => {
       const { on, clients, runQuery } = await withAgents({ database, statementLimit: 2 });
       const gate = opening();
       on.source.hold = () => gate.promise;

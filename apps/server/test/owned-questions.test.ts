@@ -557,7 +557,7 @@ describe("the dashboard's runs and value lists", () => {
   let world: SampleWorld;
   beforeAll(async () => {
     world = await buildSampleWorld();
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("run a question that belongs to the dashboard and list its values, as saved", async () => {

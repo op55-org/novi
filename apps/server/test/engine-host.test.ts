@@ -15,7 +15,7 @@ beforeAll(async () => {
   people = await Promise.all(
     [world.clients.admin, world.clients.analyst].map(async (client) => (await client.me()).user.id),
   );
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 const sql = (datasourceId: string, text: string): Query => ({
@@ -41,7 +41,7 @@ async function free() {
   }
 }
 
-describe("losing an engine during a request", { timeout: 60_000 }, () => {
+describe("losing an engine during a request", () => {
   it("reports an engine end during public review and keeps the unchanged SQL outputs", async () => {
     const { admin } = world.clients;
     await sharing(admin);

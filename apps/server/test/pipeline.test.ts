@@ -25,7 +25,7 @@ import { tablesWithFields } from "./support/tables.ts";
 let world: SampleWorld;
 beforeAll(async () => {
   world = await buildSampleWorld();
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 /** The columns of a result without how their values travel, to compare with `describe()`. */

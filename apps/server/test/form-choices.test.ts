@@ -12,7 +12,7 @@ import {
   signInProviderRoutes,
 } from "@novi/core";
 import { postgres } from "@novi/sql";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { syncedEngine } from "../src/engines.ts";
 import { createOidcProvider } from "../src/identity/oidc/provider.ts";
 import { createSignInRegistry } from "../src/identity/providers.ts";
@@ -250,12 +250,19 @@ describe("names a form offers", () => {
     }
   });
   it("stops waiting for a service that never finishes", async () => {
+    // Its time is up a hundred times sooner: 100 ms for the 10 s a list may take.
+    const after = AbortSignal.timeout.bind(AbortSignal);
+    const timed = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => after(ms / 100));
+    onTestFinished(() => {
+      timed.mockRestore();
+    });
     await admin.fails(
       route,
       { body: { ...draft(), settings: { address: `${address}/stall` } } },
       "datasource-unavailable",
     );
-  }, 20_000);
+    expect(timed).toHaveBeenCalledWith(10_000);
+  });
   it.skipIf(!hasPostgres)(
     "lists a live database's schemas before the source is saved",
     async () => {

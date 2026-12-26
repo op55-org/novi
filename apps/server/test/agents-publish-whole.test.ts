@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dashboards, drafts } from "../src/db/schema.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
+import { databaseLimit } from "./support/limits.ts";
 import {
   type FreshDatabase,
   freshDatabase,
@@ -45,7 +46,7 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
       await turnOnAgents(world.admin);
       agent = await connect(world.server, (await makeToken(world.analyst, ALL)).secret);
       personal = (await world.analyst.me()).user.personalCollectionId;
-    }, 120_000);
+    });
     afterAll(async () => {
       await agent?.close();
       await session?.end();
@@ -164,17 +165,18 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
         await held.query("begin");
         // The card's question, which writing the card waits for, after the dashboard's row.
         await held.query("select 1 from questions where id = $1 for update", [q.id]);
+        const restore = databaseLimit("treeLockWaitMs", 200);
         try {
           const refused = await tool("publish_draft", { draftId: id, change: "Made" });
           expect(refused.value).toMatchObject({ error: { code: "unavailable" } });
           expect(await named("Locked board")).toEqual([]);
         } finally {
+          restore();
           await held.query("rollback");
         }
         expect((await tool("publish_draft", { draftId: id, change: "Made" })).error).toBe(false);
         expect(await named("Locked board")).toHaveLength(1);
       },
-      60_000,
     );
 
     it.skipIf(kind !== "postgres")(
@@ -201,7 +203,6 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
         expect((await tool("publish_draft", { draftId: id, change: "Made" })).error).toBe(false);
         expect(await named("Lost board")).toHaveLength(1);
       },
-      60_000,
     );
   });
 }

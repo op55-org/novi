@@ -29,6 +29,7 @@ import {
   createCountingDriver,
 } from "./support/counting-driver.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * Adding a tool: its own definition and one registration, served at once
@@ -297,8 +298,8 @@ describe("a call the client stops", () => {
         await running;
         controller.abort();
         expect(await call).not.toBe("answered");
-        await until(() => source.cancelled > cancelledBefore);
-        await until(async () => {
+        await waitFor(() => source.cancelled > cancelledBefore);
+        await waitFor(async () => {
           const events = await server.services.db
             .select()
             .from(auditEvents)
@@ -369,7 +370,7 @@ describe("a 2025 client that goes away", () => {
       for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve));
       expect(source.cancelled).toBe(cancelledBefore);
       release();
-      await until(async () => {
+      await waitFor(async () => {
         const events = await server.services.db
           .select()
           .from(auditEvents)
@@ -403,11 +404,3 @@ describe("what the endpoint refuses to read", () => {
     expect(await response.json()).toMatchObject({ error: { code: -32700 } });
   });
 });
-
-/** Resolves once `check` holds; it is asked again whenever the event loop turns. */
-async function until(check: () => boolean | Promise<boolean>): Promise<void> {
-  for (;;) {
-    if (await check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-}

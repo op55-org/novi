@@ -16,7 +16,8 @@ import { dataSources, syncedCopies } from "../../src/db/schema.ts";
 import { syncedEngine } from "../../src/engines.ts";
 import type { Services } from "../../src/services.ts";
 import { type Cluster, type ClusterDatabaseKind, startCluster } from "./cluster.ts";
-import { opening, run } from "./cluster-runs.ts";
+import { run } from "./cluster-runs.ts";
+import { opening } from "./waiting.ts";
 
 /**
  * A synced source on servers that share the application database and the

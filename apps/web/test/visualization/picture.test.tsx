@@ -59,7 +59,7 @@ async function offered(
       />
     </div>,
   );
-  await waitFor(() => expect(onRender).toHaveBeenCalled(), { timeout: 4000 });
+  await waitFor(() => expect(onRender).toHaveBeenCalled());
   const kind = onRender.mock.calls[0]?.[0].kind;
   // A picture is given once the drawing is made; a table gives none.
   if (kind !== "grid" && kind !== "pivot") {

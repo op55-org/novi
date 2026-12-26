@@ -55,7 +55,7 @@ for (const kind of CLUSTER_DATABASES) {
           bytesRead: null,
         },
       });
-    }, 120_000);
+    });
 
     afterAll(async () => {
       for (const client of opened) await client.close().catch(() => undefined);
@@ -120,7 +120,7 @@ for (const kind of CLUSTER_DATABASES) {
         tokenBudget: { ...plenty, statements: STATEMENTS.token },
         personBudget: { ...plenty, statements: STATEMENTS.person },
       });
-    }, 120_000);
+    });
 
     afterAll(async () => {
       for (const client of opened) await client.close().catch(() => undefined);

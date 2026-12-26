@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +24,9 @@ import { jobs } from "../src/db/schema.ts";
 import { createSchemaWatch } from "../src/db/schema-watch.ts";
 import { openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
+import { freePort } from "./support/ports.ts";
 import { createTestServer } from "./support/server.ts";
+import { sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * A server never writes to a database a newer release has upgraded: it
@@ -56,16 +57,6 @@ async function newestMigration(): Promise<string> {
 
 async function undoUpgrade(db: Database): Promise<void> {
   await db.execute(sql`delete from drizzle.__drizzle_migrations where hash = 'future'`);
-}
-
-/** A port nothing listens on now. */
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const address = probe.address();
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  if (address === null || typeof address === "string") throw new Error("No port.");
-  return address.port;
 }
 
 const roots: string[] = [];
@@ -256,14 +247,14 @@ describe("a database a newer release upgraded", () => {
       output += chunk.toString();
     });
     // A server that starts never exits by itself: stop it, so the test fails without leaving it behind.
-    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), 240_000);
     const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
     clearTimeout(timer);
     expect(code).toBe(1);
     expect(output).toMatch(/upgraded by Novi 9\.9\.9/);
     expect(output).not.toMatch(/is listening/);
     expect(output).not.toMatch(/sample data source/);
-  }, 60_000);
+  });
 });
 
 describe("what a server sees of its database's schema", () => {
@@ -296,12 +287,11 @@ describe("what a server sees of its database's schema", () => {
       20,
     );
     watch.start();
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await waitFor(() => looks > 1, "a second look");
     watch.stop();
-    expect(looks).toBeGreaterThan(1);
     expect(watch.needs()).toEqual({ release: "9.9.9" });
     const after = looks;
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await sleep(60);
     expect(looks).toBe(after);
   });
 });

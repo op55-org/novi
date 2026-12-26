@@ -26,6 +26,7 @@ import { MYSQL } from "./engines/mysql.ts";
 import { decode, type Engine, forEachDialect, forEachEngine } from "./engines.ts";
 import {
   DATASOURCE,
+  describedColumn,
   type EngineId,
   nativeTable,
   relations,
@@ -115,19 +116,9 @@ forEachEngine(
         columns: [
           ["id", "integer", "int", null] as const,
           ...COLUMNS.map(([name, type, sql, storage]) => [name, type, sql, storage] as const),
-        ].map(([name, baseType, databaseType, temporalStorage]) => ({
-          name,
-          displayName: name,
-          baseType,
-          databaseType,
-          semanticType: null,
-          temporalStorage,
-          primaryKey: false,
-          foreignKey: null,
-          visibility: "visible",
-          display: null,
-          fingerprint: null,
-        })),
+        ].map(([name, baseType, databaseType, temporalStorage]) =>
+          describedColumn(name, baseType, databaseType, temporalStorage, false),
+        ),
       });
 
       type Through = "table" | "native question" | "saved question";
@@ -483,19 +474,7 @@ describe("decimals MySQL and MariaDB refuse by their declared digits", () => {
     stage: Stage,
   ): string | null => {
     const columns = Object.entries(types).map(
-      ([name, type]): ColumnInfo => ({
-        name,
-        displayName: name,
-        baseType: "decimal",
-        databaseType: type,
-        semanticType: null,
-        temporalStorage: null,
-        primaryKey: false,
-        foreignKey: null,
-        visibility: "visible",
-        display: null,
-        fingerprint: null,
-      }),
+      ([name, type]): ColumnInfo => describedColumn(name, "decimal", type, null, false),
     );
     const query: StructuredQuery = {
       type: "structured",

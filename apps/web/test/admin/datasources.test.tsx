@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { SYNC_POLL_MS } from "../../src/features/admin/datasources/data.ts";
 import { ENGINES, engine } from "./engines.ts";
 import { FakeNovi, ok, openApp, refuse, savedSource } from "./harness.tsx";
 
@@ -90,10 +91,10 @@ describe("adding a data source from nothing", () => {
     // The new source's page follows its sync until it ends.
     expect(await screen.findByRole("heading", { name: "Shop", level: 1 })).toBeTruthy();
     expect(await screen.findByText("Waiting for its first sync")).toBeTruthy();
-    expect(await screen.findByText("Syncing", {}, { timeout: 5000 })).toBeTruthy();
-    expect(await screen.findByText(/^Synced/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByText("Syncing")).toBeTruthy();
+    expect(await screen.findByText(/^Synced/)).toBeTruthy();
     expect(screen.getByText("2 tables")).toBeTruthy();
-  }, 20_000);
+  });
 
   it("says beside its name, once, which engine has not met the real thing yet, as each declares", async () => {
     const user = userEvent.setup();
@@ -353,6 +354,12 @@ describe("one data source", () => {
   });
 
   it("syncs now and follows the sync until it ends", async () => {
+    // The page reads the source again every two seconds: time moves on by itself, and at a word.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const nextRead = () => act(() => vi.advanceTimersByTimeAsync(SYNC_POLL_MS + 100));
     const user = userEvent.setup();
     const api = new FakeNovi();
     const source = savedSource(engine("sqlite"), { settings: { path: "/data/shop.db" } });
@@ -360,9 +367,11 @@ describe("one data source", () => {
     openApp(`/admin/datasources/${source.id}`, api);
     await user.click(await screen.findByRole("button", { name: "Sync now" }));
     expect(await screen.findByText("Waiting to sync")).toBeTruthy();
-    expect(await screen.findByText("Syncing", {}, { timeout: 5000 })).toBeTruthy();
-    expect(await screen.findByText(/^Synced/, {}, { timeout: 5000 })).toBeTruthy();
-  }, 15_000);
+    await nextRead();
+    expect(await screen.findByText("Syncing")).toBeTruthy();
+    await nextRead();
+    expect(await screen.findByText(/^Synced/)).toBeTruthy();
+  });
 
   it("says what a failed sync said, and what to do", async () => {
     const api = new FakeNovi();

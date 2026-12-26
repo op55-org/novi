@@ -16,10 +16,9 @@ import { addsUp } from "./adds.ts";
 import { branchRows, isBranching } from "./branches.ts";
 import { comparedOf } from "./compared.ts";
 import { dayOf } from "./days.ts";
-import type { DrawingRead, Writing } from "./drawn.ts";
+import { type DrawingRead, decoded, type Writing } from "./drawn.ts";
 import { edgedRows, isEdged } from "./edges.ts";
 import { amountIn, apart, rowSum, sumTexts } from "./numbers.ts";
-import { decoded } from "./omissions.ts";
 import {
   columnOf,
   type DataMark,
@@ -999,12 +998,7 @@ function titleNumberFaults(
     (reckoned &&
       ((number.value >= lowest - number.half && number.value <= highest + number.half) ||
         (Number.isInteger(number.value) && number.value <= result.rowCount)));
-  // Names, longest first, each as a whole word: a name that looks like a
-  // number ("10") is not taken out of another number.
-  const sorted = [...names]
-    .filter((name) => name !== "")
-    .sort((a, b) => b.length - a.length)
-    .map((name) => new RegExp(String.raw`(?<![\w.,])${escaped(name)}(?![\w.,])`, "g"));
+  const namesIn = finder(names);
   let strays = 0;
   let first: string | undefined;
   for (const title of titles) {
@@ -1013,7 +1007,7 @@ function titleNumberFaults(
     for (const line of lines.length > 1 ? lines.slice(1) : lines) {
       let rest = line;
       // Names wherever they stand.
-      for (const name of sorted) rest = rest.replace(name, " ");
+      for (const name of namesIn(line)) rest = rest.replace(name, " ");
       // A bin's range places its item.
       rest = rest.replace(/\S+\s*–\s*\S+/g, " ");
       // A scale's ends: the dial's own, or holding every value.
@@ -1084,6 +1078,30 @@ function groupLast(result: ResultSet, fields: readonly string[], measure: string
     last.set(JSON.stringify(fields.map((field) => keyOf(rowValue(result, field, row)))), value);
   }
   return [...last.values()];
+}
+
+/**
+ * What finds the names a line holds, longest first, each as a pattern of
+ * whole words: a name that looks like a number ("10") is not found within
+ * another number. A line is looked up by its own pieces, not tried against
+ * every name: a chart of 5,000 items has 5,000 lines and as many names.
+ */
+function finder(names: ReadonlySet<string>): (line: string) => RegExp[] {
+  const lengths = [...new Set([...names].map((name) => name.length))]
+    .filter((length) => length > 0)
+    .sort((a, b) => b - a);
+  return (line) => {
+    const found = new Set<string>();
+    for (const length of lengths) {
+      for (let at = 0; at + length <= line.length; at++) {
+        const piece = line.slice(at, at + length);
+        if (names.has(piece)) found.add(piece);
+      }
+    }
+    return [...found].map(
+      (name) => new RegExp(String.raw`(?<![\w.,])${escaped(name)}(?![\w.,])`, "g"),
+    );
+  };
 }
 
 /** A text as a regular expression matches it, letter for letter. */

@@ -42,12 +42,9 @@ describe("a list of data open while a source's tables are being read", () => {
       ...datasource,
       sync: { status: "ok", startedAt: at, lastSyncedAt: at, lastError: null, progress: null },
     };
-    await waitFor(
-      () => {
-        const list = screen.getByRole("listbox", { name: "Data" });
-        expect(within(list).getByRole("option", { name: /Orders/ })).toBeDefined();
-      },
-      { timeout: 6000 },
-    );
-  }, 12_000);
+    await waitFor(() => {
+      const list = screen.getByRole("listbox", { name: "Data" });
+      expect(within(list).getByRole("option", { name: /Orders/ })).toBeDefined();
+    });
+  });
 });

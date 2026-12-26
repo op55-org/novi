@@ -10,7 +10,7 @@ import { col, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { expect } from "vitest";
 import { compile, type Dialect } from "../src/index.ts";
-import { DATASOURCE } from "./fixtures.ts";
+import { DATASOURCE, describedColumn } from "./fixtures.ts";
 
 /** What the tests of columns offered as text build their questions with. */
 
@@ -19,19 +19,7 @@ export const info = (
   name: string,
   baseType: ColumnInfo["baseType"],
   databaseType: string,
-): ColumnInfo => ({
-  name,
-  displayName: name,
-  baseType,
-  databaseType,
-  semanticType: null,
-  temporalStorage: null,
-  primaryKey: false,
-  foreignKey: null,
-  visibility: "visible",
-  display: null,
-  fingerprint: null,
-});
+): ColumnInfo => describedColumn(name, baseType, databaseType, null, false);
 
 /** The id of the native question `compileFor` is given, where it is. */
 export const NATIVE = "texts";

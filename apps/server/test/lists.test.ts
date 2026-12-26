@@ -76,7 +76,7 @@ describe("lists read a part at a time", () => {
       });
       seen.push(made.id);
     }
-  }, 120_000);
+  });
   afterAll(() => world.server.stop());
 
   it("never says nothing was found while candidates remain, and finds each once", async () => {
@@ -294,7 +294,7 @@ describe("a collection's items, in the order asked", () => {
         ],
       },
     });
-  }, 120_000);
+  });
   afterAll(() => world.server.stop());
 
   const RANK = { collection: 0, dashboard: 1, question: 2 } as const;

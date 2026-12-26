@@ -141,7 +141,7 @@ forEachEngine(({ engines, descriptor, it: each }) => {
           });
         }
       }
-    }, 300_000);
+    });
   });
 
   describe("a join on two stored doubles", () => {
@@ -161,6 +161,6 @@ forEachEngine(({ engines, descriptor, it: each }) => {
         // Each fact matches its one key; the infinities and not a number match nothing.
         expect({ engine: engine.id, rows }).toEqual({ engine: engine.id, rows: [[10_000]] });
       }
-    }, 60_000);
+    });
   });
 });

@@ -5,24 +5,13 @@ import { describe, expect } from "vitest";
 import { compile, supportedFunctions } from "../src/index.ts";
 import { expectAgreed, forEachEngine, run, tidy, type Value } from "./engines.ts";
 import { type EngineId, relations, tableQuery } from "./fixtures.ts";
+import { mulberry32 } from "./random.ts";
 
 /**
  * A differential test: for a generated variety of queries, the columns
  * `describe()` promises match what every engine returns, by position, count,
  * and type, and the engines agree on the values.
  */
-
-/** A small seeded generator, so a failure can be replayed. */
-function random(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 const UNITS = ["minute", "hour", "day", "week", "month", "quarter", "year"];
 const PARTS = [
@@ -86,7 +75,7 @@ const RAW_FIELDS: ColumnExpr[] = [
 ];
 
 function generate(seed: number): (engine: EngineId) => StructuredQuery {
-  const next = random(seed);
+  const next = mulberry32(seed);
   const pick = <T>(items: T[]): T => items[Math.floor(next() * items.length)] as T;
   const some = <T>(items: T[], most: number): T[] => {
     const count = Math.floor(next() * (most + 1));

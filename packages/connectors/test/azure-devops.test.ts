@@ -102,8 +102,7 @@ function boardFrom(day: string) {
 const dayBefore = (ms: number, days: number) =>
   new Date(ms - days * DAY).toISOString().slice(0, 10);
 
-// Each test syncs copies on disk: seconds on a quiet machine, more on a busy one.
-describe("Azure DevOps Boards", { timeout: 120_000 }, () => {
+describe("Azure DevOps Boards", () => {
   it("copies every table, with keys, relations, custom fields by their names, and instants as instants", async () => {
     expect(await harness.pass()).toMatchObject({ finished: true });
     const declaration = harness.published?.declaration;

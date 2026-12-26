@@ -15,7 +15,6 @@ import { syncDatasource } from "../src/datasources/sync.ts";
 import { syncCopy, tidyCopies } from "../src/datasources/synced.ts";
 import { syncedCopies } from "../src/db/schema.ts";
 import { CLUSTER_DATABASES, type ClusterDatabaseKind } from "./support/cluster.ts";
-import { opening } from "./support/cluster-runs.ts";
 import {
   gateLedger,
   holdAfterFinish,
@@ -23,6 +22,7 @@ import {
   ledgerService,
   ledgerWorld,
 } from "./support/ledger-cluster.ts";
+import { opening } from "./support/waiting.ts";
 
 /**
  * Who may write a synced source's copy row and its files, on two servers

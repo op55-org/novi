@@ -19,6 +19,7 @@ import {
 } from "./engines/mysql-family.ts";
 import { contextFor } from "./support/languages.ts";
 import { RecordingRoom } from "./support/room.ts";
+import { soon, until } from "./support/waiting.ts";
 
 /**
  * The MariaDB driver against a real server, started for the run
@@ -63,7 +64,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
   }
   const context = () => contextFor(target.id, { session: target.session });
 
-  describe(`${target.name}: the server's own behaviour`, { timeout: 60_000 }, () => {
+  describe(`${target.name}: the server's own behaviour`, () => {
     let base: Awaited<ReturnType<typeof fixture>>;
     let connection: Connection;
 
@@ -104,7 +105,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       connection = await target
         .driver()
         .connect(settings(target, base.database, base.user, { maxConnections: 3 }), context());
-    }, 60_000);
+    });
 
     afterAll(async () => {
       await connection?.close();
@@ -397,10 +398,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
         },
       );
       started.catch(() => undefined);
-      for (let waited = 0; (await running(base.admin, id)) === 0 && waited < 5000; waited += 50) {
-        await sleep(50);
-      }
-      expect(await running(base.admin, id)).toBe(1);
+      await until(async () => (await running(base.admin, id)) === 1, "the statement runs");
       controller.abort();
       await expect(started).rejects.toMatchObject({ code: "query-cancelled" });
       expect(await Promise.all(outcomes)).toEqual([{ confirmed: true }]);
@@ -432,10 +430,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
           started.catch(() => undefined);
           return { controller, room, outcomes, started };
         });
-        for (let waited = 0; runs.some((run) => run.room.asks.length === 0); waited += 50) {
-          if (waited > 20_000) throw new Error("A run never waited for room.");
-          await sleep(50);
-        }
+        await until(() => runs.every((run) => run.room.asks.length > 0), "each run waits for room");
         // The server fills the socket and waits to write the rest of the row.
         await sleep(500);
         for (const run of runs) run.controller.abort();
@@ -555,24 +550,23 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
         .driver()
         .connect(settings(target, base.database, base.user, { maxConnections: 1 }), context());
       try {
-        // A run holds the pool's one connection until its rows are read.
+        // A run holds the pool's one connection until its rows are read, which no time of its own ends.
         const holding = await source.run(
           { kind: "sql", text: "SELECT 1 AS one", params: [], kinds: [] },
-          { runId: runId(), signal: signal(), timeoutMs: 30_000 },
+          { runId: runId(), signal: signal(), timeoutMs: 3_600_000 },
         );
         const controller = new AbortController();
-        const started = Date.now();
         const listing = (async () => {
           for await (const _ of source.introspect({ signal: controller.signal })) {
             // Nothing is listed: the cancel comes first.
           }
         })();
         setTimeout(() => controller.abort(), 200);
-        await expect(listing).rejects.toMatchObject({
+        // While the connection it waits for is still held.
+        await expect(soon(listing, "the end of the cancelled read", 20)).rejects.toMatchObject({
           code: "query-cancelled",
           message: "Reading the tables was cancelled.",
         });
-        expect(Date.now() - started).toBeLessThan(2000);
         for await (const _ of holding.batches) {
           // Read to the end, which gives the connection back.
         }
@@ -589,15 +583,17 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
         const [name, value] =
           target.name === "MariaDB" ? ["max_statement_time", 0.3] : ["max_execution_time", 300];
         await admin.query(`SET SESSION ${name} = ${value}`);
-        const started = Date.now();
-        const error = await admin
-          .execute(
-            `SELECT COUNT(*) FROM ${["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].map((letter) => `${base.database}.digits ${letter}`).join(", ")} WHERE a.d + b.d + c.d + d.d + e.d + f.d + g.d + h.d + i.d + j.d = ?`,
-            [95],
-          )
-          .catch((caught: unknown) => caught as { errno?: number });
+        // Hours of work, but for its limit.
+        const error = await soon(
+          admin
+            .execute(
+              `SELECT COUNT(*) FROM ${["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].map((letter) => `${base.database}.digits ${letter}`).join(", ")} WHERE a.d + b.d + c.d + d.d + e.d + f.d + g.d + h.d + i.d + j.d = ?`,
+              [95],
+            )
+            .catch((caught: unknown) => caught as { errno?: number }),
+          "the end of the statement past its limit",
+        );
         expect((error as { errno?: number }).errno).toBe(target.name === "MariaDB" ? 1969 : 3024);
-        expect(Date.now() - started).toBeLessThan(5000);
       } finally {
         await admin.end();
       }

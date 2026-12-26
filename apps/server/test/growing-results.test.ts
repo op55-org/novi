@@ -12,9 +12,10 @@ import {
   POSTGRES_URL,
   startCluster,
 } from "./support/cluster.ts";
-import { type Answer, open, opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { type Answer, open, run } from "./support/cluster-runs.ts";
 import type { LargeAnswer } from "./support/counting-driver.ts";
 import { NOTHING, nothingHeld } from "./support/held.ts";
+import { opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * A run's result holds the server's result memory as it grows, from a
@@ -72,9 +73,7 @@ const ranWith = (statement: { text: string; params: unknown[] }, marker: number)
   statement.params.some((value) => String(value) === String(marker));
 
 describe("on the default limits", () => {
-  it("sixteen distinct slow statements of four people all run at once", {
-    timeout: 120_000,
-  }, async () => {
+  it("sixteen distinct slow statements of four people all run at once", async () => {
     cluster = await startCluster({ servers: 1, statementLimit: 16 });
     const on = cluster;
     const server = on.servers[0]?.novi;
@@ -86,7 +85,7 @@ describe("on the default limits", () => {
     const runs = people.flatMap((person, p) =>
       Array.from({ length: 4 }, (_, n) => run(on, 0, person, marked(on, -(1_000 + 4 * p + n)))),
     );
-    await waitFor(() => on.source.running === 16, 60_000);
+    await waitFor(() => on.source.running === 16);
     // Each holds its first grant: a sixteenth of what four worst cases held.
     expect({
       peak: on.source.peak,
@@ -110,9 +109,7 @@ describe("results that grow", () => {
       runLimits: { maxResultBytes: 16 * MB, heldResultBytes: held, ...more },
     });
 
-  it("never hold more than the bound, and those that cannot all fit run again, each once, and are all answered", {
-    timeout: 120_000,
-  }, async () => {
+  it("never hold more than the bound, and those that cannot all fit run again, each once, and are all answered", async () => {
     // Waits that would outlast the test: a run ends its wait only by a standstill choosing it.
     cluster = await start(32 * MB, { queueWaitMs: 600_000 });
     const on = cluster;
@@ -148,9 +145,7 @@ describe("results that grow", () => {
     expect(await nothingHeld(server, [])).toEqual(NOTHING);
   });
 
-  it("leave a source's connections to work that needs no memory while runs wait for their first room", {
-    timeout: 120_000,
-  }, async () => {
+  it("leave a source's connections to work that needs no memory while runs wait for their first room", async () => {
     // Waits that would outlast the test: a run waits for its first room until it is given.
     cluster = await start(32 * MB, { queueWaitMs: 600_000 });
     const on = cluster;
@@ -192,9 +187,7 @@ describe("results that grow", () => {
     expect(await nothingHeld(server, [])).toEqual(NOTHING);
   });
 
-  it("let a stream of small results run beside a large one, and both finish", {
-    timeout: 120_000,
-  }, async () => {
+  it("let a stream of small results run beside a large one, and both finish", async () => {
     // The small results' person holds four first grants (16 MB) within their share (20 MB).
     cluster = await start(40 * MB, { maxResultBytes: 32 * MB });
     const on = cluster;
@@ -226,9 +219,7 @@ describe("results that grow", () => {
     expect(smalls.length).toBeGreaterThanOrEqual(12);
   });
 
-  it("count a person's running results in their share, and serve another person at once", {
-    timeout: 120_000,
-  }, async () => {
+  it("count a person's running results in their share, and serve another person at once", async () => {
     cluster = await start(32 * MB, { queueWaitMs: 1_500 });
     const on = cluster;
     const server = on.servers[0]?.novi;
@@ -259,9 +250,7 @@ describe("results that grow", () => {
     expect(whole(await first)).toEqual([null, 10, false]);
   });
 
-  it("give back what they hold when their run is cancelled while they wait to grow", {
-    timeout: 120_000,
-  }, async () => {
+  it("give back what they hold when their run is cancelled while they wait to grow", async () => {
     cluster = await start(16 * MB, { queueWaitMs: 600_000 });
     const on = cluster;
     const server = on.servers[0]?.novi;
@@ -281,9 +270,7 @@ describe("results that grow", () => {
     expect(await nothingHeld(server, [analyst])).toEqual(NOTHING);
   });
 
-  it("give a large value in hand its room at once, or drop it and run again with the whole limit", {
-    timeout: 120_000,
-  }, async () => {
+  it("give a large value in hand its room at once, or drop it and run again with the whole limit", async () => {
     cluster = await start(16 * MB, { queueWaitMs: 600_000 });
     const on = cluster;
     const server = on.servers[0]?.novi;
@@ -310,9 +297,7 @@ describe("results that grow", () => {
     expect(await nothingHeld(server, [])).toEqual(NOTHING);
   });
 
-  it("write down what a run sent back learned before its statement is asked again", {
-    timeout: 120_000,
-  }, async () => {
+  it("write down what a run sent back learned before its statement is asked again", async () => {
     cluster = await start(16 * MB, { queueWaitMs: 600_000 });
     const on = cluster;
     const server = on.servers[0];
@@ -340,9 +325,7 @@ describe("results that grow", () => {
     expect(await nothingHeld(server.novi, [])).toEqual(NOTHING);
   });
 
-  it("refuse a run that cannot have its whole limit within its waits, in the words of what it waited for", {
-    timeout: 120_000,
-  }, async () => {
+  it("refuse a run that cannot have its whole limit within its waits, in the words of what it waited for", async () => {
     cluster = await start(16 * MB, { queueWaitMs: 1_500 });
     const on = cluster;
     const server = on.servers[0]?.novi;
@@ -364,9 +347,7 @@ describe("results that grow", () => {
     expect(await nothingHeld(server, [])).toEqual(NOTHING);
   });
 
-  it("run a statement sent back for room at most twice, whoever takes it over, and refuse with a run refused at its person's share that person's runs waiting on it", {
-    timeout: 120_000,
-  }, async () => {
+  it("run a statement sent back for room at most twice, whoever takes it over, and refuse with a run refused at its person's share that person's runs waiting on it", async () => {
     // Results of at most 16 MB in 32: one person's share is 16.
     cluster = await start(32 * MB, { queueWaitMs: 3_000 });
     const on = cluster;
@@ -415,9 +396,7 @@ describe("results that grow", () => {
     expect(await nothingHeld(server, [])).toEqual(NOTHING);
   });
 
-  it("run a statement whose run's wait to grow ran out at most once more, however many take it over", {
-    timeout: 120_000,
-  }, async () => {
+  it("run a statement whose run's wait to grow ran out at most once more, however many take it over", async () => {
     cluster = await start(16 * MB, { queueWaitMs: 3_000 });
     const on = cluster;
     const server = on.servers[0]?.novi;
@@ -464,9 +443,7 @@ describe("results that grow", () => {
     expect(await nothingHeld(server, [])).toEqual(NOTHING);
   });
 
-  it("let a client that stops reading hold a result only until it is found stalled", {
-    timeout: 120_000,
-  }, async () => {
+  it("let a client that stops reading hold a result only until it is found stalled", async () => {
     cluster = await start(16 * MB, { stallMs: 1_000, queueWaitMs: 60_000 });
     const on = cluster;
     const server = on.servers[0]?.novi;
@@ -487,9 +464,7 @@ describe("results that grow", () => {
 });
 
 describe("a result as it is written", () => {
-  it("is queued a piece at a time, and holds its memory until its client has taken its last piece", {
-    timeout: 120_000,
-  }, async () => {
+  it("is queued a piece at a time, and holds its memory until its client has taken its last piece", async () => {
     cluster = await startCluster({
       servers: 1,
       statementLimit: 16,
@@ -529,9 +504,7 @@ describe("a result as it is written", () => {
 });
 
 describe("a result past its time while it waits to grow", () => {
-  it("is ended with its statement's time, with every run sharing it, and gives back what it holds", {
-    timeout: 120_000,
-  }, async () => {
+  it("is ended with its statement's time, with every run sharing it, and gives back what it holds", async () => {
     cluster = await startCluster({
       servers: 1,
       statementLimit: 16,
@@ -573,9 +546,7 @@ const ON = [
 for (const { kind, title } of ON) {
   describe.skipIf(kind === "postgres" && POSTGRES_URL === null)(title, () => {
     describe("a shared execution whose result waits to grow", () => {
-      it("is joined by another person, and both are answered once there is room", {
-        timeout: 120_000,
-      }, async () => {
+      it("is joined by another person, and both are answered once there is room", async () => {
         cluster = await startCluster({
           servers: 1,
           database: kind,
@@ -603,9 +574,7 @@ for (const { kind, title } of ON) {
         expect(await nothingHeld(server, [])).toEqual(NOTHING);
       });
 
-      it("is taken over by a run on another server when its runner is refused room", {
-        timeout: 120_000,
-      }, async () => {
+      it("is taken over by a run on another server when its runner is refused room", async () => {
         cluster = await startCluster({
           servers: 2,
           database: kind,
@@ -655,9 +624,7 @@ for (const { kind, title } of ON) {
         expect(await nothingHeld(second.novi, [])).toEqual(NOTHING);
       });
 
-      it("is started with its whole limit by the server that takes it over, as its runner learned", {
-        timeout: 120_000,
-      }, async () => {
+      it("is started with its whole limit by the server that takes it over, as its runner learned", async () => {
         cluster = await startCluster({
           servers: 2,
           database: kind,
@@ -725,9 +692,7 @@ for (const { kind, title } of ON) {
       // (within its waits' thirty seconds): time that went on for the runs waiting on the other
       // server would end them before the room is given back.
       for (const wait of ["its first room", "its whole limit"] as const) {
-        it(`stops the time of runs waiting on another server while it waits for ${wait}`, {
-          timeout: 120_000,
-        }, async () => {
+        it(`stops the time of runs waiting on another server while it waits for ${wait}`, async () => {
           cluster = await startCluster({
             servers: 2,
             database: kind,

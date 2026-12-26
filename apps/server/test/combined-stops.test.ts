@@ -1,9 +1,9 @@
-import { call, col, type StructuredQuery } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
-import { inRounds, NOTHING, nothingHeld } from "./support/held.ts";
+import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds, type HoldPoint, type Holds } from "./support/holds.ts";
-import { ORIGIN } from "./support/server.ts";
+import { combinedCount, startRun } from "./support/leaving.ts";
+import { inRounds, waitFor } from "./support/waiting.ts";
 
 /**
  * A question over several data sources stopped, and out of time, at each
@@ -26,62 +26,12 @@ let holds: Holds;
 beforeAll(async () => {
   holds = createHolds();
   world = await buildCombinedWorld({ holds, runLimits: { queueWaitMs: 2_000 } });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
-/** Orders of Shop with their customers of Shop copy, counted: two inputs, run at once. */
-const combinedCount = (): StructuredQuery => ({
-  ...world.table("shop", "orders"),
-  stages: [
-    {
-      joins: [
-        {
-          alias: "c",
-          strategy: "left",
-          source: world.joined("copy", "customers"),
-          on: call("=", [col("customer_id"), col("id", { join: "c" })]),
-        },
-      ],
-      aggregations: [{ name: "n", expr: call("count", []) }],
-    },
-  ],
-});
-
-/** A run as the app starts one: "answered", the error's code, or "left" once its signal aborts. */
-async function start(signal?: AbortSignal) {
-  const left = new Promise<"left">((resolve) => {
-    signal?.addEventListener("abort", () => resolve("left"), { once: true });
-  });
-  const answer = (async () => {
-    const response = await world.server.app.request("/api/v1/queries/run", {
-      method: "POST",
-      ...(signal ? { signal } : {}),
-      headers: {
-        origin: ORIGIN,
-        "x-novi-request": "1",
-        "content-type": "application/json",
-        ...(world.clients.builder.cookie ? { cookie: world.clients.builder.cookie } : {}),
-      },
-      body: JSON.stringify({ query: combinedCount() }),
-    });
-    const events = (await response.text())
-      .split("\n")
-      .filter((line) => line.trim() !== "")
-      .map((line) => JSON.parse(line) as { type: string; error?: { code: string } });
-    const error = events.find((event) => event.type === "error");
-    if (error?.error) return { error: error.error.code };
-    return events.some((event) => event.type === "result") ? "answered" : { events };
-  })().catch(() => "left" as const);
-  return Promise.race([left, answer]);
-}
-
-async function waitFor(check: () => boolean, what: string): Promise<void> {
-  for (let round = 0; round < 2_000; round++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error(`Timed out waiting for ${what}.`);
-}
+/** A question of two inputs, run at once by the builder. */
+const start = (signal?: AbortSignal) =>
+  startRun(world, world.clients.builder, combinedCount(world), signal);
 
 /**
  * Everything a run holds on this server and its combining databases open,

@@ -14,7 +14,7 @@ import { buildWorld, type World } from "./support/world.ts";
 let world: World;
 beforeAll(async () => {
   world = await buildWorld();
-}, 120_000);
+});
 afterAll(() => world?.server.stop());
 
 const listed = async (client: TestClient, q?: string) => {

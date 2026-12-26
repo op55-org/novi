@@ -26,7 +26,7 @@ describe("the depth of a question built on others", () => {
 
   beforeAll(async () => {
     world = await buildWorld();
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await world.server.stop();

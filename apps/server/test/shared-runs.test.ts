@@ -1,6 +1,6 @@
 import { type ResultSet, resultRows } from "@novi/core";
 import { sql } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { executionWaiters, sharedExecutions } from "../src/db/schema.ts";
 import { STOP_DRAIN_MS } from "../src/pipeline/pipeline.ts";
@@ -11,7 +11,8 @@ import {
   POSTGRES_URL,
   startCluster,
 } from "./support/cluster.ts";
-import { open, opening, run, waitFor } from "./support/cluster-runs.ts";
+import { nearExpiry, open, run } from "./support/cluster-runs.ts";
+import { counting, opening, waitFor } from "./support/waiting.ts";
 
 /**
  * Several servers on one application database, against one slow data
@@ -30,6 +31,7 @@ import { open, opening, run, waitFor } from "./support/cluster-runs.ts";
 
 let cluster: Cluster | null = null;
 afterEach(async () => {
+  vi.restoreAllMocks();
   await cluster?.stop();
   cluster = null;
 });
@@ -57,9 +59,6 @@ for (const { kind, title } of ON) {
         { signals: "bus" as const, how: "signalled" },
       ])(
         "runs 30 distinct statements once for 200 runs, never more than its limit at a time, $how",
-        {
-          timeout: 300_000,
-        },
         async ({ signals }) => {
           const LIMIT = 5;
           cluster = await start({
@@ -109,7 +108,7 @@ for (const { kind, title } of ON) {
           const firsts = Array.from({ length: 30 }, (_, index) =>
             run(on, index % 3, "analyst", on.native(`select ${index} as n`)),
           );
-          await waitFor(async () => (await claimed()) === 30, 240_000);
+          await waitFor(async () => (await claimed()) === 30);
           const runs = [
             ...firsts,
             ...Array.from({ length: 170 }, (_, at) =>
@@ -123,7 +122,7 @@ for (const { kind, title } of ON) {
             );
           let settled = 0;
           for (const answer of runs) void answer.finally(() => settled++);
-          await waitFor(() => waiting() + settled >= 200, 240_000);
+          await waitFor(() => waiting() + settled >= 200);
           gate.open();
           const answers = await Promise.all(runs);
           expect(
@@ -154,7 +153,7 @@ for (const { kind, title } of ON) {
         },
       );
 
-      it("keeps the limit while servers join and leave", { timeout: 300_000 }, async () => {
+      it("keeps the limit while servers join and leave", async () => {
         const LIMIT = 4;
         cluster = await start({
           servers: 2,
@@ -187,7 +186,7 @@ for (const { kind, title } of ON) {
         // Each change once ten more statements ran, however fast the machine runs them.
         const tenMore = async () => {
           const at = on.source.received.length;
-          await waitFor(() => on.source.received.length >= at + 10, 120_000);
+          await waitFor(() => on.source.received.length >= at + 10);
         };
         await tenMore();
         const third = await on.add();
@@ -210,9 +209,7 @@ for (const { kind, title } of ON) {
         );
       });
 
-      it("answers the waiters of a server that died with a second execution after its lease", {
-        timeout: 30_000,
-      }, async () => {
+      it("answers the waiters of a server that died with a second execution after its lease", async () => {
         cluster = await start({ servers: 3, statementLimit: 5, delayMs: 50 });
         const on = cluster;
         const query = on.native("select 'slow' as n");
@@ -247,9 +244,7 @@ for (const { kind, title } of ON) {
     });
 
     describe("a server that stops with a run in flight", () => {
-      it("cancels it, gives back its claim, places, and row, and another server runs the statement", {
-        timeout: 30_000,
-      }, async () => {
+      it("cancels it, gives back its claim, places, and row, and another server runs the statement", async () => {
         cluster = await start({ servers: 2, statementLimit: 2, delayMs: 20, signals: "bus" });
         const on = cluster;
         const query = on.native("select 'in flight' as n");
@@ -265,10 +260,17 @@ for (const { kind, title } of ON) {
         const waiter = run(on, 1, "admin", query);
         await waitFor(() => (on.servers[1]?.novi.services.pipeline.executions.waiters ?? 0) === 1);
         const id = on.servers[0]?.novi.services.membership?.id as string;
-        const began = performance.now();
+        // The statement never ends by itself: its server cancels it, and gives its place back as it
+        // ends, well before it would stop waiting for it.
+        const rounds = counting(100);
         await on.retire(0);
-        const tookMs = performance.now() - began;
-        expect(tookMs).toBeLessThan(STOP_DRAIN_MS + 2_000);
+        expect(rounds()).toBeLessThan((STOP_DRAIN_MS + 2_000) / 100);
+        expect(on.source.cancelled).toBe(1);
+        expect(
+          on.servers[0]?.logs.lines.filter((line) =>
+            String(line.msg).startsWith("A stopping server gave back its places"),
+          ),
+        ).toEqual([]);
         expect((await starter).error?.code).toBe("query-cancelled");
         // The other server's run claimed the statement and ran it.
         const answer = await waiter;
@@ -293,9 +295,6 @@ for (const { kind, title } of ON) {
         { signals: "bus" as const, how: "signalled" },
       ])(
         "goes on while anyone waits anywhere, and stops when the last one leaves, $how",
-        {
-          timeout: 30_000,
-        },
         async ({ signals }) => {
           cluster = await start({ servers: 2, statementLimit: 5, delayMs: 50, signals });
           const on = cluster;
@@ -326,7 +325,7 @@ for (const { kind, title } of ON) {
     });
 
     describe("kept results across servers", () => {
-      it("are never served to someone whose row policy differs", { timeout: 30_000 }, async () => {
+      it("are never served to someone whose row policy differs", async () => {
         cluster = await start({
           servers: 3,
           statementLimit: 5,
@@ -358,7 +357,7 @@ for (const { kind, title } of ON) {
         expect(on.source.received).toHaveLength(3);
       });
 
-      it("are replaced for every server by a refresh", { timeout: 30_000 }, async () => {
+      it("are replaced for every server by a refresh", async () => {
         cluster = await start({
           servers: 3,
           statementLimit: 5,
@@ -384,22 +383,20 @@ for (const { kind, title } of ON) {
         expect(on.source.received).toHaveLength(2);
       });
 
-      it("are computed again once, by one server, while still served when about to expire", {
-        timeout: 30_000,
-      }, async () => {
-        // A lifetime of 2 seconds is recomputed in its last second.
+      it("are computed again once, by one server, while still served when about to expire", async () => {
+        // A lifetime of ten minutes is recomputed in its last minute.
         cluster = await start({
           servers: 3,
           statementLimit: 5,
           delayMs: 100,
-          cacheTtlSeconds: 2,
+          cacheTtlSeconds: 600,
         });
         const on = cluster;
         const query = on.native("select 'busy card' as n");
         const first = await run(on, 0, "analyst", query);
         expect(on.source.received).toHaveLength(1);
         // Into the refresh window: everyone is served the kept result, and one refresh runs.
-        await new Promise((resolve) => setTimeout(resolve, 1_150));
+        await nearExpiry(on);
         const during = await Promise.all(
           Array.from({ length: 30 }, (_, index) => run(on, index % 3, "analyst", query)),
         );

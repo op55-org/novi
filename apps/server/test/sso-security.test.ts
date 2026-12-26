@@ -874,7 +874,7 @@ describe("tokens for agents", () => {
     } finally {
       await world.stop();
     }
-  }, 120_000);
+  });
 
   it("die with their person's deactivation, and stay dead after reactivation", async () => {
     const world = await ssoWorld();
@@ -1126,5 +1126,4 @@ it.each(["setup", "invited", "edited", "provider"] as const)(
       }
     }
   },
-  60000,
 );

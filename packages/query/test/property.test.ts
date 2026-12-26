@@ -81,6 +81,7 @@ import {
   QUESTION,
   sampleQuestions,
 } from "./fixtures.ts";
+import { Random } from "./random.ts";
 
 /**
  * Every exported function on queries the schema accepts, many of them
@@ -95,33 +96,6 @@ import {
 
 const CASES = Number(process.env.NOVI_PROPERTY_CASES ?? 400);
 const BASE_SEED = 20261205;
-
-/** A seeded source of randomness (mulberry32), so a case can be replayed. */
-class Random {
-  private state: number;
-  constructor(seed: number) {
-    this.state = seed >>> 0;
-  }
-  next(): number {
-    this.state = (this.state + 0x6d2b79f5) >>> 0;
-    let t = this.state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  }
-  int(min: number, max: number): number {
-    return min + Math.floor(this.next() * (max - min + 1));
-  }
-  chance(p: number): boolean {
-    return this.next() < p;
-  }
-  pick<T>(items: readonly T[]): T {
-    return items[Math.floor(this.next() * items.length)] as T;
-  }
-  times<T>(min: number, max: number, make: (index: number) => T): T[] {
-    return Array.from({ length: this.int(min, max) }, (_, index) => make(index));
-  }
-}
 
 const COLUMN_NAMES = [
   ...orders.columns.map((column) => column.name),
@@ -820,6 +794,5 @@ group("every function on generated queries", () => {
       expect(clean).toBeGreaterThan(seeds.length * 0.15);
       expect(seeds.length - clean).toBeGreaterThan(seeds.length * 0.5);
     }
-    // Hundreds of cases, each running every function: a busy machine takes several seconds.
-  }, 120_000);
+  });
 });

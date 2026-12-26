@@ -20,6 +20,7 @@ import { syncDatasource } from "../src/datasources/sync.ts";
 import { OLDER_SERVER_MESSAGE, rowsOf } from "../src/db/database.ts";
 import { auditEvents, fields, jobs, queryExecutions, tables } from "../src/db/schema.ts";
 import { ADMIN_LOCK } from "../src/identity/administrators.ts";
+import { memoryLogger } from "../src/platform/logger.ts";
 import type { FakeTable } from "./support/fake-driver.ts";
 import {
   type FreshDatabase,
@@ -31,7 +32,9 @@ import {
   watch,
 } from "./support/postgres.ts";
 import { createTestServer, makeGroup, type TestClient, type TestServer } from "./support/server.ts";
+import { sqlStateOf } from "./support/sql-state.ts";
 import { readField, tablesWithFields } from "./support/tables.ts";
+import { inRounds, waitFor } from "./support/waiting.ts";
 
 /**
  * What only concurrent sessions show, on a PostgreSQL server: PGlite runs
@@ -279,16 +282,6 @@ describe.skipIf(!hasPostgres)(`sync and edits ${ON_REAL_SESSIONS}`, () => {
 });
 
 /** How many deadlocks the database has broken so far. */
-/** The SQLSTATE of an error or of what it wraps (Drizzle wraps the driver's in `cause`). */
-function sqlStateOf(error: unknown): string | undefined {
-  for (let current = error, depth = 0; current && depth < 4; depth++) {
-    if (typeof current !== "object") return undefined;
-    if ("code" in current && typeof current.code === "string") return current.code;
-    current = "cause" in current ? current.cause : undefined;
-  }
-  return undefined;
-}
-
 async function deadlocks(session: TestSession): Promise<number> {
   const [row] = await session.query(
     "select deadlocks::int as n from pg_stat_database where datname = current_database()",
@@ -487,7 +480,7 @@ describe.skipIf(!hasPostgres)(`migrations ${ON_REAL_SESSIONS}`, () => {
     } finally {
       await database.drop();
     }
-  }, 120_000);
+  });
 
   it("refuses an older server's transactions from the moment a newer release's migration commits", async () => {
     const database = await freshDatabase();
@@ -601,10 +594,14 @@ describe.skipIf(!hasPostgres)(`waits that run out ${ON_REAL_SESSIONS}`, () => {
   let session: TestSession;
   let admin: TestClient;
   let sourceId: string;
+  /** What the server's pool of connections said. */
+  const poolLog = memoryLogger();
   beforeAll(async () => {
     database = await freshDatabase();
     session = await testSession(database.url);
-    server = await createTestServer({ database: await database.open({ poolSize: 4 }) });
+    server = await createTestServer({
+      database: await database.open({ poolSize: 4, logger: poolLog, name: "waiting" }),
+    });
     admin = await server.setupAdmin();
     server.fake.password = "pw";
     const source = await admin.ok(datasourceRoutes.create, {
@@ -623,8 +620,8 @@ describe.skipIf(!hasPostgres)(`waits that run out ${ON_REAL_SESSIONS}`, () => {
     await database?.drop();
   });
 
-  /** A rename made while the test holds the source's row. */
-  async function renameWhileHeld(during: (pid: number) => Promise<void>) {
+  /** A rename made while the test holds the source's row; `during` runs once it waits for it. */
+  async function renameWhileHeld(during?: (pid: number) => Promise<void>) {
     const { revision } = await admin.ok(datasourceRoutes.get, { params: { id: sourceId } });
     await session.query("begin");
     await session.query("select 1 from data_sources where id = $1 for update", [sourceId]);
@@ -635,11 +632,13 @@ describe.skipIf(!hasPostgres)(`waits that run out ${ON_REAL_SESSIONS}`, () => {
           body: { name: "Renamed", revision },
         }),
       );
-      expect(await session.settledOrWaiting(renaming.settled, 1)).toBe(false);
-      const [waiter] = await session.query(
-        "select pid from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()",
-      );
-      await during(Number(waiter?.pid));
+      if (during) {
+        expect(await session.settledOrWaiting(renaming.settled, 1)).toBe(false);
+        const [waiter] = await session.query(
+          "select pid from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()",
+        );
+        await during(Number(waiter?.pid));
+      }
       return await renaming.promise;
     } finally {
       await session.query("rollback");
@@ -670,13 +669,24 @@ describe.skipIf(!hasPostgres)(`waits that run out ${ON_REAL_SESSIONS}`, () => {
     // set for the database, and taken up by the connections the server opens next.
     const name = new URL(database.url).pathname.slice(1);
     await session.query(`alter database "${name}" set lock_timeout = '1s'`);
-    await session.query(
-      "select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and state = 'idle'",
+    const ended = await session.query(
+      "select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and application_name = 'waiting' and state = 'idle'",
     );
     // Until the server sees them closed, a request may be given one and be told to try again.
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const answer = await renameWhileHeld(async () => {});
+    await waitFor(
+      () => poolLog.lines.filter((line) => line.code === "57P01").length >= ended.length,
+      "the server sees its connections closed",
+    );
+    const saidBefore = server.logs.lines.length;
+    const answer = await renameWhileHeld();
     expect(answer).toMatchObject(tryAgain);
+    // Its wait for the row was ended by that limit, and by nothing else that answers so.
+    expect(
+      server.logs.lines
+        .slice(saidBefore)
+        .filter((line) => String(line.msg).startsWith("A request could not finish"))
+        .map((line) => (line.error as { sqlState?: string }).sqlState),
+    ).toEqual(["55P03"]);
     expect((await admin.ok(datasourceRoutes.get, { params: { id: sourceId } })).name).toBe("Shop");
   });
 });
@@ -778,10 +788,13 @@ describe.skipIf(!hasPostgres)(
         expect(answer.status).toBe(200);
         expect((await read()).name).toBe("Shop orders");
         expect(await renames()).toBe(1);
-        for (let look = 0; (await deadlocks(session)) === before && look < 50; look++) {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        }
-        expect(await deadlocks(session)).toBe(before + 1);
+        // The database counts it a moment after it ends it.
+        const counted = await inRounds(
+          () => deadlocks(session),
+          (count) => count !== before,
+          "The database counted no deadlock",
+        );
+        expect(counted).toBe(before + 1);
       } finally {
         await end();
       }

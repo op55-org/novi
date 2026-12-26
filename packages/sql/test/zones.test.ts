@@ -19,7 +19,14 @@ import { drills, resolve, resolveRelativeTimes } from "@novi/query";
 import { beforeAll, describe, expect } from "vitest";
 import { compile, tryCompile } from "../src/index.ts";
 import { type Engine, expectAgreed, forEachEngine, run, type Value } from "./engines.ts";
-import { DATASOURCE, descriptorOf, type EngineId, relations, schemaOf } from "./fixtures.ts";
+import {
+  DATASOURCE,
+  describedColumn,
+  descriptorOf,
+  type EngineId,
+  relations,
+  schemaOf,
+} from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
 /**
@@ -193,19 +200,7 @@ function relation(
     baseType: ColumnInfo["baseType"],
     storage: ColumnInfo["temporalStorage"],
     databaseType: string,
-  ): ColumnInfo => ({
-    name,
-    displayName: name,
-    baseType,
-    databaseType,
-    semanticType: null,
-    temporalStorage: storage,
-    primaryKey: name === "id",
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
+  ): ColumnInfo => describedColumn(name, baseType, databaseType, storage);
   return {
     schema: schemaOf(engine),
     name,
@@ -471,7 +466,7 @@ forEachEngine(({ engines, it }) => {
           }
         }
       }
-    }, 120_000);
+    });
 
     it("order, and take the least and greatest of, readings by their instants", async () => {
       // In New York 02:30 on March 8th is skipped and stands for 03:30 EDT, after 03:15.
@@ -613,7 +608,7 @@ forEachEngine(({ engines, it }) => {
           }
         }
       }
-    }, 120_000);
+    });
   });
 
   describe("time buckets in zones whose changes are not an hour", () => {
@@ -694,7 +689,7 @@ forEachEngine(({ engines, it }) => {
           }
         }
       }
-    }, 300_000);
+    });
   });
 
   describe("times outside the range a server converts", () => {
@@ -1199,7 +1194,7 @@ forEachEngine(({ engines, it }) => {
           }
         }
       }
-    }, 300_000);
+    });
   });
 
   describe("time buckets a change of the clock splits, or whose first reading it skips (R3)", () => {
@@ -1286,7 +1281,7 @@ forEachEngine(({ engines, it }) => {
             }
           }
         }
-      }, 300_000);
+      });
     }
   });
 
@@ -1364,7 +1359,7 @@ forEachEngine(({ engines, it }) => {
         }
         const around = AROUND[zone];
         if (around !== undefined) await holds(zone, around[0], around[1]);
-      }, 300_000);
+      });
     }
   });
 
@@ -1514,7 +1509,7 @@ forEachEngine(({ engines, it }) => {
             });
           }
         }
-      }, 300_000);
+      });
     }
   });
 });

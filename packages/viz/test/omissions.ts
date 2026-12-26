@@ -3,6 +3,7 @@ import { type DrawnItem, type OmissionReport, renderToSVG, type UnlistedMark } f
 import type { ChartDrawing } from "../src/index.ts";
 import { DRAWN_OTHERWISE } from "../src/issues.ts";
 import { fieldOf, fieldsOf, specOf } from "./accounting.ts";
+import { decoded } from "./drawn.ts";
 import { valueFields } from "./placed.ts";
 import { specFields } from "./roles.ts";
 
@@ -96,24 +97,6 @@ const UNTITLED = new Set(["geopoint"]);
 
 /** A tooltip's hit target: an unfilled shape that takes the pointer and holds only its title. */
 const HIT_TARGET = /<([a-z]+)\b[^>]*pointer-events="all"[^>]*><title>[^<]*<\/title><\/\1>/g;
-
-/** Text of an SVG text node, its entities read back. */
-export function decoded(text: string): string {
-  return (
-    text
-      .replaceAll("&lt;", "<")
-      .replaceAll("&gt;", ">")
-      .replaceAll("&#34;", '"')
-      .replaceAll("&quot;", '"')
-      .replaceAll("&#39;", "'")
-      // Any other character written by its number ("&#60;0.001%").
-      .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
-      .replace(/&#x([0-9a-f]+);/gi, (_, code: string) =>
-        String.fromCodePoint(Number.parseInt(code, 16)),
-      )
-      .replaceAll("&amp;", "&")
-  );
-}
 
 /** The ids of a chart's data marks Herceg reports as counting nothing they leave out. */
 export function unreportedMarks(drawing: ChartDrawing, report: OmissionReport): string[] {

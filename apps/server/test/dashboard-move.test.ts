@@ -36,7 +36,7 @@ describe.each(DATABASES)("a dashboard's move, on %s", (database) => {
         body: { name: "Team", parentId: world.ids.shared },
       })
     ).id;
-  }, 120_000);
+  });
   afterAll(async () => {
     await world.server.stop();
     await fresh?.drop();

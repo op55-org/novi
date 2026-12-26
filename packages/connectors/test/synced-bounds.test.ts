@@ -114,7 +114,7 @@ async function wideBatch(columns: number, perBatch: number, rowsFirst = 0): Prom
   return JSON.parse(stdout) as WideOutcome;
 }
 
-describe("the store's bounds", { timeout: 120_000 }, () => {
+describe("the store's bounds", () => {
   it("refuses a batch of more values than it writes at once, naming the table", async () => {
     const columns = ["id", ...Array.from({ length: 999 }, (_, index) => `c${index}`)];
     const rows = Math.floor(MAX_BATCH_VALUES / columns.length) + 1;
@@ -396,7 +396,7 @@ describe("the store's bounds", { timeout: 120_000 }, () => {
   });
 });
 
-describe("Azure DevOps against a service that sends too much", { timeout: 120_000 }, () => {
+describe("Azure DevOps against a service that sends too much", () => {
   const DAY = 86_400_000;
   const NOW = Date.UTC(2026, 11, 10, 15, 30);
   const PAT: FormValue = {

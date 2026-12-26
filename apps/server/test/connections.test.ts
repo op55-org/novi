@@ -2,7 +2,7 @@ import type { Driver } from "@novi/connectors";
 import { datasourceRoutes, NoviError } from "@novi/core";
 import { postgres } from "@novi/sql";
 import { eq, type SQL, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createConnectionManager } from "../src/datasources/connections.ts";
 import { testSettings } from "../src/datasources/datasources.ts";
 import type { Database } from "../src/db/database.ts";
@@ -12,6 +12,7 @@ import { memoryLogger } from "../src/platform/logger.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { createFakeDriver, permissiveContext } from "./support/fake-driver.ts";
 import { createTestServer, TEST_KEY, type TestClient, type TestServer } from "./support/server.ts";
+import { settled, waitFor } from "./support/waiting.ts";
 
 /**
  * Pools: one per generation of a source's settings, leased by every use. A
@@ -189,8 +190,7 @@ describe("pools", () => {
     await changeSettings();
     await pools.invalidate(sourceId);
     expect(server.fake.closes).toBe(before);
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    expect(server.fake.closes).toBe(before + 1);
+    await waitFor(() => server.fake.closes === before + 1, "the replaced pool is closed");
     stuck.release();
     await pools.closeAll();
   });
@@ -266,21 +266,28 @@ describe("trying a connection", () => {
     const listen = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", listen);
     try {
-      const started = Date.now();
-      await expect(
-        testSettings(
-          local.services,
-          { engine: "hanging", settings: { host: "h", database: "d", password: "pw" } },
-          { timeoutMs: 50 },
-        ),
-      ).rejects.toMatchObject({ code: "datasource-unavailable" });
-      expect(Date.now() - started).toBeLessThan(2_000);
+      // It never opens: the time it is given ends the wait, when it is up and not before.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const timers = vi.spyOn(globalThis, "setTimeout");
+      const tried = testSettings(
+        local.services,
+        { engine: "hanging", settings: { host: "h", database: "d", password: "pw" } },
+        { timeoutMs: 50 },
+      ).catch((error: unknown) => error);
+      await waitFor(() => timers.mock.calls.some(([, ms]) => ms === 50), "the time it is given");
+      await vi.advanceTimersByTimeAsync(49);
+      expect(await settled(tried)).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await tried).toMatchObject({ code: "datasource-unavailable" });
+      timers.mockRestore();
+      vi.useRealTimers();
       // It opens at last: it is closed then, by no one waiting.
       hanging.finish();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(hanging.closed()).toBe(1);
+      await waitFor(() => hanging.closed() === 1, "the connection that opened late is closed");
       expect(unhandled).toEqual([]);
     } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
       process.off("unhandledRejection", listen);
       await local.stop();
     }

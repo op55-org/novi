@@ -104,6 +104,12 @@
 // shot; the link works once, so later runs leave it out.
 //
 // Console errors and page errors are printed, so a broken page is noticed.
+// A step that fails leaves the page as it was then: a picture of the window
+// (<route>-failed-<size>-<theme>.png) and its roles and names, which is what
+// a role= selector looks among (the same name, .aria.yml). The failure says
+// which step it was and names both. What a password or another secret field
+// holds, or was being given, is in none of them: it reads (hidden), what a
+// variable filled in reads as the variable, and the picture covers the field.
 // A content security policy violation fails the run, with or without
 // --strict: each is printed with its directive and what the browser blocked,
 // recorded from before the page's own scripts run.
@@ -114,6 +120,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { failureOf } from "./failed-step.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(here, "..");
@@ -200,6 +207,19 @@ function withEnvironment(spec, size) {
     return value;
   });
 }
+
+/** What `withEnvironment` fills in for `spec`, by name, and what signing in is given. */
+function variablesOf(spec) {
+  const names = [...spec.matchAll(/\$\{([A-Z0-9_]+)\}/g)].map(([, name]) => name);
+  return Object.fromEntries(
+    [...names, "NOVI_SCREENSHOT_PASSWORD", "NOVI_SCREENSHOT_SETUP_TOKEN"]
+      .filter((name) => process.env[name])
+      .map((name) => [name, process.env[name]]),
+  );
+}
+
+/** A step's text as it is typed: a new line is written `\n` in a step. */
+const withNewLines = (text) => text.replaceAll("\\n", "\n");
 
 /** Starts `vite preview` of the built app and resolves with its URL and a way to stop it. */
 async function startPreview() {
@@ -348,7 +368,7 @@ async function runSteps(page, steps, { base, shoot, crop, tree, expected, out })
     else if (name === "goto") await page.goto(`${base}${value}`, { waitUntil: "load" });
     else if (name === "fill") {
       const [selector, text] = pair(value, "fill");
-      await page.locator(selector).first().fill(text.replaceAll("\\n", "\n"));
+      await page.locator(selector).first().fill(withNewLines(text));
     } else if (name === "api-fail") {
       expected.push(globPattern(value));
       await page.route(value, (route) => route.abort("failed"));
@@ -782,21 +802,44 @@ async function main() {
             writeFileSync(path, `${await target.ariaSnapshot()}\n`);
             console.log(path);
           };
-          const element = await runSteps(page, steps, {
+          // The step under way, counted from 1: said by its number and as it was written, before
+          // variables, which may be a password, are filled in.
+          let at = 0;
+          const inTurn = (function* () {
+            for (const step of steps) {
+              at++;
+              yield step;
+            }
+          })();
+          const failed = async (error) => {
+            const [, name, first, second] =
+              /^(fill|sign-in)=(.*?)::(.*)$/s.exec(steps[at - 1]) ?? [];
+            throw await failureOf(page, {
+              error,
+              step: `At step ${at} of ${steps.length} of ${written.split("|")[0]} (${size}, ${theme}): ${written.split("|")[at]}`,
+              fills: name === "fill" ? { selector: first, text: withNewLines(second) } : undefined,
+              secrets: name === "sign-in" ? [second] : [],
+              variables: variablesOf(written),
+              files: join(options.out, `${slug(route)}-failed-${size}-${theme}`),
+            });
+          };
+          const element = await runSteps(page, inTurn, {
             base,
             shoot,
             crop,
             tree,
             expected,
             out: options.out,
-          });
+          }).catch(failed);
           await page.unrouteAll({ behavior: "ignoreErrors" });
           expected.length = 0;
           if (steps.some((step) => /^(shot|crop)=/.test(step)) && !element) continue;
           const name = `${fileName(written)}-${size}-${theme}.png`;
           const path = join(options.out, name);
-          if (element) await shootElement(page, element, path);
-          else await page.screenshot({ path, fullPage: options.fullPage });
+          if (element) {
+            at = steps.lastIndexOf(`element=${element}`) + 1;
+            await shootElement(page, element, path).catch(failed);
+          } else await page.screenshot({ path, fullPage: options.fullPage });
           console.log(`${join(options.out, name)}`);
         }
         await context.close();

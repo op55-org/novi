@@ -50,7 +50,7 @@ describe("seventy thousand collections", () => {
     await insertCollections(world, [...buried, ...tops, ...below]);
     crowded = tops[0]?.id ?? "";
     await counted.client.query("analyze");
-  }, 300_000);
+  });
   afterAll(() => world.server.stop());
 
   it("answers the tree a level at a time, reading no one else's personal collection", async () => {

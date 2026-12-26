@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type CombiningLimits, CombiningPlaces } from "../src/pipeline/combining-places.ts";
+import { settled } from "./support/waiting.ts";
 
 /**
  * Places to combine are people's: one person holds at most every place
@@ -34,21 +35,6 @@ const placesOf = (overrides: Partial<CombiningLimits> = {}) =>
 
 const signal = () => new AbortController().signal;
 const later = () => performance.now() + 60_000;
-
-/** Whether a promise has settled after the event loop has turned twice. */
-async function settled(promise: Promise<unknown>): Promise<boolean> {
-  let done = false;
-  promise.then(
-    () => {
-      done = true;
-    },
-    () => {
-      done = true;
-    },
-  );
-  for (let i = 0; i < 2; i++) await new Promise((resolve) => setImmediate(resolve));
-  return done;
-}
 
 const OWN = /^You already have 2 questions combining data sources on this server\./;
 const OTHERS =

@@ -7,6 +7,7 @@ import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DATASOURCE, openLimit, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
+import { answerChart } from "./shop.tsx";
 
 /**
  * An answer is tied to the question that produced it: an answer to what
@@ -61,15 +62,6 @@ function shop() {
   return api;
 }
 
-async function chart() {
-  const answer = await screen.findByRole("region", { name: "Answer" });
-  return waitFor(() => {
-    const found = answer.querySelector<HTMLElement>("[role=figure]");
-    if (!found) throw new Error("The chart is not drawn yet.");
-    return found;
-  });
-}
-
 /** Whether the last run the page asked for was let go of. */
 function lastRunCancelled(api: FakeQuestionApi): boolean {
   const runs = api.fetch.mock.calls.filter(([input]) => /\/run$/.test(String(input)));
@@ -83,7 +75,7 @@ describe("an answer and the question that produced it", () => {
     const api = shop();
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
-    await chart();
+    await answerChart();
     await waitFor(() => expect(api.runs).toHaveLength(1));
 
     // The measure changes; its answer is slow to come.
@@ -94,7 +86,7 @@ describe("an answer and the question that produced it", () => {
     await user.click(within(editor).getByRole("option", { name: "Total" }));
     await waitFor(() => expect(api.runs).toHaveLength(2));
 
-    (await chart()).focus();
+    (await answerChart()).focus();
     await user.keyboard("{ArrowRight}{Enter}");
     expect(screen.queryByRole("menu")).toBeNull();
 
@@ -103,7 +95,7 @@ describe("an answer and the question that produced it", () => {
     await waitFor(() =>
       expect(screen.getByRole("region", { name: "Answer" }).getAttribute("aria-busy")).toBeNull(),
     );
-    (await chart()).focus();
+    (await answerChart()).focus();
     await user.keyboard("{ArrowRight}{Enter}");
     expect(await screen.findByRole("menu")).toBeDefined();
   });
@@ -112,7 +104,7 @@ describe("an answer and the question that produced it", () => {
     const api = shop();
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
-    await chart();
+    await answerChart();
     const plain = api.answer;
     api.answer = (run) =>
       run.query
@@ -131,7 +123,7 @@ describe("an answer and the question that produced it", () => {
     const api = shop();
     const app = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
-    await chart();
+    await answerChart();
     // A change: the draft runs as a query of its own, slowly.
     api.runsGate.close();
     const editor = await openLimit(user);
@@ -156,7 +148,7 @@ describe("an answer and the question that produced it", () => {
       api.answer = (run) => ({ ...answer(run), truncated });
       const tab = openQuestion(api, `/question/${ID}`);
       const user = userEvent.setup();
-      await chart();
+      await answerChart();
       await user.click(screen.getByRole("radio", { name: "Table" }));
       const region = screen.getByRole("region", { name: "Answer" });
       const header = (name: string) =>
@@ -197,7 +189,7 @@ describe("an answer and the question that produced it", () => {
     const api = shop();
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
-    await chart();
+    await answerChart();
     api.runsGate.close();
     await user.click(screen.getByRole("button", { name: /^Measure: Count/ }));
     const editor = await screen.findByRole("dialog", { name: "Measure" });
@@ -213,7 +205,7 @@ describe("an answer and the question that produced it", () => {
       within(answer).getByText("Stopped: this answer is from before your last change."),
     ).toBeDefined();
     expect(answer.querySelector("[aria-busy=true]")).toBeNull();
-    (await chart()).focus();
+    (await answerChart()).focus();
     await user.keyboard("{ArrowRight}{Enter}");
     expect(screen.queryByRole("menu")).toBeNull();
 
@@ -227,7 +219,7 @@ describe("an answer and the question that produced it", () => {
         within(answer).queryByText("Stopped: this answer is from before your last change."),
       ).toBeNull(),
     );
-    (await chart()).focus();
+    (await answerChart()).focus();
     await user.keyboard("{ArrowRight}{Enter}");
     expect(await screen.findByRole("menu")).toBeDefined();
   });
@@ -235,7 +227,7 @@ describe("an answer and the question that produced it", () => {
   it("says how long a run took only when it took a second or more", async () => {
     const quick = shop();
     const tab = openQuestion(quick, `/question/${ID}`);
-    await chart();
+    await answerChart();
     const answer = screen.getByRole("region", { name: "Answer" });
     expect(await within(answer).findByText(/^Ran /)).toBeDefined();
     expect(within(answer).getByText(/^\d[\d,]* rows?$/)).toBeDefined();
@@ -249,7 +241,7 @@ describe("an answer and the question that produced it", () => {
       return "code" in result ? result : { ...result, durationMs: 2400 };
     };
     openQuestion(slow, `/question/${ID}`);
-    await chart();
+    await answerChart();
     const again = screen.getByRole("region", { name: "Answer" });
     expect(await within(again).findByText(/^Took 2\.4/)).toBeDefined();
   });
@@ -267,14 +259,14 @@ describe("an answer and the question that produced it", () => {
     const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
     // Shared with another run's execution, it was not read now: it says when it was.
     const tab = openQuestion(answeredAt(minutesAgo(3), false), `/question/${ID}`);
-    await chart();
+    await answerChart();
     const answer = screen.getByRole("region", { name: "Answer" });
     expect(await within(answer).findByText("Ran 3 minutes ago")).toBeDefined();
     expect(within(answer).queryByRole("button", { name: "Refresh" })).toBeNull();
     tab.unmount();
 
     openQuestion(answeredAt(minutesAgo(10), true), `/question/${ID}`);
-    await chart();
+    await answerChart();
     const cached = screen.getByRole("region", { name: "Answer" });
     expect(
       await within(cached).findByText("From the cache, computed 10 minutes ago"),
@@ -293,7 +285,7 @@ describe("an answer and the question that produced it", () => {
         : { ...result, timeZone: "Pacific/Kiritimati", asOf: "2026-12-09T23:30:00.000Z" };
     };
     openQuestion(api, `/question/${ID}`);
-    await chart();
+    await answerChart();
     const answer = screen.getByRole("region", { name: "Answer" });
     // The date is said when it is not today there, and the year when it is not this year.
     expect(
@@ -312,7 +304,7 @@ describe("an answer and the question that produced it", () => {
       return api;
     };
     const lineOf = async () => {
-      await chart();
+      await answerChart();
       const answer = screen.getByRole("region", { name: "Answer" });
       await within(answer).findByText(/^Ran /);
       return answer;
@@ -374,7 +366,7 @@ describe("an answer and the question that produced it", () => {
     };
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
-    await chart();
+    await answerChart();
     const answer = screen.getByRole("region", { name: "Answer" });
     const runLine = () =>
       [/^\d[\d,]* rows?$/, /^Took /, /^Ran /].filter(
@@ -424,7 +416,7 @@ describe("an answer for another revision of the saved question", () => {
     await waitFor(() => expect(api.runs).toHaveLength(2));
     expect(api.runs[1]).toMatchObject({ questionId: ID, query: null });
     // The answer for their revision stays drawn while the page's own comes, and takes no clicks.
-    (await chart()).focus();
+    (await answerChart()).focus();
     await user.keyboard("{ArrowRight}{Enter}");
     expect(screen.queryByRole("menu")).toBeNull();
 
@@ -433,7 +425,7 @@ describe("an answer for another revision of the saved question", () => {
       expect(screen.getByRole("region", { name: "Answer" }).getAttribute("aria-busy")).toBeNull(),
     );
     expect(document.querySelector(".question-result__stage[data-stale]")).toBeNull();
-    (await chart()).focus();
+    (await answerChart()).focus();
     await user.keyboard("{ArrowRight}{Enter}");
     expect(await screen.findByRole("menu")).toBeDefined();
   });
