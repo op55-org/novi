@@ -1,9 +1,17 @@
+import { readFileSync } from "node:fs";
 import { datasourceRoutes } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import { fields } from "../src/db/schema.ts";
 import { freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { createTestServer } from "./support/server.ts";
+
+/** The newest migration of this release, by its name. */
+const newest = (
+  JSON.parse(readFileSync(new URL("../drizzle/meta/_journal.json", import.meta.url), "utf8")) as {
+    entries: { tag: string }[];
+  }
+).entries.at(-1)?.tag;
 
 // Each open captures the last migration its binary understands.
 const release = vi.hoisted(() => ({ prior: false }));
@@ -53,7 +61,10 @@ it.runIf(hasPostgres)(
       await server.services.db.update(fields).set({ found }).where(eq(fields.id, code.id));
       release.prior = true;
       const old = await database.open();
-      await expect.soft(old.migrate()).rejects.toThrow(/database was upgraded.*0043/i);
+      await expect.soft(old.migrate()).rejects.toThrow(
+        // The one message names what the database has, whichever migration came last.
+        new RegExp(`database was upgraded.*schema ${newest}\\)`, "i"),
+      );
       release.prior = false;
       await expect
         .soft(
