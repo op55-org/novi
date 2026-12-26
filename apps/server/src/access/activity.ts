@@ -7,7 +7,7 @@ import {
 } from "@novi/core";
 import { and, eq, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
-import { inIds } from "../db/arrays.ts";
+import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { cursorSeal, decodeCursor, encodeCursor, type KeyPart, readKeyed } from "../db/pages.ts";
 import {
@@ -31,9 +31,9 @@ import type { AccessChecker } from "./checker.ts";
 /**
  * What was done in Novi, for administrators: the audit events, newest
  * first, a part at a time, each with the names of what it names as they
- * are now. Refused to anyone else, who would learn from it what everyone
- * did. Names are text as people typed them; the page writes them through
- * core's `withHiddenCharactersAs`.
+ * are now, or as a deletion recorded them. Refused to anyone else, who
+ * would learn from it what everyone did. Names are text as people typed
+ * them; the page writes them through core's `withHiddenCharactersAs`.
  */
 
 /** Where each kind of thing an event names keeps its name. */
@@ -75,21 +75,28 @@ interface Row {
   agentTool: string | null;
 }
 
+/** An id an event kept as the request it records spelled it, as the database writes it. */
+const spelled = (id: string | null): string | null =>
+  id !== null && UUID.test(id) ? id.toLowerCase() : id;
+
 /**
  * The person an event is about besides what it was done to: a membership's
  * (`userId`), or a token's owner when someone else revoked it.
  */
 function personOf(row: Row): string | null {
-  return text(row.details, "userId") ?? text(row.details, "owner");
+  return spelled(text(row.details, "userId") ?? text(row.details, "owner"));
 }
 
 /** The sign-in provider an event names: the one it was done through. */
 function providerOf(row: Row): string | null {
   const named = text(row.details, "providerId") ?? text(row.details, "method");
-  return named !== null && UUID.test(named) ? named : null;
+  return named !== null && UUID.test(named) ? spelled(named) : null;
 }
 
-/** The names of things of one kind, by id; those gone have none. */
+/**
+ * The names of things of one kind, by id. What was deleted has the name the
+ * event of its deletion kept; what is gone without one has none.
+ */
 async function namesOf(
   executor: Executor,
   kind: string,
@@ -102,7 +109,24 @@ async function namesOf(
     .select({ id: where.id, name: where.name })
     .from(where.table)
     .where(inIds(where.id, valid));
-  return new Map(rows.map((row) => [String(row.id), String(row.name)]));
+  const names = new Map(rows.map((row) => [String(row.id), String(row.name)]));
+  const gone = valid.filter((id) => !names.has(id));
+  if (gone.length === 0) return names;
+  const deletions = await executor
+    .select({ id: auditEvents.entityId, details: auditEvents.details })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.entityType, kind),
+        inTexts(auditEvents.entityId, gone),
+        eq(auditEvents.action, `${kind}.delete`),
+      ),
+    );
+  for (const { id, details } of deletions) {
+    const name = text(details, "name");
+    if (id !== null && name !== null) names.set(id, name);
+  }
+  return names;
 }
 
 /** Only an administrator's events, or those about them; only one kind's. */
@@ -166,7 +190,7 @@ export async function listActivity(
     decodeCursor(parts, input.cursor, seal),
     limit + 1,
   );
-  const part = read.slice(0, limit).map((entry) => entry.row);
+  const part = read.slice(0, limit).map(({ row }) => ({ ...row, entityId: spelled(row.entityId) }));
 
   // Every id the part names, by the kind of thing it is, each kind read once.
   const wanted = new Map<string, Set<string>>();

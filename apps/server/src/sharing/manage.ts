@@ -37,7 +37,7 @@ import type { UserSubject } from "../identity/subject.ts";
 import { checkConfirmedNames } from "../pipeline/confirmed.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { hashToken } from "../platform/tokens.ts";
-import { audit } from "../services/audit.ts";
+import { type AuditActor, audit, auditAll } from "../services/audit.ts";
 import { bumpCounter } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { withOutputs } from "./outputs.ts";
@@ -394,6 +394,49 @@ export async function publish(
         return { id, token, reference };
       },
       { isolationLevel: "repeatable read" },
+    ),
+  );
+}
+
+/**
+ * Deletes public links for good, because what they show or the person they
+ * show it as is deleted: an address among them answers as one that was
+ * never made, runs keep no mark of it, and each still open is in Activity
+ * as stopped. The caller has decided who may.
+ */
+export async function endLinks(
+  services: Pick<Services, "clock">,
+  tx: Executor,
+  actor: AuditActor,
+  ids: readonly string[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  await tx.execute(sql`
+    update query_executions set public_link_id = null, publication_id = null
+    where public_link_id = any(${sql.param([...ids])}::uuid[])`);
+  const ended = await tx.delete(publicLinks).where(inIds(publicLinks.id, ids)).returning({
+    id: publicLinks.id,
+    label: publicLinks.label,
+    number: publicLinks.number,
+    kind: publicLinks.kind,
+    target: publicLinks.targetId,
+    stoppedAt: publicLinks.stoppedAt,
+  });
+  await auditAll(
+    services,
+    tx,
+    actor,
+    ended.flatMap((row) =>
+      row.stoppedAt !== null
+        ? []
+        : [
+            {
+              action: "public-link.stop" as const,
+              entityType: row.kind,
+              entityId: row.target,
+              details: { label: row.label, reference: linkReference(row.number), linkId: row.id },
+            },
+          ],
     ),
   );
 }

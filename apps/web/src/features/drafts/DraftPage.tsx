@@ -30,7 +30,8 @@ const route = getRouteApi("/app/drafts/$id");
  * takes it as unsaved changes. A question's opens on the question page; a
  * dashboard's in its editor, a new one at the draft's address. Saving
  * names the draft and finishes it. A draft that is not theirs, has
- * expired, or was saved already does not open.
+ * expired, was saved already, or went with something deleted for good does
+ * not open: the server answers all of them alike.
  */
 export function DraftPage() {
   const { id } = route.useParams();
@@ -65,7 +66,9 @@ function OpenDraft({ id }: { id: string }) {
         {isNoviError(error) && error.code === "not-found" ? (
           <EmptyState
             title={t("This draft is not available")}
-            description={t("It has expired or been saved, or it is someone else's.")}
+            description={t(
+              "It has expired or been saved, what it uses was deleted, or it is someone else's.",
+            )}
             headingLevel={1}
           />
         ) : (

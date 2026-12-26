@@ -156,6 +156,10 @@ const SAMPLES: Record<
     kind: "collection",
     input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
   },
+  "POST /api/v1/collections/:id/delete": {
+    kind: "collection",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision, seal: "x" } }),
+  },
   "PUT /api/v1/dashboards/:id": {
     kind: "dashboard",
     input: (thing, revision) => ({
@@ -189,6 +193,10 @@ const SAMPLES: Record<
     kind: "dashboard",
     input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
   },
+  "POST /api/v1/dashboards/:id/delete": {
+    kind: "dashboard",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision, seal: "x" } }),
+  },
   "PATCH /api/v1/questions/:id": {
     kind: "question",
     input: (thing, revision) => ({ params: { id: thing.id }, body: { revision, name: "x" } }),
@@ -211,6 +219,10 @@ const SAMPLES: Record<
   "POST /api/v1/questions/:id/restore": {
     kind: "question",
     input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
+  },
+  "POST /api/v1/questions/:id/delete": {
+    kind: "question",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision, seal: "x" } }),
   },
   "POST /api/v1/questions/:id/download": {
     kind: "question",

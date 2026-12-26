@@ -26,7 +26,7 @@ function trashed(restore = true) {
     ...savedQuestion(ID, "Every order", ordersQuery()),
     archived: true,
     revision: 2,
-    actions: { rename: false, edit: false, move: false, trash: false, restore },
+    actions: { rename: false, edit: false, move: false, trash: false, restore, delete: false },
   };
   api.questions.set(ID, question);
   return api;

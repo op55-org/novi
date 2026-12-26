@@ -42,8 +42,9 @@ doubt, take something away.
    its data; settings refine it. Advanced options are one click further,
    never in the way.
 5. **Nothing is lost.** Edits can be undone; leaving unsaved work asks
-   first; destructive actions say what they destroy and can be reversed
-   from the trash.
+   first; destructive actions say what they destroy and, for questions,
+   dashboards, and collections, can be reversed from the trash. What
+   cannot be reversed says so ([below](#what-cannot-be-undone)).
 6. **Say what will happen.** Buttons name their effect; errors say what
    went wrong and what to do; a destructive action says what it destroys
    when it is confirmed.
@@ -505,6 +506,8 @@ the label, preserving blanks, with publisher, day and state.
   *entity*, or *resource* in the interface.
 - Buttons say what happens: **Save question**, **Add to dashboard**,
   **Connect**, **Test connection**, **Move to trash**.
+- "For good" is kept for what nothing takes back: **Delete for good**,
+  **Remove for good**. What goes to the trash is moved, never deleted.
 - An action keeps its name through its flow: the button **Save** leads to
   the message "Saved".
 - Errors name the problem and the fix: "Novi could not reach the database
@@ -656,6 +659,36 @@ Beside a drawing, these and the settings it could not use are one line:
 the first, by what changes the reading most (rows cut short or not
 drawn, then values cut off, then settings not used), and where there are
 more, a count ("4 more") that opens them all.
+
+### What cannot be undone
+
+| Done | Way back |
+| --- | --- |
+| A question, dashboard, or collection moved to the trash | **Undo** on the toast; **Restore** in the trash |
+| A saved change to a question or dashboard | A version in its history |
+| Someone deactivated | **Reactivate** |
+| **Delete for good**, in the trash | None |
+| **Remove for good**, for someone deactivated | None |
+| A group, a data source, a sign-in provider deleted; a public link or a token stopped | None; it is made again |
+
+- Deleting for good takes two steps apart: the trash first, then the
+  trash's own page. No other screen offers it, and no toast offers Undo.
+- Its dialog says "This cannot be undone.", then what goes with the thing,
+  a line for each kind: counted, and named where the person may see it.
+  What they may not see is in the count and never named.
+- Where something still needs the thing, the dialog says what and what to
+  do about it, and its button stays unavailable. Nobody is told to change
+  what they may not see: it is counted, and an administrator can see it.
+- The button names the act. Cancel has the focus first, Escape closes
+  without deleting, and while the deletion is on its way the dialog stays
+  as it was confirmed: nothing in it can be changed.
+- Once done, the row goes with the dialog, before the list is read again,
+  and the keyboard carries on from the page.
+- When what would go changed since it was shown, nothing is deleted, and
+  the dialog shows it again before it can be confirmed. When the page read
+  the thing before it changed, the dialog reads both again before it asks.
+- A setting that will delete things by itself is asked about when it is
+  saved, if it deletes sooner than before.
 
 ## Accessibility
 

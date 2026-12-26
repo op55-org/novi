@@ -293,7 +293,8 @@ function StartOverDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => (startOver.isPending ? undefined : onOpenChange(next))}
+      onOpenChange={onOpenChange}
+      held={startOver.isPending}
       title={t("Start the copy of “{name}” over?", { name: detail.name })}
       description={t(
         "Novi lets go of its copy and any sync under way, and reads the service again from the beginning. Questions on it wait until the new copy is made.",
@@ -412,7 +413,8 @@ function RemoveDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => (remove.isPending ? undefined : onOpenChange(next))}
+      onOpenChange={onOpenChange}
+      held={remove.isPending}
       title={t("Remove “{name}”?", { name: detail.name })}
       description={t(
         "Questions built on it stop working. Its tables, fields, what was written about them, and every group's access to it are removed. This cannot be undone.",

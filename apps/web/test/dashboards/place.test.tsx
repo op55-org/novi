@@ -73,7 +73,14 @@ describe("the page's menu", () => {
   });
 
   it("offers someone who may only see it a copy, into their own items", async () => {
-    const actions = { rename: false, edit: false, move: false, trash: false, restore: false };
+    const actions = {
+      rename: false,
+      edit: false,
+      move: false,
+      trash: false,
+      restore: false,
+      delete: false,
+    };
     const { api, user } = shop({ actions }, (fake) => {
       fake.collections.push({
         ...place(MINE, "Mine"),
@@ -97,7 +104,14 @@ describe("the page's menu", () => {
   it("offers nothing of the kind while the dashboard is in the trash", async () => {
     const { user } = shop({
       archived: true,
-      actions: { rename: false, edit: false, move: false, trash: false, restore: true },
+      actions: {
+        rename: false,
+        edit: false,
+        move: false,
+        trash: false,
+        restore: true,
+        delete: false,
+      },
     });
     await user.click(await screen.findByRole("button", { name: "More" }));
     await screen.findByRole("menuitem", { name: "History" });
@@ -480,7 +494,14 @@ describe("Move to trash", () => {
 });
 
 describe("in the trash", () => {
-  const actions = { rename: false, edit: false, move: false, trash: false, restore: true };
+  const actions = {
+    rename: false,
+    edit: false,
+    move: false,
+    trash: false,
+    restore: true,
+    delete: false,
+  };
   const restore = () => screen.findByRole("button", { name: "Restore" });
   const LINE = "This dashboard is in the trash.";
 

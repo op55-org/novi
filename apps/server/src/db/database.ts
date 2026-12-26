@@ -10,6 +10,7 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
 import type { StopStep } from "../platform/stopping.ts";
+import { fillDraftUses } from "./draft-documents.ts";
 import {
   applicationDatabaseError,
   CommitUnknown,
@@ -371,10 +372,11 @@ async function migrateChecked(db: Database): Promise<void> {
       }
       applying = "writing sort keys";
       // Rows the migrations gave a sort key column, or whose keys other rules wrote, get their
-      // keys before anything reads them, and questions what their queries name.
+      // keys before anything reads them, and questions and drafts what they name.
       await fillSortKeys(tx);
       await fillQuestionReads(tx);
       await fillQuestionDepths(tx);
+      await fillDraftUses(tx);
       const value = JSON.stringify({ release: RELEASE, migration: expectedMigration().tag });
       await tx.execute(
         sql`insert into settings (key, value, updated_at) values (${SCHEMA_RELEASE_KEY}, ${value}::jsonb, now())

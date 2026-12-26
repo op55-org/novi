@@ -569,7 +569,14 @@ describe("an answer its period left empty", () => {
     const query: StructuredQuery = { ...ordersQuery(), stages: [{ filters: [recent()] }] };
     api.questions.set(ID, {
       ...savedQuestion(ID, "Recent orders", query),
-      actions: { rename: false, edit: false, move: false, trash: false, restore: false },
+      actions: {
+        rename: false,
+        edit: false,
+        move: false,
+        trash: false,
+        restore: false,
+        delete: false,
+      },
       canEditQuery: false,
     });
     api.answer = () => resultOf([column("id", "ID", "breakout", "integer")], []);

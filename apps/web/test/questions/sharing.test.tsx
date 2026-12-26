@@ -40,7 +40,7 @@ const dashboardItem = (id: string, name: string, edit: boolean): Item => ({
   archived: false,
   updatedAt: "2026-12-05T10:00:00.000Z",
   revision: 1,
-  actions: { rename: edit, edit, move: edit, trash: edit, restore: false },
+  actions: { rename: edit, edit, move: edit, trash: edit, restore: false, delete: false },
 });
 
 function shop() {

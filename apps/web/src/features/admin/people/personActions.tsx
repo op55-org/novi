@@ -1,7 +1,7 @@
 import { type UserDetail, userRoutes } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { KeyRound, LogOut, ShieldCheck, UserCheck, UserX } from "lucide-react";
+import { KeyRound, LogOut, ShieldCheck, UserCheck, UserMinus, UserX } from "lucide-react";
 import { useState } from "react";
 import { call, useMe } from "../../../api/index.ts";
 import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
@@ -9,13 +9,15 @@ import { t } from "../../../i18n/index.ts";
 import { ConfirmDialog, type MenuEntry, useToast } from "../../../ui/index.ts";
 import { invalidatePeople } from "./data.ts";
 import { LinkDialog, linkActionLabel, linkKindFor } from "./links.tsx";
+import { RemoveDialog } from "./RemoveDialog.tsx";
 
 /**
  * What can be done to a person from their row and their page: a link to
  * set a password, signing them out everywhere, seeing what they may do,
- * and deactivating or reactivating them. Nobody is offered deactivating
- * themselves or the last administrator; the server refuses both too, and
- * its refusal shows in the confirmation if it comes anyway.
+ * deactivating or reactivating them, and removing someone deactivated for
+ * good. Nobody is offered deactivating themselves or the last
+ * administrator; the server refuses both too, and its refusal shows in the
+ * confirmation if it comes anyway.
  *
  * Deactivating and reactivating name the revision of the person as the
  * page read them; when someone changed them since, the server refuses,
@@ -23,7 +25,7 @@ import { LinkDialog, linkActionLabel, linkKindFor } from "./links.tsx";
  */
 
 /** The dialogs a person's actions open. */
-export type PersonDialog = "link" | "sign-out" | "deactivate";
+export type PersonDialog = "link" | "sign-out" | "deactivate" | "remove";
 
 /** A person and the dialog open for them, for screens that act on one person at a time. */
 export interface PersonDialogState {
@@ -38,6 +40,8 @@ export function usePersonActions(
     includeLink?: boolean;
     /** The people as the page reads them now, so an open dialog acts on the newest read. */
     people?: readonly UserDetail[];
+    /** Leaves a page about the person, or takes their row away, once they were removed for good. */
+    onRemoved?: (person: UserDetail) => Promise<void>;
   } = {},
 ) {
   const me = useMe();
@@ -117,6 +121,12 @@ export function usePersonActions(
         icon: <UserCheck />,
         onSelect: () => reactivate(person),
       });
+      list.push({
+        label: t("Remove for good"),
+        icon: <UserMinus />,
+        danger: true,
+        onSelect: () => setOpen({ person, dialog: "remove" }),
+      });
     }
     return list;
   };
@@ -172,6 +182,13 @@ export function usePersonActions(
             })
           }
         />
+        {open.dialog === "remove" ? (
+          <RemoveDialog
+            person={person}
+            onOpenChange={close}
+            onRemoved={async () => options.onRemoved?.(person)}
+          />
+        ) : null}
       </>
     ) : null;
 

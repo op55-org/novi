@@ -51,6 +51,7 @@ import {
   updateUser,
 } from "./people.ts";
 import { registerProviderRoutes } from "./provider-routes.ts";
+import { previewRemoval, removePerson } from "./removal.ts";
 import { endSession, endUserSessions } from "./sessions.ts";
 import { signedInMe } from "./signed-in.ts";
 import { waysIn } from "./ways-in.ts";
@@ -260,6 +261,13 @@ export function registerIdentityRoutes(router: Router, services: Services): void
   );
   router.route(userRoutes.signOutEverywhere, async ({ params, actor }) => {
     await signOutUserEverywhere(services, actor, params.id);
+    return { ok: true as const };
+  });
+  router.route(userRoutes.removePreview, async ({ params, subject }) =>
+    previewRemoval(services, subject, params.id),
+  );
+  router.route(userRoutes.remove, async ({ params, body, actor }) => {
+    await removePerson(services, actor, params.id, body);
     return { ok: true as const };
   });
   router.route(userRoutes.disconnect, async ({ params, actor }) =>

@@ -39,17 +39,38 @@ export async function audit(
   actor: AuditActor,
   entry: AuditEntry,
 ): Promise<void> {
-  await executor.insert(auditEvents).values({
-    id: newId(services.clock.now().getTime()),
-    at: services.clock.now(),
+  await auditAll(services, executor, actor, [entry]);
+}
+
+/** Events written by one statement. */
+const AUDIT_BATCH = 500;
+
+/** Writes an event for each entry, in their order, for one change to many things. */
+export async function auditAll(
+  services: Pick<Services, "clock">,
+  executor: Executor,
+  actor: AuditActor,
+  entries: readonly AuditEntry[],
+): Promise<void> {
+  const at = services.clock.now();
+  const by = {
+    at,
     actorType: actor.subject.type,
     actorId: actor.subject.type === "user" ? actor.subject.userId : null,
-    action: entry.action,
-    entityType: entry.entityType,
-    entityId: entry.entityId,
-    details: entry.details ?? {},
     ipAddress: actor.request?.ipAddress ?? null,
     requestId: actor.request?.requestId ?? null,
     ...invocationRecord(actor.subject.type === "user" ? actor.subject.invocation : null),
-  });
+  };
+  for (let from = 0; from < entries.length; from += AUDIT_BATCH) {
+    await executor.insert(auditEvents).values(
+      entries.slice(from, from + AUDIT_BATCH).map((entry) => ({
+        id: newId(at.getTime()),
+        action: entry.action,
+        entityType: entry.entityType,
+        entityId: entry.entityId,
+        details: entry.details ?? {},
+        ...by,
+      })),
+    );
+  }
 }

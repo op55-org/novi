@@ -16,7 +16,7 @@ import { controlParameter, hasValue, markBlanks, parameterValuesFor } from "@nov
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { apiKey, apiQuery, call, keptRead, useMe } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { lateLine, useSubmit } from "../../app/saving.tsx";
 import { useUnread } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -368,6 +368,7 @@ function Review({
     <Dialog
       open
       held={submit.busy}
+      late={lateLine(submit)}
       onOpenChange={(open) => {
         if (!open) close();
       }}
@@ -519,6 +520,7 @@ function Review({
           <DialogFooter>
             {submit.busy && !stop ? (
               <Button
+                data-while-held=""
                 onClick={() => {
                   submit.end();
                   void client.invalidateQueries({ queryKey: apiKey(routes.list) });

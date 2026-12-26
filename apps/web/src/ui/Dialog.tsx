@@ -2,7 +2,15 @@ import "./Dialog.css";
 import { NoviError } from "@novi/core";
 import { X } from "lucide-react";
 import { AlertDialog, Dialog as Primitive } from "radix-ui";
-import { type ReactElement, type ReactNode, useRef, useState } from "react";
+import {
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  useInsertionEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { t } from "../i18n/index.ts";
 import { Button } from "./Button.tsx";
 import { useEscape } from "./escape.ts";
@@ -28,23 +36,94 @@ export interface DialogProps {
   children: ReactNode;
   /**
    * What the dialog sent is on its way and cannot be taken back: its close
-   * button is unavailable, Escape and a click outside do nothing, and it is
-   * marked busy for assistive technology. The page still closes it.
+   * button is unavailable, Escape and a click outside do nothing, its body
+   * takes no input, and it is marked busy for assistive technology. The page
+   * still closes it. Every dialog with a button that shows it is working
+   * passes that here; a way to stop waiting, where there is one, carries
+   * `data-while-held` and can be pressed still.
    */
   held?: boolean;
+  /**
+   * Said once what a held dialog sent has had no answer for as long as one
+   * is waited for (`late` of a `Submit`): that it may have been done, and
+   * how to look. From then on the dialog can be closed; what it sent stays
+   * in view, held.
+   */
+  late?: ReactNode;
 }
 
 /**
  * What every dialog that holds while a change is on its way does: the
- * person cannot close it, and assistive technology hears it is busy.
+ * person cannot close it while it is `kept`, and assistive technology
+ * hears it is busy.
  */
-function heldContent(held: boolean) {
+function heldContent(held: boolean, kept = held) {
   return {
     "aria-busy": held || undefined,
     onEscapeKeyDown: (event: KeyboardEvent) => {
-      if (held) event.preventDefault();
+      if (kept) event.preventDefault();
     },
   };
+}
+
+const WHILE_HELD = "[data-while-held]";
+
+/** What of `area` is held: all of it, or all around what is marked to work still. */
+function partsHeld(area: Element): Element[] {
+  if (area.matches(WHILE_HELD)) return [];
+  if (!area.querySelector(WHILE_HELD)) return [area];
+  return [...area.children].flatMap(partsHeld);
+}
+
+/**
+ * The part of a dialog that takes no input while the dialog holds, so what
+ * it shows stays what it sent: a field or a choice changed then would say
+ * something else than what is being done. What had focus in it hands that
+ * to the dialog, and has it back once the dialog no longer holds.
+ */
+function DialogInput({
+  area,
+  held,
+  className,
+  children,
+}: {
+  area: RefObject<HTMLDivElement | null>;
+  held: boolean;
+  className: string;
+  children: ReactNode;
+}) {
+  const waiting = useRef<HTMLElement | null>(null);
+  const parts = useRef<Element[]>([]);
+  // Let go of before what is drawn next takes the focus as it is put in place (`autoFocus`, the
+  // choice after a conflict): what is inert cannot have it.
+  useInsertionEffect(() => {
+    if (!held) for (const part of parts.current) part.removeAttribute("inert");
+  }, [held]);
+  // Given back here and not on cleaning up, after which React puts the focus where it was before.
+  useLayoutEffect(() => {
+    const element = area.current;
+    if (!element) return;
+    const dialog = element.closest<HTMLElement>(".ui-dialog");
+    const focused = document.activeElement;
+    // Asked again each time its content is drawn: what is drawn while it holds is held too.
+    const now = held ? partsHeld(element) : [];
+    if (focused instanceof HTMLElement && now.some((part) => part.contains(focused))) {
+      waiting.current = focused;
+      // Before it is inert: the browser would drop the focus, and with it the keyboard's place.
+      dialog?.focus({ preventScroll: true });
+    }
+    for (const part of parts.current) if (!now.includes(part)) part.removeAttribute("inert");
+    for (const part of now) part.setAttribute("inert", "");
+    parts.current = now;
+    if (held) return;
+    if (focused === dialog) waiting.current?.focus({ preventScroll: true });
+    waiting.current = null;
+  }, [area, held, children]);
+  return (
+    <div className={className} ref={area}>
+      {children}
+    </div>
+  );
 }
 
 /**
@@ -61,12 +140,15 @@ export function Dialog({
   size = "small",
   children,
   held = false,
+  late,
 }: DialogProps) {
+  const overdue = held && Boolean(late);
+  const kept = held && !overdue;
   const body = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(open);
   const container = useFloatingContainer(open);
   const change = (next: boolean) => {
-    if (next || !held) onOpenChange(next);
+    if (next || !kept) onOpenChange(next);
   };
   const content = useEscape(() => change(false));
   return (
@@ -79,9 +161,9 @@ export function Dialog({
           className="ui-dialog"
           data-size={size}
           onCloseAutoFocus={returnFocus}
-          {...heldContent(held)}
+          {...heldContent(held, kept)}
           onInteractOutside={(event) => {
-            if (held) event.preventDefault();
+            if (kept) event.preventDefault();
           }}
           // Start in the dialog's content, not on its close button, whose tooltip would open.
           onOpenAutoFocus={(event) => {
@@ -107,13 +189,18 @@ export function Dialog({
                 className="ui-dialog__close"
                 label={t("Close")}
                 icon={<X />}
-                disabled={held}
+                disabled={kept}
               />
             </Primitive.Close>
           </div>
-          <div className="ui-dialog__body" ref={body}>
+          {overdue ? (
+            <p className="ui-dialog__late" role="alert">
+              {late}
+            </p>
+          ) : null}
+          <DialogInput className="ui-dialog__body" area={body} held={held}>
             {children}
-          </div>
+          </DialogInput>
         </Primitive.Content>
       </Primitive.Portal>
     </Primitive.Root>
@@ -165,7 +252,7 @@ export interface ConfirmDialogProps {
  * Asks before an action that removes or changes a lot. It says what will
  * happen and names the action on its button; Cancel has focus first, so
  * Enter alone never destroys. While the action is on its way, it holds as
- * a held `Dialog` does.
+ * a held `Dialog` does, its choice with it.
  */
 export function ConfirmDialog({
   open,
@@ -180,6 +267,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const choice = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(open);
 
   const change = (next: boolean) => {
@@ -222,7 +310,11 @@ export function ConfirmDialog({
             </div>
           </div>
           <div className="ui-dialog__body">
-            {children}
+            {children ? (
+              <DialogInput className="ui-dialog__choice" area={choice} held={busy}>
+                {children}
+              </DialogInput>
+            ) : null}
             <DialogError error={error} />
             <DialogFooter>
               <AlertDialog.Cancel asChild>

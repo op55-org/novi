@@ -118,11 +118,11 @@ The application database holds:
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
 | Collection | A folder of questions and dashboards; nested under one root, at most 30 levels deep; each user has a personal one. |
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
-| Public link | A label, a hashed token, a publisher, a versioned copy of one question or dashboard, a publication id and revision, a cache lifetime, an optional end day and the last day used. Revocation keeps the row for the execution and audit records. |
+| Public link | A label, a hashed token, a publisher, a versioned copy of one question or dashboard, a publication id and revision, a cache lifetime, an optional end day and the last day used. Revocation keeps the row for the execution and audit records; it goes when what it shows, or its publisher, is deleted for good. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
-| Setting | Instance settings by key: site name, report time zone, week start, the optional base map, how many days runs' records and the audit trail are kept, and from how many rows a table counts as large (which only administrators read) with the period one [opens on](#opening-a-large-table). Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
-| Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
+| Setting | Instance settings by key: site name, report time zone, week start, the optional base map, how many days runs' records and the audit trail are kept, how many days the trash keeps things ([Deleting for good](#deleting-for-good)), and from how many rows a table counts as large (which only administrators read) with the period one [opens on](#opening-a-large-table). Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
+| Job | Scheduled and queued work (sync, profiling, pruning, emptying the trash), claimed by one server at a time. |
 | Revision | [History](#history) holds a snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
 | Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. Kept for the days an administrator sets, at least 30 (730 unless changed; or all of it): Activity, its only reader, goes back no further. |
 | Query execution | One row per run: who, what, duration, row count, cache hit, error code, what cut a download's file (`cut`), and the rows and bytes the engine read (and billed) where it says. Kept for the days an administrator sets (90 unless changed; or all of them). It is read back by the run that wrote it (an agent's `run_query`, for what was read and billed) and by whoever downloaded a file, for how that ended ([Running a query](#running-a-query), Downloads): nothing on a page lists runs, and agents' budgets are counted apart (`agent_usage`), so a shorter time removes only what an operator could query in the database. |
@@ -133,7 +133,10 @@ The application database holds:
   1,000 rows found through the index on their time, each its own
   transaction; a row another server's sweep holds is skipped, not waited
   for (`jobs/retention.ts`).
-- Ids are UUIDv7 made by the server.
+- Ids are UUIDv7 made by the server, in small letters. A request may spell
+  one in any; it is read as the database writes it (core's `idSchema`), so
+  an id kept as text is one text. A deletion compares such a text whatever
+  its letters (`inWrittenIds` in `db/arrays.ts`).
 - Queries, visualization settings, and parameters are JSON columns checked
   by `core`'s schemas. Queries and revision snapshots carry a `version`; a
   version this release does not know is refused. A visualization's
@@ -156,7 +159,10 @@ The application database holds:
 - A change to a person is one request in one transaction: their details
   and the groups an administrator chose for them (replacing those, and
   leaving what a sign-in provider gives) succeed or fail together.
-- Deleting moves to the trash (an `archivedAt` time); the trash can restore.
+- Deleting moves to the trash (an `archivedAt` time, which the trash lists
+  each thing with, whatever changed it since); the trash can restore,
+  and is the one place from where a thing is
+  [deleted for good](#deleting-for-good).
   Something is in the trash when it was put there, or when a collection it
   is in, or the dashboard it belongs to, is; listings, search, recent
   items, pages, cards, and runs all decide it in one place
@@ -180,7 +186,7 @@ The application database holds:
   which offers Undo for that card, adds how many stop running once the
   dashboard is saved, when any do.
 - Every change to a collection, question, or dashboard (a save, a rename,
-  a move, the trash, a restore) sends the revision it read, raises it, and
+  a move, the trash, a restore, deleting for good) sends the revision it read, raises it, and
   answers with the thing. It is decided inside its own transaction, on the
   thing's row locked against that revision and on its place as the
   transaction sees it, so a save authorized for a place it has since left
@@ -239,7 +245,10 @@ The application database holds:
   either wait past its bound is answered "try again". A data source's metadata: the source's
   row, then its tables, then their fields; a save of the source holds its
   row. People: the person's row (several in order of id), then their
-  memberships, then the last administrator's lock. Rows whose keys do not
+  memberships, then the last administrator's lock. A token or a draft
+  someone makes holds the content it names, then their row, by which their
+  own are counted, and is refused if they were deactivated since their
+  request was let in (`identity/subject.ts`, `holdPerson`). Rows whose keys do not
   change are held `FOR NO KEY UPDATE`, which rows referring to them do not
   wait for, but for a change of a source's cache lifetime, which holds
   the source's row `FOR UPDATE` so that a result being written under the
@@ -366,6 +375,115 @@ statement (`checkWholeText`).
   A removed one comes back with its card. One missing, belonging elsewhere
   or unreadable refuses the save. The usual rules for stored unavailable
   cards, wiring and removal apply. The whole save commits together.
+
+### Deleting for good
+
+Nothing takes this back, so it is asked for twice, decided once, and done
+whole or not at all (`content/deletion.ts`). It is done to a question, a
+dashboard, or a collection that was put in the trash, never to one that is
+not there, nor to one that is in the trash only because what holds it is.
+
+- **Who may.** Whoever may put the thing in the trash (`access/actions.ts`,
+  the action `delete`): one rule, for every kind. An agent never may.
+- **Preview, then deletion.** `GET …/delete-preview` gives the thing's
+  revision, what goes with it and what holds it (each counted, and up to
+  five of each named where the person may see them: a subscription by whose
+  it is, to who may stop it; a draft to its own person alone), and a seal:
+  a keyed digest of who asks, the thing, everything that goes or changes,
+  each at its revision, what holds it, and every number and name given.
+  How many versions and results are kept is said and not sealed: the
+  server thins both by itself. `POST …/delete` names the revision and the
+  seal. Both are compared again under the locks of the deletion, and when
+  either differs (it was restored, someone subscribed to it, a card was
+  added, something named was renamed, what held it is gone) nothing is
+  deleted and the answer is `conflict`. A thing already deleted answers as
+  one that does not exist.
+- **One transaction** under the collection tree's lock, held alone, so no
+  save of content is under way beside it. Every row that goes or changes
+  is locked before what refers to it is read. What refers to content
+  without the tree's lock (a subscription, an agent's draft, the limit of
+  an agent's token) holds what it names while it writes
+  (`db/held-content.ts`), so it is found, or finds the thing gone. A dashboard saved with a card of a question deleted
+  since, or a question built on one, is refused, as is restoring a version
+  that shows one.
+
+What names a thing that goes either goes too or holds it. A question
+someone built on it, and an address strangers are reading, are not taken
+from under anyone; what could only fail or point at nothing goes.
+
+| Names what goes | What becomes of it |
+| --- | --- |
+| What a collection holds, at any depth; a dashboard's own questions | Goes. |
+| A question built on it, wherever it is, in the trash too | **Holds**: the deletion is refused and names it, or says that an administrator can see it where the person may not. |
+| An open public link to something else whose copy shows it | **Holds**, as above. |
+| A question built on it that a dashboard no longer shows and keeps only for its history | Goes: nobody can open it to change it. |
+| A card on a dashboard that stays | Goes: the dashboard is saved without it at a new revision, and its history says so. |
+| A subscription to it, a public link to it | Ends and goes. |
+| An agent's draft that would replace it, shows it, or reads it | Goes. |
+| An agent's token limited to a collection that goes | Loses that part of its limit; with none left it is revoked, since a token without a limit reads more. The tokens that end are those the preview counted: one made since refuses the deletion, and none is made for a collection that is gone. |
+| Grants on a collection, its history, recent views, kept results, closed links | Go. |
+| Older versions of a dashboard that stays | Stay; a card that showed it has nothing to show. |
+| Events in Activity, records of runs | Stay: they say what was done. |
+
+Activity records each deletion (`question.delete`, `dashboard.delete`,
+`collection.delete`) with who, when, and the thing's name as it was; what
+went inside a collection or with a dashboard has an event each, which
+names what it went with. No event holds a query, a row, or a secret.
+
+**Adding a table or a column?** `test/support/stored-ids.ts` declares every
+table: which of its columns are sealed, hashed, or packed and what is under
+each, since no search finds an id there, and what becomes of every column
+that can hold the id of content or of a person, or say who someone is, when
+either is deleted. Left out are only numbers, times, fixed words, and
+foreign keys that delete their row or let go. `test/stored-ids.test.ts`
+reads the schema and fails on a table or a column the list lacks, with what
+there is to decide. The tests of both deletions fill each column said to
+hold something and each foreign key to what they delete, then look for what
+went in every column of every table; one that was never filled fails, and
+so does a sealed or hashed value in a column not said to hold any.
+
+**The trash empties itself** when an administrator sets how many days it
+keeps things (`trashKeptDays`; off on a new installation). The hourly
+`empty-trash` job (`jobs/trash.ts`) deletes what was put there longer ago,
+oldest first, 100 at a time, looking at 5,000 at most in a sweep. How far
+it came is kept in the database: the next sweep goes on from there, and
+from the oldest again once it has been through all, so what is held never
+keeps it from what lies behind. Each thing is a
+transaction of its own that reads the setting and holds it until it ends,
+and decides again that the thing is there and older than that: once a
+change of the setting is saved nothing goes by the days before it, a sweep
+stopped midway leaves whole things, two servers sweeping at once delete
+each once, and one restored meanwhile stays. What is held is passed over
+until nothing holds it. It is done by Novi, not by a person, and Activity
+says so.
+
+### Removing a person
+
+A deactivated person can be removed for good
+(`identity/removal.ts`, `POST /api/v1/users/:id/remove`): an administrator
+asks, never the person themselves, and only once the person is
+deactivated, which the last administrator who can sign in cannot be. As
+with content, a preview says what ends and carries a seal the removal
+names, and it is one transaction.
+
+| Of theirs | What becomes of it |
+| --- | --- |
+| Name, address, password, attributes, groups, identities at providers, sessions, links to set a password, tokens, drafts, recent items | Erased. |
+| Their own items (their personal collection) | Moved into a collection the administrator chooses, or deleted for good as content is, with what goes with each. What still needs one of them holds the deletion, not the move. |
+| Their personal collection itself | Goes, whatever becomes of what was in it, and with it any agent's token of someone else that is limited to it alone. The preview counts those apart from the tokens that end only if its contents are deleted. The person's own are erased with them, and in neither count. |
+| Subscriptions they made, public links published as them | End: both read with the person's access. |
+| Subscriptions of others that send to them | Go on without them. |
+| What they made in shared collections, and its history | Stays. Its history says "Former member". |
+| Tables they uploaded | Stay, managed by administrators. |
+| Records of the queries they ran | Stay, with nobody's name. |
+| Events in Activity | Stay, with a marker in the person's place and without network addresses or the names of their tokens. |
+
+The marker is a random id made for the removal and kept nowhere else, so
+events of one removed person can be told to be one person's, and not
+whose. The event of the removal itself (`user.remove`) names the
+administrator and the marker, never the person. Not covered: text people
+wrote that happens to name them (a question called "Lea's plans"), the
+server's own logs, and [backups](running.md#removing-a-person).
 
 ### Public links
 
@@ -7662,7 +7780,9 @@ and by the admin screens to explain):
 | Restore a version | Seeing the thing, and what an edit of it needs: `edit` where it is, out of the trash. The restored queries need the access of a query the person composed, including for identical SQL. |
 | Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
 | Edit a question's name, description, or chart; move or archive it | `edit` on its collection (and on the destination's, to move). |
-| Move, trash, or restore a collection | `edit` on it, on its parent (and on the destination, to move), and on every collection inside it. |
+| Move, trash, restore, or delete for good a collection | `edit` on it, on its parent (and on the destination, to move), and on every collection inside it. |
+| Delete something for good | What putting it in the trash needs, and that it was put there itself. Never an agent, whatever its token allows. |
+| Remove a deactivated person for good | Being an administrator, and not being that person. |
 | Move something into one's own items (one's personal collection) | What a move needs, and having made it: a question or dashboard (with every question that belongs to the dashboard), or a collection and everything in it at any depth. An administrator moves anything; what is in one's own items already moves within them. Anyone else is refused: "Only the person who made it or an administrator can make this private." Putting a colleague's work in the trash is not limited so: the trash is where others find it. |
 | Rename the root collection | Being an administrator. |
 | Run a dashboard's draft (the editor's cards as it holds them) | What saving it needs: `edit` on the dashboard's collection. Each card then as what it is (a saved question as a run of it as saved, a query of the draft as one composed, with every wire it carries), and each wire not the stored card's own as wiring it needs. A card whose question the person may not see is refused, and no stored wiring is read for it. |
@@ -7774,9 +7894,9 @@ nothing.
 All decisions go through one module in the server. Routes never test
 groups themselves, and API responses carry what the person may do
 (`actions` on every collection, dashboard, question, and listed item:
-rename, edit, move, trash, restore; `canEditQuery`, `canQuery`), decided by
-the same function the routes refuse with (`access/actions.ts`), so the web
-app offers exactly those and never recomputes them.
+rename, edit, move, trash, restore, delete; `canEditQuery`, `canQuery`),
+decided by the same function the routes refuse with (`access/actions.ts`),
+so the web app offers exactly those and never recomputes them.
 
 ### Access that stands still
 
@@ -8085,6 +8205,11 @@ Rules for every agent, whatever it runs on:
   write, disclosure, and budgets.
 - No tool reads secrets, changes grants or sign-in settings, or adds a data
   source. Administration stays with people.
+- Agents cannot delete for good, and this is deliberate: it is the one
+  change nothing takes back, so a person looks at what goes and confirms
+  it. No tool does it, no scope reaches it, and the access module refuses
+  it to anything that acts with a person's access rather than being the
+  person (`access/actions.ts`), so a tool added later cannot either.
 
 ### Who an agent is
 
@@ -8111,7 +8236,9 @@ checker decides as for the person, then narrows:
 - A limit to data sources hides every other source; a limit to
   collections hides every collection but those and the ones inside them,
   with what it holds. The person's own collection is not implied: a token
-  limited to Finance does not write to it.
+  limited to Finance does not write to it. Since a limit to collections
+  says nothing of data, a token whose every collection is gone is not a
+  token at all.
 - Where an agent may write is part of the narrowing, so every change
   decides it as it decides a person's level: inside the change's own
   transaction, under the collection tree's lock. A folder of the person's
@@ -8418,7 +8545,7 @@ logged by its kind alone.
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
 | At most | 50 live tokens per person, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
 | Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page has them sign in through their provider again (there and back, or in the dialog). |
-| Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere, changes their password, or sets one from a link, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; deleted with its person when they are removed for good; revoked when no collection it was limited to is left after a deletion for good; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere, changes their password, or sets one from a link, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
 | Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is a way in; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
 ## Security
@@ -8559,7 +8686,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Home | `/` | Recent items: what the person opened at its own page, so not the questions a dashboard's cards or another question read; onboarding when empty. Pinning is planned. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
-| Trash | `/trash` | What was put in the trash, to restore. |
+| Trash | `/trash` | What was put in the trash, to restore or [delete for good](#deleting-for-good). |
 | Upload | `/upload` | Delimited text made into a table ([Uploaded files](#uploaded-files)). |
 | Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A question written in SQL opens in the SQL editor for whoever may write SQL on its source (`/question/new?mode=sql` starts one); others see its answer and its variables' controls, and its text under More. |
 | Public page | `/public` | A separate entry for [a published copy](#public-links), with no application navigation. |
@@ -8822,10 +8949,23 @@ Every response carries one (`apps/server/src/http/security.ts`).
   a dashboard, move, the trash) cannot be taken back, so while it is on
   its way the dialog holds (the design system's `Dialog` takes `held`:
   its close button is unavailable, Cancel, Escape, and a click outside do
-  nothing, and it is marked busy), and the page beneath takes no edits;
-  leaving the page first disowns its answer, and a line says how it
-  ended: what was made, or why it was not. So does any dialog closed while
-  what it sent is on its way (`useSubmit`), without opening again. A test and the save after it act on what
+  nothing, its body takes no input, so it shows what it sent, and it is
+  marked busy; a `ConfirmDialog` whose action is on its way does the
+  same). So does every dialog with a button that shows it is working:
+  `test/ui/held-dialogs.test.ts` reads them all from the source and fails
+  for one that does not hold. A way to stop waiting, as publishing a link
+  has, carries `data-while-held` and can be pressed still, and so can
+  Cancel where a collection or a dashboard is made or a collection is
+  renamed. What a dialog sends through `useSubmit` is waited for four
+  seconds from when it was sent: with no answer by then (`late`), the
+  dialog says that it may have been done, keeps in view what it sent, and
+  can be closed; its answer is still taken when it comes. New collection
+  and New dashboard then link to where it goes, in a tab of its own, and
+  can send it again. The page beneath takes no edits; leaving the page
+  first disowns its answer, and a line says how it ended: what was made,
+  or why it was not. So does any dialog closed while what it sent is on
+  its way (`useSubmit`), without opening again. A test and the save after
+  it act on what
   the form held when the button was pressed; a change before the save is
   sent ends that try.
 - The data model saves a property at a time through one store per data

@@ -94,7 +94,7 @@ import {
   templatePlace,
   viewEngine,
 } from "@novi/sql";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { unseen, unseenSource } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
@@ -106,7 +106,14 @@ import {
   type StoredColumns,
   withReservations,
 } from "../db/result-columns.ts";
-import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
+import {
+  dashboards,
+  dataSources,
+  publicLinks,
+  queryExecutionInputs,
+  queryExecutions,
+  questions,
+} from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { languageNames, queryLanguage, readingRevision } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
@@ -152,7 +159,7 @@ import {
   type RunView,
 } from "./hooks.ts";
 import { type MemoryPerson, MemoryRefusal } from "./memory.ts";
-import { type QuestionColumns, readKey } from "./metadata.ts";
+import { readKey } from "./metadata.ts";
 import {
   availableColumns,
   builderConflict,
@@ -2311,6 +2318,8 @@ async function keep(
   const source = need(context.datasource, "load");
   const meta = {
     datasourceId: source.id,
+    // An input's is its question's: what it kept goes with it.
+    questionId: (context.input?.parent ?? context).question?.id,
     settingsVersion: source.settingsVersion,
     metadataGeneration: source.metadataGeneration,
   };
@@ -2331,6 +2340,7 @@ async function keep(
         },
         claim?.write,
       );
+      if (entry !== null) await dropIfGone(context, meta.questionId);
       if (entry !== null || claim === null) return;
     }
     if (claim === null) return;
@@ -2354,6 +2364,24 @@ async function keep(
       { runId: context.runId, datasourceId: source.id },
     );
   }
+}
+
+/**
+ * Drops from this server's memory a result just kept for a question that was
+ * deleted for good while the run was on its way: the deletion dropped what
+ * was there before this was. Asked after it was kept, so a deletion that is
+ * not seen here yet finds it.
+ */
+async function dropIfGone(context: RunContext, questionId: string | undefined): Promise<void> {
+  if (questionId === undefined) return;
+  const { db, pipeline } = context.env.services;
+  const there = await db
+    .select({ id: questions.id })
+    .from(questions)
+    .where(eq(questions.id, questionId))
+    // Not known to be there: a result is a cache, and the run has its own.
+    .catch(() => []);
+  if (there.length === 0) pipeline.cache.forgetQuestions([questionId]);
 }
 
 /**
@@ -3164,14 +3192,15 @@ async function record(context: RunContext, written?: () => void): Promise<void> 
   // another run's execution read nothing of its own.
   const read =
     context.inputs !== null ? inputsRead(context.inputs) : context.cacheHit ? null : context.read;
+  const link = context.env.scope.checker.link;
   try {
     await services.db.insert(queryExecutions).values({
       id: context.runId,
       startedAt: context.startedAt,
       userId: subject.type === "user" ? subject.userId : null,
       datasourceId: context.datasource?.id ?? null,
-      questionId: context.question?.id ?? null,
-      dashboardId: context.spec.dashboardId ?? null,
+      questionId: stillThere(questions, context.question?.id),
+      dashboardId: stillThere(dashboards, context.spec.dashboardId),
       context: context.spec.kind,
       queryHash: context.statement ? digest(context.statement.request.text) : null,
       durationMs: Math.round(performance.now() - context.began),
@@ -3180,8 +3209,10 @@ async function record(context: RunContext, written?: () => void): Promise<void> 
       errorCode: context.error?.code ?? null,
       cut: context.cut,
       readingId: context.reading?.id ?? null,
-      publicLinkId: context.env.scope.checker.link?.id,
-      publicationId: context.env.scope.checker.link?.publicationId,
+      publicLinkId: stillThere(publicLinks, link?.id),
+      publicationId: link
+        ? sql`(select ${link.publicationId}::uuid from ${publicLinks} where ${publicLinks.id} = ${link.id})`
+        : null,
       ...readTotals(read),
       ...invocationRecord(subject.type === "user" ? subject.invocation : null),
     });
@@ -3221,8 +3252,7 @@ async function record(context: RunContext, written?: () => void): Promise<void> 
     ) {
       await updateRead(context, context.read);
     }
-    if (!context.env.scope.checker.link && !context.env.scope.checker.report)
-      await rememberColumns(context);
+    if (!link && !context.env.scope.checker.report) await rememberColumns(context);
   } catch (error) {
     services.logger.warn("Recording a query run failed.", { runId: context.runId, error });
   }
@@ -3238,6 +3268,12 @@ async function record(context: RunContext, written?: () => void): Promise<void> 
     });
   }
 }
+
+/** An id to record, or nothing when what it names was deleted while the run was under way. */
+const stillThere = (
+  table: typeof questions | typeof dashboards | typeof publicLinks,
+  id: string | undefined,
+) => (id === undefined ? null : sql`(select ${table.id} from ${table} where ${table.id} = ${id})`);
 
 /** A digest of a statement's text, which holds placeholders rather than values. */
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");

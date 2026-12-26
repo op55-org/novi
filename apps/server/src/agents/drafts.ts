@@ -1,20 +1,15 @@
 import {
   AUTO_VISUALIZATION,
-  cardInputSchema,
+  type CountedThings,
+  DELETION_NAMES,
   type Draft,
   type DraftSummary,
   draftPath,
   type Json,
   NoviError,
   newId,
-  ownedQuestionSchema,
-  parameterSchema,
-  querySchema,
-  tabSchema,
-  visualizationSchema,
 } from "@novi/core";
-import { and, eq, getTableColumns, gt, isNull, lt, sql } from "drizzle-orm";
-import { z } from "zod";
+import { and, desc, eq, getTableColumns, gt, isNull, lt, sql } from "drizzle-orm";
 import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
 import { draftCards } from "../content/dashboards.ts";
 import type { QuestionRow } from "../content/items.ts";
@@ -24,10 +19,18 @@ import type { DraftSave } from "../content/save.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import {
+  type DashboardDraftDocument,
+  dashboardDocumentSchema,
+  draftUses,
+  type QuestionDraftDocument,
+  questionDocumentSchema,
+} from "../db/draft-documents.ts";
+import { holdContent } from "../db/held-content.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
-import { dashboards, drafts, questions, users } from "../db/schema.ts";
+import { dashboards, drafts, questions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
-import type { UserSubject } from "../identity/subject.ts";
+import { holdPerson, type Subject, type UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { appLink } from "./answers.ts";
 import { refuse, type ToolContext } from "./registry.ts";
@@ -61,28 +64,6 @@ const ACCOUNT_PATH = "/account";
 /** How long after an opening another opening is not written down: one person's page, opened again. */
 const OPENING_KEPT_MS = 60 * 60_000;
 
-/** A question draft as stored. */
-const questionDocumentSchema = z.strictObject({
-  version: z.literal(1),
-  name: z.string(),
-  description: z.string().nullable(),
-  query: querySchema,
-  visualization: visualizationSchema,
-});
-export type QuestionDraftDocument = z.infer<typeof questionDocumentSchema>;
-
-/** A dashboard draft as stored: its document without a revision, and its own questions. */
-const dashboardDocumentSchema = z.strictObject({
-  version: z.literal(1),
-  name: z.string(),
-  description: z.string().nullable(),
-  parameters: z.array(parameterSchema),
-  tabs: z.array(tabSchema),
-  cards: z.array(cardInputSchema),
-  questions: z.array(ownedQuestionSchema),
-});
-export type DashboardDraftDocument = z.infer<typeof dashboardDocumentSchema>;
-
 export type DraftRow = typeof drafts.$inferSelect;
 
 /** Saves a draft for the acting agent's person; returns its id, link, and expiry. */
@@ -101,9 +82,23 @@ export async function saveDraft(
   const userId = context.subject.userId;
   // Typed documents are JSON; they are checked against their schemas when read back.
   const document = { version: 1, ...draft.document } as unknown as Record<string, Json>;
+  const uses = draftUses(draft);
   await transaction(context.services.db, async (tx) => {
+    // What it uses is there, and stays until the draft names it: a deletion finds it by that.
+    const needed = {
+      questions: [...uses, ...(draft.kind === "question" && replaces ? [replaces.id] : [])],
+      dashboards: draft.kind === "dashboard" && replaces ? [replaces.id] : [],
+      collections: collectionId === null ? [] : [collectionId],
+    };
+    const there = await holdContent(tx, needed);
+    if (Object.values(needed).some((ids) => ids.some((each) => !there.has(each)))) {
+      throw refuse(
+        "conflict",
+        "Something this draft uses was deleted meanwhile. Read what it is built on again, and draft it anew.",
+      );
+    }
     // A person's drafts are counted under a lock on their row, so drafts saved at once cannot pass the limit.
-    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+    await holdPerson(tx, userId);
     const [waiting] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(drafts)
@@ -126,6 +121,7 @@ export async function saveDraft(
       userId,
       kind: draft.kind,
       document,
+      uses,
       replacesId: replaces?.id ?? null,
       replacesRevision: replaces?.revision ?? null,
       collectionId,
@@ -408,6 +404,22 @@ export async function listDrafts(
     },
     seal: cursorSeal(services.secrets, subject, "drafts"),
   });
+}
+
+/** These drafts, counted, and the first of the reader's own by name: nobody is told of another's. */
+export async function countedDrafts(
+  executor: Executor,
+  subject: Subject,
+  ids: readonly string[],
+): Promise<CountedThings> {
+  if (ids.length === 0 || subject.type !== "user") return { count: ids.length, named: [] };
+  const own = await executor
+    .select()
+    .from(drafts)
+    .where(and(inIds(drafts.id, ids), eq(drafts.userId, subject.userId)))
+    .orderBy(desc(drafts.createdAt), desc(drafts.id))
+    .limit(DELETION_NAMES);
+  return { count: ids.length, named: own.map((row) => ({ id: row.id, name: storedName(row) })) };
 }
 
 /** A draft's name as stored, whatever version of Novi stored it. */

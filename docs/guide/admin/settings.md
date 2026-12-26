@@ -10,10 +10,11 @@
 | **Weeks start on** | The first day, when questions group by week. |
 | **Runs kept (days)** | How long the record of each question's run is kept. 90 unless changed. |
 | **Audit trail kept (days)** | How far back [Activity](activity.md) goes. 730 unless changed, at least 30. |
+| **Trash kept (days)** | After how many days in the [trash](../share/collections.md#the-trash) something is deleted for good. Everything is kept unless changed. |
 | **Rows of a large table** | From how many rows a table opens [on a recent period](#large-tables). 10 million unless changed. |
 | **A large table opens on the previous** | That period. 30 days and today unless changed. |
 
-**Keep everything** keeps either record for good.
+**Keep everything** keeps any of the three for as long as Novi runs.
 
 If someone else saved the settings while you had them open, Novi asks which
 changes to keep.

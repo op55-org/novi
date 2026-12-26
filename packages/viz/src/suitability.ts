@@ -11,7 +11,7 @@ import {
 } from "./columns.ts";
 import type { Suitability } from "./contracts.ts";
 import { ownValue } from "./records.ts";
-import { DISTINCT_CAP, oneRowAValue, type ResultStats, statsOf } from "./stats.ts";
+import { oneRowAValue, type ResultStats, statsOf } from "./stats.ts";
 
 /**
  * What visualizations' fits are written with: a result's shape, and the

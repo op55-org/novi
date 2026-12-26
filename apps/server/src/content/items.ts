@@ -1,4 +1,4 @@
-import { type Item, type Query, querySchema } from "@novi/core";
+import { type Item, type Query, querySchema, type TrashedItem } from "@novi/core";
 import { and, desc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { actionsOf, type ContentFacts, isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
@@ -366,7 +366,10 @@ export function inReadersTrees(
     where c.id = ${table.collectionId} and ${mine(sql`c.personal_owner_id`)})`;
 }
 
-/** Notes that a person opened something, for their recent items. */
+/**
+ * Notes that a person opened something, for their recent items: only while
+ * it is there, held against being deleted for good as it is written.
+ */
 export async function recordView(
   services: Pick<Services, "clock">,
   executor: Executor,
@@ -375,13 +378,12 @@ export async function recordView(
   id: string,
 ): Promise<void> {
   const now = services.clock.now();
-  await executor
-    .insert(recentViews)
-    .values({ userId, entityType: type, entityId: id, viewedAt: now })
-    .onConflictDoUpdate({
-      target: [recentViews.userId, recentViews.entityType, recentViews.entityId],
-      set: { viewedAt: now },
-    });
+  const table = type === "collection" ? collections : type === "dashboard" ? dashboards : questions;
+  await executor.execute(sql`
+    insert into recent_views (user_id, entity_type, entity_id, viewed_at)
+    select ${userId}::uuid, ${type}, id, ${now}::timestamptz from ${table}
+    where id = ${id}::uuid for key share
+    on conflict (user_id, entity_type, entity_id) do update set viewed_at = excluded.viewed_at`);
 }
 
 /** What a person opened recently that they may still see, newest first. */
@@ -440,13 +442,14 @@ export const trashItems = (
   services: Pick<Services, "db" | "secrets" | "logger">,
   checker: AccessChecker,
   page: { cursor?: string | undefined; limit?: number | undefined },
-): Promise<Part<Item>> => onSteadyAccess(checker, () => trashItemsOnce(services, checker, page));
+): Promise<Part<TrashedItem>> =>
+  onSteadyAccess(checker, () => trashItemsOnce(services, checker, page));
 
 async function trashItemsOnce(
   services: Pick<Services, "db" | "secrets" | "logger">,
   checker: AccessChecker,
   page: { cursor?: string | undefined; limit?: number | undefined },
-): Promise<Part<Item>> {
+): Promise<Part<TrashedItem>> {
   // Served by each table's index on (archived_at, id), read backwards.
   const partsOf = (table: typeof collections | typeof dashboards | typeof questions): KeyPart[] => [
     { expr: sql`${table.archivedAt}`, kind: "instant", direction: "desc" },
@@ -478,7 +481,18 @@ async function trashItemsOnce(
     cursor: page.cursor,
     limit: page.limit ?? DEFAULT_PART,
     // What the person may restore now, and what they may once what holds it is restored.
-    judge: (rows) => judgeRows(services, checker, rows, (entry) => entry.facts.level === "edit"),
+    judge: async (rows) => {
+      const items = await judgeRows(
+        services,
+        checker,
+        rows,
+        (entry) => entry.facts.level === "edit",
+      );
+      return items.map((item, at) => {
+        const archivedAt = rows[at]?.row.archivedAt;
+        return item && archivedAt ? { ...item, archivedAt: archivedAt.toISOString() } : null;
+      });
+    },
     seal: cursorSeal(services.secrets, checker.subject, "trash"),
   });
 }

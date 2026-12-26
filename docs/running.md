@@ -15,6 +15,7 @@ setting the server reads.
 - [Email and subscriptions](#email-and-subscriptions)
 - [Public links](#public-links)
 - [Agents](#agents)
+- [Deleting for good](#deleting-for-good)
 - [Behind a proxy](#behind-a-proxy)
 - [New versions](#new-versions)
 - [Backups](#backups)
@@ -3348,8 +3349,9 @@ turn, Novi asks the person to try again. Preparation and other waits
 share that allowance. Use more slots where the source can support them,
 or stagger reports.
 
-An inactive owner or an item in the trash or gone pauses delivery until
-the cause ends. Five consecutive sendings that reach nobody because of
+An inactive owner or an item in the trash pauses delivery until the
+cause ends. Deleting the item for good, or removing its owner for good,
+ends the subscription. Five consecutive sendings that reach nobody because of
 a broken definition, a failed query or chart, an audience over the
 limit, a delivery fault or a timeout pause the subscription. Follow the
 advice beside the result and choose **Resume**. An unanswered handoff can
@@ -3545,6 +3547,7 @@ sign in at all.
 | What happens to its person | Their tokens |
 | --- | --- |
 | Deactivated | Revoked, and stay so if they are reactivated. |
+| [Removed for good](#removing-a-person) | Deleted. |
 | No way left to sign in: no password, and no identity at a provider that works (turned off, deleted, **Disconnect**, or a proxy while [`NOVI_SIGN_IN_PROXIES` is empty](#behind-a-proxy-that-signs-people-in)) | Refused while that lasts. |
 | "Disconnect from" a provider, on their page | Revoked, and stay so when they sign in again. |
 | An administrator ends their sessions: **Sign out everywhere** on their page, or turning off or deleting the provider a session began through | Refused until they sign in again. |
@@ -3576,6 +3579,63 @@ The client keeps the token in its own settings, for whoever can read them.
 
 Clients that only sign in with OAuth, and cannot send a header, cannot
 connect.
+
+## Deleting for good
+
+Nothing below can be taken back from inside Novi. A [backup](#backups)
+taken before still holds what was deleted.
+
+### The trash
+
+Questions, dashboards, and collections that people delete go to the trash,
+where they stay until someone restores them or deletes them for good. To
+have the trash empty itself, set **Trash kept (days)** under **Admin →
+Settings**. A new installation keeps everything.
+
+| | |
+| --- | --- |
+| What goes | What was put in the trash longer ago than the days set, with everything that goes with it: cards that show it, subscriptions, public links, history, kept results. |
+| When | Checked every hour, by one server at a time. A check looks at up to 5,000 things whose days are over, those that stay among them, and the next goes on where it stopped, so a full trash can take several. |
+| What stays | What something outside it still needs: a question another question is built on, or one that a public link to something else shows. It goes at the first check to come by once nothing does. |
+| What is recorded | One event for each thing on **Admin → Activity**, by its name, done by Novi. The server's log has the counts: "The trash was emptied." with `deleted` and `held`. |
+
+Turning it on, or setting fewer days, asks first. A change holds from the
+moment it is saved, also for an emptying under way: nothing more goes by
+the days before it. What was deleted stays deleted.
+
+### Removing a person
+
+Deactivating someone keeps everything about them, so they can be
+reactivated. To erase them:
+
+1. If they sign in through a provider, take them out of the application
+   there first. Someone the provider still lets in gets a new account at
+   their next sign-in.
+2. **Admin → People**, their page, **More → Deactivate**.
+3. **More → Remove for good**. The dialog says which subscriptions and
+   public links end with them, how many tokens other people limited to
+   their personal collection alone, and how much is in that collection.
+   Choose the collection its contents move to, or delete them.
+
+| Erased | Stays |
+| --- | --- |
+| Name, address, password, attributes, groups, sign-in identities, sessions, tokens, drafts | What they made in shared collections, shown in its history as made by a former member |
+| Their name and network addresses in Activity | The events themselves, by "Someone no longer here" |
+| Their name on the queries they ran | The records of those queries, for as long as runs are kept |
+
+You cannot remove yourself, someone who can still sign in, or, since they
+cannot be deactivated, the last administrator.
+
+Novi does not reach everything that may hold a person's name:
+
+- **Backups** taken before hold everything. Let them expire by your own
+  rule, and after restoring one, remove the person again.
+- **The server's logs** can hold people's ids and network addresses. They
+  are kept wherever you send them.
+- **What people typed**: a question named after someone, a description, a
+  text card. Search for the name and change it.
+- **Row policies and data sources** may hold their address as data.
+- **Mail already sent**, and what the mail relay kept of it.
 
 ## Behind a proxy
 
@@ -3689,6 +3749,11 @@ until they are replaced.
 | --- | --- |
 | begins | finishes the changes it had begun; one it begins waits for the migration. |
 | commits | refuses every change it begins, and within 5 seconds answers every request to its API, `/mcp`, and sign-in callbacks but `/api/v1/health/live` (the pages themselves still load) with 503: *This Novi server is waiting to be replaced and serves nothing until then. Try again in a few minutes. If it still says this, tell whoever runs Novi: the server's log says what it needs.* Readiness says the same. Anyone can read these words, so they name neither version nor schema; the log's line does (*A newer release of Novi upgraded the database; this server refuses requests.*, with both under `reason`). A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
+
+Results Novi keeps do not outlast an upgrade that changes how they are
+kept: a question reads its data source again when it is next opened, and a
+run that was waiting for a result another server was handing over runs its
+statement itself.
 
 1. [Back up](#backups).
 2. Drain running requests and stop every server of the older version before starting a migration

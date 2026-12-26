@@ -19,12 +19,13 @@ import { buildWorld, type World } from "./support/world.ts";
  * question, against what the routes then do, for each kind of person and
  * each place a thing can be. Each action is tried for real and undone by an
  * administrator; any difference between what was said and what was done
- * is a failure.
+ * is a failure. Deleting for good cannot be undone: its preview, decided as
+ * the deletion is, stands for it here (`deletion-access.test.ts` deletes).
  */
 
 type Kind = "collection" | "dashboard" | "question";
 type Action = keyof ContentActions;
-const ACTIONS: Action[] = ["rename", "edit", "move", "trash", "restore"];
+const ACTIONS: Action[] = ["rename", "edit", "move", "trash", "restore", "delete"];
 const routesOf = {
   collection: collectionRoutes,
   dashboard: dashboardRoutes,
@@ -310,6 +311,13 @@ describe("what `actions` says against what the routes do", () => {
           })
         ).status;
       }
+      if (action === "delete") {
+        return (
+          await client.call(routesOf[kind].deletePreview as typeof collectionRoutes.deletePreview, {
+            params: { id },
+          })
+        ).status;
+      }
       if (action === "move") {
         const to = await item.moveTo(client);
         const body = (target: string, at: number) =>
@@ -401,6 +409,7 @@ describe("what `actions` says against what the routes do", () => {
       move: false,
       trash: false,
       restore: false,
+      delete: false,
     });
     // A dashboard's own question is changed only through its dashboard.
     for (const own of [O.id, Ot.id, Od.id]) {
@@ -410,6 +419,7 @@ describe("what `actions` says against what the routes do", () => {
         move: false,
         trash: false,
         restore: false,
+        delete: false,
       });
     }
     // Only an administrator renames the root.

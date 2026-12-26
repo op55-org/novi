@@ -20,6 +20,8 @@ const MADE_ELSEWHERE: Record<string, readonly string[]> = {
   // Reads at repeatable read, read only: of one moment, and never given up for another.
   "src/access/grants.ts": ["a read-only snapshot of grants"],
   "src/agents/settings.ts": ["a read-only snapshot of agents' settings"],
+  "src/content/deletion.ts": ["a read-only account of what a deletion would take"],
+  "src/identity/removal.ts": ["a read-only account of what removing a person would end"],
   "src/sharing/manage.ts": [
     "a read-only preview of a publication and the changes since its last version",
   ],

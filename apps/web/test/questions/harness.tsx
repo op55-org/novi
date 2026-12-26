@@ -115,7 +115,7 @@ export function savedQuestion(id: string, name: string, query: Query): Question 
     updatedBy: null,
     createdAt: NOW,
     updatedAt: NOW,
-    actions: { rename: true, edit: true, move: true, trash: true, restore: false },
+    actions: { rename: true, edit: true, move: true, trash: true, restore: false, delete: false },
     canEditQuery: true,
     audience: { kind: "personal" },
   };
@@ -1005,7 +1005,14 @@ export class FakeQuestionApi {
         ...found,
         archived: false,
         revision: found.revision + 1,
-        actions: { rename: true, edit: true, move: true, trash: true, restore: false },
+        actions: {
+          rename: true,
+          edit: true,
+          move: true,
+          trash: true,
+          restore: false,
+          delete: false,
+        },
       };
       this.questions.set(found.id, next);
       return ok(next);
@@ -1027,7 +1034,14 @@ export class FakeQuestionApi {
         ...found,
         archived: true,
         revision: found.revision + 1,
-        actions: { rename: false, edit: false, move: false, trash: false, restore: true },
+        actions: {
+          rename: false,
+          edit: false,
+          move: false,
+          trash: false,
+          restore: true,
+          delete: true,
+        },
       };
       this.questions.set(found.id, next);
       return ok(next);
@@ -1056,6 +1070,7 @@ export class FakeQuestionApi {
           move: node.canEdit && node.personalOwnerId === null,
           trash: node.canEdit && node.personalOwnerId === null,
           restore: false,
+          delete: false,
         },
         audience: node.audience,
       });

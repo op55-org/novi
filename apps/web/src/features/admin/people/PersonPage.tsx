@@ -140,7 +140,13 @@ export function PersonPage() {
  * had made is there), and their actions.
  */
 function PersonHeader({ person }: { person: UserDetail }) {
-  const actions = usePersonActions({ includeLink: false, people: [person] });
+  const navigate = useNavigate();
+  const actions = usePersonActions({
+    includeLink: false,
+    people: [person],
+    // Changes to someone who is gone are not asked about.
+    onRemoved: () => navigate({ to: "/admin/people", replace: true, ignoreBlocker: true }),
+  });
   const disconnect = useDisconnect(person);
   const status = statusOf(person);
   const personal = useQuery(

@@ -15,7 +15,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Copy, KeyRound, LogIn } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiKey, apiQuery, authStatusQuery, call, keptRead, useMe } from "../../api/index.ts";
-import { useSayFailed, useSubmit } from "../../app/saving.tsx";
+import { lateLine, useSayFailed, useSubmit } from "../../app/saving.tsx";
 import { useUnread } from "../../app/shell/Page.tsx";
 import { formatDate, formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
@@ -456,6 +456,8 @@ function NewTokenDialog({
         open={open}
         onOpenChange={(next) => (next ? onOpenChange(true) : close())}
         title={t("Sign in with {name}", { name: provider.name })}
+        held={again.busy}
+        late={lateLine(again)}
       >
         <CredentialsForm
           name={{ label, missing: t("{label} is needed.", { label }) }}
@@ -476,6 +478,7 @@ function NewTokenDialog({
           }}
           beside={
             <Button
+              data-while-held=""
               variant="quiet"
               onClick={() => {
                 again.end();
@@ -496,7 +499,8 @@ function NewTokenDialog({
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={made ? made.name : t("New token")}
       description={made ? undefined : t("What an agent reads with this token leaves Novi.")}
-      held={make.busy}
+      held={make.busy || again.busy}
+      late={lateLine(make) ?? lateLine(again)}
     >
       {made ? (
         <div className="app-dialog-form">

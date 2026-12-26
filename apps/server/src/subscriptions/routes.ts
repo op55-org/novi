@@ -4,13 +4,14 @@ import type { Hono } from "hono";
 import { deliveryAccess, maySubscribe, nameable } from "../access/subscriptions.ts";
 import { readyChannels } from "../channels/settings.ts";
 import type { Executor } from "../db/database.ts";
+import { holdContent } from "../db/held-content.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import { groups, subscriptionStops, subscriptions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { bodyForm, checkBodyLength } from "../http/body.ts";
 import type { AppEnv, Router } from "../http/router.ts";
 import { addressKey, takeAttempt } from "../identity/rate-limit.ts";
-import type { UserSubject } from "../identity/subject.ts";
+import { holdPerson, type UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
@@ -254,11 +255,7 @@ export function registerSubscriptions(router: Router, services: Services) {
         checkRevision(before, edit.revision);
       } else {
         await creatingSchedule(tx);
-        await tx
-          .select({ id: users.id })
-          .from(users)
-          .where(eq(users.id, subject.userId))
-          .for("no key update");
+        await holdPerson(tx, subject.userId, "no key update");
         const mine = await tx
           .select({ id: subscriptions.id })
           .from(subscriptions)
@@ -270,6 +267,12 @@ export function registerSubscriptions(router: Router, services: Services) {
           );
       }
       const ownerId = before?.ownerId ?? subject.userId;
+      // The item stays while the subscription is written; one gone is refused by the check below.
+      const { kind, id: itemId } = spec.item;
+      await holdContent(
+        tx,
+        kind === "question" ? { questions: [itemId] } : { dashboards: [itemId] },
+      );
       await validateSpec(tx, subject, spec, ownerId);
       if (!(await readyChannels(services, tx)).some((c) => c.id === spec.channel)) throw notReady();
       const revision = (before?.revision ?? 0) + 1;

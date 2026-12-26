@@ -7,13 +7,17 @@ import {
   scheduleSchema,
 } from "@novi/core";
 import { and, eq, gt, isNull, lte, ne, or, sql } from "drizzle-orm";
-import type { Executor } from "../db/database.ts";
+import { inIds, inTexts } from "../db/arrays.ts";
+import { type Executor, rowsOf } from "../db/database.ts";
 import { deliveries, jobs, sendings, subscriptions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
-import { audit } from "../services/audit.ts";
+import { type AuditActor, audit, auditAll } from "../services/audit.ts";
 import { readInstanceSettings, savedReportZone } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { pauseReason, type Subscription } from "./items.ts";
+
+/** A subscription sends once at a time: its job's key. */
+const subscriptionKey = (id: string) => `subscription:${id}`;
 
 /** The actor and item belong to the sending even if the subscription is deleted. */
 export async function queueSending(
@@ -25,7 +29,7 @@ export async function queueSending(
 ) {
   const id = await services.jobs.enqueue(db, {
     kind: "subscription",
-    dedupeKey: `subscription:${row.id}`,
+    dedupeKey: subscriptionKey(row.id),
   });
   if (!id)
     throw new NoviError("conflict", "This subscription is already sending. Wait for it to finish.");
@@ -517,6 +521,62 @@ export async function finishSending(
       action: "subscription.pause",
       details: { subscriptionId },
     });
+}
+
+/**
+ * Ends subscriptions for good, because what they send or the person they
+ * belong to is deleted: each with an event in Activity, and nothing of them
+ * kept. A sending under way is recorded once, as far as it came (its worker
+ * finds it ended before its next message): one of these subscriptions, and
+ * one of any of `items`, the questions and dashboards deleted, whose
+ * subscription may have been stopped since it began.
+ */
+export async function endSubscriptions(
+  services: Services,
+  db: Executor,
+  actor: AuditActor,
+  ids: readonly string[],
+  items: readonly string[] = [],
+): Promise<void> {
+  if (ids.length === 0 && items.length === 0) return;
+  const ended = rowsOf(
+    await db.execute(sql`
+      delete from subscriptions where id = any(${sql.param([...ids])}::uuid[])
+      returning id::text as id, spec->'item'->>'kind' as kind, lower(spec->'item'->>'id') as item`),
+  );
+  await auditAll(
+    services,
+    db,
+    actor,
+    ended.map((row) => ({
+      action: "subscription.stop",
+      entityType: String(row.kind),
+      entityId: String(row.item),
+      details: { subscriptionId: String(row.id) },
+    })),
+  );
+  const sending = await db
+    .select({ jobId: sendings.jobId })
+    .from(sendings)
+    .where(or(inIds(sendings.subscriptionId, ids), inIds(sendings.itemId, items)))
+    .orderBy(sendings.jobId);
+  const under = sending.map(({ jobId }) => jobId);
+  for (const jobId of under) await finishSending(services, db, jobId, nothingUnsent());
+  await db
+    .delete(deliveries)
+    .where(or(inIds(deliveries.subscriptionId, ids), inIds(deliveries.jobId, under)));
+  await db.delete(jobs).where(
+    and(
+      ne(jobs.status, "running"),
+      or(
+        inIds(jobs.id, under),
+        inTexts(
+          jobs.dedupeKey,
+          ids.map((id) => subscriptionKey(id)),
+        ),
+      ),
+    ),
+  );
 }
 
 /** One catch-up at most, for the most recent occurrence within the grace period. */

@@ -337,6 +337,13 @@
       "when": 1798251387792,
       "tag": "0047_sign_in_answers",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798252607591,
+      "tag": "0048_delete_for_good",
+      "breakpoints": true
     }
   ]
 }
