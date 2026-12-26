@@ -284,7 +284,8 @@ async function settle(page, waiting) {
     await page
       .waitForFunction(
         () =>
-          document.querySelector('[aria-busy="true"], [data-stale]') === null &&
+          document.querySelector('[aria-busy="true"], [data-stale]:not([data-stale="false"])') ===
+            null &&
           document
             .getAnimations()
             .every(
