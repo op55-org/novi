@@ -255,6 +255,28 @@ describe("a visitor's page that is published again", () => {
       );
     });
 
+    it("drops what was typed when the new copy has another filter in its place", async () => {
+      const [total, ...rest] = first.parameters;
+      if (!total) throw new Error("The page has filters.");
+      const { wire, user, pages } = await typing({
+        parameters: [{ ...total, name: "Discount" }, ...rest],
+      });
+      const sent = wire.callsTo("POST", /run$/).length;
+      pages.end();
+      await screen.findByRole("heading", { name: "After" });
+      const discount = await screen.findByRole("dialog", { name: "Discount" });
+      expect(discount.contains(document.activeElement)).toBe(true);
+      expect(within(discount).getByRole("textbox", { name: "Discount" })).toHaveProperty(
+        "value",
+        "",
+      );
+      await user.click(within(discount).getByRole("button", { name: "Apply" }));
+      await waitFor(() => expect(wire.callsTo("POST", /run$/).length).toBeGreaterThan(sent));
+      // Applied as it stood: with nothing in it.
+      for (const run of wire.callsTo("POST", /run$/).slice(sent))
+        expect([{}, { total: null }]).toContainEqual(run.body?.parameters);
+    });
+
     it("closes it when the new copy has no such filter", async () => {
       const { pages } = await typing({ parameters: first.parameters.slice(1) });
       pages.end();
