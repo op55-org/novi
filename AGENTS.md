@@ -55,7 +55,7 @@ pnpm start               # run the server, which serves the built web app
 pnpm typecheck           # type-check every package
 pnpm lint                # biome: lint and format check
 pnpm format              # biome: apply formatting and safe fixes
-pnpm test                # the fixtures check, then every package's tests
+pnpm test                # the fixtures check, then every package's tests in one run
 pnpm boundaries          # check the import rules above, and that shared code names no function
 pnpm fixtures            # write the web app's engine fixtures from the server's engines
 pnpm fixtures:check      # fail when those fixtures are out of date
@@ -68,6 +68,7 @@ pnpm docs:pictures       # make the guide's pictures from the served app
 pnpm walkthroughs        # build, serve on an empty data directory, and walk every screen with --strict
 pnpm several-servers     # real server processes on one PostgreSQL: the limit, takeovers, a suspension, memory
 pnpm measure             # what each screen costs and how long it takes on a large installation, as one table
+pnpm measure:statements  # what the rules about values cost each engine's statements, beside plain ones
 pnpm vendor:herceg       # rebuild vendor/ from a Herceg checkout
 pnpm --filter @novi/query test    # one package's tests
 ```
@@ -208,18 +209,31 @@ These hold on every screen; each was a real defect found in review.
   server that takes it over from one killed. It also checks subscription
   handoffs through process stops, a crossed due time, unanswered relay
   acceptance and the shared minute limit. `--only <names>` runs some of its checks
-  and `--lanes <n>` that many at the same time. Run it after a change to how servers
+  and `--lanes <n>` that many at the same time (four, unless it says). Run it after a change to how servers
   share a source's limit, statements, results, a synced source's copy,
   a question over several data sources, or what a result holds in memory.
 - The web app is checked as it is served, not only in the dev server, which
   sends no content security policy and serves unbuilt code:
-  `pnpm walkthroughs` builds it, starts the server on an empty data
-  directory, and runs every walkthrough in `apps/web/scripts/walkthroughs/`
-  with `--strict` on that new installation (`--themes light,dark` for
-  both, and `--together` for both at once; `--only <names>` for some). A
+  `pnpm walkthroughs` builds it, starts servers on empty data
+  directories, and runs every walkthrough in `apps/web/scripts/walkthroughs/`
+  with `--strict` on those new installations, four of them at a time
+  (`--lanes <n>`): in the light theme, and in the dark one too where what
+  it checks differs there (`--themes light,dark` for everything in both,
+  `--together` for both at once; `--only <names>` for some). A walkthrough passes on a new
+  installation with only those it `needs` before it, whichever others
+  its installation has walked. A
   walkthrough added there is added to the list in
   `scripts/walkthroughs.mjs`; one of an engine or a synced source, to that
   source's file in `sources/` beside it.
+- A walkthrough is for what only the served app in a real browser shows: the
+  content security policy, layout and focus as a browser gives them, a real
+  engine or provider, a whole path across pages. What a package's tests
+  hold is not walked again, and a state is not walked for its picture
+  alone. It waits for what it expects (`expect=`, `until=`, `settle`) or
+  holds a request until it lets it go (`api-hold=`, `online=`); a fixed
+  `wait=` stands only where the check is that nothing happens. It is walked
+  at one size, and at a phone's only for what differs there; one whose
+  checks differ by theme says so in its `themes`.
 
 ## Documentation
 

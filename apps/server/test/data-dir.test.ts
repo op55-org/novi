@@ -358,6 +358,69 @@ describe("the data directory's lock", () => {
     await directory.release();
   });
 
+  it("holds for a process that was busy past the watch while a heartbeat was on its way", async () => {
+    const dir = await temp();
+    const freshMs = CONTENDED.watchMs - CONTENDED.heartbeatMs;
+    let busy = false;
+    let held: Promise<void> | undefined;
+    const directory = await openDataDirectory(dir, KEY, memoryLogger(), {
+      ...CONTENDED,
+      writeFile: async (path, data, options) => {
+        if (busy) {
+          busy = false;
+          // The processor is taken for longer than a heartbeat holds for, as opening an embedded
+          // database takes it on a slow machine; then something is written.
+          const end = performance.now() + freshMs;
+          while (performance.now() <= end);
+          held = directory.held();
+        }
+        await writeFile(path, data, options);
+      },
+    });
+    busy = true;
+    await vi.waitFor(() => expect(held).toBeDefined(), 60_000);
+    await held;
+    await directory.release();
+  });
+
+  it("is lost to a process that took it as the one held up renewed it", async () => {
+    const dir = await temp();
+    const newer = join(dir, "novi.lock.2");
+    const lost: string[] = [];
+    let taken = false;
+    const directory = await openDataDirectory(dir, KEY, memoryLogger(), {
+      ...CONTENDED,
+      onLost: (reason) => lost.push(reason),
+      writeFile: async (path, data, options) => {
+        // Between the holder's look at its lock and its renewal, the other places its own.
+        if (taken) await writeFile(newer, JSON.stringify({ pid: 1, host: "b", holder: "b" }));
+        await writeFile(path, data, options);
+      },
+    });
+    taken = true;
+    const end = performance.now() + CONTENDED.watchMs;
+    while (performance.now() <= end);
+    await expect(directory.held()).rejects.toThrow(/has taken over the data directory/);
+    expect(lost).toEqual(["a newer lock file exists"]);
+    await directory.release();
+  });
+
+  it("is given back by a process that took it as its holder went on", async () => {
+    const dir = await temp();
+    const held = join(dir, "novi.lock.1");
+    const lock = (beat: number) => JSON.stringify({ pid: 1, host: "a", holder: "a", beat });
+    await writeFile(held, lock(1));
+    await expect(
+      openDataDirectory(dir, KEY, memoryLogger(), {
+        ...FAST,
+        beforePlace: () => writeFile(held, lock(2)),
+      }),
+    ).rejects.toThrow(/is still changing/);
+    expect((await readdir(dir)).filter((name) => name.startsWith("novi.lock"))).toEqual([
+      "novi.lock.1",
+    ]);
+  });
+
   it("leaves no temporary file behind when a heartbeat cannot be written whole", async () => {
     const dir = await temp();
     let full = false;

@@ -9,7 +9,6 @@ import {
   type SubscriptionSpec,
 } from "@novi/core";
 import { type SQL, sql } from "drizzle-orm";
-import { vi } from "vitest";
 import { type Database, type DatabaseHandle, rowsOf } from "../../src/db/database.ts";
 import { type DashboardDraftDocument, draftUses } from "../../src/db/draft-documents.ts";
 import {
@@ -24,6 +23,7 @@ import { hashToken, newToken } from "../../src/platform/tokens.ts";
 import { documentOf } from "./dashboards.ts";
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./postgres.ts";
 import { type CallResult, revisionOf, type TestClient, type TestServer } from "./server.ts";
+import { waitFor } from "./waiting.ts";
 
 /** Deleting for good in tests: asked for as a page asks, and what surrounds a thing deleted. */
 
@@ -67,18 +67,15 @@ export const whileHeld = (db: Database, taking: SQL, during: () => Promise<void>
   });
 
 /** Waits until so many sessions of this database wait for a lock. */
-export const lockWaiters = (db: Database, count: number): Promise<true> =>
-  vi.waitUntil(
-    async () => {
-      const [row] = rowsOf(
-        await db.execute(sql`
+export const lockWaiters = (db: Database, count: number): Promise<void> =>
+  waitFor(async () => {
+    const [row] = rowsOf(
+      await db.execute(sql`
           select count(*)::int as n from pg_stat_activity
           where datname = current_database() and wait_event_type = 'Lock'`),
-      );
-      return Number(row?.n) === count;
-    },
-    { timeout: 5_000, interval: 10 },
-  );
+    );
+    return Number(row?.n) === count;
+  }, `${count} sessions waiting for a lock`);
 
 /** Puts something in the trash, at the revision it is at now. */
 export async function trash(

@@ -86,7 +86,7 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
         ...(fresh ? { database: await fresh.open() } : {}),
       });
       admin = await server.setupAdmin();
-    }, 120_000);
+    });
     afterAll(async () => {
       await server?.stop();
       await fresh?.drop();

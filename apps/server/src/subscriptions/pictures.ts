@@ -37,6 +37,23 @@ export interface DrawingSetup {
   visualizations: string;
 }
 
+/** What the drawing thread says: that it begins a drawing, then the drawing, or null where it failed. */
+export type Said = typeof DRAWING_BEGINS | Answer | null;
+export const DRAWING_BEGINS = "begins";
+
+/** How long the drawing thread is waited for, in milliseconds, before it is ended. */
+export interface DrawingLimits {
+  /**
+   * From asking for a drawing until the thread begins it: the thread's own start, and loading the
+   * charts and the rasterizer the first time, which a small server takes long over.
+   */
+  startMs: number;
+  /** One drawing, once begun: it ends one that would never end by itself. */
+  drawingMs: number;
+}
+
+export const DRAWING_LIMITS: DrawingLimits = { startMs: 60_000, drawingMs: 15_000 };
+
 /** One lazy worker and bounded cache for a single sequential sending. */
 export class Pictures {
   #worker: Worker | undefined;
@@ -44,9 +61,20 @@ export class Pictures {
   #bytes = 0;
   #signal: AbortSignal;
   #visualizations: URL;
-  constructor(signal: AbortSignal, visualizations = BUILTIN_VISUALIZATIONS) {
+  #limits: DrawingLimits;
+  constructor(
+    signal: AbortSignal,
+    {
+      visualizations = BUILTIN_VISUALIZATIONS,
+      limits = DRAWING_LIMITS,
+    }: {
+      visualizations?: URL;
+      limits?: DrawingLimits;
+    } = {},
+  ) {
     this.#signal = signal;
     this.#visualizations = visualizations;
+    this.#limits = limits;
   }
   /** Called after authorization and the run, even for a cache hit. */
   async answer(input: PictureRequest): Promise<Answer> {
@@ -74,21 +102,25 @@ export class Pictures {
         const failed = () => reject(new Error("Drawing failed."));
         void worker.terminate().then(failed, failed);
       };
-      const message = (value: Answer | null) => {
+      const message = (said: Said) => {
+        if (said === DRAWING_BEGINS) {
+          clearTimeout(limit);
+          limit = setTimeout(stop, this.#limits.drawingMs);
+          return;
+        }
         cleanup();
-        if (value) resolve(value);
+        if (said) resolve(said);
         else reject(new Error("Drawing failed."));
       };
-      // Includes loading the registry and native rasterizer on a cold worker.
-      const deadline = setTimeout(stop, 5000);
+      let limit = setTimeout(stop, this.#limits.startMs);
       const cleanup = () => {
-        clearTimeout(deadline);
+        clearTimeout(limit);
         worker.off("message", message);
         worker.off("error", stop);
         worker.off("exit", stop);
         this.#signal.removeEventListener("abort", stop);
       };
-      worker.once("message", message);
+      worker.on("message", message);
       worker.once("error", stop);
       worker.once("exit", stop);
       this.#signal.addEventListener("abort", stop, { once: true });

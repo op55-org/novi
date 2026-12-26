@@ -1,6 +1,7 @@
 import type { RouteContract } from "@novi/core";
 import * as core from "@novi/core";
-import { vi } from "vitest";
+import { act, waitFor } from "@testing-library/react";
+import { expect, vi } from "vitest";
 
 /**
  * The network between the app and a fake server: it records each request,
@@ -124,12 +125,16 @@ export interface Held {
   release: (index?: number) => void;
   /** Sends every waiting answer and holds no more. */
   end: () => void;
+  /** Waits until the page has read every answer sent, and has done what it does with it. */
+  landed: () => Promise<void>;
 }
 
 interface Hold {
   method: string;
   path: RegExp;
   waiting: (() => void)[];
+  /** One for each answer sent: settled once the page has read it. */
+  read: Promise<unknown>[];
 }
 
 export class Wire {
@@ -145,7 +150,7 @@ export class Wire {
 
   /** Holds every answer to a route until the test sends it. */
   hold(method: string, path: RegExp): Held {
-    const hold: Hold = { method, path, waiting: [] };
+    const hold: Hold = { method, path, waiting: [], read: [] };
     this.holds.push(hold);
     return {
       count: () => hold.waiting.length,
@@ -153,6 +158,14 @@ export class Wire {
       end: () => {
         this.holds = this.holds.filter((each) => each !== hold);
         for (const send of hold.waiting.splice(0)) send();
+      },
+      landed: async () => {
+        await waitFor(() => expect(hold.read).not.toHaveLength(0));
+        await act(async () => {
+          await Promise.all(hold.read);
+          // What follows a read (the client's checks, the query's state) is done by the next turn.
+          await new Promise((done) => setTimeout(done));
+        });
       },
     };
   }
@@ -211,10 +224,19 @@ export class Wire {
         );
       });
     }
-    return new Response(JSON.stringify(answer.body), {
+    const response = new Response(JSON.stringify(answer.body), {
       status: answer.status,
       headers: { "Content-Type": "application/json" },
     });
+    if (hold) {
+      const json = response.json.bind(response);
+      hold.read.push(
+        new Promise((read) => {
+          response.json = () => json().finally(() => read(undefined));
+        }),
+      );
+    }
+    return response;
   });
 }
 

@@ -56,7 +56,7 @@ beforeAll(async () => {
       ],
     },
   });
-}, 60_000);
+});
 afterAll(() => world?.server.stop());
 
 type Who = "admin" | "analyst" | "seller" | "viewer" | "partial";

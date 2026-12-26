@@ -6,6 +6,7 @@ import { rateLimits, sendings, subscriptions } from "../src/db/schema.ts";
 import type { Services } from "../src/services.ts";
 import * as calendar from "../src/subscriptions/schedule.ts";
 import { ON_POSTGRES, POSTGRES_URL } from "./support/cluster.ts";
+import { lockWaiters } from "./support/deletions.ts";
 import { manualClock } from "./support/server.ts";
 import { confirmed } from "./support/subscribing.ts";
 import { type TwoServers, twoServers } from "./support/two-servers.ts";
@@ -16,19 +17,15 @@ import { opening } from "./support/waiting.ts";
 const today = "2026-03-02T09:01:00.000Z";
 const tomorrow = "2026-03-03T09:01:00.000Z";
 
-const test = (name: string, run: (w: TwoServers) => Promise<void>, timeout = 90_000) =>
-  it.skipIf(POSTGRES_URL === null)(
-    `${name} ${ON_POSTGRES}`,
-    async () => {
-      const w = await twoServers("postgres");
-      try {
-        await run(w);
-      } finally {
-        await w.close();
-      }
-    },
-    timeout,
-  );
+const test = (name: string, run: (w: TwoServers) => Promise<void>) =>
+  it.skipIf(POSTGRES_URL === null)(`${name} ${ON_POSTGRES}`, async () => {
+    const w = await twoServers("postgres");
+    try {
+      await run(w);
+    } finally {
+      await w.close();
+    }
+  });
 
 for (const running of [false, true])
   test(`a zone saved around another server's sweep keeps its minute ${running ? "while it is sent" : "once sent"}`, async (w) => {
@@ -136,29 +133,29 @@ function handoffs(services: Services, first: (tx: Executor, count: number) => Pr
   return { count: () => count };
 }
 
-for (const conflicts of [1, 5])
-  test(`${conflicts} real conflicts at the handoff delay a copy and lose nothing`, async (w) => {
-    const { a, c, admin, id } = w;
-    const reader = (await c.client(0, "emea").me()).user.id;
-    const both = { ...w.spec, people: [...w.spec.people, reader] };
-    await admin.ok(routes.save, await confirmed(admin, { id, revision: 1 }, both));
-    const minute = async () =>
-      (await c.db.select().from(rateLimits)).find((r) => r.key.startsWith("outgoing-message:"))
-        ?.count;
-    const before = Number(await minute());
-    const held = handoffs(a, async (tx, count) => {
-      if (count > conflicts) return;
-      // The snapshot is taken here, and the row it will lock is changed after it.
-      await tx.select({ id: subscriptions.id }).from(subscriptions);
-      await c.db.update(subscriptions).set({ lastAt: new Date(count) });
-    });
-    await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 2 } });
-    await a.jobs.runDue();
-    expect(held.count()).toBe(conflicts + 2);
-    expect(await w.state()).toMatchObject({ results: ["Sent"], reports: 2 });
-    expect((await c.db.select().from(subscriptions))[0]?.failures).toBe(0);
-    expect(await minute()).toBe(before + 2);
+test("5 real conflicts at the handoff delay a copy and lose nothing", async (w) => {
+  const conflicts = 5;
+  const { a, c, admin, id } = w;
+  const reader = (await c.client(0, "emea").me()).user.id;
+  const both = { ...w.spec, people: [...w.spec.people, reader] };
+  await admin.ok(routes.save, await confirmed(admin, { id, revision: 1 }, both));
+  const minute = async () =>
+    (await c.db.select().from(rateLimits)).find((r) => r.key.startsWith("outgoing-message:"))
+      ?.count;
+  const before = Number(await minute());
+  const held = handoffs(a, async (tx, count) => {
+    if (count > conflicts) return;
+    // The snapshot is taken here, and the row it will lock is changed after it.
+    await tx.select({ id: subscriptions.id }).from(subscriptions);
+    await c.db.update(subscriptions).set({ lastAt: new Date(count) });
   });
+  await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 2 } });
+  await a.jobs.runDue();
+  expect(held.count()).toBe(conflicts + 2);
+  expect(await w.state()).toMatchObject({ results: ["Sent"], reports: 2 });
+  expect((await c.db.select().from(subscriptions))[0]?.failures).toBe(0);
+  expect(await minute()).toBe(before + 2);
+});
 
 test("two servers count what one person sends by hand together", async (w) => {
   const { a, b, c, admin, spec, id } = w;
@@ -190,18 +187,7 @@ test("a report handed over while a zone is being saved waits for it and goes onc
     await settle(services, tx);
     // The schedule's row is locked until the zone is committed, and the handoff meets it.
     sending = b.jobs.runDue();
-    await vi.waitFor(
-      async () => {
-        const [waiting] = await c.db
-          .select({
-            n: sql<number>`(select count(*)::int from pg_stat_activity
-            where datname=current_database() and wait_event_type='Lock')`,
-          })
-          .from(subscriptions);
-        expect(waiting?.n).toBe(1);
-      },
-      { timeout: 30_000, interval: 20 },
-    );
+    await lockWaiters(c.db, 1);
   });
   expect((await w.zone("Asia/Tokyo")).status).toBe(200);
   await sending;

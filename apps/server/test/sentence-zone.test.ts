@@ -51,7 +51,7 @@ beforeAll(async () => {
   await sharing(admin);
   const { secret } = await makeToken(analyst, ["drafts:write"]);
   agent = await connect(world.server, secret);
-}, 60_000);
+});
 
 afterAll(async () => {
   await agent?.close();

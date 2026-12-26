@@ -290,12 +290,12 @@ describe("what the directory gives", () => {
 
   it("asks for no attribute but those it uses", async () => {
     await world.signIn("ada", "ada's password");
-    expect(world.directory.searches[0]?.attributes).toEqual([
-      "entryUUID",
-      "uid",
+    expect(world.directory.searches[0]?.attributes?.toSorted()).toEqual([
       "cn",
+      "entryUUID",
       "mail",
       "memberOf",
+      "uid",
     ]);
   });
 

@@ -25,8 +25,9 @@ export interface EngineDescriptor {
   schema: string | null;
   /**
    * The engines the tests run statements on: one, or several where one
-   * dialect runs on more than one (PostgreSQL on PGlite and on a server).
-   * Each is a test engine of its own, with cases of its own.
+   * dialect runs on more than one (PostgreSQL on a server and on PGlite):
+   * the shared tests run on the first that can start here, the dialect's
+   * own on each (`forEachEngine`).
    */
   instances: readonly EngineInstance[];
   /** The engine's database type for each kind of column the shared tests make. */
@@ -238,6 +239,8 @@ export interface EngineInstance {
    * one (`postgres (server)`).
    */
   name: string;
+  /** Why it cannot start here, where that is known before it is tried. */
+  absent?(): string | undefined;
   /**
    * Opens it, empty: tables are made in it by the harness. `Lacking` where
    * it cannot start on this machine (no server here), with the reason.
@@ -520,8 +523,8 @@ export interface Differences {
    */
   longestMove?: { moves: number; why: string } | undefined;
   /**
-   * How the engine differs from what the cost test (`cost.test.ts`) holds
-   * a question to, by the question's name.
+   * How the engine differs from what `cost.test.ts` holds a question
+   * to, by the question's name.
    */
   costs?: Readonly<Record<string, QuestionCost>> | undefined;
 }
@@ -530,7 +533,8 @@ export interface Differences {
 export interface QuestionCost {
   /**
    * The ratio of its time to the plain statement's aimed at, where not the
-   * budget: one for every instance, or by instance name.
+   * budget: one for every instance, or by instance name. An engine the
+   * tests only run on a stand-in has none, since a stand-in is not timed.
    */
   aim?: number | Readonly<Record<string, number>> | undefined;
   /** The most its text may be, as a multiple of the plain statement's, where not the budget. */
@@ -545,8 +549,6 @@ export interface QuestionCost {
   refused?: RegExp | undefined;
   /** Why a range of the question's column does not choose what the engine reads. */
   unnarrowed?: string | undefined;
-  /** Why it is timed only where `NOVI_COST_REPORT` asks. */
-  untimed?: string | undefined;
   /** Why the numbers above are what they are. */
   why: string;
 }

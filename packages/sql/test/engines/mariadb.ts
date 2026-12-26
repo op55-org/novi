@@ -1,6 +1,6 @@
 import { inject } from "vitest";
 import { mariadb } from "../../src/index.ts";
-import { INDEX_READ, OWN_SCHEMA } from "./common.ts";
+import { OWN_SCHEMA } from "./common.ts";
 import type { Engine, EngineDescriptor, Lacking } from "./descriptor.ts";
 import {
   FAMILY_FINE_INSTANT,
@@ -71,7 +71,6 @@ export const MARIADB: EngineDescriptor = {
   plan: familyPlan,
   differences: {
     costs: {
-      "an hour a clock change repeats": { untimed: INDEX_READ, why: INDEX_READ },
       "a wall-clock time moved a day": { aim: 45, text: 130, why: FAMILY_ZONES },
       "a wall-clock time moved 5 times": { aim: 110, text: 300, why: FAMILY_ZONES },
     },

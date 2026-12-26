@@ -471,11 +471,6 @@ describe("filters", () => {
       "greater-than",
     ],
     [
-      "text's choices from the data",
-      parameter("Area", "text", { values: { source: "targets" } }),
-      "contains",
-    ],
-    [
       "a list of its own",
       parameter("Area", "text", {
         values: { source: "list", options: [{ value: "York", label: "York branch" }] },

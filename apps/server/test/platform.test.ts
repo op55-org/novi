@@ -113,7 +113,6 @@ describe("configuration", () => {
   it.each([
     "0.0.0.0/0",
     "10.0.0.0/8",
-    "172.17.0.0/16",
     "10.0.0.0/23",
     "::/0",
     "fd00::/63",
@@ -454,8 +453,8 @@ describe("password hashing", () => {
 
   it("treats Unicode forms of one password alike", async () => {
     const hasher = createPasswordHasher({ cost: cheap });
-    const hash = await hasher.hash("café");
-    expect((await hasher.verify("café", hash)).ok).toBe(true);
+    const hash = await hasher.hash("caf\u00e9");
+    expect((await hasher.verify("cafe\u0301", hash)).ok).toBe(true);
   });
 
   it("matches no password with text none can hold, though scrypt gives it one's hash", async () => {

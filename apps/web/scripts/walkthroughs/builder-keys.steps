@@ -183,7 +183,7 @@
   expect=role=button[name="Filter: Sum of Net ÷ Count is more than 140"]
   expect-none=role=dialog[name="Add"]
   expect=css=.viz-chart
-  wait=600
+  settle
   tree=13-built::main >> css=.question-sentence
   shot=13-built
   # Kept, to build on.
@@ -203,7 +203,7 @@
 /question/new
   expect-focus=role=combobox[name="Search tables and saved questions"]
   type=by keyboard
-  expect=role=group[name="Saved questions"] >> role=option[name="Net per order by month, by keyboard"]
+  expect=role=group[name=/^Saved questions/] >> role=option[name="Net per order by month, by keyboard"]
   tree=15-data-with-saved::role=listbox[name="Data"]
   press=Enter
   expect=role=button[name="Data: Net per order by month, by keyboard"]

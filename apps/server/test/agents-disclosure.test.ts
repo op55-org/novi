@@ -18,6 +18,7 @@ import {
   turnOnAgents,
 } from "./support/agents.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
+import { changeSource } from "./support/server.ts";
 import { listedTables, readField } from "./support/tables.ts";
 
 /**
@@ -77,6 +78,7 @@ beforeAll(async () => {
   // Profiles are made after the first sync.
   await world.server.services.jobs.runDue();
   await turnOnAgents(admin);
+  await changeSource(admin, world.ids.source, { description: `The shop. ${HOSTILE}` });
 
   const orders = (await listedTables(admin, world.ids.source)).find(
     (table) => table.name === "orders",
@@ -343,7 +345,8 @@ describe("results that hold metadata only", () => {
     const listed = await callChecked("list_data_sources", {});
     const sources = (listed.value as { data: { dataSources: { description: unknown }[] } }).data
       .dataSources;
-    expect(sources.every((source) => source.description === null)).toBe(true);
+    expect(sources.map((source) => source.description)).toEqual(sources.map(() => null));
+    expect(sources).not.toEqual([]);
   });
 });
 

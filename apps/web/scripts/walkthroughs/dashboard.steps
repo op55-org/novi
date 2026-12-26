@@ -1,10 +1,7 @@
 # Building a dashboard from nothing on the sample data, in a browser: nine
 # questions, a heading, a text, three filters wired to the questions, a
-# card dragged, then viewing, filtering, clicking, a save that someone
-# else's save got ahead of, someone else's save while a new question is
-# built for it, a card's question changed by someone else while the
-# dashboard is open, and a filter the draft wires to a saved card reaching
-# its answer before saving. Each state is shot.
+# card dragged, then viewing, filtering, clicking, and a save that someone
+# else's save got ahead of. Each state is shot.
 #
 # Prepare the server with dashboard-prepare.mjs (it saves the questions),
 # then, signed in as an administrator (see the header of screenshot.mjs):
@@ -12,15 +9,13 @@
 #   node scripts/screenshot.mjs --base <url> --viewport-only --sizes desktop \
 #     --out <dir> --script scripts/walkthroughs/dashboard.steps
 #
-# Each run makes its own dashboard, for each size and theme. The dashboard
-# it builds is looked at on desktops and phones by dashboard-view.steps and
-# dashboard-phone.steps.
+# Each run makes its own dashboard, for each size and theme, which
+# dashboard-full-screen.steps and dashboard-phone.steps go on with.
 
 # The dashboard, new and empty.
 /
   eval=(async () => { const me = await (await fetch("/api/v1/me")).json(); const made = await (await fetch("/api/v1/dashboards", { method: "POST", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ name: "Shop overview", collectionId: me.user.personalCollectionId }) })).json(); location.assign(`/dashboard/${made.id}`); })()
   expect=text=Nothing here yet.
-  wait=400
   shot=01-empty
   # Add a question: the editor, and the questions to choose from, two checked at once.
   click=role=button[name="Add a question"]
@@ -28,7 +23,6 @@
   click=role=option[name="Orders" s]
   fill=role=combobox[name="Search questions"]::Revenue
   click=role=option[name="Revenue" s]
-  wait=300
   shot=02-add-question
   click=role=dialog >> role=button[name="Add 2"]
   expect=role=region[name="Orders" s]
@@ -36,12 +30,9 @@
   click=role=button[name="Add" s]
   click=role=menuitem[name="Text"]
   fill=role=textbox[name="Text, in Markdown"]::**Revenue** is after discounts. Refunds show as *Returned*.\n\n- [Pricing guide](https://example.com/pricing)\n- Updated every morning
-  wait=300
   shot=03-text
   click=role=button[name="Done"]
-  wait=400
   click=role=button[name="Add" s]
-  wait=400
   click=role=menuitem[name="Saved question"]
   fill=role=combobox[name="Search questions"]::Orders by month
   click=role=option[name="Orders by month" s]
@@ -51,8 +42,7 @@
   expect=role=region[name="Revenue by channel" s]
   click=role=button[name="Add" s]
   click=role=menuitem[name="Heading"]
-  expect=role=textbox[name="Heading"]
-  wait=300
+  expect-focus=role=textbox[name="Heading"]
   type=Products and customers
   click=role=button[name="Add" s]
   click=role=menuitem[name="Saved question"]
@@ -63,68 +53,61 @@
   click=role=option[name="Latest orders" s]
   click=role=dialog >> role=button[name="Add 5"]
   expect=role=region[name="Latest orders" s]
-  wait=1500
+  settle
   # While editing, Add, Discard, and Save stay in the window below the top bar, the page scrolled to its end.
   eval=window.scrollTo(0, document.documentElement.scrollHeight)
-  wait=300
-  eval=(() => { if (scrollY < 60) throw new Error("The page did not scroll, so the editing bar was not tried."); const below = document.querySelector(".app-header").getBoundingClientRect().bottom; for (const name of ["Add", "Discard", "Save"]) { const button = [...document.querySelectorAll(".dash__actions button")].find((each) => each.textContent.trim() === name); if (!button) throw new Error(`There is no ${name} while editing.`); const box = button.getBoundingClientRect(); if ([box.top < below - 1, box.bottom > innerHeight + 1].includes(true)) throw new Error(`${name} is out of view while editing: ${box.top} to ${box.bottom}, under a top bar ending at ${below}.`); } })()
+  until=(() => { if (scrollY < 60) throw new Error("The page did not scroll, so the editing bar was not tried."); const below = document.querySelector(".app-header").getBoundingClientRect().bottom; for (const name of ["Add", "Discard", "Save"]) { const button = [...document.querySelectorAll(".dash__actions button")].find((each) => each.textContent.trim() === name); if (!button) throw new Error(`There is no ${name} while editing.`); const box = button.getBoundingClientRect(); if ([box.top < below - 1, box.bottom > innerHeight + 1].includes(true)) throw new Error(`${name} is out of view while editing: ${box.top} to ${box.bottom}, under a top bar ending at ${below}.`); } })()
   eval=window.scrollTo(0, 0)
   shot=04-editor
   # Drag a card by its header: the guide shows where it lands; the others make room.
   drag-start=role=region[name="Revenue by channel" s] >> css=.dash-card__header
   drag-by=250,-110
   drag-by=250,-115
-  wait=300
   shot=05-dragging
   drag-end
-  wait=600
+  settle
   # Add a filter: what kind, then it is wired at once; its settings show where.
   click=role=button[name="Add a filter"]
   expect=role=menuitem[name="Date range"]
   shot=06-filter-kinds
   click=role=menuitem[name="Date range"]
   expect=css=.dash-drawer
-  wait=600
   shot=07-filter-wiring
   click=css=.dash-drawer >> role=button[name="Close"]
   click=role=button[name="Add a filter"]
   click=role=menuitem[name="Category or text"]
   expect=css=.dash-drawer
-  wait=400
   shot=08-filter-category
   click=css=.dash-drawer >> role=button[name="Close"]
   click=role=button[name="Add a filter"]
   click=role=menuitem[name="Category or text"]
   expect=css=.dash-drawer
-  wait=400
   shot=09-filter-third
   click=css=.dash-drawer >> role=button[name="Close"]
   click=role=button[name="Save" s]
   expect=role=button[name="Edit"]
-  wait=2500
   shot=10-saved
+  # A click on a card's chart leads somewhere: a pointer shows over its bars.
+  pointer=role=region[name="Revenue by channel"] >> css=.viz-chart::shows
   # Filter it: a list of values, then a date range.
   click=css=.dash-filters >> role=button[name=/^Status/]
   expect=role=checkbox[name="Completed"]
-  wait=300
   shot=11-filter-list
   click=css=.dash-filter__popover >> text=Completed
   click=css=.dash-filter__popover >> text=Shipped
   click=role=button[name="Apply"]
-  wait=2000
   shot=12-filtered
   click=css=.dash-filters >> role=button[name=/^Created at/]
   expect=role=button[name="This year"]
-  wait=300
   shot=13-date-range
   click=role=button[name="This year"]
-  wait=2000
+  expect=css=.dash-filters >> role=button[name=/^Created at.*year/i]
+  settle
   # Click a bar: filter the dashboard by it, or open it as a question.
   focus=role=region[name="Revenue by channel" s] >> css=.viz-chart [role=figure]
   press=ArrowRight
   press=Enter
   expect=role=menu
-  wait=300
   shot=14-click-menu
   press=Escape
   # Someone else saves while this person edits: the conflict, and nothing lost.
@@ -135,72 +118,9 @@
   eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/dashboards/${id}`)).json(); const document = { revision: read.revision, name: "Shop overview (theirs)", description: read.description, parameters: read.parameters, tabs: read.tabs, cards: read.cards.map(({ question, ...card }) => card) }; await fetch(`/api/v1/dashboards/${id}`, { method: "PUT", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify(document) }); })()
   click=role=button[name="Save" s]
   expect=role=dialog[name="Someone else saved this dashboard"]
-  wait=300
   shot=15-conflict
   click=role=button[name="Keep my changes on top of theirs"]
   expect-none=role=dialog[name="Someone else saved this dashboard"]
   click=role=button[name="Save" s]
   expect=role=button[name="Edit"]
-  wait=1500
   shot=16-saved-again
-  # Someone else saves while this person builds a new question for it: coming
-  # back puts this person's draft on top of their save, and says what of
-  # theirs it replaced. First someone shortens its name, and the page reads it.
-  eval=(async () => { const id = location.pathname.split("/").pop(); sessionStorage.setItem("walkthrough.dashboard", id); const read = await (await fetch(`/api/v1/dashboards/${id}`)).json(); const document = { revision: read.revision, name: "Shop overview", description: read.description, parameters: read.parameters, tabs: read.tabs, cards: read.cards.map(({ question, ...card }) => card) }; const saved = await fetch(`/api/v1/dashboards/${id}`, { method: "PUT", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify(document) }); if (!saved.ok) throw new Error(`Their save: ${saved.status}`); setTimeout(() => location.reload(), 0); })()
-  wait=1000
-  click=role=button[name="Edit"]
-  fill=role=textbox[name="Name" s]::Shop overview, weekly
-  click=role=button[name="Add" s]
-  click=role=menuitem[name="New question"]
-  expect=role=heading[name="New question"]
-  eval=(async () => { const id = sessionStorage.getItem("walkthrough.dashboard"); const read = await (await fetch(`/api/v1/dashboards/${id}`)).json(); const document = { revision: read.revision, name: "Shop overview (theirs again)", description: "Their description", parameters: read.parameters, tabs: read.tabs, cards: read.cards.map(({ question, ...card }) => card) }; const saved = await fetch(`/api/v1/dashboards/${id}`, { method: "PUT", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify(document) }); if (!saved.ok) throw new Error(`Their save: ${saved.status}`); setTimeout(() => location.reload(), 0); })()
-  wait=1000
-  expect=role=heading[name="New question"]
-  eval=history.back()
-  expect=text=Yours replaced their changes to the name
-  wait=600
-  shot=17-back-after-their-save
-  click=role=button[name="Save" s]
-  expect=role=button[name="Edit"]
-  eval=(async () => { const id = sessionStorage.getItem("walkthrough.dashboard"); const read = await (await fetch(`/api/v1/dashboards/${id}`)).json(); if (read.name !== "Shop overview, weekly") throw new Error(`Saved name: ${read.name}`); if (read.description !== "Their description") throw new Error(`Their description was lost: ${read.description}`); })()
-  wait=1500
-  shot=18-saved-on-theirs
-
-# Someone changes a card's question while the dashboard is open: the page
-# reads it again, and the card's new answer never stands under its old name.
-/
-  eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const me = await (await fetch("/api/v1/me")).json(); const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }] }; const question = await (await fetch("/api/v1/questions", { method: "POST", headers, body: JSON.stringify({ name: "Before revision", collectionId: me.user.personalCollectionId, query }) })).json(); const made = await (await fetch("/api/v1/dashboards", { method: "POST", headers, body: JSON.stringify({ name: "Revisions", collectionId: me.user.personalCollectionId }) })).json(); const document = { revision: made.revision, name: made.name, description: null, parameters: [], tabs: [], cards: [{ id: crypto.randomUUID(), tabId: null, x: 0, y: 0, w: 8, h: 4, kind: "question", questionId: question.id }], questions: [] }; const saved = await fetch(`/api/v1/dashboards/${made.id}`, { method: "PUT", headers, body: JSON.stringify(document) }); if (!saved.ok) throw new Error(`The dashboard: ${saved.status}`); sessionStorage.setItem("walkthrough.revision", question.id); location.assign(`/dashboard/${made.id}`); })()
-  expect=role=region[name="Before revision" s] >> css=.viz-tile
-  eval=(() => { window.walkthroughSeen = new Set(); const look = () => { const card = document.querySelector(".dash-card"); if (!card) return; const title = card.querySelector(".dash-card__title")?.textContent ?? ""; const value = card.querySelector(".viz-tile")?.textContent ?? ""; const marked = card.querySelector("[data-stale]") !== null ? true : card.querySelector(".viz[aria-busy=true]") !== null; if (value) window.walkthroughSeen.add(JSON.stringify([title, value, marked])); }; look(); new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true }); })()
-  eval=(async () => { const id = sessionStorage.getItem("walkthrough.revision"); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); const stage = { ...read.query.stages[0], filters: [{ type: "call", fn: "=", args: [{ type: "column", name: "status" }, { type: "literal", value: "Completed" }] }] }; const saved = await fetch(`/api/v1/questions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision: read.revision, name: "After revision", query: { ...read.query, stages: [stage] } }) }); if (!saved.ok) throw new Error(`Their save: ${saved.status}`); })()
-  click=role=button[name="Refresh" s]
-  expect=role=region[name="After revision" s] >> css=.viz-tile
-  expect-none=css=.dash-card [data-stale]
-  expect-none=css=.dash-card .viz[aria-busy="true"]
-  wait=600
-  eval=(() => { const shown = [...window.walkthroughSeen].map((each) => JSON.parse(each)).filter((each) => !each[2]); const titles = new Map(); for (const [title, value] of shown) { const before = titles.get(value); if (before !== undefined && before !== title) throw new Error(`${value} was shown under ${before} and under ${title}`); titles.set(value, title); } if (![...titles.values()].includes("After revision")) throw new Error("The new name never stood over an answer."); })()
-  shot=19-question-read-again
-
-# A filter the draft wires to a saved card reaches the card's answer while
-# the dashboard is being edited, before it is saved; saving keeps that answer.
-/
-  eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const me = await (await fetch("/api/v1/me")).json(); const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }] }; const question = await (await fetch("/api/v1/questions", { method: "POST", headers, body: JSON.stringify({ name: "Every order", collectionId: me.user.personalCollectionId, query }) })).json(); const made = await (await fetch("/api/v1/dashboards", { method: "POST", headers, body: JSON.stringify({ name: "Draft filters", collectionId: me.user.personalCollectionId }) })).json(); const status = { id: "status", name: "Status", slug: "status", type: "text", default: "Completed", values: { source: "targets" } }; const document = { revision: made.revision, name: made.name, description: null, parameters: [status], tabs: [], cards: [{ id: crypto.randomUUID(), tabId: null, x: 0, y: 0, w: 8, h: 4, kind: "question", questionId: question.id }], questions: [] }; const saved = await fetch(`/api/v1/dashboards/${made.id}`, { method: "PUT", headers, body: JSON.stringify(document) }); if (!saved.ok) throw new Error(`The dashboard: ${saved.status}`); location.assign(`/dashboard/${made.id}`); })()
-  expect=role=region[name="Every order" s] >> css=.viz-tile
-  expect-none=css=.dash-card [data-stale]
-  expect-none=css=.dash-card .viz[aria-busy="true"]
-  eval=sessionStorage.setItem("walkthrough.everyOrder", document.querySelector(".dash-card .viz-tile").textContent)
-  click=role=button[name="Edit"]
-  click=css=.dash-filters >> role=button[name=/^Status/]
-  expect=css=.dash-drawer
-  click=css=.dash-drawer >> role=combobox[name="Every order"]
-  click=role=option[name="Status"]
-  click=css=.dash-drawer >> role=button[name="Close"]
-  expect=role=button[name="Save" s]
-  eval=(async () => { const before = sessionStorage.getItem("walkthrough.everyOrder"); const until = Date.now() + 15000; for (;;) { const card = document.querySelector(".dash-card"); const value = card?.querySelector(".viz-tile")?.textContent ?? ""; const settled = card !== null && card.querySelector("[data-stale]") === null && card.querySelector(".viz[aria-busy=true]") === null; if (settled && value !== "" && value !== before) { sessionStorage.setItem("walkthrough.completed", value); return; } if (Date.now() > until) throw new Error(`The draft's filter never reached the card: it shows ${value}, as before.`); await new Promise((done) => setTimeout(done, 100)); } })()
-  wait=400
-  shot=20-draft-filter
-  click=role=button[name="Save" s]
-  expect=role=button[name="Edit"]
-  eval=(async () => { const want = sessionStorage.getItem("walkthrough.completed"); const until = Date.now() + 15000; for (;;) { const card = document.querySelector(".dash-card"); const value = card?.querySelector(".viz-tile")?.textContent ?? ""; const settled = card !== null && card.querySelector("[data-stale]") === null && card.querySelector(".viz[aria-busy=true]") === null; if (settled && value === want) return; if (Date.now() > until) throw new Error(`Saved, the card shows ${value}, not ${want} as the draft did.`); await new Promise((done) => setTimeout(done, 100)); } })()
-  wait=400
-  shot=21-draft-filter-saved

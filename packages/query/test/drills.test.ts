@@ -782,9 +782,6 @@ describe("drills", () => {
   });
 
   it("offer nothing for a time that is not on the calendar", () => {
-    expect(() =>
-      drills(summary, [{ column: "created_at_month", value: 1e20 }], metadata),
-    ).not.toThrow();
     const result = drills(summary, [{ column: "created_at_month", value: 1e20 }], metadata);
     expect(result).toEqual([]);
   });

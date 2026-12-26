@@ -44,7 +44,7 @@ beforeAll(async () => {
   world = await buildSampleWorld({ engines: builtinEngines() });
   await sharing(world.clients.admin);
   shop = new DatabaseSync(world.samplePath);
-}, 120_000);
+});
 afterAll(async () => {
   shop?.close();
   await world?.stop();
@@ -1392,7 +1392,7 @@ describe.skipIf(!hasPostgres)("a column that is the only one of its name", () =>
       },
     }));
     await world.server.services.jobs.runDue();
-  }, 120_000);
+  });
   afterAll(() => database?.drop());
 
   const elsewhere = (text: string): Query => ({ ...world.native(text), datasourceId: remote });

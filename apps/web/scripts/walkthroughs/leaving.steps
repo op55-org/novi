@@ -6,8 +6,7 @@
 # runs at one size after each preparation. The issuer is an address of this
 # machine nothing listens on, which adding a provider does not call.
 #
-# A save is held on its way for 20 seconds, longer than the steps between
-# take on a busy machine; what waits for its end waits up to 30.
+# A save is held on its way until the steps let it go on.
 
 # A data source. Before anything is sent, what was typed would be lost;
 # Escape stays.
@@ -20,13 +19,12 @@
   shot=source-01-not-sent
   press=Escape
   expect-none=role=alertdialog
-  wait=300
+  settle
   click-if-visible=role=button[name="Close menu"]
   expect-value=role=textbox[name="Name" s]::Shop ${NOVI_WALKTHROUGH_SIZE}
 # Once it is sent, it may still finish. Leaving by the keyboard.
-  delay=**/api/v1/datasources=20000
+  api-hold=**/api/v1/datasources
   click=role=button[name="Connect" s]
-  wait=1500
   shot=source-02-connecting
   click-if-visible=role=button[name="Open menu"]
   click=role=link[name="Groups" s]
@@ -37,6 +35,7 @@
   press=Enter
   expect=role=heading[name="Groups" s]
   shot=source-04-left
+  online=**/api/v1/datasources
 # It is said to have been connected, and Open, reached by F8, goes to it.
   expect=text=Connected “Shop ${NOVI_WALKTHROUGH_SIZE}”
   expect=role=heading[name="Groups" s]
@@ -54,15 +53,16 @@
   fill=role=textbox[name=/^Issuer/]::http://127.0.0.1:9
   fill=role=textbox[name=/^Client ID/]::novi
   fill=css=input[type="password"]::not-a-secret
-  delay=**/api/v1/sign-in-providers=20000
+  api-hold=**/api/v1/sign-in-providers
   click=role=button[name="Add provider"]
-  wait=500
+  settle
   click-if-visible=role=button[name="Open menu"]
   click=role=link[name="Groups" s]
   expect=role=alertdialog[name="Leave while saving?"]
   shot=provider-01-asked
   click=role=alertdialog >> role=button[name="Leave"]
   expect=role=heading[name="Groups" s]
+  online=**/api/v1/sign-in-providers
   expect=text=Added Acme ${NOVI_WALKTHROUGH_SIZE}
   shot=provider-02-told
   click=role=button[name="Open" s]
@@ -78,14 +78,15 @@
   fill=css=input[type="password"]::not-a-secret
   eval=(async () => { const { kinds: [kind] } = await (await fetch("/api/v1/sign-in-provider-kinds")).json(); const taken = await fetch("/api/v1/sign-in-providers", { method: "POST", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ type: kind.type, slug: kind.slug, name: "Taken ${NOVI_WALKTHROUGH_SIZE}", settings: { issuer: "http://127.0.0.1:9", clientId: "novi", clientSecret: "not-a-secret" } }) }); if (!taken.ok) throw new Error(await taken.text()); })()
   expect-error=**/api/v1/sign-in-providers
-  delay=**/api/v1/sign-in-providers=20000
+  api-hold=**/api/v1/sign-in-providers
   click=role=button[name="Add provider"]
-  wait=500
+  settle
   click-if-visible=role=button[name="Open menu"]
   click=role=link[name="Groups" s]
   expect=role=alertdialog[name="Leave while saving?"]
   click=role=alertdialog >> role=button[name="Leave"]
   expect=role=heading[name="Groups" s]
+  online=**/api/v1/sign-in-providers
   expect=text=Novi could not add Second ${NOVI_WALKTHROUGH_SIZE}
   expect=text=Another provider took this address
   shot=provider-04-refused
@@ -96,14 +97,14 @@
   click=role=dialog[name="New dashboard"] >> role=button[name="Open editor"]
   expect=role=textbox[name="Name" s]
   expect=text=By status
-  wait=600
   shot=dashboard-01-editor
-  delay=**/assets/**=6000
+  api-hold=**/assets/**
   click=role=button[name="Save" s]
   eval=(async () => { while (!location.pathname.startsWith("/dashboard/")) await new Promise((done) => setTimeout(done, 20)); })()
   fill=role=textbox[name="Name" s]::Shop, January
   eval=document.activeElement.dataset.before = "yes"
   shot=dashboard-02-typed
+  online=**/assets/**
 # The field typed in goes with the page it was on, and the keyboard goes on in the new page's.
   expect-none=[data-before]
   expect-value=role=textbox[name="Name" s]::Shop, January
@@ -112,7 +113,6 @@
   expect-value=role=textbox[name="Name" s]::Shop, January!
   expect=text=By status
   shot=dashboard-03-kept
-  online=**/assets/**
   click=role=button[name="Save" s]
   expect=role=button[name="Edit" s]
   expect=role=heading[name="Shop, January!" s]
@@ -123,15 +123,16 @@
   click=role=dialog[name="New dashboard"] >> role=button[name="Open editor"]
   expect=role=textbox[name="Name" s]
   expect=text=By status
-  delay=**/api/v1/dashboards=20000
+  api-hold=**/api/v1/dashboards
   click=role=button[name="Save" s]
-  wait=500
+  settle
   click-if-visible=role=button[name="Open menu"]
   click=role=link[name="Home" s]
   expect=role=alertdialog[name="Leave while saving?"]
   shot=dashboard-05-asked
   click=role=alertdialog >> role=button[name="Leave"]
   expect-none=role=alertdialog
+  online=**/api/v1/dashboards
   expect=text=Created “Orders today”
   shot=dashboard-06-told
   click=role=button[name="Open" s]

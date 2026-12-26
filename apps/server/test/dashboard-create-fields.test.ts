@@ -31,6 +31,12 @@ it.each([
     'Unrecognized key: "unexpected"',
   ],
   [
+    "long document description",
+    { ...document, name: "Plain", description: "a".repeat(10001) },
+    "body.description",
+    "A description can be at most 10,000 characters.",
+  ],
+  [
     "invalid document tab",
     { ...document, name: "Plain", tabs: [{ id: "wrong", name: "Tab" }] },
     "body.tabs.0.id",

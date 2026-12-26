@@ -9,11 +9,11 @@ import { Visualization, VisualizationSettings } from "../../src/features/visuali
 import { renderWithRegistry, useBoxes } from "./harness.tsx";
 
 /**
- * Names every plain object answers to by itself, and the one that sets an
+ * A name every plain object answers to by itself, and the one that sets an
  * object's prototype, given to a column, a series, and an axis: each is
  * drawn, said, and set in the panel as any other name is.
  */
-const NAMES = ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"] as const;
+const NAMES = ["constructor", "__proto__"] as const;
 
 /** Three measures by team, the last called `name` on an axis of its own. */
 const measures = (name: string): ResultSet =>

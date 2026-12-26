@@ -1,4 +1,4 @@
-import { waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pictureFileName } from "../../src/features/visualization/drawing/picture.ts";
 import {
@@ -6,7 +6,13 @@ import {
   type VisualizationPicture,
   type VisualizationRendered,
 } from "../../src/features/visualization/index.ts";
-import { registry, renderWithRegistry, useBoxes, useConsoleRecorder } from "./harness.tsx";
+import {
+  registry,
+  renderWithRegistry,
+  useBoxes,
+  useCanvases,
+  useConsoleRecorder,
+} from "./harness.tsx";
 
 /**
  * The drawing on screen as a picture: offered for what can be one, by the
@@ -70,17 +76,21 @@ async function offered(
 
 describe("a picture of the drawing on screen", () => {
   useBoxes();
+  useCanvases();
   const console = useConsoleRecorder();
   const saved = useSaved();
 
   const examples = registry.list().map((definition) => [definition.id, definition] as const);
 
   it.each(examples)(
-    "%s offers a picture where it draws one, and saves it",
+    "%s draws its example with nothing on the console, and offers a picture where it can be one",
     async (type, definition) => {
       const example = await definition.example?.();
       if (example === undefined) throw new Error("It brings no example.");
       const { picture, onRender } = await offered(type, example);
+      expect(onRender.mock.calls[0]?.[0].type).toBe(type);
+      expect(screen.queryByText("Novi could not draw this visualization")).toBeNull();
+      expect(console.messages).toEqual([]);
       const kind = onRender.mock.calls[0]?.[0].kind;
       if (kind === "grid" || kind === "pivot") {
         expect(picture).toBeNull();
@@ -144,7 +154,7 @@ describe("a picture of the drawing on screen", () => {
     const bar = await registry.get("bar")?.example?.();
     if (bar === undefined) throw new Error("No bar example.");
     const { picture } = await offered("bar", bar);
-    // This test's browser has no canvas to draw on.
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(null);
     await expect(picture?.save("png")).rejects.toThrow(/could not draw the picture as PNG/);
     expect(saved.files).toEqual([]);
   });

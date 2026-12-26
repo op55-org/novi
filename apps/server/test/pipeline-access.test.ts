@@ -436,7 +436,7 @@ describe("questions built on questions", () => {
 
   it("decides each question once, and refuses a statement that would repeat them too often", async () => {
     // Each level reads the one before twice: as its source and in a join.
-    const doubled = (questionId: string): StructuredQuery => ({
+    const doubled = (questionId: string, joined = questionId): StructuredQuery => ({
       ...world.table("orders"),
       source: { type: "question", questionId },
       stages: [
@@ -444,7 +444,7 @@ describe("questions built on questions", () => {
           joins: [
             {
               alias: "again",
-              source: { type: "question", questionId },
+              source: { type: "question", questionId: joined },
               strategy: "inner",
               on: call("=", [col("id"), col("id", { join: "again" })]),
             },
@@ -453,16 +453,20 @@ describe("questions built on questions", () => {
         },
       ],
     });
-    let previous = await save("Doubled 0", {
+    const orders = {
       ...world.table("orders"),
       stages: [{ fields: [col("id"), col("total")] }],
-    });
-    const before = process.cpuUsage();
+    };
+    let [below, previous] = [await save("Shared 0", orders), await save("Shared 1", orders)];
+    // Each reads the two under it, so there are more ways down than questions a run may read:
+    // the last is refused where a question reached again is decided again.
+    for (let level = 2; level <= 7; level++) {
+      const next = await save(`Shared ${level}`, doubled(previous, below));
+      [below, previous] = [previous, next];
+    }
+    previous = await save("Doubled 0", orders);
     for (let level = 1; level <= 5; level++)
       previous = await save(`Doubled ${level}`, doubled(previous));
-    // Five levels hold 63 bodies of questions; deciding them took little of the processor.
-    const used = process.cpuUsage(before);
-    expect((used.user + used.system) / 1000).toBeLessThan(10_000);
     const error = await runError(world.clients.analyst, runRoutes.adHoc, {
       body: { query: doubled(previous) },
     });

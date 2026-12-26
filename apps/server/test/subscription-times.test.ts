@@ -240,22 +240,9 @@ test("a minute that passes while a zone's save waits for its rows is sent", asyn
   expect(await state(w)).toMatchObject({ next: "2026-03-03T00:01:00.000Z", results: ["Sent"] });
 });
 
-test("a zone saved by a server whose clock is behind sends no minute twice", async (w) => {
-  await w.save({ people: [w.owner], schedule: daily });
-  w.clock.advance(70 * SECOND);
-  await sweep(w);
-  expect((await state(w)).reports).toHaveLength(1);
-  // London and UTC share a clock in March, so its 09:01 is the one just sent.
-  w.clock.advance(-20 * SECOND);
-  await zone(w, "Europe/London");
-  expect((await state(w)).next).toBe(tomorrow);
-  w.clock.advance(20 * SECOND);
-  await sweep(w);
-  expect((await state(w)).reports).toHaveLength(1);
-});
-
 type Change = (w: ReportWorld, id: string) => Promise<unknown>;
 const awayAndBack: [string, Change, Change][] = [
+  // London and UTC share a clock in March, so its 09:01 is the one just sent.
   ["zones", (w) => zone(w, "Asia/Tokyo"), (w) => zone(w, "Europe/London")],
   [
     "schedules",

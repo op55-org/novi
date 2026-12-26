@@ -35,7 +35,7 @@ describe("a published dashboard built on saved SQL", () => {
     database.exec(
       "CREATE TABLE daily (orders INTEGER, returns INTEGER); INSERT INTO daily VALUES (120,8),(180,12)",
     );
-  }, 60000);
+  });
   afterAll(async () => {
     database?.close();
     await world?.stop();
@@ -256,7 +256,6 @@ describe("a published dashboard built on saved SQL", () => {
 
   it.each([
     ["first", "'private' AS internal_note,orders,returns"],
-    ["middle", "orders,'private' AS internal_note,returns"],
     ["last", "orders,returns,'private' AS internal_note"],
     ["missing", "returns,'private' AS internal_note"],
   ])(

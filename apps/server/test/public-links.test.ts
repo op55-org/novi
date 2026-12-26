@@ -41,7 +41,7 @@ describe("a published copy", () => {
   beforeAll(async () => {
     w = await buildWorld({ rows: true });
     await sharing(w.admin);
-  }, 60000);
+  });
   afterAll(async () => w?.server.stop());
 
   it("projects only the drawing, runs a card and lists its filter's values without a session", async () => {

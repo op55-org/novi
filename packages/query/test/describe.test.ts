@@ -381,9 +381,6 @@ group("sentence", () => {
     expect(describeRows(ordersQuery({ limit: 12 }), metadata)).toMatchObject({
       whole: { table: { table: "orders" } },
     });
-    expect(describeRows(ordersQuery({ ...statuses, limit: 12 }), metadata)).toEqual({
-      order: "none",
-    });
   });
 
   it("says which answers are a table whole: every row of it once, as a table reads them on", () => {

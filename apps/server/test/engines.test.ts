@@ -33,6 +33,7 @@ import { cacheKey } from "../src/pipeline/cache.ts";
 import { runError, runEvents, runResult } from "./support/sample-world.ts";
 import { createTestServer, type TestServer } from "./support/server.ts";
 import { tablesWithFields } from "./support/tables.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * An engine added from outside: a toy driver over rows held in memory, and
@@ -401,8 +402,6 @@ describe("an engine registered from outside", () => {
     expect(listed?.functions).toContain("stddev");
     // Its dialect has no median, so there is none to withhold.
     expect(listed?.functionsWithheld).toEqual({ stddev: ["float"] });
-    const others = datasources.filter((item) => item.id !== source.id);
-    expect(others.every((item) => item.functionsWithheld === undefined)).toBe(true);
 
     const spread = (column: string): StructuredQuery => ({
       type: "structured",
@@ -538,9 +537,7 @@ describe("an engine registered from outside", () => {
     // Recorded with what it had read when it failed.
     expect(await recorded()).toMatchObject({ rowsRead: 4, bytesBilled: 128 });
     // Then the totals the engine recorded after the statement ended.
-    for (let waited = 0; (await recorded())?.readFinal !== true && waited < 5000; waited += 50) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    await waitFor(async () => (await recorded())?.readFinal === true, "the engine's totals");
     expect(await recorded()).toMatchObject({ rowsRead: 4, bytesBilled: 128, readFinal: true });
   });
 

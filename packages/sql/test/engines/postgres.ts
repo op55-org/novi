@@ -12,16 +12,7 @@ import {
   type PlanShape,
   texts,
 } from "../plans.ts";
-import {
-  INDEX_READ,
-  IPV4,
-  infinities,
-  LOUD_UUID,
-  MOODS,
-  qualified,
-  quote,
-  UUIDS,
-} from "./common.ts";
+import { IPV4, infinities, LOUD_UUID, MOODS, qualified, quote, UUIDS } from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -229,8 +220,15 @@ export const POSTGRES: EngineDescriptor = {
   languages: [postgres],
   schema: "public",
   instances: [
+    {
+      name: "postgres (server)",
+      absent() {
+        const { url, reason } = inject("postgres");
+        return url === null ? (reason ?? "No PostgreSQL server.") : undefined;
+      },
+      open: openServer,
+    },
     { name: "postgres", open: openPglite },
-    { name: "postgres (server)", open: openServer },
   ],
   keys: {
     blankCalendar: ["300000-01-01", "290000-01-01 00:00:00", "290000-01-01 00:00:00+00"],
@@ -354,10 +352,6 @@ export const POSTGRES: EngineDescriptor = {
   plan: postgresPlan,
   differences: {
     costs: {
-      "an hour a clock change repeats": {
-        untimed: INDEX_READ,
-        why: INDEX_READ,
-      },
       "first rows by a double kept in order": {
         aim: { postgres: 2, "postgres (server)": 1.7 },
         why: "the first 100 rows of each branch sorted again take a few hundredths of a millisecond on PGlite, against the first 100 of the key",

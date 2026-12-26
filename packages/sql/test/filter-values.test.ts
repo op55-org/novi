@@ -271,6 +271,9 @@ forEachEngine(({ engines, it }) => {
     });
   }
 
+  /** What a filter compares, and how: its type, its operator, and whether it takes several values. */
+  const comparisonOf = (row: Row) => `${row.type} ${row.operator} ${row.multiple === true}`;
+
   // One filter over a built card and a SQL one never says two things: a field filter that
   // compares as it does keeps the same rows, and one that compares otherwise is refused.
   for (const row of ROWS) {
@@ -318,6 +321,8 @@ forEachEngine(({ engines, it }) => {
         const kept = idsOf(await engine.raw(rendered.text, rendered.params, rendered.kinds));
         expect({ engine: engine.name, kept }).toEqual({ engine: engine.name, kept: row.keeps });
 
+        // What does not fit is told by the comparisons, whatever the value.
+        if (ROWS.find((each) => comparisonOf(each) === comparisonOf(row)) !== row) continue;
         const others = Object.keys(PARAMETER_COMPARISONS[row.type]) as Row["operator"][];
         for (const operator of others) {
           // A period's two names are one comparison.

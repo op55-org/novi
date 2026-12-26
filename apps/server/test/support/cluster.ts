@@ -38,7 +38,14 @@ import { reportingStop, type StopStep } from "../../src/platform/stopping.ts";
 import { type CountingState, countingState, createCountingDriver } from "./counting-driver.ts";
 import { migratedPglite } from "./embedded.ts";
 import { permissiveContext } from "./fake-driver.ts";
-import { changePerson, makeGroup, ORIGIN, TEST_KEY, TestClient } from "./server.ts";
+import {
+  changePerson,
+  makeGroup,
+  ORIGIN,
+  PATIENT_DRAWING,
+  TEST_KEY,
+  TestClient,
+} from "./server.ts";
 import { AdvisoryLocks, ServerStage, type Stage } from "./stage.ts";
 import { tableIdOf } from "./tables.ts";
 
@@ -111,6 +118,14 @@ export const ON_POSTGRES =
 /** The databases the cluster tests run on here: PGlite, and PostgreSQL when a server is named. */
 export const CLUSTER_DATABASES: readonly ClusterDatabaseKind[] =
   POSTGRES_URL === null ? ["pglite"] : ["pglite", "postgres"];
+
+/**
+ * The one database for tests of several servers whose faults show on either:
+ * PostgreSQL where the run has a server, as an installation of several
+ * servers has, and PGlite where it has none. A test that holds one server's
+ * statement (`stage.ts`) names PGlite itself.
+ */
+export const CLUSTER_DATABASE: ClusterDatabaseKind = POSTGRES_URL === null ? "pglite" : "postgres";
 
 export type ClusterDatabaseKind = "pglite" | "postgres";
 
@@ -518,6 +533,7 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       secrets: createSecretBox([TEST_KEY]),
       passwords,
       validateResponses: true,
+      drawing: PATIENT_DRAWING,
       cluster: {
         signals: reach.signals,
         heartbeat: database.heartbeat,

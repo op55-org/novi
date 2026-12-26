@@ -139,10 +139,10 @@ for (const database of CLUSTER_DATABASES)
       );
     });
 
-    it("shares one public answer across servers with its own lifetime", async () => {
+    it("shares one public answer across servers", async () => {
       const page = await visitor(0).ok(visit.page, {}, link.options);
       const before = on.source.received.length;
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 4; i++) {
         const result = await answer(
           visitor(i % 2),
           link,

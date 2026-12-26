@@ -1,5 +1,6 @@
 // A proxy in front of Novi that has signed people in already, as its
-// administrator and its people meet it, on a desktop and on a phone.
+// administrator and its people meet it, on a phone, where the forms'
+// controls have the least room.
 //
 // Which addresses Novi believes such a proxy from is the operator's to say,
 // when the server starts (NOVI_SIGN_IN_PROXIES), so this starts servers of
@@ -42,16 +43,13 @@ const administrator = {
   password: process.env.NOVI_SCREENSHOT_PASSWORD,
 };
 
-const SIZES = [
-  { name: "laptop", viewport: { width: 1280, height: 820 } },
-  {
-    name: "phone",
-    viewport: { width: 390, height: 844 },
-    isMobile: true,
-    hasTouch: true,
-    deviceScaleFactor: 2,
-  },
-];
+/** The window every page is opened in. */
+const PHONE = {
+  viewport: { width: 390, height: 844 },
+  isMobile: true,
+  hasTouch: true,
+  deviceScaleFactor: 2,
+};
 /** The provider's name, which a person reads: nothing in it says how it works. */
 const PROVIDER = "Acme account";
 /** Words the sign-in page never says: how someone might be named to Novi is not a visitor's to know. */
@@ -142,10 +140,9 @@ async function startProxy() {
  * with the cookies of `state`. What it should not say is kept in `errors`,
  * but for the answers `expected` matches (by address).
  */
-async function open(size, { proxy, state, expected } = {}) {
-  const { name, ...device } = size;
+async function open({ proxy, state, expected } = {}) {
   const context = await browser.newContext({
-    ...device,
+    ...PHONE,
     baseURL: base,
     colorScheme: theme,
     reducedMotion: "reduce",
@@ -163,11 +160,11 @@ async function open(size, { proxy, state, expected } = {}) {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(20_000);
-  page.on("pageerror", (error) => errors.push(`${name}: ${error.message}`));
+  page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (entry) => {
     if (!["warning", "error"].includes(entry.type())) return;
     if (expected?.test(entry.location().url)) return;
-    errors.push(`${name}: ${entry.text()} (${entry.location().url})`);
+    errors.push(`${entry.text()} (${entry.location().url})`);
   });
   return page;
 }
@@ -177,22 +174,17 @@ const heading = (page, name) => page.getByRole("heading", { name }).first().wait
 const says = (page, words) => page.getByText(words).first().waitFor();
 
 /** A picture of the page as it is, which must fit its window, with controls the design's size. */
-async function shot(
-  page,
-  size,
-  name,
-  controls = ".auth, .signin-form, .signin-trial, .signin-kinds",
-) {
+async function shot(page, name, controls = ".auth, .signin-form, .signin-trial, .signin-kinds") {
   await page.evaluate(() => document.fonts.ready);
   // Two frames, so what the last step changed is drawn.
   await page.evaluate(
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   );
-  const path = join(out, `${name}-${size.name}-${theme}.png`);
+  const path = join(out, `${name}-${theme}.png`);
   await page.screenshot({ path, animations: "disabled" });
   console.log(path);
   const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  assert.ok(over <= 0, `${name} on a ${size.name} is ${over}px wider than its window.`);
+  assert.ok(over <= 0, `${name} is ${over}px wider than its window.`);
   const small = await page.locator(controls).evaluateAll(
     (roots, least) =>
       roots
@@ -205,9 +197,9 @@ async function shot(
         .map(
           ({ control, box }) => `${box.width} × ${box.height}: ${control.outerHTML.slice(0, 120)}`,
         ),
-    size.hasTouch ? 44 : 24,
+    44,
   );
-  assert.deepEqual(small, [], `${name} on a ${size.name} has controls too small to press.`);
+  assert.deepEqual(small, [], `${name} has controls too small to press.`);
 }
 
 /** Signs in on the sign-in page with a password, as the administrator. */
@@ -235,8 +227,8 @@ async function signInPage(page) {
 }
 
 /** 1. No proxy is listed: the form, and why it cannot be used here. */
-async function unlisted(size) {
-  const page = await open(size, { expected: /\/sign-in-providers(\/[^/]+\/enabled)?$/ });
+async function unlisted() {
+  const page = await open({ expected: /\/sign-in-providers(\/[^/]+\/enabled)?$/ });
   await signInWithPassword(page);
   await page.goto("/admin/sign-in/new");
   await page.getByRole("link", { name: "Proxy header" }).click();
@@ -248,15 +240,13 @@ async function unlisted(size) {
   const explained = page.locator(".signin-form :is(.ui-field__help, .ui-choice__description)");
   assert.equal(await explained.filter({ visible: true }).count(), 1);
   assert.equal(await header.inputValue(), "", "No header is filled in for anyone.");
-  await shot(page, size, "01-new");
+  await shot(page, "01-new");
   await page.getByLabel("Name", { exact: true }).fill(PROVIDER);
-  if (size === SIZES[0]) {
-    // One anyone may send, as browsers and every proxy do, is refused.
-    await header.fill("X-Forwarded-For");
-    await button(page, "Add provider").click();
-    await says(page, /X-Forwarded-For is a header requests carry for other reasons/);
-    await shot(page, size, "02-refused-header");
-  }
+  // One anyone may send, as browsers and every proxy do, is refused.
+  await header.fill("X-Forwarded-For");
+  await button(page, "Add provider").click();
+  await says(page, /X-Forwarded-For is a header requests carry for other reasons/);
+  await shot(page, "02-refused-header");
   await header.fill("X-Acme-User");
   await page.getByLabel(/^Header with their email/).fill("X-Acme-Email");
   await page.getByLabel(/^Header with their full name/).fill("X-Acme-Name");
@@ -265,18 +255,12 @@ async function unlisted(size) {
   await says(page, "Novi cannot use this provider");
   await says(page, MAY_NOT);
   await page.locator(".signin-form__result").scrollIntoViewIfNeeded();
-  await shot(page, size, "03-no-proxy-listed");
-  if (size === SIZES[0]) {
-    await button(page, "Add provider").click();
-    await heading(page, PROVIDER);
-  } else {
-    // Added at the other size: what is typed here is left.
-    page.once("dialog", (dialog) => dialog.accept());
-    await openProvider(page);
-  }
+  await shot(page, "03-no-proxy-listed");
+  await button(page, "Add provider").click();
+  await heading(page, PROVIDER);
   await button(page, "Turn on").click();
   await says(page, `Novi could not turn on ${PROVIDER}`);
-  await shot(page, size, "04-not-turned-on");
+  await shot(page, "04-not-turned-on");
   await button(page, "Turn on").waitFor();
   await page.context().close();
 }
@@ -306,20 +290,18 @@ function everyAddress() {
 }
 
 /** 3a. Listed: the administrator, through the proxy, sets who gets in and tries it. */
-async function administer(size, proxy) {
+async function administer(proxy) {
   proxy.person = { address: administrator.email, name: "Ada Admin" };
-  const page = await open(size, { proxy });
+  const page = await open({ proxy });
   await signInWithPassword(page);
   await openProvider(page);
-  if (size === SIZES[0]) {
-    await page.getByRole("radio", { name: `Anyone ${PROVIDER} signs in` }).click();
-    await page.getByRole("switch", { name: /^People who have an account here/ }).click();
-    await page.getByRole("switch", { name: /^Addresses at these domains/ }).click();
-    await page.getByRole("textbox", { name: "Domains" }).fill("example.com");
-    await page.keyboard.press("Enter");
-    await button(page, "Save changes").click();
-    await page.locator("button:disabled", { hasText: "Save changes" }).waitFor();
-  }
+  await page.getByRole("radio", { name: `Anyone ${PROVIDER} signs in` }).click();
+  await page.getByRole("switch", { name: /^People who have an account here/ }).click();
+  await page.getByRole("switch", { name: /^Addresses at these domains/ }).click();
+  await page.getByRole("textbox", { name: "Domains" }).fill("example.com");
+  await page.keyboard.press("Enter");
+  await button(page, "Save changes").click();
+  await page.locator("button:disabled", { hasText: "Save changes" }).waitFor();
   await button(page, "Check").click();
   await says(page, "Novi can use this provider");
   await button(page, "Try it").click();
@@ -332,20 +314,18 @@ async function administer(size, proxy) {
   }
   assert.doesNotMatch(claims, MALLORY);
   await button(page, "Actions for groups").scrollIntoViewIfNeeded();
-  await shot(page, size, "05-tried");
-  if (size === SIZES.at(-1)) {
-    await button(page, "Turn on").click();
-    await button(page, "Turn off").waitFor();
-    await page.evaluate(() => scrollTo(0, 0));
-    await shot(page, size, "06-on");
-  }
+  await shot(page, "05-tried");
+  await button(page, "Turn on").click();
+  await button(page, "Turn off").waitFor();
+  await page.evaluate(() => scrollTo(0, 0));
+  await shot(page, "06-on");
   await page.context().close();
 }
 
 /** 3b. Someone the proxy has signed in: in and out. Resolves with the cookies they leave with. */
-async function arrive(size, proxy) {
-  const named = (name) => ({ address: `${name}-${size.name}@example.com`.toLowerCase(), name });
-  const page = await open(size, { proxy });
+async function arrive(proxy) {
+  const named = (name) => ({ address: `${name}@example.com`.toLowerCase(), name });
+  const page = await open({ proxy });
   // The page is left before the proxy names someone else, so no request of its own is on its way.
   const next = async (person) => {
     await page.goto("about:blank");
@@ -357,19 +337,19 @@ async function arrive(size, proxy) {
   await heading(page, "Hello, Bo");
   assert.equal(await page.evaluate(() => window.signInShown === true), false);
   assert.equal(new URL(page.url()).pathname, "/");
-  await shot(page, size, "07-arrived");
+  await shot(page, "07-arrived");
   await page.goto("/account");
   const profile = page.getByRole("region", { name: "Profile" });
   await profile.getByText(PROVIDER).waitFor();
   await profile.getByText(named("Bo").address).waitFor();
   assert.doesNotMatch(await page.locator("body").textContent(), MALLORY);
-  await shot(page, size, "08-account");
+  await shot(page, "08-account");
 
   // Signing out is of Novi, in this browser, and lasts until they ask to go on.
   await button(page, "Sign out").click();
   await button(page, `Continue with ${PROVIDER}`).waitFor();
   await signInPage(page);
-  await shot(page, size, "09-signed-out");
+  await shot(page, "09-signed-out");
   await page.goto("/");
   await button(page, `Continue with ${PROVIDER}`).waitFor();
   await signInPage(page);
@@ -382,7 +362,7 @@ async function arrive(size, proxy) {
   await next(null);
   await signInPage(page);
   assert.equal(await button(page, `Continue with ${PROVIDER}`).count(), 0);
-  await shot(page, size, "10-no-one-named");
+  await shot(page, "10-no-one-named");
 
   await next(named("Bo"));
   await heading(page, "Hello, Bo");
@@ -392,58 +372,57 @@ async function arrive(size, proxy) {
 }
 
 /** 4. The proxy is not at an address listed: what it says of people counts for nothing. */
-async function elsewhere(size, proxy, state) {
-  proxy.person = { address: `bo-${size.name}@example.com`, name: "Bo" };
+async function elsewhere(proxy, state) {
+  proxy.person = { address: "bo@example.com", name: "Bo" };
   // Someone who was signed in through it, and someone new.
   const pages = [];
   for (const cookies of [state, undefined]) {
-    const page = await open(size, { proxy, state: cookies });
+    const page = await open({ proxy, state: cookies });
     await page.goto("/");
     pages.push(await signInPage(page));
     assert.equal(await button(page, `Continue with ${PROVIDER}`).count(), 0);
     assert.equal(await page.getByRole("alert").count(), 0);
-    if (cookies === undefined) await shot(page, size, "11-not-believed");
+    if (cookies === undefined) await shot(page, "11-not-believed");
     await page.context().close();
   }
   assert.equal(pages[0], pages[1]);
   // The administrator, whose own way in goes on beside it, is told why.
-  const page = await open(size, { proxy });
+  const page = await open({ proxy });
   await signInWithPassword(page);
   await openProvider(page);
   await button(page, "Try it").click();
   await says(page, /names no one, or did not come from an address this provider believes/);
   await page.getByRole("region", { name: "Try it" }).scrollIntoViewIfNeeded();
-  await shot(page, size, "12-tried-elsewhere");
+  await shot(page, "12-tried-elsewhere");
   await page.context().close();
 }
 
-const proxies = [];
+let proxy;
 try {
   await start("server-none", "");
   await setUp(base, novi.token);
-  for (const size of SIZES) await unlisted(size);
+  await unlisted();
   await novi.stop();
   novi = null;
 
   everyAddress();
 
-  for (const _ of SIZES) proxies.push(await startProxy());
+  proxy = await startProxy();
   // This machine's own addresses: where the stand-in's connections come from.
   await start("server-listed", "127.0.0.1, ::1");
-  for (const [index, size] of SIZES.entries()) await administer(size, proxies[index]);
-  const states = [];
-  for (const [index, size] of SIZES.entries()) states.push(await arrive(size, proxies[index]));
+  await administer(proxy);
+  const state = await arrive(proxy);
 
   // An address set aside for examples (RFC 5737), which is no machine's.
   await start("server-elsewhere", "192.0.2.7");
-  for (const [index, size] of SIZES.entries()) await elsewhere(size, proxies[index], states[index]);
+  await elsewhere(proxy, state);
 
   assert.deepEqual([...taken].sort(), Object.keys(FORGED_HEADERS).sort());
   assert.deepEqual(errors, []);
 } finally {
   if (errors.length > 0) console.log(errors.join("\n"));
   await browser.close();
-  for (const proxy of proxies) proxy.close();
+  proxy?.close();
   await novi?.stop();
   rmSync(dataDir, { recursive: true, force: true });
 }

@@ -43,14 +43,8 @@ import { createSecretBox } from "./platform/secret-box.ts";
 import { reportingStop } from "./platform/stopping.ts";
 import { openRuntime, type Runtime } from "./runtime.ts";
 import { unreadableSecrets } from "./services/stored-secrets.ts";
-import {
-  fileFailure,
-  listenFailure,
-  ownWords,
-  StartError,
-  saysEnough,
-  startStep,
-} from "./starting.ts";
+import { StartError } from "./start-error.ts";
+import { fileFailure, listenFailure, ownWords, saysEnough, startStep } from "./starting.ts";
 import { loadVisualizations } from "./subscriptions/visualizations.ts";
 
 /**
@@ -94,6 +88,8 @@ export interface StartOptions {
   signInProviders?: readonly SignInProvider[] | undefined;
   /** The folder of the built web app to serve; Novi's own when absent. */
   webDist?: URL | undefined;
+  /** How often the server looks for background work that is due, in milliseconds; every five seconds when absent. */
+  jobPollMs?: number | undefined;
 }
 
 /**
@@ -198,6 +194,14 @@ export const HTTP_TIMING = {
   connectionsCheckingInterval: 1_000,
 } as const;
 
+/**
+ * How long an idle connection is kept: longer than a proxy keeps it (two
+ * minutes at the load balancer of `deploy/aws`), so the proxy closes it and
+ * not Novi. A server that closes first can do so just as the proxy sends the
+ * next request on it, which the person is told as a 502.
+ */
+export const KEEP_ALIVE_MS = 130_000;
+
 /** How long Node waits for a request to arrive, and how often it checks. */
 export type HttpTiming = { [K in keyof typeof HTTP_TIMING]: number };
 
@@ -208,7 +212,7 @@ export function createHttpServer(
 ): ServerType {
   const finish = createRemainderHandler();
   return createAdaptorServer({
-    serverOptions: { ...timing },
+    serverOptions: { ...timing, keepAliveTimeout: KEEP_ALIVE_MS },
     // Novi bounds unfinished input here instead of racing the adapter's own cleanup.
     autoCleanupIncoming: false,
     async fetch(request, env) {
@@ -411,7 +415,7 @@ async function runServer(config: Config, logger: Logger, options: StartOptions):
     throw error;
   }
   logger.info(`Novi is listening on ${address}; people open ${config.site.origin}.`);
-  novi.services.jobs.start();
+  novi.services.jobs.start(options.jobPollMs);
 
   let stopping = false;
   const stop = async (signal: NodeJS.Signals) => {

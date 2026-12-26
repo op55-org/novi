@@ -615,5 +615,5 @@ forEachEngine(({ engines, descriptor: d, it }) => {
         field.foreignKey = null;
       }
     expect(mismatches).toEqual([]);
-  }, 120000);
+  });
 });

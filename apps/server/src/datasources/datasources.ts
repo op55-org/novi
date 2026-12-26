@@ -608,7 +608,7 @@ export async function updateDatasource(
       if (isUniqueViolation(error) && fields.name !== undefined) throw nameTaken(fields.name);
       throw error;
     }
-    if (changesConnection || schemasChanged) await queueSync(services, tx, id);
+    if (changesConnection || schemasChanged) await queueSync(services, tx, id, { sooner: true });
     // Results kept under the old lifetime would be served by it: they go with it.
     if (lifetimeChanged) await tx.delete(storedResults).where(eq(storedResults.datasourceId, id));
     await audit(services, tx, actor, {
@@ -813,7 +813,7 @@ export async function stopSync(services: Services, actor: Actor, id: string): Pr
  */
 export async function startOver(services: Services, actor: Actor, id: string): Promise<void> {
   await startCopyOver(services, id, syncKey(id));
-  await queueSync(services, services.db, id);
+  await queueSync(services, services.db, id, { sooner: true });
   await audit(services, services.db, actor, {
     action: "datasource.copy.start-over",
     entityType: "datasource",
@@ -823,7 +823,7 @@ export async function startOver(services: Services, actor: Actor, id: string): P
 
 /**
  * Queues a sync now, and answers with that job, or with the sync already
- * waiting or running (at most one is).
+ * waiting, which is brought forward to now, or running (at most one is).
  */
 export async function requestSync(
   services: Services,
@@ -836,7 +836,7 @@ export async function requestSync(
     await syncAgain(tx, id);
     // The job already waiting can finish between the enqueue and the look: then enqueue again.
     for (let tries = 0; tries < 3; tries++) {
-      const queued = await queueSync(services, tx, id);
+      const queued = await queueSync(services, tx, id, { sooner: true });
       const job =
         queued !== null
           ? { jobId: queued, status: "queued" as const }

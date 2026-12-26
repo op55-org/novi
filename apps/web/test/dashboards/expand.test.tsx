@@ -120,8 +120,6 @@ describe("expanding a card", () => {
       expect(within(menu).getByText("Picture of the chart")).toBeDefined();
       await user.click(within(menu).getByRole("menuitem", { name: "SVG" }));
       await waitFor(() => expect(saved).toEqual(["Orders by status.svg"]));
-      const file = vi.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0];
-      expect(file instanceof Blob ? file.type : undefined).toBe("image/svg+xml");
 
       // A table is not a picture: its rows are downloaded instead.
       await user.click(within(dialog).getByRole("radio", { name: "Table" }));

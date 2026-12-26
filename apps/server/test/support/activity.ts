@@ -31,8 +31,20 @@ function csv(rows: Activity) {
     .join("\n")}\n`;
 }
 
-/** The data sources the tests can change under a saved SQL question. */
-export async function activityWorld() {
+/** A data source whose columns the tests change: an engine's, or a table people upload. */
+export type ActivityEngine =
+  | "sqlite"
+  | "duckdb"
+  | "pglite"
+  | "postgres"
+  | "mariadb"
+  | "clickhouse"
+  | "influxdb"
+  | "upload";
+
+/** The data sources the tests can change under a saved SQL question: those of `only`, or all of them. */
+export async function activityWorld(only?: readonly ActivityEngine[]) {
+  const wanted = (engine: ActivityEngine) => only === undefined || only.includes(engine);
   const dir = mkdtempSync(join(tmpdir(), "novi-activity-"));
   const engines = builtinEngines();
   const server = await createTestServer({ engines, env: { NOVI_SYNC_DIR: dir } });
@@ -122,31 +134,33 @@ export async function activityWorld() {
     );
     const view = (rows: Activity) =>
       `DROP VIEW IF EXISTS activity; CREATE VIEW activity AS ${select("postgres", rows)}`;
-    const db = await PGlite.create();
     const tables = aliasTables
       .map((table) => `CREATE TABLE "${table}" AS ${select("postgres", amounts)}`)
       .join(";");
-    await db.exec(tables);
-    const socket = new PGLiteSocketServer({ db, port: 0, host: "127.0.0.1", maxConnections: 4 });
-    await socket.start();
-    clean.push(
-      () => db.close(),
-      () => socket.stop(),
-    );
-    await add(
-      "pglite",
-      {
-        host: "127.0.0.1",
-        port: Number(socket.getServerConn().split(":").pop()),
-        database: "postgres",
-        user: "postgres",
-        password: "",
-        tls: "disable",
-      },
-      (rows) => db.exec(view(rows)),
-      "postgres",
-    );
-    if (hasPostgres) {
+    if (wanted("pglite")) {
+      const db = await PGlite.create();
+      await db.exec(tables);
+      const socket = new PGLiteSocketServer({ db, port: 0, host: "127.0.0.1", maxConnections: 4 });
+      await socket.start();
+      clean.push(
+        () => db.close(),
+        () => socket.stop(),
+      );
+      await add(
+        "pglite",
+        {
+          host: "127.0.0.1",
+          port: Number(socket.getServerConn().split(":").pop()),
+          database: "postgres",
+          user: "postgres",
+          password: "",
+          tls: "disable",
+        },
+        (rows) => db.exec(view(rows)),
+        "postgres",
+      );
+    }
+    if (hasPostgres && wanted("postgres")) {
       const own = await freshDatabase();
       clean.push(() => own.drop());
       const client = new pg.Client({ connectionString: own.url });
@@ -167,7 +181,7 @@ export async function activityWorld() {
         (rows) => client.query(view(rows)),
       );
     }
-    if (maria) {
+    if (maria && wanted("mariadb")) {
       const { host, port, user, password, ca } = maria;
       const client = await mysql.createConnection({
         host,
@@ -192,7 +206,7 @@ export async function activityWorld() {
           ),
       );
     }
-    if (ch.url) {
+    if (ch.url && wanted("clickhouse")) {
       const url = new URL(ch.url);
       const send = async (body: string) => {
         const response = await fetch(url, { method: "POST", body });
@@ -213,7 +227,7 @@ export async function activityWorld() {
         },
       );
     }
-    if (influx.url) {
+    if (influx.url && wanted("influxdb")) {
       const send = async (path: string, data: unknown = "", method = "POST") => {
         const response = await fetch(influx.url + path, {
           method,
@@ -310,11 +324,13 @@ export async function activityWorld() {
       target = { id: saved.id, revision: managed.revision, mode: "replace" };
       return table.source;
     }
-    for (const table of aliasTables) {
-      await upload(amounts, table);
-      target = undefined;
+    if (wanted("upload")) {
+      for (const table of aliasTables) {
+        await upload(amounts, table);
+        target = undefined;
+      }
+      sources.set("upload", { id: await upload(original), replace: upload });
     }
-    sources.set("upload", { id: await upload(original), replace: upload });
     const quote = (engine: string, name: string) => {
       const id = engine === "pglite" ? "postgres" : engine === "upload" ? "duckdb" : engine;
       const dialect = engines.find((e) => e.driver.id === id)?.dialect;

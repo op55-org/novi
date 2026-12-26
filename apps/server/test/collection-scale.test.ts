@@ -131,7 +131,8 @@ describe("seventy thousand collections", () => {
       }),
     );
     expect(moved.value.parentId).toBe(world.ids.finance);
-    expect(moved.ms).toBeLessThan(10_000);
+    // Work that grows with what it holds, not with every collection there is.
+    expect(moved.rows).toBeLessThan(10_000);
     const children = await world.admin.ok(collectionRoutes.children, {
       params: { id: crowded },
       query: { limit: 1 },

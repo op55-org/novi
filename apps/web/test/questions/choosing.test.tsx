@@ -143,14 +143,28 @@ async function asked() {
   return screen.findByRole("dialog", { name: ASKED });
 }
 
-const PAIRS = (Object.keys(MINE) as (keyof typeof MINE)[]).flatMap((mine) =>
-  (Object.keys(THEIRS) as (keyof typeof THEIRS)[]).map((theirs) => [mine, theirs] as const),
-);
+type Pair = readonly [mine: keyof typeof MINE, theirs: keyof typeof THEIRS];
+/** Each part of the person's, beside the same part of theirs and beside others: each part of theirs once at least. */
+const KEPT: readonly Pair[] = [
+  ["query", "query"],
+  ["query", "visualization"],
+  ["query", "name"],
+  ["visualization", "visualization"],
+  ["visualization", "query"],
+  ["name", "name"],
+  ["name", "description"],
+];
+/** A draft of each part dropped, and a name typed in place, which is not in the draft. */
+const DROPPED: readonly Pair[] = [
+  ["query", "query"],
+  ["visualization", "description"],
+  ["name", "name"],
+];
 
 describe("someone else saved the question first", () => {
   useBoxes(1200, 800);
 
-  it.each(PAIRS)(
+  it.each(KEPT)(
     "I changed %s, they changed %s: asked, and mine on top of theirs",
     async (mine, theirs) => {
       const api = shop();
@@ -189,7 +203,7 @@ describe("someone else saved the question first", () => {
     },
   );
 
-  it.each(PAIRS)(
+  it.each(DROPPED)(
     "I changed %s, they changed %s: taking theirs drops mine",
     async (mine, theirs) => {
       const api = shop();

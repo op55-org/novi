@@ -12,7 +12,7 @@ import { builtinChannels } from "../src/channels/registry.ts";
 import { builtinEngines } from "../src/engines.ts";
 import { builtinSignInProviders } from "../src/identity/builtin.ts";
 import { offered, PARTS, type PartKind } from "../src/offered.ts";
-import { StartError } from "../src/starting.ts";
+import { StartError } from "../src/start-error.ts";
 import { loadVisualizations } from "../src/subscriptions/visualizations.ts";
 import { pager } from "./support/own-build/channel.ts";
 import { dotPlot } from "./support/own-build/dot-plot.ts";
@@ -229,5 +229,5 @@ describe("a build that takes a name of Novi's", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  }, 60_000);
+  });
 });

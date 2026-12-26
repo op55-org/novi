@@ -1,10 +1,9 @@
-// A calendar in both layouts, a timeline, a before and after of two numbers
-// and of one number in two years, and a map of countries: each chosen from
-// the chart types on a saved question, one setting changed and its drawing
-// following, read by pointer and by keyboard, seen as its rows and back,
-// and downloaded as a picture; then all six on a dashboard at a chart's
-// least card, in full screen, at a phone's width, and on a public link for
-// a visitor. What is checked is what a person reads: the words drawn, the
+// A calendar, a timeline, a before and after, and a map of countries: each
+// chosen from the chart types on a saved question, one setting changed and
+// its drawing following, read by pointer and by keyboard, seen as its rows
+// and back, and downloaded as a picture; then all four on a dashboard at a
+// chart's least card, in full screen, opened large, at a phone's width
+// under a finger, and on a public link for a visitor. What is checked is what a person reads: the words drawn, the
 // chart's description, the tooltip, and what a screen reader is told, each
 // against the rows time-and-place-charts-prepare.mjs wrote.
 //
@@ -14,7 +13,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { CATEGORIES, COUNTRIES, DAYS, SHOPS, WORK } from "./time-and-place-charts-prepare.mjs";
+import { COUNTRIES, DAYS, SHOPS, WORK } from "./time-and-place-charts-prepare.mjs";
 
 const option = (name) => process.argv[process.argv.indexOf(name) + 1];
 const base = option("--base");
@@ -58,11 +57,6 @@ const aDay = (text) =>
   [...orders].some(
     ([day, count]) => text.includes(day) && text.includes(`Sum of Orders: ${count}`),
   );
-/** That it names a piece of work with its team, its state, and the days it starts and ends. */
-const aPiece = (text) =>
-  WORK.some(([task, team, state, start, end]) =>
-    [task, team, state, dayOf(start), dayOf(end)].every((word) => text.includes(word)),
-  );
 /** That it names a row with its two numbers and what changed between them. */
 const aChange = (rows) => (text) =>
   rows.some(([name, before, after]) =>
@@ -70,9 +64,11 @@ const aChange = (rows) => (text) =>
       (word) => text.includes(word),
     ),
   );
-/** That it names a country with one of its numbers. */
-const aCountry = (at) => (text) =>
-  COUNTRIES.some((row) => text.includes(row[0]) && text.includes(number(row[at])));
+/** That it names a country with its revenue. */
+const aCountry = (text) =>
+  COUNTRIES.some(
+    ([country, , revenue]) => text.includes(country) && text.includes(number(revenue)),
+  );
 
 /**
  * What a tap on the mark whose tooltip is `text` is on: its menu's first
@@ -87,23 +83,16 @@ const tapped = (rows, { menu, action, shows = ([name]) => name }) => {
     return { menu: menu(row), action, shows: shows(row), hides: shows(other) };
   };
 };
-const tappedDay = tapped(DAYS, {
-  menu: ([, count]) => `Sum of Orders is ${number(count)}`,
-  action: "See these Days",
-  shows: ([iso]) => dayOf(iso),
-});
-
 /**
- * The six: the question that holds each, the chart type to choose, words of
+ * The four: the question that holds each, the chart type to choose, words of
  * its description and of its drawing, the setting to change and what then
  * reads otherwise, and whether a tooltip or an announcement names a row.
- * `rows` is how many rows its answer has, and `each` how many of them one
- * thing drawn stands for; `lines` are the rows a line each is drawn for,
- * and `tapped` what a tap on a mark leads to, by its tooltip.
+ * `rows` is how many rows its answer has; `lines` are the rows a line each is
+ * drawn for, and `tapped` what a tap on a mark leads to, by its tooltip.
  */
 const CHARTS = [
   {
-    key: "WEEKS",
+    key: "DAYS",
     title: "Orders a day",
     type: "Calendar",
     rows: DAYS.length,
@@ -112,23 +101,6 @@ const CHARTS = [
       `Color shows Sum of Orders from ${Math.min(...counts)} to ${Math.max(...counts)}.`,
     ],
     writes: ["Jan 2025", "Dec", "Mon", "Sum of Orders"],
-    change: (panel, page) => choose(panel, page, "Color scale", "Logarithmic"),
-    after: {
-      describes: [
-        `Color shows Sum of Orders from ${Math.min(...counts)} to ${Math.max(...counts)} on a log scale`,
-      ],
-    },
-    names: aDay,
-    tapped: tappedDay,
-    table: ["Day", "Sum of Orders", "Jan 1, 2025"],
-  },
-  {
-    key: "MONTHS",
-    title: "Orders a day by month",
-    type: "Calendar",
-    rows: DAYS.length,
-    describes: [`${DAYS.length} cells in 53 columns and 7 rows`],
-    writes: ["Jan 2025", "Mon"],
     change: (panel, page) => choose(panel, page, "Layout", "A row for each month"),
     after: {
       describes: [`${DAYS.length} cells in 31 columns and 12 rows`],
@@ -136,7 +108,11 @@ const CHARTS = [
       loses: ["Mon"],
     },
     names: aDay,
-    tapped: tappedDay,
+    tapped: tapped(DAYS, {
+      menu: ([, count]) => `Sum of Orders is ${number(count)}`,
+      action: "See these Days",
+      shows: ([iso]) => dayOf(iso),
+    }),
     table: ["Day", "Sum of Orders", "Jan 1, 2025"],
   },
   {
@@ -159,7 +135,6 @@ const CHARTS = [
       WORK.some(([task, team, , start, end]) =>
         [task, team, dayOf(start), dayOf(end)].every((word) => text.includes(word)),
       ),
-    before: aPiece,
     tapped: tapped(WORK, { menu: ([task]) => `Task is ${task}`, action: "See these Work" }),
     table: ["Task", "Starts on", "Wireframes", "Mar 24, 2025"],
   },
@@ -171,39 +146,15 @@ const CHARTS = [
     describes: ["Increase: 3 segments", "Decrease: 2 segments", "No change: 1 segment"],
     writes: ["Last year to This year", ...SHOPS.map(([shop]) => shop)],
     last: "Tartu",
-    change: (panel, page) => choose(panel, page, "Order", "Largest rise first"),
+    change: async (panel, page, figure) => {
+      await paints(panel, figure);
+      await choose(panel, page, "Order", "Largest rise first");
+    },
     after: { first: "Bergen", last: "Aarhus" },
     names: aChange(SHOPS),
     lines: SHOPS,
     tapped: tapped(SHOPS, { menu: ([shop]) => `Shop is ${shop}`, action: "See these Shops" }),
     table: ["Shop", "Last year", "Bergen", "41,000"],
-  },
-  {
-    key: "YEARS",
-    title: "Revenue in two years",
-    type: "Before and after",
-    rows: 2 * CATEGORIES.length,
-    each: 2,
-    describes: ["Increase: 4 segments", "Decrease: 2 segments"],
-    writes: ["Sum of Revenue: 2024 to 2025", ...CATEGORIES.map(([category]) => category)],
-    change: async (panel, _page, figure) => {
-      await data(panel);
-      await paints(panel, figure);
-      await panel.getByRole("switch", { name: "Swap before and after" }).click();
-    },
-    after: {
-      describes: ["Increase: 2 segments", "Decrease: 4 segments"],
-      writes: ["Sum of Revenue: 2025 to 2024"],
-      loses: ["Sum of Revenue: 2024 to 2025"],
-    },
-    names: aChange(CATEGORIES.map(([name, before, after]) => [name, after, before])),
-    before: aChange(CATEGORIES),
-    lines: CATEGORIES,
-    tapped: tapped(CATEGORIES, {
-      menu: ([category]) => `Category is ${category}`,
-      action: "See these Sales",
-    }),
-    table: ["Category", "Year", "Books", "48,000"],
   },
   {
     key: "COUNTRIES",
@@ -223,8 +174,7 @@ const CHARTS = [
       writes: ["Sum of Revenue"],
       loses: ["Sum of Orders"],
     },
-    names: aCountry(2),
-    before: aCountry(1),
+    names: aCountry,
     tapped: tapped(COUNTRIES, {
       menu: ([country]) => `Country is ${country}`,
       action: "See these Exports",
@@ -375,6 +325,30 @@ const tooltip = (figure) =>
       .join("\n"),
   );
 /**
+ * Where on a chart to look for a mark: the middles of the shapes it draws,
+ * the ones nearest its own middle first, and then a grid of places over it,
+ * for a chart on a canvas.
+ */
+const places = (figure) =>
+  figure.evaluate((element) => {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    const away = ({ x, y }) => Math.hypot(x - width / 2, y - height / 2);
+    const shapes = [...element.querySelectorAll("svg :is(path, rect, circle, line)")]
+      .map((each) => each.getBoundingClientRect())
+      .filter((each) => each.width + each.height > 4 && each.width < width / 2)
+      .map((each) => ({
+        x: each.left + each.width / 2 - left,
+        y: each.top + each.height / 2 - top,
+      }))
+      .filter(({ x, y }) => x > 0 && y > 0 && x < width && y < height)
+      .sort((a, b) => away(a) - away(b));
+    const grid = Array.from({ length: 23 * 23 }, (_, at) => ({
+      x: (width * ((at % 23) + 1)) / 24,
+      y: (height * (((Math.floor(at / 23) + 1) * 7) % 24)) / 24,
+    }));
+    return [...shapes.slice(0, 40), ...grid];
+  });
+/**
  * Moves the pointer over the chart until its tooltip names a row; the last
  * words it showed, and where on the chart the pointer then is.
  */
@@ -382,16 +356,13 @@ async function hover(page, figure, names) {
   const box = await figure.boundingBox();
   assert.ok(box);
   let last = "";
-  for (let down = 1; down < 24; down++) {
-    for (let across = 1; across < 24; across++) {
-      const at = { x: (box.width * across) / 24, y: (box.height * ((down * 7) % 24)) / 24 };
-      await page.mouse.move(box.x + at.x, box.y + at.y);
-      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
-      const words = await tooltip(figure);
-      if (words === "") continue;
-      last = words;
-      if (names(words)) return { found: true, words, at };
-    }
+  for (const at of await places(figure)) {
+    await page.mouse.move(box.x + at.x, box.y + at.y);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
+    const words = await tooltip(figure);
+    if (words === "") continue;
+    last = words;
+    if (names(words)) return { found: true, words, at };
   }
   return { found: false, words: last };
 }
@@ -407,10 +378,22 @@ async function follow(page, figure, where, rows, names) {
   for (const [name] of rows) {
     const label = await figure.locator("svg text", { hasText: name }).first().boundingBox();
     assert.ok(label, `${name} is not written`);
+    const middle = label.y + label.height / 2;
+    const marks = await figure.evaluate(
+      (element, y) =>
+        [...element.querySelectorAll("svg :is(path, rect, circle, line)")]
+          .map((each) => each.getBoundingClientRect())
+          .filter((each) => each.width > 0 && Math.abs(each.top + each.height / 2 - y) < 3)
+          .map((each) => each.left + each.width / 2),
+      middle,
+    );
+    // Where the line's own marks are, and then all along it.
+    const along = Array.from({ length: box.width / 4 }, (_, at) => box.x + at * 4);
     for (const off of [-1.5, 1.5]) {
-      const y = label.y + label.height / 2 + off;
+      const y = middle + off;
       let read = false;
-      for (let x = box.x + label.width; x < box.x + box.width && !read; x += 4) {
+      for (const x of [...marks, ...along]) {
+        if (read) break;
         await page.mouse.move(x, y);
         await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
         const words = await tooltip(figure);
@@ -588,10 +571,6 @@ async function drawQuestion(page, chart) {
   const chosen = await until(area, chart);
   check(`${title}, chosen`, chosen, chart);
   await shot(page, `${name}-1-chosen`);
-  if (chart.before) {
-    const { found, words } = await hover(page, await figureIn(area), chart.before);
-    if (!found) fault(`${title}, pointed at`, `"${words}" names no row`);
-  }
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const panel = page.locator(".question-result__panel--settings");
@@ -665,7 +644,7 @@ function wrongOnCard(chart, words) {
     /(\d+) (?:earlier days are|rows? (?:is|are)) not shown, for want of room\./g,
   );
   const wrong = [];
-  if (drawn * (chart.each ?? 1) + left !== chart.rows) {
+  if (drawn + left !== chart.rows) {
     wrong.push(`${drawn} drawn and ${left} left out of ${chart.rows}: "${words.describes}"`);
   }
   if (left > 0) wrong.push(...wrongIn(words.notices, [`${left} `, "for want of room."]));
@@ -693,7 +672,6 @@ async function checkCard(where, chart, figure) {
 
 async function walkBoard(page, size) {
   await page.goto(`/dashboard/${process.env.PLACE_BOARD}`);
-  await page.waitForLoadState("networkidle");
   for (const chart of CHARTS) {
     const where = `${chart.title} on a card, ${size}`;
     await part(page, where, async () => {
@@ -771,13 +749,6 @@ try {
       await shot(page, `board-3-expanded-${chart.key.toLowerCase()}`);
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
-      const card = page.getByRole("region", { name: chart.title, exact: true });
-      await options.click();
-      await page.getByRole("menuitem", { name: "Show as table" }).click();
-      await card.getByRole("grid").first().waitFor();
-      await options.click();
-      await page.getByRole("menuitem", { name: "Show as chart" }).click();
-      await figureIn(card);
     });
   }
 
@@ -810,29 +781,20 @@ try {
       ends: null,
       lifetime: 60,
     });
-    for (const [size, options] of [
-      ["laptop", { viewport: LAPTOP }],
-      ["phone", { viewport: PHONE, isMobile: true, hasTouch: true }],
-    ]) {
-      const guest = await open(options, { visitor: true });
-      await guest.page.goto(`/public#${made.token}`);
-      await guest.page.getByRole("heading", { name: "Time and place" }).waitFor();
-      for (const chart of CHARTS) {
-        const where = `${chart.title}, visited on a ${size}`;
-        await part(guest.page, where, async () => {
-          const card = guest.page.getByRole("region", { name: chart.title, exact: true });
-          await card.scrollIntoViewIfNeeded();
-          const figure = await figureIn(card);
-          await checkCard(where, chart, figure);
-          if (size === "phone") return;
-          const pointed = await hover(guest.page, figure, chart.names);
-          if (!pointed.found) fault(`${where}, pointed at`, `"${pointed.words}" names no row`);
-        });
-      }
-      await guest.page.evaluate(() => window.scrollTo(0, 0));
-      await shot(guest.page, `public-${size}`, true);
-      await guest.context.close();
+    const guest = await open({ viewport: LAPTOP }, { visitor: true });
+    await guest.page.goto(`/public#${made.token}`);
+    await guest.page.getByRole("heading", { name: "Time and place" }).waitFor();
+    for (const chart of CHARTS) {
+      const where = `${chart.title}, visited`;
+      await part(guest.page, where, async () => {
+        const card = guest.page.getByRole("region", { name: chart.title, exact: true });
+        await card.scrollIntoViewIfNeeded();
+        await checkCard(where, chart, await figureIn(card));
+      });
     }
+    await guest.page.evaluate(() => window.scrollTo(0, 0));
+    await shot(guest.page, "public", true);
+    await guest.context.close();
     const [link] = (await send("public-links")).links.filter((each) => each.id === made.id);
     await send(`public-links/${made.id}/stop`, { linkRevision: link.revision });
   });

@@ -6,7 +6,7 @@ import {
   userRoutes,
 } from "@novi/core";
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Database, rowsOf } from "../src/db/database.ts";
 import { isTransientConflict } from "../src/db/errors.ts";
 import { COLLECTION_TREE_LOCK } from "../src/db/transactions.ts";
@@ -23,6 +23,7 @@ import {
 } from "./support/deletions.ts";
 import { ON_REAL_SESSIONS } from "./support/postgres.ts";
 import { type CallResult, changePerson, type TestClient } from "./support/server.ts";
+import { waitFor } from "./support/waiting.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -58,7 +59,7 @@ describe.skipIf(onPostgres?.skipped !== false)("a token made while its collectio
     world = await buildWorld({ database: opened.database });
     db = world.server.services.db;
     await turnOnAgents(world.admin);
-  }, 120_000);
+  });
   afterAll(async () => {
     await world?.server.stop();
     await drop();
@@ -280,15 +281,12 @@ describe.skipIf(onPostgres?.skipped !== false)("a token made while its collectio
     await other;
     expect(await leaver.left()).toEqual(NOTHING);
     // Counted a moment after it was.
-    await vi.waitUntil(
-      async () => {
-        const [row] = rowsOf(
-          await db.execute(sql`
+    await waitFor(async () => {
+      const [row] = rowsOf(
+        await db.execute(sql`
             select deadlocks::int as n from pg_stat_database where datname = current_database()`),
-        );
-        return Number(row?.n) > 0;
-      },
-      { timeout: 10_000, interval: 50 },
-    );
+      );
+      return Number(row?.n) > 0;
+    }, "the deadlock to be counted");
   });
 });

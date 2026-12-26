@@ -11,7 +11,6 @@ import {
   runRoutes,
   type StructuredQuery,
 } from "@novi/core";
-import { tooManyInputs } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queryExecutionInputs } from "../src/db/schema.ts";
@@ -54,39 +53,11 @@ const withAccounts = (world: CombinedWorld): StructuredQuery => ({
   ],
 });
 
-/** Orders of Shop joined with four tables of other sources, or of its own after them: five inputs. */
-const fiveInputs = (world: CombinedWorld, above: number): StructuredQuery => ({
-  ...world.table("shop", "orders"),
-  stages: [
-    {
-      joins: [
-        join(world, "c", "copy", "customers", ["customer_id", "id"]),
-        join(world, "a", "ledger", "accounts", ["customer_id", "customer_id"]),
-        join(world, "n", "ledger", "notes", ["customer_id", "customer_id"]),
-        {
-          alias: "s",
-          strategy: "left",
-          source: { type: "table", schema: null, table: "customers" },
-          on: call("=", [col("customer_id"), col("id", { join: "s" })]),
-        },
-      ],
-      filters: [call(">", [col("id"), { type: "literal", value: above }])],
-      fields: [
-        col("id"),
-        col("name", { join: "c" }),
-        col("tier", { join: "a" }),
-        col("note", { join: "n" }),
-        col("country", { join: "s" }),
-      ],
-    },
-  ],
-});
-
 describe("the cap on the values a question's inputs hand over", () => {
   let world: CombinedWorld;
   beforeAll(async () => {
     world = await buildCombinedWorld({ runLimits: { combineValues: 20 } });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("charges only projected values when a join has no key", async () => {
@@ -262,22 +233,11 @@ describe("the cap on the values a question's inputs hand over", () => {
 });
 
 describe("a person's limit and turns", () => {
-  /** A person whose limit is one, and one whose limit is four. */
   let one: CombinedWorld;
-  let four: CombinedWorld;
   beforeAll(async () => {
     one = await buildCombinedWorld({ runLimits: { perUser: 1 } });
-    four = await buildCombinedWorld({ runLimits: { perUser: 4 } });
-  }, 120_000);
-  afterAll(async () => {
-    await one?.stop();
-    await four?.stop();
   });
-
-  /** Nothing of the person's, or of anyone's runs, is held or waited for. */
-  async function settled(world: CombinedWorld) {
-    return nothingHeld(world.server, [(await world.clients.builder.me()).user.id]);
-  }
+  afterAll(() => one?.stop());
 
   it("runs a question of three inputs to its end with a limit of one, and two such at once", async () => {
     const three = (above: number): StructuredQuery => ({
@@ -299,26 +259,8 @@ describe("a person's limit and turns", () => {
     ]);
     expect(rowsOf(a)).toEqual(rowsOf(alone));
     expect(rowsOf(b)).toEqual(rowsOf(alone));
-    expect(await settled(one)).toEqual(NOTHING);
-  });
-
-  it("runs a question of five inputs to its end with a limit of four, and two such at once", async () => {
-    const alone = await runResult(four.clients.builder, runRoutes.adHoc, {
-      body: { query: fiveInputs(four, 0) },
-    });
-    expect(alone.rowCount).toBeGreaterThan(0);
-    const [a, b] = await Promise.all([
-      runResult(four.clients.builder, runRoutes.adHoc, { body: { query: fiveInputs(four, 0) } }),
-      runResult(four.clients.builder, runRoutes.adHoc, { body: { query: fiveInputs(four, -1) } }),
-    ]);
-    expect(rowsOf(a)).toEqual(rowsOf(alone));
-    expect(rowsOf(b)).toEqual(rowsOf(alone));
-    const inputs = await four.server.services.db
-      .select()
-      .from(queryExecutionInputs)
-      .where(eq(queryExecutionInputs.executionId, alone.runId));
-    expect(inputs).toHaveLength(5);
-    expect(await settled(four)).toEqual(NOTHING);
+    const builder = (await one.clients.builder.me()).user.id;
+    expect(await nothingHeld(one.server, [builder])).toEqual(NOTHING);
   });
 });
 
@@ -342,7 +284,7 @@ describe("kept inputs, zones, and downloads", () => {
   let world: CombinedWorld;
   beforeAll(async () => {
     world = await buildCombinedWorld({ cacheTtlSeconds: 600 });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("reads its inputs from the cache when their sources keep results, and computes the rest again", async () => {
@@ -466,7 +408,6 @@ describe("kept inputs, zones, and downloads", () => {
       message:
         "This question combines 17 reads of its data sources, more than the 16 Novi combines in one question. Join the tables of one data source together in a question of that source first, then join that question here.",
     });
-    expect(error.message).toBe(tooManyInputs(17));
   });
 
   it("is downloaded whole, as its answer reads", async () => {
@@ -503,9 +444,10 @@ describe("a combined download", () => {
   beforeAll(async () => {
     world = await buildCombinedWorld({
       numbers: 5_000,
-      runLimits: { maxResultBytes: 2_000_000, queueWaitMs: 2_000 },
+      // Two at once wait for each other, which nothing here is to end.
+      runLimits: { maxResultBytes: 2_000_000, queueWaitMs: 120_000 },
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   /**
@@ -599,7 +541,7 @@ describe("the memory one combining step may use", () => {
         SELECT i, i % 7 + 1, replace(hex(zeroblob(5000)), '00', 'x') || i FROM n`,
       runLimits: { combineMemoryBytes: 16 * 1024 * 1024 },
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   const OUT_OF_MEMORY =

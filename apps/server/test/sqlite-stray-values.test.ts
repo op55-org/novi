@@ -55,7 +55,7 @@ beforeAll(async () => {
   }
   shop.exec(`INSERT INTO visits VALUES (2, '', 9.99, 'B2', 'f00d-2');
     INSERT INTO notes VALUES ('all')`);
-}, 120_000);
+});
 afterAll(async () => {
   shop?.close();
   await world?.stop();

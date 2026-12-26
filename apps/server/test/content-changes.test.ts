@@ -18,7 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { revisions } from "../src/db/schema.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { askPreview, confirmDeletion } from "./support/deletions.ts";
-import { openGatedDatabase } from "./support/gate.ts";
+import { type Gate, openGatedDatabase } from "./support/gate.ts";
 import { revisionOf, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -58,13 +58,16 @@ async function change(
   return client.call(route as typeof collectionRoutes.trash, { params: { id }, body } as never);
 }
 
-describe("what is in the trash", () => {
-  let world: World;
-  beforeAll(async () => {
-    world = await buildWorld();
-  });
-  afterAll(() => world.server.stop());
+let world: World;
+let gate: Gate;
+beforeAll(async () => {
+  const gated = await openGatedDatabase();
+  gate = gated.gate;
+  world = await buildWorld({ database: gated.database });
+});
+afterAll(() => world?.server.stop());
 
+describe("what is in the trash", () => {
   it("counts a card's question whose collection is in the trash as in the trash, as its page and runs do", async () => {
     const box = await world.analyst.ok(collectionRoutes.create, {
       body: { name: "Box", parentId: world.ids.shared },
@@ -230,12 +233,6 @@ describe("what is in the trash", () => {
 });
 
 describe("a move, the trash, and a restore", () => {
-  let world: World;
-  beforeAll(async () => {
-    world = await buildWorld();
-  });
-  afterAll(() => world.server.stop());
-
   it.each(["collection", "question", "dashboard"] as const)(
     "take the %s's revision, raise it, and answer with it",
     async (kind) => {
@@ -285,102 +282,88 @@ describe("a move, the trash, and a restore", () => {
 
 describe("a change decided on its place as its own transaction sees it", () => {
   it("refuses a save that waited while its collection was moved where the saver may not edit", async () => {
-    const { database, gate } = await openGatedDatabase();
-    const world = await buildWorld({ database });
-    try {
-      const team = await world.analyst.ok(collectionRoutes.create, {
-        body: { name: "Team", parentId: world.ids.shared },
-      });
-      const question = await world.analyst.ok(questionRoutes.create, {
-        body: { name: "Team numbers", collectionId: team.id, query: world.orders() },
-      });
+    const team = await world.analyst.ok(collectionRoutes.create, {
+      body: { name: "Team", parentId: world.ids.shared },
+    });
+    const question = await world.analyst.ok(questionRoutes.create, {
+      body: { name: "Team numbers", collectionId: team.id, query: world.orders() },
+    });
 
-      // The rename waits at its transaction; meanwhile Team moves into Finance (view for analysts).
-      const held = gate.hold({ transaction: true });
-      const renaming = world.analyst.call(questionRoutes.update, {
-        params: { id: question.id },
-        body: { revision: question.revision, name: "Renamed" },
-      });
-      await held.reached;
-      await world.admin.ok(collectionRoutes.move, {
-        params: { id: team.id },
-        body: { revision: team.revision, parentId: world.ids.finance },
-      });
-      held.release();
-      expect((await renaming).body).toMatchObject({ error: { code: "forbidden" } });
+    // The rename waits at its transaction; meanwhile Team moves into Finance (view for analysts).
+    const held = gate.hold({ transaction: true });
+    const renaming = world.analyst.call(questionRoutes.update, {
+      params: { id: question.id },
+      body: { revision: question.revision, name: "Renamed" },
+    });
+    await held.reached;
+    await world.admin.ok(collectionRoutes.move, {
+      params: { id: team.id },
+      body: { revision: team.revision, parentId: world.ids.finance },
+    });
+    held.release();
+    expect((await renaming).body).toMatchObject({ error: { code: "forbidden" } });
 
-      // So does a dashboard's save that waited while its collection moved there.
-      const other = await world.analyst.ok(collectionRoutes.create, {
-        body: { name: "Other team", parentId: world.ids.shared },
-      });
-      const otherBoard = await world.analyst.ok(dashboardRoutes.create, {
-        body: { name: "Other board", collectionId: other.id },
-      });
-      const saving = gate.hold({ transaction: true });
-      const saved = world.analyst.call(dashboardRoutes.save, {
-        params: { id: otherBoard.id },
-        body: {
-          revision: otherBoard.revision,
-          name: "Renamed board",
-          description: null,
-          parameters: [],
-          tabs: [],
-          cards: [],
-        },
-      });
-      await saving.reached;
-      await world.admin.ok(collectionRoutes.move, {
-        params: { id: other.id },
-        body: { revision: other.revision, parentId: world.ids.finance },
-      });
-      saving.release();
-      expect((await saved).body).toMatchObject({ error: { code: "forbidden" } });
-      expect(
-        (await world.admin.ok(dashboardRoutes.get, { params: { id: otherBoard.id } })).name,
-      ).toBe("Other board");
-      const read = await world.admin.ok(questionRoutes.get, { params: { id: question.id } });
-      expect(read.name).toBe("Team numbers");
-    } finally {
-      await world.server.stop();
-    }
+    // So does a dashboard's save that waited while its collection moved there.
+    const other = await world.analyst.ok(collectionRoutes.create, {
+      body: { name: "Other team", parentId: world.ids.shared },
+    });
+    const otherBoard = await world.analyst.ok(dashboardRoutes.create, {
+      body: { name: "Other board", collectionId: other.id },
+    });
+    const saving = gate.hold({ transaction: true });
+    const saved = world.analyst.call(dashboardRoutes.save, {
+      params: { id: otherBoard.id },
+      body: {
+        revision: otherBoard.revision,
+        name: "Renamed board",
+        description: null,
+        parameters: [],
+        tabs: [],
+        cards: [],
+      },
+    });
+    await saving.reached;
+    await world.admin.ok(collectionRoutes.move, {
+      params: { id: other.id },
+      body: { revision: other.revision, parentId: world.ids.finance },
+    });
+    saving.release();
+    expect((await saved).body).toMatchObject({ error: { code: "forbidden" } });
+    expect(
+      (await world.admin.ok(dashboardRoutes.get, { params: { id: otherBoard.id } })).name,
+    ).toBe("Other board");
+    const read = await world.admin.ok(questionRoutes.get, { params: { id: question.id } });
+    expect(read.name).toBe("Team numbers");
   });
 
   it("refuses a move that waited while its destination went to the trash", async () => {
-    const { database, gate } = await openGatedDatabase();
-    const world = await buildWorld({ database });
-    try {
-      const target = await world.analyst.ok(collectionRoutes.create, {
-        body: { name: "Target", parentId: world.ids.shared },
-      });
-      const question = await world.analyst.ok(questionRoutes.create, {
-        body: { name: "Mover", collectionId: world.ids.shared, query: world.orders() },
-      });
-      const held = gate.hold({ transaction: true });
-      const moving = world.analyst.call(questionRoutes.move, {
-        params: { id: question.id },
-        body: { revision: question.revision, collectionId: target.id },
-      });
-      await held.reached;
-      await world.admin.ok(collectionRoutes.trash, {
-        params: { id: target.id },
-        body: { revision: target.revision },
-      });
-      held.release();
-      expect((await moving).body).toMatchObject({ error: { code: "conflict" } });
-      const read = await world.admin.ok(questionRoutes.get, { params: { id: question.id } });
-      expect(read.collectionId).toBe(world.ids.shared);
-    } finally {
-      await world.server.stop();
-    }
+    const target = await world.analyst.ok(collectionRoutes.create, {
+      body: { name: "Target", parentId: world.ids.shared },
+    });
+    const question = await world.analyst.ok(questionRoutes.create, {
+      body: { name: "Mover", collectionId: world.ids.shared, query: world.orders() },
+    });
+    const held = gate.hold({ transaction: true });
+    const moving = world.analyst.call(questionRoutes.move, {
+      params: { id: question.id },
+      body: { revision: question.revision, collectionId: target.id },
+    });
+    await held.reached;
+    await world.admin.ok(collectionRoutes.trash, {
+      params: { id: target.id },
+      body: { revision: target.revision },
+    });
+    held.release();
+    expect((await moving).body).toMatchObject({ error: { code: "conflict" } });
+    const read = await world.admin.ok(questionRoutes.get, { params: { id: question.id } });
+    expect(read.collectionId).toBe(world.ids.shared);
   });
 });
 
 describe("what a change answers", () => {
-  let world: World;
   let editor: TestClient;
 
   beforeAll(async () => {
-    world = await buildWorld();
     // Editors may edit Shared, and see data as Everyone does: not salaries.
     const editors = await world.admin.ok(groupRoutes.create, { body: { name: "Editors" } });
     editor = await world.server.addUser(world.admin, {
@@ -399,7 +382,6 @@ describe("what a change answers", () => {
       },
     });
   });
-  afterAll(() => world.server.stop());
 
   it("is the question's outline, without its query, to someone who may not see its data", async () => {
     const id = world.ids.salariesQuestion;
@@ -443,12 +425,6 @@ describe("what a change answers", () => {
 });
 
 describe("what each person may do", () => {
-  let world: World;
-  beforeAll(async () => {
-    world = await buildWorld();
-  });
-  afterAll(() => world.server.stop());
-
   interface Thing {
     kind: Kind;
     id: string;
@@ -589,7 +565,7 @@ describe("what each person may do", () => {
     expect(read.actions).toEqual(may);
 
     // Each action, tried on a thing as it was read, is done exactly when the answer offered it.
-    const attempt = async (action: keyof ContentActions, on: Thing) => {
+    const attempt = async (action: Exclude<keyof ContentActions, "edit">, on: Thing) => {
       const revision = await revisionOf(world.server, on.kind, on.id);
       if (action === "rename") {
         return on.kind === "dashboard"
@@ -609,7 +585,6 @@ describe("what each person may do", () => {
               body: { revision, description: "Changed" },
             });
       }
-      if (action === "edit") return null;
       if (action === "delete") {
         const asked = await askPreview(client, on.kind, on.id);
         const seal = asked.status === 200 ? (asked.body as { seal: string }).seal : "not shown one";
@@ -619,7 +594,7 @@ describe("what each person may do", () => {
     };
     for (const action of ["rename", "move", "trash", "restore", "delete"] as const) {
       const answer = await attempt(action, await make());
-      expect({ action, done: answer?.status === 200 }).toEqual({ action, done: may[action] });
+      expect({ action, done: answer.status === 200 }).toEqual({ action, done: may[action] });
     }
   });
 
@@ -637,12 +612,6 @@ describe("what each person may do", () => {
 });
 
 describe("the history of revisions", () => {
-  let world: World;
-  beforeAll(async () => {
-    world = await buildWorld();
-  });
-  afterAll(() => world.server.stop());
-
   const history = async (kind: "question" | "dashboard", id: string) =>
     world.server.services.db
       .select()
@@ -684,6 +653,8 @@ describe("the history of revisions", () => {
       query: world.orders(),
       visualization: { type: "auto", settings: {} },
     });
+    // One of another version is refused, not guessed at.
+    expect(questionSnapshotSchema.safeParse({ ...snapshots[1], version: 2 }).success).toBe(false);
   });
 
   it("keeps a dashboard's document at every revision, made and saved", async () => {
@@ -749,21 +720,5 @@ describe("the history of revisions", () => {
       archived: false,
     });
     expect(snapshots[2]?.collectionId).toBe(world.ids.salesTeam);
-  });
-
-  it("refuses a snapshot of another version, not guessing at it", () => {
-    expect(
-      questionSnapshotSchema.safeParse({
-        version: 2,
-        name: "Later",
-        description: null,
-        collectionId: null,
-        dashboardId: null,
-        query: { type: "native", version: 1, datasourceId: newId(), text: "select 1", tags: [] },
-        visualization: { type: "auto", settings: {} },
-        resultColumns: [],
-        archived: false,
-      }).success,
-    ).toBe(false);
   });
 });

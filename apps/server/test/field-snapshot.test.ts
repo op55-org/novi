@@ -53,7 +53,7 @@ it("compares nested field settings as JSON values and explains the required snap
   } finally {
     await on.stop();
   }
-}, 30000);
+});
 
 it("reads the field after a waiting writer obtains the source lock", async () => {
   const on = await startCluster({ statementLimit: 2, servers: 2, transactions: "interleaved" });
@@ -93,4 +93,4 @@ it("reads the field after a waiting writer obtains the source lock", async () =>
   } finally {
     await on.stop();
   }
-}, 30000);
+});

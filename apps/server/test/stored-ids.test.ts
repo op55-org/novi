@@ -72,12 +72,12 @@ describe("a table another change adds", () => {
       about: uuid("about"),
     });
     expect(undecided([answers])).toEqual([
-      "answers: a table of which nothing is said, not what it hides either",
-      "answers.answer: text, which can be an id, or say who someone is",
+      expect.stringMatching(/^answers: a table of which nothing is said/),
+      expect.stringMatching(/^answers\.answer: text/),
       expect.stringMatching(
         /^answers\.asked_by: its foreign key refuses to let go of a row of users/,
       ),
-      "answers.about: uuid, which can hold an id no foreign key looks after",
+      expect.stringMatching(/^answers\.about: uuid.*no foreign key/),
     ]);
   });
 

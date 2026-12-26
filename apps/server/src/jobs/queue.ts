@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { type Json, NoviError, newId, quotable } from "@novi/core";
-import { and, asc, eq, inArray, lt, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lt, lte, or, type SQL, sql } from "drizzle-orm";
 import { inTexts } from "../db/arrays.ts";
 import type { Database, Executor, Readiness } from "../db/database.ts";
 import { isUnreachable } from "../db/errors.ts";
@@ -93,8 +93,14 @@ export interface EnqueueOptions {
   payload?: Record<string, Json>;
   /** Not before this time; now when absent. */
   runAt?: Date;
-  /** At most one queued or running job has this key; another enqueue with it does nothing. */
+  /** At most one queued or running job has this key; another enqueue with it adds none. */
   dedupeKey?: string;
+  /**
+   * Whether a job already waiting with the key is brought forward to
+   * `runAt`: what a person asks for does not wait out the pause a failed
+   * attempt left. What asks by itself (a schedule) leaves the pause be.
+   */
+  sooner?: boolean;
   maxAttempts?: number;
 }
 
@@ -228,7 +234,21 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       })
       .onConflictDoNothing()
       .returning({ id: jobs.id });
-    return inserted[0]?.id ?? null;
+    const added = inserted[0]?.id ?? null;
+    if (added === null && options.sooner === true && options.dedupeKey !== undefined) {
+      const runAt = options.runAt ?? now;
+      await executor
+        .update(jobs)
+        .set({ runAt })
+        .where(
+          and(
+            eq(jobs.dedupeKey, options.dedupeKey),
+            eq(jobs.status, "queued"),
+            gt(jobs.runAt, runAt),
+          ),
+        );
+    }
+    return added;
   };
 
   /**

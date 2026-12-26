@@ -14,7 +14,7 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "test": "pnpm fixtures:check && pnpm -r test",
+    "test": "pnpm fixtures:check && vitest run",
     "vendor:herceg": "node scripts/vendor-herceg.mjs",
     "boundaries": "node scripts/check-boundaries.mjs && node scripts/check-function-names.mjs",
     "fixtures": "node scripts/engine-fixtures.mjs",
@@ -27,7 +27,8 @@
     "docs:pictures": "node scripts/docs-pictures.mjs",
     "walkthroughs": "node scripts/walkthroughs.mjs",
     "several-servers": "node scripts/several-servers.mjs",
-    "measure": "node scripts/measure.mjs"
+    "measure": "node scripts/measure.mjs",
+    "measure:statements": "node scripts/measure-statements.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

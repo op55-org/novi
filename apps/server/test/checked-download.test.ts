@@ -86,7 +86,7 @@ beforeAll(async () => {
   large = await report(
     "SELECT 'activity secret' || printf('%0256d', id) AS entry FROM orders LIMIT 3000",
   );
-}, 120_000);
+});
 afterAll(async () => {
   if (!stopped) await world?.stop();
 });

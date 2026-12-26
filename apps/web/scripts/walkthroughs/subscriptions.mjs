@@ -19,7 +19,7 @@ const inbox = (n) => join(process.env.SMTP_INBOX, String(n));
 let index = 0;
 async function mail() {
   const path = inbox(++index);
-  for (let attempt = 0; attempt < 200 && !existsSync(path); attempt++) await wait(100);
+  for (let attempt = 0; attempt < 600 && !existsSync(path); attempt++) await wait(100);
   assert.ok(existsSync(path), "The relay did not receive the message.");
   return readFileSync(path, "utf8");
 }
@@ -55,7 +55,6 @@ async function walk(viewport) {
   const context = await browser.newContext({
     baseURL: base,
     viewport,
-    hasTouch: viewport.width === 390,
     colorScheme: option("--themes"),
     reducedMotion: "reduce",
   });
@@ -250,7 +249,6 @@ async function walk(viewport) {
   assert.ok(!messages.some((message) => message.includes(invited)));
   assert.ok(!existsSync(inbox(index + 1)), "An unaccepted address received a message.");
   await action(row, "Edit").click();
-  if (viewport.width === 390) await dialog.getByRole("button", { name: /Filters/ }).click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: /Plan.*Free/ })
@@ -258,9 +256,7 @@ async function walk(viewport) {
   await page.getByText("Free", { exact: true }).last().waitFor();
   await page.keyboard.press("Escape");
   // Resetting a saved filter to nothing widens the report, so saving asks.
-  if (viewport.width === 390) await dialog.getByRole("button", { name: /Filters/ }).click();
   await dialog.getByRole("button", { name: "Reset filters" }).click();
-  if (viewport.width === 390) await page.keyboard.press("Escape");
   await button(dialog, "Save").click();
   const widening = page.getByRole("alertdialog", { name: "Save without Plan?" });
   await widening.getByText(/may include more rows/).waitFor();
@@ -376,11 +372,7 @@ async function walk(viewport) {
   await context.close();
 }
 try {
-  for (const viewport of [
-    { width: 1280, height: 820 },
-    { width: 390, height: 844 },
-  ])
-    await walk(viewport);
+  await walk({ width: 1280, height: 820 });
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

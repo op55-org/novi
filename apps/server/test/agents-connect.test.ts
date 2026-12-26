@@ -4,19 +4,14 @@ import { join } from "node:path";
 import {
   AGENT_SCOPES,
   type AgentScope,
-  AUTO_VISUALIZATION,
   agentAdminRoutes,
   authRoutes,
   collectionRoutes,
   connectRoutes,
-  dashboardRoutes,
-  datasourceRoutes,
   MAX_CONNECT_QUERY,
   MAX_TOKENS_PER_PERSON,
   meRoutes,
   newId,
-  type OwnedQuestion,
-  type Query,
   SIGN_IN_AGAIN,
   tokenRoutes,
   userRoutes,
@@ -38,7 +33,7 @@ import {
   changeAgentSettings,
   connect,
   makeToken,
-  structured,
+  moreTokens,
   turnOnAgents,
 } from "./support/agents.ts";
 import {
@@ -46,6 +41,7 @@ import {
   allowing,
   askedOf,
   CALLBACK,
+  callOf,
   challengeFor,
   codeFor,
   connectApp,
@@ -65,9 +61,7 @@ import {
   trade,
   ways,
 } from "./support/app-client.ts";
-import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { deleteForGood, trash } from "./support/deletions.ts";
-import { buildSampleWorld, type Person, type SampleWorld } from "./support/sample-world.ts";
 import {
   changePerson,
   createTestServer,
@@ -80,7 +74,8 @@ import {
  * person is shown and decides, what the app is given for it, and that what
  * it is given is a token like any other. What an attacker tries is in
  * `agents-connect-attacks.test.ts`; documents, in
- * `agents-connect-documents.test.ts`; several servers, in
+ * `agents-connect-documents.test.ts`; what an app is told to ask for, in
+ * `agents-connect-asks.test.ts`; several servers, in
  * `agents-connect-cluster.test.ts`.
  */
 
@@ -813,21 +808,13 @@ describe("a code", () => {
     expect(await endpointAnswers(server, String(body.access_token))).toBe(200);
   });
 
+  // Another app, and another verifier, are in `agents-connect-attacks.test.ts`.
   it("is refused to anything but its own app's right request, which still works after", async () => {
     const clientId = await registerApp(server);
-    const other = await registerApp(server);
     const coded = await codeFor(server, ann, clientId);
     const cases: [string, Record<string, string | undefined>, string][] = [
-      ["another app", { client_id: other }, "400 invalid_grant"],
       ["an app nobody knows", { client_id: "nobody" }, "401 invalid_client"],
       ["no app", { client_id: undefined }, "400 invalid_request"],
-      ["another verifier", { code_verifier: "a".repeat(43) }, "400 invalid_grant"],
-      [
-        "the challenge as its verifier",
-        { code_verifier: challengeFor(coded.verifier) },
-        "400 invalid_grant",
-      ],
-      ["a verifier no app may send", { code_verifier: "short" }, "400 invalid_grant"],
       ["no verifier", { code_verifier: undefined }, "400 invalid_request"],
       ["another address", { redirect_uri: `${CALLBACK}/x` }, "400 invalid_grant"],
       ["another resource", { resource: `${SITE}/other` }, "400 invalid_target"],
@@ -911,7 +898,7 @@ describe("a code", () => {
 
   it("makes no more tokens than a person may hold", async () => {
     const dee = await server.addUser(admin, { email: "dee@example.com", name: "Dee" });
-    for (let held = 0; held < MAX_TOKENS_PER_PERSON - 1; held++) await makeToken(dee, []);
+    await moreTokens(server, await makeToken(dee, []), MAX_TOKENS_PER_PERSON - 2);
     const first = await codeFor(server, dee, await registerApp(server));
     const second = await codeFor(server, dee, await registerApp(server));
     const held = await connectedBy(first.clientId, await trade(server, first));
@@ -1298,18 +1285,6 @@ describe("an app kept to a collection", () => {
     expect(await refusal(await trade(server, coded))).toBe(INVALID);
   });
 
-  it("gets nothing for a code whose collection is not there, however it went", async () => {
-    const clientId = await registerApp(server);
-    const stays = await collection("Staying on");
-    const coded = await codeFor(server, ann, clientId, { collectionIds: [stays] });
-    // As a deletion that ended between the code's being read and its token's being made leaves it.
-    await server.services.db
-      .update(agentCodes)
-      .set({ collectionIds: [stays, newId()] })
-      .where(eq(agentCodes.clientId, clientId));
-    expect(await refusal(await trade(server, coded))).toBe(INVALID);
-  });
-
   it("is disconnected with the last it was kept to, for its refresh token too", async () => {
     const only = await collection("The only one");
     const held = await connectApp(server, ann, { choices: { collectionIds: [only] } });
@@ -1318,301 +1293,6 @@ describe("an app kept to a collection", () => {
     expect(await refusal(await refresh(server, held))).toBe(INVALID);
   });
 });
-
-describe("what a person may be asked for", () => {
-  let world: SampleWorld;
-  /** An app every person here has allowed something. */
-  let known: string;
-  beforeAll(async () => {
-    world = await buildSampleWorld({ env: { NOVI_SITE_URL: SITE } });
-    await turnOnAgents(world.clients.admin, { results: "rows" });
-    known = await registerApp(world.server);
-  });
-  afterAll(() => world?.stop());
-
-  /** What `person`'s app, given `scopes`, is told to ask for by a call; null when it is answered as any is. */
-  async function toldToAsk(
-    person: Person,
-    scopes: AgentScope[],
-    name: string,
-    args: Record<string, unknown>,
-    limits: { dataSourceIds?: string[] } = {},
-  ): Promise<string | null> {
-    const choices = { scopes, ...limits };
-    const held = await connectApp(world.server, world.clients[person], {
-      clientId: known,
-      choices,
-    });
-    const response = await callOf(world.server, held.access, name, args);
-    if (response.status === 200) return null;
-    expect(response.status).toBe(403);
-    const challenge = response.headers.get("www-authenticate") ?? "";
-    expect(challenge).toContain('error="insufficient_scope"');
-    return /scope="([^"]*)"/.exec(challenge)?.[1] ?? "";
-  }
-
-  const table = () => ({ query: world.table("orders") });
-  const byHand = () => ({ query: world.native("SELECT 1 AS one") });
-  const onOneByHand = () => ({
-    query: {
-      ...world.table("orders"),
-      source: { type: "question", questionId: world.ids.questions.native },
-    },
-  });
-  /** A dashboard with a question written by hand, which it makes. */
-  const dashboard = () => ({
-    name: "Orders",
-    cards: [],
-    questions: [
-      {
-        id: newId(),
-        name: "One",
-        description: null,
-        query: world.native("SELECT 1 AS one"),
-        visualization: AUTO_VISUALIZATION,
-      },
-    ],
-  });
-  const ROWS = "content:read data:read";
-  const SQL = "content:read data:read data:sql";
-
-  it.each<[string, Person, AgentScope[], string, () => Record<string, unknown>, string | null]>([
-    ["rows, for a query", "analyst", [], "run_query", table, ROWS],
-    ["both at once, for one by hand", "analyst", [], "run_query", byHand, SQL],
-    ["SQL, for one by hand", "analyst", ["data:read"], "run_query", byHand, SQL],
-    ["SQL, for one built on that", "analyst", ["data:read"], "run_query", onOneByHand, SQL],
-    ["SQL, to check one", "analyst", [], "check_query", byHand, SQL],
-    [
-      "SQL, to draft one",
-      "analyst",
-      ["drafts:write"],
-      "draft_question",
-      () => ({ name: "One", ...byHand() }),
-      `${SQL} drafts:write`,
-    ],
-    [
-      "SQL, to draft one on a dashboard",
-      "analyst",
-      ["drafts:write"],
-      "draft_dashboard",
-      () => dashboard(),
-      `${SQL} drafts:write`,
-    ],
-    ["nothing it has already", "analyst", ["data:read"], "run_query", table, null],
-    ["nothing with SQL", "analyst", ["data:read", "data:sql"], "run_query", byHand, null],
-    [
-      "nothing for one saved by hand",
-      "analyst",
-      ["data:read"],
-      "run_query",
-      () => ({ questionId: world.ids.questions.native }),
-      null,
-    ],
-    ["no SQL they may not write", "builder", ["data:read"], "run_query", byHand, null],
-    ["rows alone, then", "builder", [], "run_query", byHand, ROWS],
-    ["no rows they may not see", "contentOnly", [], "run_query", table, null],
-  ])("is what the call needs: %s", async (_, person, scopes, name, args, told) => {
-    expect(await toldToAsk(person, scopes, name, args())).toBe(told);
-  });
-
-  /** A dashboard `person` saved in their own collection, and one question of its own, as a draft over it sends them. */
-  async function savedDashboard(person: Person, query: Query) {
-    const client = world.clients[person];
-    const collectionId = (await client.me()).user.personalCollectionId;
-    const made = await client.ok(dashboardRoutes.create, {
-      body: { name: "Orders", collectionId },
-    });
-    const { id, dashboard: saved } = await addOwnedQuestion(client, made.id, {
-      name: "Orders",
-      query,
-    });
-    const { name, cards, tabs, revision, questions = [] } = documentOf(saved);
-    const question = questions.find((each) => each.id === id);
-    if (question?.revision === undefined) throw new Error("The question was not saved.");
-    const draft = (query: Query, change: Partial<OwnedQuestion> = {}) => ({
-      name,
-      cards,
-      tabs,
-      replaces: { dashboardId: made.id, revision },
-      questions: [{ ...question, query, ...change }],
-    });
-    return { id, draft };
-  }
-  const DRAFTS: AgentScope[] = ["data:read", "drafts:write"];
-  /** Whether `person`'s app, given `scopes`, saves a draft by a call. */
-  async function drafts(person: Person, scopes: AgentScope[], args: Record<string, unknown>) {
-    const { access } = await connectApp(world.server, world.clients[person], {
-      clientId: known,
-      choices: { scopes },
-    });
-    const response = await callOf(world.server, access, "draft_dashboard", args);
-    const body = await response.text();
-    return response.status === 200 && body.includes("Saved as a draft");
-  }
-
-  it.each<[string, () => Query, () => Query, boolean]>([
-    ["as it is saved", () => world.table("orders"), () => world.table("orders"), false],
-    [
-      "as it is saved, by hand",
-      () => world.native("SELECT 1 AS one"),
-      () => world.native("SELECT 1 AS one"),
-      false,
-    ],
-    ["changed to SQL", () => world.table("orders"), () => world.native("SELECT 1 AS one"), true],
-    [
-      "changed from SQL to other SQL",
-      () => world.native("SELECT 1 AS one"),
-      () => world.native("SELECT 2 AS two"),
-      true,
-    ],
-    [
-      "changed to one built on SQL",
-      () => world.table("orders"),
-      () => onOneByHand().query as Query,
-      true,
-    ],
-    [
-      "changed from SQL to a table",
-      () => world.native("SELECT 1 AS one"),
-      () => world.table("orders"),
-      false,
-    ],
-  ])(
-    "for a question its dashboard holds, %s, is what saving it needs",
-    async (_, before, after, asks) => {
-      const { draft } = await savedDashboard("analyst", before());
-      const args = draft(after());
-      const told = await toldToAsk("analyst", DRAFTS, "draft_dashboard", args);
-      expect(told).toBe(asks ? `${SQL} drafts:write` : null);
-      // What is asked for is what the save needs: no more where nothing is, and enough where it is.
-      expect(await drafts("analyst", asks ? [...DRAFTS, "data:sql"] : DRAFTS, args)).toBe(true);
-    },
-  );
-
-  it("is nothing for a question the draft's dashboard does not hold, whatever is said of its query", async () => {
-    const byHand = world.native("SELECT 1 AS one");
-    const other = await savedDashboard("analyst", world.table("orders"));
-    const { draft } = await savedDashboard("analyst", world.table("orders"));
-    const none = await savedDashboard("admin", world.table("orders"));
-    const inNew = (id: string) => {
-      const { replaces: _, ...anew } = other.draft(byHand, { id });
-      return anew;
-    };
-    const cases: [string, Record<string, unknown>][] = [
-      ["another dashboard's", draft(byHand, { id: other.id })],
-      ["one in a collection", draft(byHand, { id: world.ids.questions.native })],
-      ["one there is not", draft(byHand, { id: newId() })],
-      ["one of a dashboard they may not see", none.draft(byHand)],
-      ["one another dashboard holds, in a new one", inNew(other.id)],
-      ["one in a collection, in a new one", inNew(world.ids.questions.native)],
-    ];
-    for (const [what, args] of cases) {
-      expect(await toldToAsk("analyst", DRAFTS, "draft_dashboard", args), what).toBeNull();
-      expect(await drafts("analyst", [...DRAFTS, "data:sql"], args), what).toBe(false);
-    }
-  });
-
-  it("is no SQL on a data source the app was kept from", async () => {
-    const elsewhere = { dataSourceIds: [newId()] };
-    const told = await toldToAsk("analyst", ["data:read"], "run_query", byHand(), elsewhere);
-    expect(told).toBeNull();
-  });
-
-  it("shows the limits of the connection there is, by the names its person sees", async () => {
-    const { analyst } = world.clients;
-    const id = world.ids.source;
-    const clientId = await registerApp(world.server);
-    const choices = { scopes: ["data:read" as const], dataSourceIds: [id] };
-    await connectApp(world.server, analyst, { clientId, choices });
-    const { connected } = await askedOf(world.server, analyst, requestOf(clientId).query);
-    const { name } = await world.clients.admin.ok(datasourceRoutes.get, { params: { id } });
-    expect(connected).toMatchObject({ dataSources: [{ id, name }], collections: null });
-  });
-
-  it("allowed to publish once it has drafted, publishes what it drafted, and no other app does", async () => {
-    const { analyst } = world.clients;
-    const drafting = { scopes: ["data:read", "drafts:write"] as AgentScope[] };
-    const publishing = { scopes: [...drafting.scopes, "content:publish"] as AgentScope[] };
-    const clientId = await registerApp(world.server);
-    const call = async (token: string, name: string, args: Record<string, unknown>) => {
-      const client = await connect(world.server, token);
-      const result = await client.callTool({ name, arguments: args });
-      await client.close();
-      return { ok: result.isError !== true, value: structured(result) };
-    };
-    const first = await connectApp(world.server, analyst, { clientId, choices: drafting });
-    const drafted = await call(first.access, "draft_question", { name: "Orders", ...table() });
-    const { id: draftId } = (drafted.value as { draft: { id: string } }).draft;
-    const publish = { draftId, change: "Made" };
-    // Asked before the app itself is allowed more, which would take back what another had taken.
-    const other = await connectApp(world.server, analyst, { choices: publishing });
-    expect(await call(other.access, "publish_draft", publish)).toMatchObject({ ok: false });
-    const next = await connectApp(world.server, analyst, { clientId, choices: publishing });
-    // The same app of someone else takes nothing of the analyst's.
-    await connectApp(world.server, world.clients.builder, { clientId, choices: publishing });
-    for (const token of [other.access, (await makeToken(analyst, publishing.scopes)).secret]) {
-      expect(await call(token, "publish_draft", publish)).toMatchObject({ ok: false });
-    }
-    expect(await call(next.access, "publish_draft", publish)).toMatchObject({
-      ok: true,
-      value: { published: { kind: "question" } },
-    });
-    // One that is done stays with the connection that did it, which alone can say who saved it.
-    const last = await connectApp(world.server, analyst, { clientId, choices: publishing });
-    expect(await call(last.access, "publish_draft", publish)).toMatchObject({
-      ok: false,
-      value: { error: { code: "not-found" } },
-    });
-  });
-
-  it("is no SQL where results may hold no rows", async () => {
-    await changeAgentSettings(world.clients.admin, { results: "metadata" });
-    try {
-      expect(await toldToAsk("analyst", [], "check_query", byHand())).toBeNull();
-    } finally {
-      await changeAgentSettings(world.clients.admin, { results: "rows" });
-    }
-  });
-
-  it.each<[Person, AgentScope[]]>([
-    ["admin", ["content:read", "data:read", "data:sql", "drafts:write", "content:publish"]],
-    ["analyst", ["content:read", "data:read", "data:sql", "drafts:write", "content:publish"]],
-    ["ordersOnly", ["content:read", "data:read", "drafts:write", "content:publish"]],
-    ["regional", ["content:read", "data:read", "drafts:write", "content:publish"]],
-    ["contentOnly", ["content:read", "drafts:write", "content:publish"]],
-    ["nobody", ["content:read", "drafts:write", "content:publish"]],
-  ])("is what they may do: %s", async (person, scopes) => {
-    const clientId = await registerApp(world.server);
-    const question = await askedOf(world.server, world.clients[person], requestOf(clientId).query);
-    expect(question.scopes).toEqual(scopes);
-  });
-});
-
-/** A tool called with `token`, as a client that began in 2025 calls it. */
-function callOf(
-  novi: TestServer,
-  token: string,
-  name: string,
-  args: Record<string, unknown> = {},
-): Promise<Response> {
-  return Promise.resolve(
-    novi.app.request(RESOURCE, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        "mcp-protocol-version": "2025-11-25",
-        authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 7,
-        method: "tools/call",
-        params: { name, arguments: args },
-      }),
-    }),
-  );
-}
 
 describe("the logs", () => {
   it("hold no code, token, verifier, challenge, ticket, or state", async () => {

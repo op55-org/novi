@@ -29,7 +29,7 @@ let world: World;
 beforeAll(async () => {
   counted = await openCountedDatabase();
   world = await buildWorld({ database: counted.database, rows: true });
-}, 120_000);
+});
 afterAll(() => world.server.stop());
 
 /** The first `n` orders, each its own query so that no card's statement is another's. */

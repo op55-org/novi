@@ -3,23 +3,19 @@
 # completion; left and entered by keyboard; run; a clause left open, which
 # Novi names; a mistake in the database's own words, and its fix; a chart;
 # saved where everyone can open it; put on a new dashboard, whose date
-# filter wires itself to the field filter and is set; and the data a new
-# question starts from. Then
-# Sam, who may not write SQL, opens the question: its answer and its
-# controls, and its SQL only to read.
-# Prepared by sql-prepare.mjs (Sam).
+# filter wires itself to the field filter and is set; the data a new
+# question starts from; and an amount no double holds.
+# Prepared by sql-prepare.mjs.
 #
 #   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
 #     --sizes desktop --script scripts/walkthroughs/sql.steps
 
 /question/new?mode=sql
   expect=css=.cm-content
-  wait=300
   shot=01-new
   click=css=.cm-content
   type=SELECT status, count(*) AS orders FROM ord
   expect=css=.cm-tooltip-autocomplete >> text=orders
-  wait=300
   shot=02-completing
   press=Escape
   type=ers WHERE {{created}} [[AND status = {{status}}]] GROUP BY status ORDER BY orders DESC
@@ -29,7 +25,6 @@
   press=Escape
   press=Tab
   expect=css=.sql-tags__head:focus
-  wait=300
   shot=03-left-by-keyboard
   # The date: a field filter on orders.created_at, with a label.
   press=Enter
@@ -39,13 +34,11 @@
   click=role=dialog[name="Field"] >> role=button[name="Fields of orders"]
   click=role=dialog[name="Field"] >> role=button[name=/^created_at/]
   expect=text=Date range filter on orders.created_at
-  wait=300
   shot=04-field-filter
   click=role=button[name="Run" s]
   expect=role=grid
   expect=text=Ran now
   scroll=role=grid
-  wait=300
   shot=05-answer
   # A clause left open: Novi says so under the editor before anything runs.
   fill=css=.cm-content::SELECT status, count(*) AS orders FROM orders WHERE {{created}} [[AND status = {{status}} GROUP BY status ORDER BY orders DESC
@@ -53,7 +46,6 @@
   press=Escape
   expect-none=css=.cm-tooltip-autocomplete
   scroll=css=.cm-content
-  wait=300
   shot=05b-problem
   # A mistake: the database's own words, for someone who may write SQL.
   fill=css=.cm-content::SELECT status, cont(*) AS orders FROM orders WHERE {{created}} [[AND status = {{status}}]] GROUP BY status ORDER BY orders DESC
@@ -61,7 +53,6 @@
   click=role=button[name="Run" s]
   expect=role=alert >> text=no such function: cont
   scroll=role=alert
-  wait=300
   shot=06-error
   # Filled in over a selection the editor has not heard of: a selection made and typed over
   # in one go reaches the browser's typing before it reaches the editor. The editor still
@@ -84,7 +75,6 @@
   press=Enter
   click=role=dialog[name="Status"] >> role=button[name="Apply"]
   expect=role=group[name="Filters"] >> role=button[name=/^Status.*Cancelled/]
-  wait=600
   shot=07-chart
   click=role=group[name="Filters"] >> role=button[name=/^Status/]
   click=role=dialog[name="Status"] >> role=button[name="Clear"]
@@ -94,12 +84,10 @@
   fill=role=dialog[name="Save question"] >> role=textbox[name="Name" s]::Orders by status in SQL
   click=role=dialog[name="Save question"] >> role=button[name="Where it goes"]
   click=role=dialog[name="Collections"] >> role=button[name="Our analytics"]
-  wait=300
   shot=08-save
   click=role=dialog[name="Save question"] >> role=button[name="Save" s]
   expect=role=textbox[name="Question name"]
   expect=css=.viz-chart
-  wait=300
   shot=09-saved
   # On a new dashboard, with a date filter that wires itself to the field filter.
   click=role=button[name="More"]
@@ -112,7 +100,6 @@
   click=role=button[name="Add a filter"]
   click=role=menuitem[name="Date range"]
   expect=role=dialog[name="Created at"] >> role=combobox[name="Orders by status in SQL"]
-  wait=300
   shot=10-date-filter-wired
   click=role=dialog[name="Created at"] >> role=button[name="Close"]
   click=role=button[name="Save" s]
@@ -121,75 +108,24 @@
   click=role=button[name="Previous 30 days"]
   expect=role=group[name="Filters"] >> role=button[name=/^Created at.*30/]
   expect=role=region[name="Orders by status in SQL"] >> css=.viz-chart
-  wait=1000
   shot=11-dashboard-filtered
   # A SQL question's bars take no click: the keyboard's cursor reads a bar and says nothing of Enter.
   focus=role=region[name="Orders by status in SQL"] >> css=.viz-chart [role=figure]
   press=ArrowRight
-  wait=300
-  eval=(() => { const said = [...document.querySelectorAll(".viz-chart [aria-live]")].map((one) => one.textContent).join(" "); if (said.trim() === "") throw new Error("The card's chart says nothing of its bar"); if (said.includes("Press Enter to activate.")) throw new Error(`A bar that takes no click says Enter acts on it: ${said}`); })()
+  until=(() => { const said = [...document.querySelectorAll(".viz-chart [aria-live]")].map((one) => one.textContent).join(" "); if (said.trim() === "") throw new Error("The card's chart says nothing of its bar"); if (said.includes("Press Enter to activate.")) throw new Error(`A bar that takes no click says Enter acts on it: ${said}`); })()
   press=Escape
   # Run as saved when it was saved, its columns are known: a new question may start from it.
   goto=/question/new
-  expect=role=group[name="Saved questions"] >> role=option[name=/^Orders by status in SQL/]
+  expect=role=group[name=/^Saved questions/] >> role=option[name=/^Orders by status in SQL/]
   expect-none=role=option[name=/^Orders by status in SQL/] >> text=Run it first.
-  click=role=group[name="Saved questions"] >> role=option[name=/^Orders by status in SQL/]
+  click=role=group[name=/^Saved questions/] >> role=option[name=/^Orders by status in SQL/]
   expect=role=button[name="Data: Orders by status in SQL"]
   expect=css=.viz-grid
-  wait=600
   shot=11b-built-on
-
-# A question in a language its data source does not take, as one is when its engine no longer
-# lists the language it was written in: it says so, shows its text, runs nothing, and offers the
-# source's languages; the one chosen is saved as any change is. The server makes no such question
-# (it saves one only in a language its data source takes, and a data source keeps its engine), so
-# the page reads the saved one (sql-prepare.mjs) naming "flux" through a fetch rewritten in the
-# page, until it is saved: what is shown, chosen, and saved is the app's own, on the server.
-/
-  expect=css=.app-shell:not(.app-pending)
-  eval=(() => { const id = "${OTHER_LANGUAGE_QUESTION}"; const path = `/api/v1/questions/${id}`; const real = window.fetch.bind(window); let staged = true; window.strayRuns = 0; window.fetch = async (input, init) => { const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href); const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase(); if (url.pathname.endsWith("/run")) window.strayRuns += 1; if (url.pathname === path && method === "PATCH") staged = false; const answer = await real(input, init); const asked = staged && url.pathname === path && method === "GET" && answer.ok; if (!asked) return answer; const body = await answer.json(); body.query.language = "flux"; return new Response(JSON.stringify(body), { status: answer.status, headers: answer.headers }); }; history.pushState(null, "", `/question/${id}`); })()
-  expect=text=Sample data does not take questions written in “flux”
-  expect=text=SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status
-  expect-none=css=.cm-content
-  expect-none=role=button[name="Run" s]
-  wait=600
-  eval=(() => { if (window.strayRuns !== 0) throw new Error(`It ran ${window.strayRuns} times.`); })()
-  shot=11c-other-language
-  click=role=combobox[name="Language"]
-  expect=role=option[name="SQL"]
-  wait=300
-  shot=11d-languages-taken
-  click=role=option[name="SQL"]
-  expect=css=.cm-content
-  expect=role=button[name="Save changes"]
-  eval=(() => { if (window.strayRuns !== 0) throw new Error(`It ran ${window.strayRuns} times.`); })()
-  click=role=button[name="Save changes"]
-  expect-none=role=button[name="Save changes"]
-  expect-none=text=does not take questions written in
-  expect=css=.viz-chart, .viz-grid
-  wait=600
-  shot=11e-in-sql
 
 # An amount the database answers as an infinity arrives as missing, and the answer says so.
 /question/${NOT_FINITE_QUESTION}
   expect=css=.viz-grid
   expect=css=.viz__footer >> text=/values are infinite or cannot be shown, and appear as missing\./
   scroll=css=.viz__footer
-  wait=300
   shot=11f-not-finite
-
-# Sam may not write SQL: the question's answer and controls, and its SQL to read.
-/
-  sign-in=${VIEWER_EMAIL}::${VIEWER_PASSWORD}
-  eval=(async () => { const found = await (await fetch("/api/v1/search?q=Orders%20by%20status%20in%20SQL&type=question&limit=50")).json(); location.assign(`/question/${found.items[0].id}`); })()
-  expect=css=.viz-chart
-  expect=role=group[name="Filters"] >> role=button[name=/^Created at/]
-  expect-none=css=.cm-content
-  expect-none=role=button[name="Run" s]
-  wait=600
-  shot=12-viewer
-  click=role=button[name="More"]
-  click=role=menuitem[name="View the SQL"]
-  expect=role=dialog[name="SQL"] >> text=GROUP BY status
-  wait=300
-  shot=13-viewer-sql

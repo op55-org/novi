@@ -84,7 +84,7 @@ beforeAll(async () => {
   });
   await db.insert(questions).values(rows.map((row) => ({ ...row, createdAt: at, updatedAt: at })));
   made = rows.map((row) => row.id);
-}, 300_000);
+});
 afterAll(() => world.server.stop());
 
 /** The statements a piece of work ran that read a table of Novi's own first. */

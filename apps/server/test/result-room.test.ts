@@ -2,6 +2,7 @@ import { ResourcePool, RunControl } from "@novi/connectors";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type MemoryPerson, MemoryRefusal, ResultMemory } from "../src/pipeline/memory.ts";
 import { type Attempt, ServerRoom, WaitBudget, withRoom } from "../src/pipeline/room.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * A run's room on the server (`pipeline/room.ts`): how it grows, how a
@@ -420,8 +421,8 @@ describe("a run that cannot have room", () => {
       },
       taking(45, seen),
     );
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect({ waiting: memory.waiting, held: memory.held }).toEqual({ waiting: 1, held: 60 });
+    await waitFor(() => memory.waiting === 1, "its wait for its whole limit");
+    expect(memory.held).toBe(60);
     others.release();
     const { value, room } = await running;
     expect({ attempts: seen.length, waits, value, held: room.held, learned }).toEqual({
@@ -447,14 +448,10 @@ describe("a run that cannot have room", () => {
     // A run that began after it waits for its first grant, in the line before the first is sent back.
     const younger = memory.firstPlace("bo", 50);
     expect(younger.take()).toBeNull();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await waitFor(() => memory.waiting === 2, "both runs' waits");
     // Sent back, the older run waits for its whole limit ahead of the younger: the room there
     // is for a first grant is not given past it.
-    expect({ attempts: seen.length, held: memory.held, waiting: memory.waiting }).toEqual({
-      attempts: 1,
-      held: 85,
-      waiting: 2,
-    });
+    expect({ attempts: seen.length, held: memory.held }).toEqual({ attempts: 1, held: 85 });
     expect(younger.take()).toBeNull();
     others.shrink(40);
     const { room } = await running;
@@ -508,19 +505,22 @@ describe("a run that cannot have room", () => {
   });
 
   it("is refused in the words of what it waited for once its one budget is spent", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
     const memory = new ResultMemory(100, 600_000, 10);
     const others = await memory.reserve(null, 60, never);
     const seen: number[] = [];
     const budget = new WaitBudget(40);
     let begun = 0;
     const attempt = taking(45, seen);
-    const refused = await withRoom(
+    const running = withRoom(
       { ...makings(memory, "ada", { cap: 50, budget }), learned: { reserved: false } },
       (room) => {
         begun++;
         return attempt(room);
       },
     ).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(40);
+    const refused = await running;
     expect(refused).toBeInstanceOf(MemoryRefusal);
     expect(refused).toMatchObject({
       why: "waited",
@@ -528,11 +528,10 @@ describe("a run that cannot have room", () => {
     });
     // It ran once: the wait for its whole limit ran out before it could run again. It was
     // begun twice and no more: a run refused its whole limit is not sent round again.
-    // Spent: a timer may fire within a millisecond of its end, as the clock reads it.
-    expect({ attempts: seen.length, begun, spent: budget.left < 1, held: memory.held }).toEqual({
+    expect({ attempts: seen.length, begun, left: budget.left, held: memory.held }).toEqual({
       attempts: 1,
       begun: 2,
-      spent: true,
+      left: 0,
       held: 60,
     });
     others.release();

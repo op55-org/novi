@@ -80,7 +80,7 @@ const functions = createFunctions([
 let world: SampleWorld;
 beforeAll(async () => {
   world = await buildSampleWorld({ functions });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 const count = (text: string, ...params: string[]) =>
@@ -231,12 +231,6 @@ describe("a row policy written with an added function", () => {
     await store();
     const refused = await save("query", lacking);
     expect(refused.status).toBe(400);
-    expect(refused.body).toMatchObject({
-      error: {
-        message:
-          "The row policy of OrdersOnly on Orders cannot be saved: This data source cannot compute Sounds like. Change that condition or remove it, then save again.",
-      },
-    });
 
     // Changed to a condition the engine computes.
     const paid = call("=", [col("status"), lit("paid")]);

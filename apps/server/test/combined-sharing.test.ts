@@ -22,7 +22,7 @@ let holds: Holds;
 let other: TestClient;
 beforeAll(async () => {
   holds = createHolds();
-  // One place a person, so that their runs wait; and time to, since twenty of them do in turn.
+  // One place a person, so that their runs wait, and time to.
   world = await buildCombinedWorld({
     holds,
     runLimits: { perUser: 1, queueWaitMs: 5 * 60_000 },
@@ -160,7 +160,7 @@ describe("the time of a question over several data sources", () => {
 });
 
 describe("places to combine, a person's", () => {
-  it("leave another person's combined run served while one person runs twenty at once", async () => {
+  it("leave another person's combined run served while one person runs three at once", async () => {
     const { combining } = world.server.services.pipeline;
     const builder = (await world.clients.builder.me()).user.id;
     // Two of the builder's combining steps are held, should they hold both places.
@@ -169,7 +169,7 @@ describe("places to combine, a person's", () => {
       holds.hold({ at: "combine", text: counted }),
       holds.hold({ at: "combine", text: counted }),
     ];
-    const twenty = Array.from({ length: 20 }, (_, at) =>
+    const three = Array.from({ length: 3 }, (_, at) =>
       startRun(world, world.clients.builder, {
         ...combinedCount(world),
         stages: [
@@ -199,7 +199,7 @@ describe("places to combine, a person's", () => {
     });
     expect(theirs).toBe("answered");
     for (const each of holdsOfTheirs) each.release();
-    expect(await Promise.all(twenty)).toEqual(Array.from({ length: 20 }, () => "answered"));
+    expect(await Promise.all(three)).toEqual(["answered", "answered", "answered"]);
     expect(await held()).toEqual(NOTHING);
   });
 });

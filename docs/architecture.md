@@ -1023,8 +1023,10 @@ the engine, because guarding it costs past the budget below: guarded on
 each row, a weighted average of a million rows took three times the plain
 statement's time on PostgreSQL and four on SQLite.
 
-**What the rules cost (`packages/sql/test/cost.test.ts`).** On a million
-rows of ordinary values, on every engine the tests run, a ratio of two
+**What the rules cost.** Two things hold it: `packages/sql/test/cost.test.ts`
+what is the same on every run, and `node scripts/measure-statements.mjs` the
+times ([how](running.md#the-cost-of-statements)). On ordinary values, on every
+engine the tests run, a ratio of two
 sums, a margin, growth, a weighted average, a sum for each group, a count
 for each day or text, a range of days, and a join on whole numbers are
 planned as the plain statement a person would write: read from each
@@ -1036,12 +1038,12 @@ blank, since the days are grouped as stored and then merged), and
 no arithmetic check for values ordinary tables do not hold is computed for each row;
 MariaDB's and MySQL's plans show the tables read and not where an
 expression is computed. Their text is at most 30 times the plain text.
-Their time aims at 1.15 times the plain statement's with the same bound
-parameters, measured in interleaved pairs, by processor time where the
-engine runs in the test's process and by the clock where it is a server,
-and is reported with its spread; it fails the test only past 1.5 times by
-processor time and 2 by the clock, far outside the noise measured on a
-loaded machine. SQLite keeps a blank as text among numbers, so each number
+Their time over a million rows aims at 1.15 times the plain statement's
+with the same bound parameters, measured in interleaved pairs, by processor
+time where the engine runs in the measuring process and by the clock where
+it is a server, and is reported with its spread. No test holds it: a time
+is evidence, not a verdict. An engine that another stands in for is not
+timed. SQLite keeps a blank as text among numbers, so each number
 read is compared with the empty text: its aims are 1.4 for a ratio, a
 margin and growth, 1.45 for a weighted average, 1.5 for the join and 1.8
 for a sum for each whole number. SQLite can store unreadable text even between two valid
@@ -1052,14 +1054,13 @@ the value short. The aim for this count is four times the bare range,
 which takes about 0.04 ms for 3,000 rows on the million-row fixture.
 
 A wall-clock time moved in a named zone, once and five
-times (a day and an hour in turn), is held the same way against the same
-moves of the stored reading with no zone, each engine to an aim a little
+times (a day and an hour in turn), is measured the same way against the same
+moves of the stored reading with no zone, each engine's aim a little
 over what it reached: one move takes 2.6 times the plain statement's
 time on ClickHouse, 3.3 on InfluxDB, 3.9 on SQLite, 6.9 on a PostgreSQL
-17 server and 10.5 on PGlite, 17 on DuckDB, 38 on MariaDB, and 487 on the
-Redshift stand-in, whose planner copies each part into each of its uses
-(below; at 45 s a run it is timed only for the record); five take 6.2,
-7.7, 9.4, 99 and 63, 63, and 98, and the stand-in refuses five. The aim was 3 for one move. Where a zone's conversions are the engine's own,
+17 server and 10.5 on PGlite, 17 on DuckDB, and 38 on MariaDB; five take 6.2,
+7.7, 9.4, 99 and 63, 63, and 98. Redshift's planner may copy each part into
+each of its uses, so it is refused five. The aim was 3 for one move. Where a zone's conversions are the engine's own,
 each costs several plain moves (on DuckDB a move of a `TIMESTAMP` is
 about 18 ns a row, a conversion through ICU about 70), and R2 takes two
 to show the stored reading as its instant does (a reading the zone skips
@@ -1070,9 +1071,8 @@ the offsets either side of each reading, and compute each copy of a part
 a writer repeats; so does InfluxDB, whose text is 58 times the plain
 text for one move and 162 for five, a quarter of it the check, on each
 copy of a reading, that its time is before 2100. Each engine's aims and
-text budgets are the test's
-`MOVES`, and that each statement grows by a step for each move is
-asserted. A step that groups is written as
+text budgets are in its descriptor (`differences.costs`), and that each
+statement grows by a step for each move is asserted. A step that groups is written as
 two selects where something combines its aggregates: the inner one groups
 and computes each grouping and each distinct aggregate once, as the
 engine's own aggregate of the column as stored, so an index, a sort key,
@@ -5109,9 +5109,10 @@ view; the database does the work.
   expired one does: its menus close, its rows take no clicks, the line
   under it says why in the server's words, and Refresh reads the question
   again, which then shows the page's own state. A question's own page
-  shows that state at once where the refusal is one its run would meet
-  (access or the right to write SQL taken away, a table gone): the rows
-  go, and nothing is asked for again. Retry is offered only where asking
+  and a dashboard's card show that state at once where the refusal is one
+  their run would meet (access or the right to write SQL taken away, a
+  table gone): the rows go, and nothing is run again until it is asked
+  for. Retry is offered only where asking
   again may mend it: the database, the network, or the
   server failed, timed out, or was busy. A request the server cannot
   answer, however often asked, is said with no button.
@@ -5872,11 +5873,11 @@ PostgreSQL and 321 ms on ClickHouse, against 1.6 s and 185 ms for 128:
 the sort, not the window, is the cost.
 
 A million rows at one instant, read on by it a window at a time from the
-place after each (`windows.test.ts` of `packages/sql`, by the key and
-without one, both ways, windows of 7,777 to 10,000 rows): every row once,
-each window skipping only the row its place is at, and each at about the
-cost of the one before. No index serves the order, so each window sorts
-what is left.
+place after each (by the key and without one, both ways, windows of 7,777
+to 10,000 rows): each window costs about what the one before did. No index
+serves the order, so each window sorts what is left. That every row comes
+once, and that a window skips only the row its place is at, is held on
+few rows by `windows-ties.test.ts` of `packages/sql`.
 
 | Engine | First window | Median | Last |
 | --- | --- | --- | --- |
@@ -6634,8 +6635,8 @@ thing.
   would cover a thing or another name. The tooltip names every one.
 - Things stand by their links, around a circle, or in layers from start to
   end. It zooms where it is drawn at 360 by 220 pixels or more: a mouse
-  drags it, a finger drawn over it scrolls the page, and the buttons in its
-  corner move and zoom it.
+  drags it, one finger drawn over it scrolls the page, and two fingers or
+  the buttons in its corner move and zoom it.
 - It is offered under a Sankey, which reads better where nothing flows
   back, and never drawn automatically.
 
@@ -6714,8 +6715,9 @@ It never carries a service address or credit.
   Herceg fits the box or the whole world above a strip for the credit.
   It draws the world once and limits panning and zooming out to its
   edges. Without tiles, a world view uses Equal Earth.
-- A finger drawn over a map scrolls the page, and the toolbar's buttons
-  move and zoom the map (`MOVABLE_VIEW`); a mouse drags it. A chart that
+- One finger drawn over a map scrolls the page, and two fingers or the
+  toolbar's buttons move and zoom the map (`MOVABLE_VIEW`); a mouse drags
+  it. A chart that
   zooms, pans, or moves its nodes takes the same interaction. A test draws
   every built-in chart with each setting its panel offers, and fails where
   the interaction in force in the chart, or in one of its panels, takes a
@@ -8128,7 +8130,9 @@ that it is shown as a table.
 Grids and pivots use the same Herceg models as the app, including the
 model's group and measure titles and totals. A cell over 4 KiB becomes
 an omission notice before the worker sends the table back. Each of two sending slots has at most one drawing
-worker. It accepts results and settings, checks the static markup again
+worker. Starting it and loading the charts has a minute of its own, since a
+small server takes long over it, and a drawing 15 seconds from when the
+worker begins it (`DRAWING_LIMITS`). It accepts results and settings, checks the static markup again
 before rasterizing, and limits drawings to 8 MiB of SVG and 1216 by
 1920 pixels. The sending caches up to 10 MiB of output by a digest of
 the answer, title, locale and settings. The run id, elapsed time and
@@ -9361,8 +9365,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   of the content security policy, and with `--strict` on console errors and
   warnings too. With `--script` it
   walks through a flow against a running server: steps that click, fill
-  in, fail or hold requests, save and check a file the page downloads, and
-  shoot each state on the way. Steps that only use the keyboard (`tab-to=`,
+  in, fail requests or hold them until they are let go, wait for what they
+  expect, save and check a file the page downloads, and shoot each state on
+  the way, once the page is at rest. Steps that only use the keyboard (`tab-to=`,
   `press=`, `type=`, `expect-focus=`) walk a flow without a pointer, and
   `tree=` writes what assistive technology is told at a step (Playwright's
   aria snapshot of roles, names, and states) beside the pictures: the
@@ -9372,10 +9377,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   running beside it (the sign-in walkthrough's provider, an InfluxDB),
   started first, whose printed variables the preparation and the steps
   read, and stopped when it ends; one that needs the server started another
-  way starts its own (`startServer`). `pnpm walkthroughs` builds the app, starts the
-  server on an empty data directory, and runs them all with `--strict` on
-  that one new installation, in the order that lets each build on the
-  last. A step that fails keeps the window's picture and tree beside its
+  way starts its own (`startServer`). `pnpm walkthroughs` builds the app, starts
+  servers on empty data directories, and divides them all over these new
+  installations, with `--strict`: each runs after those it `needs`, on the
+  same one, and beside any others. A step that fails keeps the window's picture and tree beside its
   log (`failed-step.ts`), without what a secret field holds: a password,
   a key, and what the app made and shows only to be copied.
 - Every string goes through one translation function, and every control is
@@ -9566,7 +9571,9 @@ startup.
   claim that holds it may record how it ended. Jobs therefore run at least once, and each kind has a
   deadline past which it is stopped. A failed job is tried again after 30
   seconds and 2 minutes, unless its handler says another attempt would
-  meet the same failure (`WouldRepeat`): it then fails at once. How each
+  meet the same failure (`WouldRepeat`): it then fails at once. A sync a
+  person asks for, or whose connection they change, does not wait out that
+  pause. How each
   way a run ends is handled is stated once, in `jobs/queue.ts`; for a
   synced source's sync, in `datasources/synced.ts`.
 - `/api/v1/health/live` says the process is up; `/api/v1/health/ready`
@@ -9620,10 +9627,11 @@ packages named in configuration is on the [roadmap](roadmap.md).
 - `sql`: each registry function has test vectors every dialect runs, and
   is run with a missing argument in each place against its `missing` rule;
   compiled queries are asserted as SQL and executed on every engine the
-  server registers, each described once (`test/engines/`), and on the
-  example engine built from the package's entry point alone: the embedded
-  engines (SQLite, DuckDB, PGlite for PostgreSQL), servers the tests start
-  from their own programs (PostgreSQL, ClickHouse, MariaDB, InfluxDB),
+  server registers, each described once (`test/engines/`): the embedded
+  engines (SQLite, DuckDB), servers the tests start
+  from their own programs (PostgreSQL, ClickHouse, MariaDB, InfluxDB; PGlite
+  stands for PostgreSQL where its programs are not here, and runs
+  PostgreSQL's own tests besides),
   Redshift on PGlite with
   stand-ins for the Redshift functions PostgreSQL lacks, or on a cluster
   (`NOVI_TEST_REDSHIFT_URL`), and Trino and Snowflake on DuckDB with stand-ins for

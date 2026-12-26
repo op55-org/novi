@@ -89,7 +89,7 @@ describe("a table's groups", () => {
     expect(teams(grid)).toEqual([]);
   });
 
-  it("gives a group's row no checkbox, and says how many of its rows are selected", async () => {
+  it("gives a group's row no checkbox, says how many of its rows are selected, and copies them", async () => {
     const view = renderWithRegistry(table(first));
     const grid = await screen.findByRole("treegrid");
     const north = await waitFor(() => group(grid, "North"));
@@ -105,6 +105,13 @@ describe("a table's groups", () => {
     fireEvent.pointerUp(cell, at);
     fireEvent.click(cell, at);
     await waitFor(() => expect(described()).toBe("All of its rows selected"));
+    // The keyboard's copy writes every one of them, not the group's row alone.
+    cell.focus();
+    const copy = new Event("copy", { bubbles: true, cancelable: true });
+    const written = vi.fn();
+    Object.defineProperty(copy, "clipboardData", { value: { setData: written } });
+    cell.dispatchEvent(copy);
+    expect(written.mock.calls).toEqual([["text/plain", "North\tA\t3\r\nNorth\tB\t4"]]);
     view.unmount();
   });
 

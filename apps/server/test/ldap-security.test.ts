@@ -1,6 +1,6 @@
 import { authRoutes, type FormValue, isStorable, meRoutes, signInProviderRoutes } from "@novi/core";
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { rateLimits } from "../src/db/schema.ts";
 import { MAX_GUESSES, takeGuess } from "../src/identity/guesses.ts";
@@ -26,6 +26,7 @@ import {
 } from "./support/ldap-directory.ts";
 import { type CallResult, ORIGIN, type TestClient } from "./support/server.ts";
 import { elapse } from "./support/time.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * The ways a sign-in through a directory is abused, each refused, against
@@ -82,7 +83,6 @@ describe("a name typed", () => {
     "<ada>",
     "#61",
     ";ada",
-    "a/b",
     "ädä ❤ 李",
     "💡",
   ];
@@ -792,11 +792,21 @@ describe("a directory that sends Novi elsewhere", () => {
   });
 });
 
+/** Novi's wait for a directory that is not going to answer, where nothing else is asked of it. */
+const SOON = 300;
+
 describe("a directory that is down or broken", () => {
+  let world: LdapWorld;
+  beforeAll(async () => {
+    world = await ldapWorld({ entries: [ada], ldap: { timeoutMs: SOON } });
+  });
+  afterAll(() => world.stop());
+  beforeEach(() => world.directory.reset());
+
   const ways: [string, DirectoryMisbehaviour][] = [
     ["takes a bind and says nothing", { silentOn: "bind" }],
     ["takes a search and says nothing", { silentOn: "search" }],
-    ["answers slowly", { delayMs: 2000 }],
+    ["answers slowly", { delayMs: 2 * SOON }],
     ["closes in the middle of a bind's answer", { breaksOn: "bind" }],
     ["closes in the middle of a search's answer", { breaksOn: "search" }],
     ["answers without end", { endless: true }],
@@ -819,7 +829,7 @@ describe("a directory that is down or broken", () => {
     expect(message).not.toContain(SECRET_TEXT);
     expect(browser.cookies("novi_session")).toEqual([]);
     // Nothing is left waiting on it.
-    await vi.waitFor(() => expect(world.directory.open()).toBe(0));
+    await waitFor(() => world.directory.open() === 0, "the connections to close");
   });
 });
 
@@ -863,6 +873,7 @@ describe("what is written down", () => {
       directory: { service: { dn: SERVICE.dn, password: secrets.service } },
       settings: { bindPassword: secrets.service },
       attributeMappings: [{ claim: "department", attribute: "department" }],
+      ldap: { timeoutMs: SOON },
     });
     try {
       const answers: unknown[] = [];

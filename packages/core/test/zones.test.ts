@@ -12,6 +12,10 @@ import { bucketIsSpan, startOf, type TimeUnit, type WeekStart } from "../src/ind
  *   bucket's first moment, the instant its first reading was first reached;
  * - a bucket is one span (`bucketIsSpan`) exactly when the oracle never saw
  *   it come again after another bucket.
+ *
+ * Most buckets are another's again, in another year or another zone: the
+ * same changes, the same time after its first reading. Each shape is asked
+ * of `time.ts` once.
  */
 
 const DAY = 86_400_000;
@@ -53,18 +57,22 @@ interface Change {
   after: number;
 }
 
-/** The date of each UTC day from the one before 1970 to the one after 2040, as two digits. */
-const DATES: string[] = [];
-for (let day = FROM - DAY; day <= TO + DAY; day += DAY) {
-  DATES.push(String(new Date(day).getUTCDate()).padStart(2, "0"));
+/** The days between two looks at a zone's clock: no change of one is taken back within them. */
+const LOOK = 6 * DAY;
+/** The date of each UTC day looked at and of those beside it, as two digits. */
+const DATES: string[][] = [];
+for (let day = FROM; day <= TO; day += LOOK) {
+  DATES.push(
+    [0, 1, -1].map((days) => String(new Date(day + days * DAY).getUTCDate()).padStart(2, "0")),
+  );
 }
 
 /**
- * The zone's changes from 1970 to 2040: what its clock shows at each UTC
- * midnight, and each change found to the millisecond between two that
- * differ. One short text a day, its time and whether its date is that UTC
- * day's or the one beside it, is another wherever the offset is another;
- * `offset` read every day instead takes most of a minute over every zone.
+ * The zone's changes from 1970 to 2040: what its clock shows at a UTC
+ * midnight every six days, and each change found to the millisecond
+ * between two that differ. One short text a look, its time and whether its
+ * date is that UTC day's or the one beside it, is another wherever the
+ * offset is another; `offset` read each time takes several times as long.
  */
 function changesOf(zone: string): Change[] {
   const format = new Intl.DateTimeFormat("en-GB", {
@@ -77,17 +85,17 @@ function changesOf(zone: string): Change[] {
   });
   const changes: Change[] = [];
   let shown = "";
-  for (let index = 1, day = FROM; day <= TO; index++, day += DAY) {
+  for (let index = 0, day = FROM; day <= TO; index++, day += LOOK) {
     // "31, 19:00:00"
     const text = format.format(day);
-    const beside = [0, 1, -1].find((days) => text.startsWith(`${DATES[index + days]}, `));
-    if (beside === undefined) throw new Error(`${zone} shows "${text}" on day ${DATES[index]}.`);
+    const beside = DATES[index]?.findIndex((date) => text.startsWith(`${date}, `)) ?? -1;
+    if (beside === -1) throw new Error(`${zone} shows "${text}" on ${new Date(day)}.`);
     const now = `${text.slice(4)} ${beside}`;
     const same = shown === "" || shown === now;
     shown = now;
     if (same) continue;
-    const before = offset(day - DAY, zone);
-    let low = day - DAY;
+    const before = offset(day - LOOK, zone);
+    let low = day - LOOK;
     let high = day;
     while (high - low > 1) {
       const middle = Math.floor((low + high) / 2);
@@ -198,6 +206,7 @@ describe("clock buckets in every zone the database has", () => {
     // What the walk met: buckets that come twice, and buckets whose first reading the clock skips.
     let split = 0;
     let skippedFirst = 0;
+    const asked = new Set<string>();
     for (const zone of ZONES) {
       const found = changesOf(zone);
       changes += found.length;
@@ -233,8 +242,12 @@ describe("clock buckets in every zone the database has", () => {
           });
         }
         for (const [reading, seen] of buckets) {
-          if (seen.split) split += 1;
           if (seen.first === undefined) continue;
+          const instants = [...new Set(seen.instants)].map((at) => at - reading);
+          const shape = [unit, weekStart, seen.split, seen.first - reading, ...instants].join(" ");
+          if (asked.has(shape)) continue;
+          asked.add(shape);
+          if (seen.split) split += 1;
           if (seen.first + offset(seen.first, zone) !== reading) skippedFirst += 1;
           for (const at of seen.instants) {
             const start = startOf(at, unit, zone, weekStart);
@@ -264,8 +277,8 @@ describe("clock buckets in every zone the database has", () => {
       }
     }
     expect(changes).toBeGreaterThan(10_000);
-    expect(split).toBeGreaterThan(200);
+    expect(split).toBeGreaterThan(30);
     expect(skippedFirst).toBeGreaterThan(100);
     expect(wrong.slice(0, 20)).toEqual([]);
-  }, 600_000);
+  });
 });

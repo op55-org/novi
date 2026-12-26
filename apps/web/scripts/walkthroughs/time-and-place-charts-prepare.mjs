@@ -61,15 +61,6 @@ export const SHOPS = [
   ["Aarhus", 64000, 47000],
   ["Tartu", 12000, 18500],
 ];
-/** `[category, revenue in 2024, revenue in 2025]`. */
-export const CATEGORIES = [
-  ["Books", 48000, 61000],
-  ["Games", 72000, 58000],
-  ["Garden", 31000, 45500],
-  ["Kitchen", 90000, 97250],
-  ["Music", 27000, 19000],
-  ["Toys", 54000, 66000],
-];
 /** `[country, orders, revenue]`; the last is no country a map knows. */
 export const COUNTRIES = [
   ["Germany", 812, 96400],
@@ -105,7 +96,6 @@ function writeFile(path) {
     CREATE TABLE work (task TEXT NOT NULL, team TEXT NOT NULL, state TEXT NOT NULL,
       starts_on DATE NOT NULL, ends_on DATE NOT NULL);
     CREATE TABLE shops (shop TEXT NOT NULL, last_year INTEGER NOT NULL, this_year INTEGER NOT NULL);
-    CREATE TABLE sales (category TEXT NOT NULL, year TEXT NOT NULL, revenue INTEGER NOT NULL);
     CREATE TABLE exports (country TEXT NOT NULL, orders INTEGER NOT NULL, revenue INTEGER NOT NULL);
     BEGIN`);
   const fill = (table, rows) => {
@@ -116,13 +106,6 @@ function writeFile(path) {
   fill("days", DAYS);
   fill("work", WORK);
   fill("shops", SHOPS);
-  fill(
-    "sales",
-    CATEGORIES.flatMap(([category, before, after]) => [
-      [category, "2024", before],
-      [category, "2025", after],
-    ]),
-  );
   fill("exports", COUNTRIES);
   db.exec("COMMIT");
   db.close();
@@ -185,7 +168,7 @@ async function main() {
 
   const collectionId = (await send("GET", "me")).user.personalCollectionId;
   const column = (name) => ({ type: "column", name });
-  const by = (...names) => names.map((name) => ({ name, expr: column(name) }));
+  const by = (name) => [{ name, expr: column(name) }];
   const sum = (name, of) => ({ name, expr: { type: "call", fn: "sum", args: [column(of)] } });
   const save = async (name, table, stage) => {
     const { id } = await send("POST", "questions", {
@@ -202,16 +185,13 @@ async function main() {
     });
     return id;
   };
-  const daily = { breakouts: by("day"), aggregations: [sum("Orders", "orders")] };
   const questions = {
-    WEEKS: await save("Orders a day", "days", daily),
-    MONTHS: await save("Orders a day by month", "days", daily),
+    DAYS: await save("Orders a day", "days", {
+      breakouts: by("day"),
+      aggregations: [sum("Orders", "orders")],
+    }),
     WORK: await save("Work by team", "work", {}),
     SHOPS: await save("Shops, last year and this", "shops", {}),
-    YEARS: await save("Revenue in two years", "sales", {
-      breakouts: by("category", "year"),
-      aggregations: [sum("Revenue", "revenue")],
-    }),
     COUNTRIES: await save("Orders by country", "exports", {
       breakouts: by("country"),
       aggregations: [sum("Orders", "orders"), sum("Revenue", "revenue")],

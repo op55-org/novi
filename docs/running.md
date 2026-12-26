@@ -810,12 +810,13 @@ apt install postgresql          # Debian, Ubuntu
 `NOVI_TEST_POSTGRES_URL` (an administrator's `postgres://` address) makes
 the suites use that server instead, creating and dropping databases of
 their own on it. Without either, the PostgreSQL server cases are skipped
-and say so. `node scripts/postgres-test-server.mjs` starts one by hand and
+and say so; tests whose faults show on either database run on the embedded
+one instead. `node scripts/postgres-test-server.mjs` starts one by hand and
 prints its address, until Ctrl-C.
 
 | Suite | Runs on the server | Time it adds here |
 | --- | --- | --- |
-| `server` | The cluster tests of several servers (`shared-*.test.ts`), each on a database of its own; the multi-connection cases only a server shows (`shared-postgres.test.ts`) | About 30 seconds |
+| `server` | The tests of several servers, each on a database of its own; upgrading an older release's database (`migrations.test.ts`); the multi-connection cases only a server shows (`shared-postgres.test.ts`); a backup and its restores (`backup-postgres.test.ts`) | About 30 seconds |
 | `server`, project `engines` | A question over PostgreSQL and ClickHouse, and over PostgreSQL and MariaDB, answered combined and as one source answers it, value for value (`combined-engines.test.ts`); it starts ClickHouse and MariaDB as their own tests do, only when it runs, and skips a pair whose server is not here | About 25 seconds, starting both |
 | `sql` | Every engine case of PostgreSQL, a second time, on a database of PostgreSQL 17's built-in `C.UTF-8` | None measurable |
 | `connectors` | The driver conformance suite and the driver's specifics (TLS, stopping a statement, the pool) | About 2 seconds |
@@ -928,11 +929,11 @@ each was written from its documentation.
 | A `TIMESTAMP` is an instant and a `DATETIME` a wall-clock time, through a table, a hand-written question, a saved question, and a join of the two | `time.test.ts`, `clock.test.ts`; the join by hand |
 | `TINYINT(1)` and `BIT(1)` holding 0, 1, 2, -1, and missing: one group of true, a filter for true finds all three, and its plan is a range of the index | Typed-column vectors (booleans stored as numbers); the plan by `EXPLAIN` |
 | The zero date, `2024-00-10`, `2024-02-31` (`ALLOW_INVALID_DATES`), and year 0 are missing through a table, a hand-written question, a saved question, and a field filter; `LAST_DAY` gives missing for a month it cannot read | `time.test.ts` (times the server holds that name no day) |
-| Times within two days of each end of the converted range (to 3001-01-18), east and west of UTC; `CONVERT_TZ` returns its input past the end | `zones.test.ts` (times near the ends of the range a server converts) |
-| A filter on a bucket or a day, and a click on a bucket's bar, within two days of each end of the converted range, east and west of UTC, select exactly the rows whose bucket is shown, for instants and for wall-clock times | `zones.test.ts` (days near each end, and the generated property) |
-| The upper end of the range against the guard: the manual gives `CONVERT_TZ`'s end as 3001-01-18 23:59:59 UTC in one place and 3001-01-19 03:14:07.999999 in another. Which instants the server converts, and that `lastConvertible` (`dialects/mysql.ts`) names the last of them | `zones.test.ts` at that end; by hand with `CONVERT_TZ` either side of both |
+| Times within two days of each end of the converted range (to 3001-01-18), east and west of UTC; `CONVERT_TZ` returns its input past the end | `zones-ends.test.ts` (times near the ends of the range a server converts) |
+| A filter on a bucket or a day, and a click on a bucket's bar, within two days of each end of the converted range, east and west of UTC, select exactly the rows whose bucket is shown, for instants and for wall-clock times | `zones-ends.test.ts` (days near each end, and the generated property) |
+| The upper end of the range against the guard: the manual gives `CONVERT_TZ`'s end as 3001-01-18 23:59:59 UTC in one place and 3001-01-19 03:14:07.999999 in another. Which instants the server converts, and that `lastConvertible` (`dialects/mysql.ts`) names the last of them | `zones-ends.test.ts` at that end; by hand with `CONVERT_TZ` either side of both |
 | An unsigned `TINYINT(1)` holding 0, 1, 2, 255, and missing: offered as true or false, one group of true, and a filter for true finds 1, 2, and 255 | Typed-column vectors (booleans stored as numbers), with the unsigned type added |
-| The cost of moved times: a `DATETIME` read in a named zone moved once and five times (budgeted), and chains of two, three, and ten moves of it and of a `TIMESTAMP`, over a million rows, the stored time read once in a derived table (`EXPLAIN FORMAT=JSON`), against the same moves with no zone | `NOVI_COST_REPORT=… NOVI_COST_ONLY='moved\|moves' NOVI_COST_ENGINES=mysql pnpm --filter @novi/sql exec vitest run test/cost.test.ts` |
+| The cost of moved times: a `DATETIME` read in a named zone moved once and five times (budgeted), and chains of two, three, and ten moves of it and of a `TIMESTAMP`, over a million rows, the stored time read once in a derived table (`EXPLAIN FORMAT=JSON`), against the same moves with no zone | `node scripts/measure-statements.mjs --engines mysql --only 'moved\|moves'`; the plan in `cost.test.ts` |
 | Chains of five and ten moved times answer, and the `LIMIT` fence materializes each step (`EXPLAIN` shows a derived table) | `zones.test.ts`; the plan by hand |
 | Table names are read a page at a time, under `lower_case_table_names` 0, 1, and 2; a cancelled catalog read stops waiting for a connection | `packages/connectors/test/mariadb.test.ts`, MySQL's part |
 | The connection test's probes: `ICU_VERSION()`, `REGEXP_LIKE('a', 'A', 'c')`, and `CONVERT_TZ` in 2999 answer as recorded, and an 8.0.27 is refused as too old | `mysql-family.test.ts` (recorded answers) against the server's own |
@@ -3805,7 +3806,7 @@ zone and their times. Save again.
 | 20 cards per dashboard tab sent | Split the dashboard into tabs. |
 | 120 places per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
 | 15 minutes per sending from its first start | Reduce the number of recipients or questions. |
-| 5 seconds per drawing | A slow drawing ends its worker. The other parts can still go with a notice. |
+| 15 seconds per drawing, and a minute before it for a server that starts drawing | A drawing that passes either ends its worker. The other parts can still go with a notice. |
 | 10 displayed rows per table or pivot | Follow the link to see more. |
 | 10 MiB per encoded message | The first part that will not fit ends collection. A note replaces it and says when the rest is left out too. Check the relay’s own message limit. |
 | 5 MiB per question CSV before transfer encoding | Narrow the filters. The installation's download limits also apply. |
@@ -4242,6 +4243,10 @@ terminates TLS in front of it.
 - Do not buffer responses under `/api/`. A running question answers as a
   stream, a line at a time. Novi sends a line every few seconds while a
   database works, so an idle timeout of a minute or more is enough.
+- Keep the proxy's idle timeout on its connections to Novi at two minutes
+  or less. Novi closes an idle connection after 130 seconds: a proxy that
+  keeps one longer can send a request on it as Novi closes it, and
+  answers that request with 502.
 
 | Path | Answers |
 | --- | --- |
@@ -4973,3 +4978,20 @@ counts.
 
 Beside the table, a file for each scene lists its requests, the scripts
 that ran, and every statement by the route that sent it.
+
+### The cost of statements
+
+`node scripts/measure-statements.mjs` says what
+[Novi's rules about values](architecture.md#structured-queries) add to the
+time of a statement: each question ordinary tables are asked, over a million
+rows, against the statement a person would write for it, on every engine the
+compiler's tests run here. It prints one table, takes some minutes an
+engine, and fails for no time; an engine that another stands in for is left
+out. What is the same on every run, a plan's shape and a statement's size,
+is a test (`packages/sql/test/cost.test.ts`).
+
+| Option | Does |
+| --- | --- |
+| `--engines <list>` | Some engines, by id or name: `sqlite,mariadb` |
+| `--only <pattern>` | The questions whose name the pattern matches |
+| `--out <file>` | Writes every measurement there too, as JSON |

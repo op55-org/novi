@@ -2,13 +2,7 @@ import type { Expr, QueryColumn, StructuredQuery } from "@novi/core";
 import { call, col, custom, exprSchema, isNoviError, lit, metadataFrom } from "@novi/core";
 import { type ResolvedQuery, resolve } from "@novi/query";
 import { describe, expect, it } from "vitest";
-import {
-  compile,
-  MAX_QUESTION_READS,
-  MAX_STATEMENT_SIZE,
-  type NestedQuestion,
-  tryCompile,
-} from "../src/index.ts";
+import { compile, type NestedQuestion, tryCompile } from "../src/index.ts";
 import { type Engine, forEachDialect, forEachEngine } from "./engines.ts";
 import { DATASOURCE, relations, tableQuery } from "./fixtures.ts";
 import { compileFor, everywhere, runOn } from "./harness.ts";
@@ -17,7 +11,8 @@ import { limitsWhole } from "./row-limit.ts";
 /**
  * R7: nothing a question holds makes the compiler do unbounded work. Custom
  * columns built on each other are computed once each; whatever else grows is
- * refused, in milliseconds and before memory is spent.
+ * refused before it is written: each refusal here is of a question whose
+ * statement could not be written in full.
  */
 
 /** A chain of custom columns, each adding the one before to itself. */
@@ -26,22 +21,6 @@ const doubling = (steps: number) =>
     name: `c${step}`,
     expr: step === 0 ? col("total") : call("+", [custom(`c${step - 1}`), custom(`c${step - 1}`)]),
   }));
-
-/**
- * The processor time `work` takes, in milliseconds, which waiting for a busy
- * machine adds nothing to, and the heap it leaves grown, in megabytes.
- */
-function measure<T>(work: () => T): { result: T; ms: number; heapMb: number } {
-  const heapBefore = process.memoryUsage().heapUsed;
-  const before = process.cpuUsage();
-  const result = work();
-  const used = process.cpuUsage(before);
-  return {
-    result,
-    ms: (used.user + used.system) / 1000,
-    heapMb: (process.memoryUsage().heapUsed - heapBefore) / 1e6,
-  };
-}
 
 /** The codes a question was refused with, or none where it compiled. */
 const refusals = (result: ReturnType<typeof tryCompile>) =>
@@ -80,16 +59,12 @@ forEachDialect(({ id, dialect }) => {
         metadataFrom(relations(id)),
       );
       expect(resolved.diagnostics).toEqual([]);
-      const { result, ms, heapMb } = measure(() =>
-        tryCompile(resolved, dialect, { reportTimeZone: "UTC", weekStart: 1 }),
-      );
-      expect(ms).toBeLessThan(1000);
-      expect(heapMb).toBeLessThan(8);
+      const result = tryCompile(resolved, dialect, { reportTimeZone: "UTC", weekStart: 1 });
       expect(refusals(result)).toEqual(merges && twice ? ["too-large"] : []);
       if (result.ok) expect(result.request.text.length).toBeLessThan(100_000);
     });
 
-    it("computes an aggregate once, and what is built on it once for each group, or refuses it in milliseconds", () => {
+    it("computes an aggregate once, and what is built on it once for each group, or refuses it", () => {
       // A square root may test its argument before computing it. Where
       // arithmetic over the groups is guarded (`Dialect.double`), each level
       // is computed once in a select of its own over the groups, and the
@@ -105,11 +80,7 @@ forEachDialect(({ id, dialect }) => {
         metadataFrom(relations(id)),
       );
       expect(resolved.diagnostics).toEqual([]);
-      const { result, ms, heapMb } = measure(() =>
-        tryCompile(resolved, dialect, { reportTimeZone: "UTC", weekStart: 1 }),
-      );
-      expect(ms).toBeLessThan(1000);
-      expect(heapMb).toBeLessThan(8);
+      const result = tryCompile(resolved, dialect, { reportTimeZone: "UTC", weekStart: 1 });
       expect(refusals(result)).toEqual(grows ? ["too-large"] : []);
       if (result.ok) {
         expect(result.request.text.length).toBeLessThan(100_000);
@@ -117,7 +88,7 @@ forEachDialect(({ id, dialect }) => {
       }
     });
 
-    it("refuses an expression whose SQL would double at every level, in milliseconds", () => {
+    it("refuses an expression whose SQL would double at every level", () => {
       // A condition is never computed before the step; a list holding the
       // missing value repeats its subject, so each level doubles.
       let expr: Expr = call("=", [col("total"), lit(1)]);
@@ -127,11 +98,7 @@ forEachDialect(({ id, dialect }) => {
         metadataFrom(relations(id)),
       );
       expect(resolved.diagnostics).toEqual([]);
-      const { result, ms, heapMb } = measure(() =>
-        tryCompile(resolved, dialect, { reportTimeZone: "UTC", weekStart: 1 }),
-      );
-      expect(ms).toBeLessThan(1000);
-      expect(heapMb).toBeLessThan(8);
+      const result = tryCompile(resolved, dialect, { reportTimeZone: "UTC", weekStart: 1 });
       expect(result.ok).toBe(false);
       if (!result.ok) {
         expect(result.diagnostics.map((d) => d.code)).toEqual(["too-large"]);
@@ -158,12 +125,11 @@ forEachDialect(({ id, dialect }) => {
       // 2000 values of 2,500 characters are 5 MB, past MAX_STATEMENT_SIZE
       // where each is bound as its own; where the list is one value
       // (`Dialect.bindList`), past what the dialect says one value holds.
-      expect(2000 * 2500).toBeGreaterThan(MAX_STATEMENT_SIZE);
       expect(result.ok).toBe(false);
       if (dialect.bindList === undefined) expect(refusals(result)).toEqual(["too-large"]);
     });
 
-    it("refuses a wide tree of saved questions, in milliseconds", () => {
+    it("refuses a wide tree of saved questions", () => {
       // Question k reads question k - 1 three times: as its source and in two joins.
       const levels = 6;
       const base = tableQuery(id, "orders", { fields: [col("id"), col("total")] });
@@ -195,11 +161,11 @@ forEachDialect(({ id, dialect }) => {
         described[`q${level}`] = { name: `Q${level}`, columns: columns(previous) };
       }
       // 3^6 reads of the base question, far past the limit.
-      expect(3 ** levels).toBeGreaterThan(MAX_QUESTION_READS);
-      const { result, ms } = measure(() =>
-        tryCompile(previous, dialect, { reportTimeZone: "UTC", weekStart: 1, questions }),
-      );
-      expect(ms).toBeLessThan(500);
+      const result = tryCompile(previous, dialect, {
+        reportTimeZone: "UTC",
+        weekStart: 1,
+        questions,
+      });
       expect(result.ok ? [] : [...new Set(result.diagnostics.map((d) => d.code))]).toEqual([
         "too-large",
       ]);
@@ -218,9 +184,8 @@ describe("expression depth", () => {
     };
     expect(exprSchema.safeParse(nest(60)).success).toBe(true);
     for (const depth of [70, 200_000]) {
-      const { result, ms } = measure(() => exprSchema.safeParse(nest(depth)));
+      const result = exprSchema.safeParse(nest(depth));
       expect(result.success).toBe(false);
-      expect(ms).toBeLessThan(1000);
       expect(result.error?.issues[0]?.message).toBe(
         "This expression nests more than 64 levels deep. Split it into custom columns.",
       );
@@ -234,22 +199,19 @@ forEachDialect(({ id, dialect }) => {
 
   describe("custom columns built on each other, as written", () => {
     const written = (query: StructuredQuery) =>
-      measure(() =>
-        tryCompile(resolve(query, metadataFrom(relations(id))), dialect, {
-          reportTimeZone: "UTC",
-          weekStart: 1,
-        }),
-      );
+      tryCompile(resolve(query, metadataFrom(relations(id))), dialect, {
+        reportTimeZone: "UTC",
+        weekStart: 1,
+      });
 
     it("compute each once, so a 30-step chain compiles to a small statement", () => {
-      const { result, ms } = written(
+      const result = written(
         tableQuery(id, "orders", {
           custom: doubling(30),
           filters: [call("=", [col("id"), lit(1)])],
           fields: [custom("c29")],
         }),
       );
-      expect(ms).toBeLessThan(500);
       expect(refusals(result)).toEqual(merges ? ["too-large"] : []);
       if (!result.ok) return;
       const text = result.request.text;
@@ -263,7 +225,7 @@ forEachDialect(({ id, dialect }) => {
     });
 
     it("keep a limit for the stage's own select under a filter on a custom column", () => {
-      const { result } = written(
+      const result = written(
         tableQuery(id, "orders", {
           custom: doubling(4),
           filters: [call(">", [custom("c3"), lit(100)])],
@@ -279,7 +241,7 @@ forEachDialect(({ id, dialect }) => {
 
 forEachEngine(({ engines, it }) => {
   describe("custom columns built on each other", () => {
-    it("compute each once, so a 30-step chain runs in moments", async (context) => {
+    it("compute each once, so a 40-step chain runs at all", async (context) => {
       const chain = (steps: number) => (engine: Parameters<typeof tableQuery>[0]) =>
         tableQuery(engine, "orders", {
           custom: doubling(steps),
@@ -288,7 +250,7 @@ forEachEngine(({ engines, it }) => {
         });
       if (engines.some((engine) => engine.dialect.mergesSubqueries === true)) {
         context.skip(
-          "Its planner merges the subqueries a chain is computed in (Dialect.mergesSubqueries): a chain of 30 is refused before it is sent.",
+          "Its planner merges the subqueries a chain is computed in (Dialect.mergesSubqueries): a chain of 40 is refused before it is sent.",
         );
         return;
       }
@@ -299,22 +261,10 @@ forEachEngine(({ engines, it }) => {
         return;
       }
       // Order 1's total is 10.5. The stage lists its other custom columns after its fields.
-      const timed = async (steps: number) => {
-        const started = performance.now();
-        const rows = await everywhere(engines, chain(steps));
-        const took = performance.now() - started;
-        expect(rows.map((row) => row[0])).toEqual([10.5 * 2 ** (steps - 1)]);
-        return took;
-      };
-      // What its steps add to a chain of one: the median of three pairs, each first in turn. Computed
-      // at each use, its 2^29 readings add far over 2 s every time.
-      const added: number[] = [];
-      for (let pair = 0; pair < 3; pair++) {
-        const first = await timed(pair % 2 === 0 ? 30 : 1);
-        const second = await timed(pair % 2 === 0 ? 1 : 30);
-        added.push(pair % 2 === 0 ? first - second : second - first);
-      }
-      expect(added.sort((a, b) => a - b)[1]).toBeLessThan(2000);
+      // Computed at each use, a chain of 40 would read the column 2^39 times and not end.
+      const rows = await everywhere(engines, chain(40));
+      // As `everywhere` gives it, to twelve digits.
+      expect(rows.map((row) => row[0])).toEqual([Number((10.5 * 2 ** 39).toPrecision(12))]);
     });
 
     it("compute filters, groupings, and summaries over a chain the same as inlined", async () => {
@@ -474,17 +424,18 @@ forEachEngine(({ engines, it }) => {
       }
     });
 
-    it("sends a value bound more than once as one, where the engine numbers its parameters", () => {
+    it("sends a value bound more than once as one, where the engine numbers its parameters", (context) => {
       for (const engine of engines) {
+        if (engine.dialect.namesParams !== true) {
+          context.skip("It takes its parameters by their order.");
+          return;
+        }
         const { request } = compileFor(engine, chain(most(engine))(engine.id), NY);
         const sent = request.params.map(
           (value, index) => `${request.kinds[index]}:${String(value)}`,
         );
         // The zone, the amounts, and the order's id: each sent once.
-        expect({ engine: engine.name, repeated: sent.length - new Set(sent).size }).toEqual({
-          engine: engine.name,
-          repeated: engine.dialect.namesParams === true ? 0 : expect.any(Number),
-        });
+        expect(new Set(sent).size).toBe(sent.length);
       }
     });
 

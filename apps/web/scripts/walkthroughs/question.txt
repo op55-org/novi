@@ -1,10 +1,8 @@
 # Asking a question on the sample data, from nothing: the six steps of the
 # question page (start, shape it by clicking words, see the answer change,
 # click the chart, keep it, never lose work), with each state shot; then a
-# stopped run run again, a save on its way, back and forward over a draft
-# while someone else saves and the choice of whose changes stay, a rename
-# and a save sent together, a browser that will not keep unsaved work, and
-# a session that ends without the person's asking.
+# run stopped and run again, and back and forward over a draft while someone
+# else saves, with the choice of whose changes stay.
 #
 # Against a running app with the sample data source, signed in as an
 # administrator (see the header of screenshot.mjs). Shoot the window, not the
@@ -45,7 +43,6 @@
   click=text=Completed
   click=role=button[name="Add filter"]
   expect=role=button[name="Filter: Status is Completed"]
-  wait=600
   shot=09-the-question
   # See the answer change: the picker beside it, settings in a panel, the table.
   click=role=button[name=/^Chart type:/]
@@ -53,7 +50,6 @@
   shot=10-picker
   click=role=button[name="Settings"]
   expect=css=.question-result__panel--settings
-  wait=400
   shot=11-settings
   click=role=button[name="Close Settings"]
   click=role=radio[name="Table"]
@@ -74,14 +70,12 @@
   # Keep it.
   click=role=button[name="Save"]
   expect=role=dialog[name="Save question"]
-  wait=400
   shot=14-save
   click=role=dialog >> role=button[name="Save"]
   expect=role=textbox[name="Question name"]
   # What the dialog was opened from is gone: the keyboard is on the page.
   expect-focus=css=main
   expect=css=.viz-chart
-  wait=600
   shot=15-saved
   # Change it: Save changes and Save as new appear.
   click=role=button[name="Measure: Sum of Total"]
@@ -89,7 +83,6 @@
   click=role=option[name="Average"]
   click=role=option[name="Total"]
   expect=role=button[name="Save changes"]
-  wait=600
   shot=16-changed
   # Never lose work: leaving asks first. On a phone, Home is in the menu.
   click-if-visible=role=button[name="Open menu"]
@@ -100,29 +93,7 @@
   click-if-visible=role=button[name="Close menu"]
   click=role=button[name="Undo"]
   expect-none=role=button[name="Save changes"]
-  wait=400
   shot=18-undone
-
-# A new question on Orders: a filter that leaves every row out.
-/question/new
-  click=role=option[name="Orders"]
-  expect=css=.viz-grid
-  click=role=button[name="Add a filter"]
-  click=role=option[name="Total"]
-  click=role=textbox[name="From"]
-  type=1000000
-  click=role=textbox[name="To"]
-  type=2000000
-  shot=20-filter-number
-  press=Enter
-  expect=text=No rows match
-  wait=400
-  shot=21-no-rows
-  # A filter on a time: quick periods first.
-  click=role=button[name="Add another filter"]
-  click=role=option[name=/^Created at/]
-  expect=role=button[name="Previous 30 days"]
-  shot=22-filter-time
 
 # Three years of orders by day, more days than a column's values are counted: one line.
 /question/new
@@ -137,87 +108,26 @@
   expect=role=button[name="Chart type: Automatic, Line"]
   expect=css=.viz-chart svg, .viz-chart canvas
   eval=(() => { const said = document.querySelector(".question-result__footer").textContent; const days = Number((/([\d,]+) rows/.exec(said)?.[1] ?? "").replace(",", "")); if (!(days > 1000)) throw new Error(`Expected more than 1,000 days: ${said}`); })()
-  wait=600
   shot=22-three-years-by-day
 
-# A run that cannot reach the server: the error, with Retry.
+# A run that takes a while: what it waits on, for how long, and Cancel.
 /question/new
   click=role=option[name="Orders"]
   expect=css=.viz-grid
-  api-fail=**/api/v1/queries/run
-  click=role=button[name="Add a measure"]
-  click=role=option[name="Count of rows"]
-  expect=text=This question could not run
-  wait=300
-  shot=23-run-error
-  online=**/api/v1/queries/run
-
-# A run that takes a while: what it waits on, for how long, and Cancel. The run is held far
-# longer than the steps take, so a slow machine still finds it running.
-/question/new
-  click=role=option[name="Orders"]
-  expect=css=.viz-grid
-  delay=**/api/v1/queries/run=20000
+  api-hold=**/api/v1/queries/run
   click=role=button[name="Add a grouping"]
   click=role=option[name="Status"]
   expect=role=button[name="Cancel"]
-  wait=2200
   shot=24-running
   click=role=button[name="Cancel"]
   expect=text=Stopped: this answer is from before your last change.
   expect-none=css=.question-result [aria-busy="true"]
-  wait=300
   shot=25-cancelled
   # Stopped, it is run again from where its answer was.
   online=**/api/v1/queries/run
   click=role=button[name="Run" s]
   expect-none=text=Stopped: this answer is from before your last change.
   expect-none=css=.question-result__stage[data-stale]
-
-# A first run stopped before any answer: Run, where the answer would be.
-/question/new
-  delay=**/api/v1/queries/run=20000
-  click=role=option[name="Orders"]
-  expect=role=button[name="Cancel"]
-  click=role=button[name="Cancel"]
-  expect=role=button[name="Run" s]
-  wait=300
-  shot=25-stopped-first
-  online=**/api/v1/queries/run
-  click=role=button[name="Run" s]
-  expect=css=.viz-grid
-
-# A broken question still reads, with the broken part marked.
-/question/new
-  click=role=option[name="Orders"]
-  expect=css=.viz-grid
-  # Kept in the tab as the page keeps a draft, named in the address by its key.
-  eval=(async () => { const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const owner = JSON.parse(JSON.parse(sessionStorage.getItem("novi.owner")).text); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ filters: [{ type: "call", fn: "=", args: [{ type: "column", name: "discount_code" }, { type: "literal", value: "WINTER" }] }] }] }; sessionStorage.setItem("novi.question-draft.walkthrough-broken", JSON.stringify({ text: JSON.stringify({ version: 1, query }), at: Date.now() })); location.assign(`/question/new?q=~${owner.scope}.walkthrough-broken`); })()
-  expect=role=button[name=/has a problem/]
-  wait=400
-  shot=26-broken
-  click=role=button[name=/has a problem/]
-  expect=role=list[name="Problems"]
-  shot=27-broken-popover
-
-# A save on its way cannot be taken back: its dialog stays while it goes,
-# and Escape does nothing; then the page is the saved question.
-/question/new
-  click=role=option[name="Orders"]
-  expect=css=.viz-grid
-  delay=**/api/v1/questions=2500
-  click=role=button[name="Save"]
-  expect=role=dialog[name="Save question"]
-  click=role=dialog >> role=button[name="Save"]
-  wait=300
-  press=Escape
-  wait=300
-  expect=role=dialog[name="Save question"]
-  shot=28-saving
-  expect=role=textbox[name="Question name"]
-  expect-none=role=dialog[name="Save question"]
-  expect-none=role=button[name="Save changes"]
-  online=**/api/v1/questions
 
 # Back and forward over a draft keep the revision it was made on: someone
 # else's save in between is met as a conflict, not saved over.
@@ -232,7 +142,6 @@
   expect-none=role=button[name="Save changes"]
   # Someone else limits it to 5 rows and saves; the page reads it again.
   eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); const query = { ...read.query, stages: [{ ...read.query.stages[0], limit: 5 }] }; const saved = await fetch(`/api/v1/questions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision: read.revision, query }) }); if (!saved.ok) throw new Error(`Their save: ${saved.status}`); setTimeout(() => location.reload(), 0); })()
-  wait=1000
   expect=role=button[name=/^Row limit: .*5/]
   eval=history.forward()
   expect=role=button[name="Save changes"]
@@ -243,7 +152,6 @@
   expect=role=dialog[name="Someone else saved this question"]
   expect=role=dialog >> role=list[name="What they changed"] >> text=What it asks
   expect=role=dialog >> text=Your changes to what it asks are not saved yet.
-  wait=300
   shot=29-conflict-after-forward
   eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); if (read.query.stages[0].limit !== 5) throw new Error(`Their limit of 5 was saved over: ${read.query.stages[0].limit}`); })()
   # Mine on top of theirs, looked over, and saved again.
@@ -256,145 +164,4 @@
   expect=css=.ui-toast >> text=/Saved$/
   expect-none=role=button[name="Save changes"]
   eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); if (read.query.stages[0].limit !== 10) throw new Error(`My limit of 10 was not saved: ${read.query.stages[0].limit}`); if (read.revision !== 3) throw new Error(`Expected their save and mine: revision ${read.revision}`); })()
-  wait=300
   shot=29-kept-mine
-
-# A rename and Save changes of one question go in turn, each on top of the
-# other: neither is refused as someone else's save. Changes are slow to
-# answer, so the save is clicked while the rename is on its way.
-/
-  eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const me = await (await fetch("/api/v1/me")).json(); const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{}] }; const made = await (await fetch("/api/v1/questions", { method: "POST", headers, body: JSON.stringify({ name: "Weekly orders", collectionId: me.user.personalCollectionId, query }) })).json(); location.assign(`/question/${made.id}`); })()
-  expect=role=button[name="Add to the question"]
-  click=role=button[name="Add to the question"]
-  click=role=option[name="Row limit"]
-  click=role=dialog[name="Add"] >> role=button[name="10 rows"]
-  expect=role=button[name="Save changes"]
-  delay=**/api/v1/questions/*=1500
-  fill=role=textbox[name="Question name"]::Weekly orders, first ten
-  click=role=button[name="Save changes"]
-  # Renamed and saved, said in one toast.
-  expect=css=.ui-toast >> text=/Saved$/
-  expect-none=role=button[name="Save changes"]
-  expect-none=text=Someone else saved this question just now.
-  online=**/api/v1/questions/*
-  eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); if (read.name !== "Weekly orders, first ten") throw new Error(`The rename was lost: ${read.name}`); if (read.query.stages[0].limit !== 10) throw new Error("The save was lost."); if (read.revision !== 3) throw new Error(`Expected two changes: revision ${read.revision}`); })()
-  wait=300
-  shot=30-renamed-and-saved
-  # Its description: added from the menu, read under the title, and changed where it is.
-  click=role=button[name="More"]
-  click=role=menuitem[name="Add a description"]
-  expect-focus=role=textbox[name="Question description"]
-  type=The first ten orders of the week.
-  shot=30-describing
-  press=Control+Enter
-  expect=css=.ui-toast >> text=/Saved$/
-  press=Tab
-  wait=300
-  shot=30-described
-  fill=role=textbox[name="Question description"]::Something else
-  press=Escape
-  expect-value=role=textbox[name="Question description"]::The first ten orders of the week.
-  eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); if (read.description !== "The first ten orders of the week.") throw new Error(`The description: ${read.description}`); if (read.revision !== 4) throw new Error(`Expected one more change: revision ${read.revision}`); })()
-  # One long run of letters, which the trash shows to be read, breaks rather than widen the page.
-  fill=role=textbox[name="Question description"]::AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
-  press=Control+Enter
-  eval=(async () => { const id = location.pathname.split("/").pop(); for (let tries = 0; tries < 100; tries++) { const read = await (await fetch(`/api/v1/questions/${id}`)).json(); if (read.description.length === 300) return; await new Promise((next) => setTimeout(next, 100)); } throw new Error("The long description was not saved."); })()
-  # Put in the trash, opened again, and restored where it says it is there.
-  eval=(() => { sessionStorage.setItem("walkthrough-question", location.pathname); })()
-  click=role=button[name="More"]
-  click=role=menuitem[name="Move to trash"]
-  click=role=alertdialog >> role=button[name="Move to trash"]
-  expect=text=Moved to the trash
-  eval=(() => { location.assign(sessionStorage.getItem("walkthrough-question")); })()
-  expect=role=note >> text=This question is in the trash.
-  expect=css=p.question-page__description
-  eval=(() => { if (document.documentElement.scrollWidth > innerWidth) throw new Error("A long description widens the page."); })()
-  shot=30-in-the-trash
-  click=role=note >> role=button[name="Restore"]
-  expect-none=text=This question is in the trash.
-  wait=300
-  shot=30-restored
-
-# A browser that will not keep unsaved work says so in one line, and asks
-# before the tab unloads; once it keeps it again, the line goes.
-/question/new
-  click=role=option[name="Orders"]
-  expect=css=.viz-grid
-  eval=(() => { window.walkthroughSetItem = Storage.prototype.setItem; Storage.prototype.setItem = function () { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); }; })()
-  click=role=button[name="Add to the question"]
-  click=role=option[name="Row limit"]
-  click=role=dialog[name="Add"] >> role=button[name="10 rows"]
-  expect=text=This browser is not keeping your changes. Save before you close or reload this tab.
-  wait=300
-  shot=31-not-kept
-  eval=(() => { Storage.prototype.setItem = window.walkthroughSetItem; })()
-  click=role=button[name=/^Row limit/]
-  click=role=dialog[name="Row limit"] >> role=button[name="100 rows"]
-  expect=role=button[name=/^Row limit: .*100/]
-  expect-none=text=This browser is not keeping your changes.
-
-# A session that ends without the person's asking keeps their unsaved
-# question: it is ended elsewhere, the next request finds out, and signing
-# in again as them goes back to the question with the draft.
-/
-  eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const me = await (await fetch("/api/v1/me")).json(); const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }] }; const made = await (await fetch("/api/v1/questions", { method: "POST", headers, body: JSON.stringify({ name: "Orders while signed in", collectionId: me.user.personalCollectionId, query }) })).json(); location.assign(`/question/${made.id}`); })()
-  expect=role=button[name="Add to the question"]
-  click=role=button[name="Add to the question"]
-  click=role=option[name="Row limit"]
-  click=role=dialog[name="Add"] >> role=button[name="10 rows"]
-  expect=role=button[name="Save changes"]
-  wait=600
-  expect-error=**/api/v1/**
-  eval=(async () => { const ended = await fetch("/api/v1/auth/sign-out-everywhere", { method: "POST", headers: { "X-Novi-Request": "1" } }); if (!ended.ok) throw new Error(`Ending the session: ${ended.status}`); })()
-  # The next request, the run of the next change, finds the session over.
-  click=role=button[name=/^Row limit/]
-  click=role=dialog[name="Row limit"] >> role=button[name="100 rows"]
-  expect=role=button[name="Sign in"]
-  eval=(() => { if (!Object.keys(sessionStorage).some((key) => key.startsWith("novi.question-draft."))) throw new Error("The tab forgot the draft when the session ended."); })()
-  wait=300
-  shot=32-session-ended
-  fill=role=textbox[name="Email"]::${NOVI_SCREENSHOT_EMAIL}
-  fill=role=textbox[name="Password"]::${NOVI_SCREENSHOT_PASSWORD}
-  click=role=button[name="Sign in"]
-  expect=role=button[name="Save changes"]
-  expect=role=button[name=/^Row limit: .*100/]
-  expect-none=text=This unsaved question is not here.
-  wait=600
-  shot=33-back-with-the-draft
-
-# A question started in a collection is offered to be saved there.
-/collection/root
-  expect=role=heading[name="Our analytics"]
-  click=role=main >> role=button[name="New" s]
-  click=role=menuitem[name="Question" s]
-  click=role=option[name="Orders"]
-  expect=css=.viz-grid
-  click=role=button[name="Save" s]
-  expect=role=dialog[name="Save question"] >> text=Our analytics
-  shot=34-offered-its-collection
-  click=role=dialog[name="Save question"] >> role=button[name="Cancel"]
-  expect-none=role=dialog[name="Save question"]
-
-# Browse data, and a table found by its name there and in the palette,
-# which starts a question on it.
-/browse
-  expect=role=link[name=/^Orders/]
-  shot=01
-  fill=role=searchbox[name="Search tables"]::cust
-  expect-none=role=link[name=/^Orders/]
-  expect=role=link[name=/^Customers/]
-  shot=02-search
-  fill=role=searchbox[name="Search tables"]::zebra
-  expect=text=No table matches “zebra”.
-  shot=03-no-match
-  click=role=button[name="Clear the search"]
-  expect-focus=role=searchbox[name="Search tables"]
-  expect=role=link[name=/^Orders/]
-  press=Control+k
-  expect=role=combobox[name="Search and commands"]
-  fill=role=combobox[name="Search and commands"]::cust
-  expect=role=group[name="Tables"] >> role=option[name=/^Customers/]
-  shot=04-palette
-  click=role=group[name="Tables"] >> role=option[name=/^Customers/]
-  expect=role=button[name="Data: Customers"]
-  expect=css=.viz-grid

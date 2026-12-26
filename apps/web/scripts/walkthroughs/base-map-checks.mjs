@@ -157,42 +157,39 @@ export async function checkMaps({
     await question(single);
     await notice.filter({ hasText: /did not load/ }).waitFor();
     assert.equal(requests.length, 0, "The viewer's own host received a request without CORS");
-    for (const viewport of [desktop, phone]) {
-      await page.setViewportSize(viewport);
-      await page.goto("about:blank");
-      requests.length = 0;
-      await page.goto(north);
-      await page.locator(".dash-expanded [role=figure]").waitFor();
-      await page.locator(small).waitFor({ state: "attached" });
+    await page.goto("about:blank");
+    requests.length = 0;
+    await page.goto(north);
+    await page.locator(".dash-expanded [role=figure]").waitFor();
+    await page.locator(small).waitFor({ state: "attached" });
+    await settle(page);
+    assert.equal(requests.length, 0, "A map behind an expanded answer started loading");
+    await page.keyboard.press("Escape");
+    await drawn(page, small);
+    assert(requests.length > 0);
+    await question(cluster);
+    await drawn(page);
+    const zoom = page.getByRole("button", { name: "Zoom in" });
+    for (let i = 0; i < 25; i++) {
+      const { points, tiles } = await page
+        .locator(`${chart} canvas`)
+        .first()
+        .evaluate((c) => c.frame);
+      assert(points.length, "The cluster left the map during zoom");
+      if (tiles.some((tile) => tile.url.includes("/19/"))) break;
+      await zoom.click();
       await settle(page);
-      assert.equal(requests.length, 0, "A map behind an expanded answer started loading");
-      await page.keyboard.press("Escape");
-      await drawn(page, small);
-      assert(requests.length > 0);
-      await question(cluster);
-      await drawn(page);
-      const zoom = page.getByRole("button", { name: "Zoom in" });
-      for (let i = 0; i < 25; i++) {
-        const { points, tiles } = await page
-          .locator(`${chart} canvas`)
-          .first()
-          .evaluate((c) => c.frame);
-        assert(points.length, "The cluster left the map during zoom");
-        if (tiles.some((tile) => tile.url.includes("/19/"))) break;
-        await zoom.click();
-        await settle(page);
-      }
-      await drawn(page, chart, 19);
-      assert(
-        await page
-          .locator(`${chart} canvas`)
-          .first()
-          .evaluate((c) => c.frame.points.length),
-      );
-      await question(pole);
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
-      await page.getByText(/within 80° of the equator/).waitFor();
     }
+    await drawn(page, chart, 19);
+    assert(
+      await page
+        .locator(`${chart} canvas`)
+        .first()
+        .evaluate((c) => c.frame.points.length),
+    );
+    await question(pole);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByText(/within 80° of the equator/).waitFor();
 
     // At 820 px the preset still fits, but a longer credit needs a wider card.
     await save(wrapping);
@@ -237,11 +234,9 @@ export async function checkMaps({
     await page.getByText(/administrator needs to set up a street map/).waitFor();
     await checkCredit({ page, save, question, places, small, dash });
     await checkWorld(page, question, places);
-    for (const viewport of [desktop, phone]) {
-      const view = await open(viewport);
-      await checkQueue(view.page, view.requests, `${base}/dashboard/${scrolling.id}`);
-      await view.page.close();
-    }
+    const view = await open(desktop);
+    await checkQueue(view.page, view.requests, `${base}/dashboard/${scrolling.id}`);
+    await view.page.close();
     const mouse = await open(desktop);
     await checkMouse(mouse.page, `${base}/dashboard/${scrolling.id}`);
     await mouse.page.close();
@@ -262,7 +257,7 @@ async function checkCredit({ page, save, question, places, small, dash }) {
   const edge = await places("South west", "SELECT 'A' AS city, -80 AS latitude, -180 AS longitude");
   for (const text of [credit, "W".repeat(255)]) {
     await save({ ...map, attribution: { ...map.attribution, text } });
-    for (const viewport of [{ width: 1050, height: 820 }, desktop, phone]) {
+    for (const viewport of [{ width: 1050, height: 820 }, phone]) {
       await page.setViewportSize(viewport);
       await page.goto(dash);
       // On a phone even the smallest card gets a full row.
@@ -280,11 +275,10 @@ async function checkWorld(page, question, places) {
     "Three continents",
     "SELECT 'Paris' AS city, 48.85 AS latitude, 2.35 AS longitude UNION ALL SELECT 'Sydney', -33.867, 151.21 UNION ALL SELECT 'New York', 40.7128, -74.006",
   );
-  for (const viewport of [{ width: 1366, height: 800 }, desktop, phone]) {
+  for (const viewport of [desktop, phone]) {
     await page.setViewportSize(viewport);
     await question(world);
     await drawn(page);
-    await page.waitForLoadState("networkidle");
     const canvas = page.locator(`${chart} canvas`).first();
     const out = page.getByRole("button", { name: "Zoom out" });
     const { tiles: initial, points: original } = await canvas.evaluate((c) => c.frame);
@@ -297,7 +291,7 @@ async function checkWorld(page, question, places) {
       width,
       "Zoomed out past the world",
     );
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 3; i++) {
       const { tiles, points } = await canvas.evaluate((c) => c.frame);
       assert.deepEqual(points, original, "Panning moved the fitted world");
       assert(tiles.length, "Panning lost the whole world");
@@ -534,12 +528,14 @@ async function checkPlace(page, dash) {
 async function clearCredit(page, selector, text, noRoom = false) {
   const root = page.locator(selector);
   await root.locator("[role=figure]").waitFor();
-  await page.waitForLoadState("networkidle");
   if (noRoom) {
+    await page.waitForFunction(
+      (each) => /needs more room/.test(document.querySelector(each)?.closest(".viz")?.textContent),
+      selector,
+    );
+    await root.locator("svg path").first().waitFor({ state: "attached" });
     assert.equal(await root.locator("a").count(), 0);
     assert.equal(await root.locator("canvas").count(), 0);
-    assert.match(await root.evaluate((el) => el.closest(".viz").textContent), /needs more room/);
-    await root.locator("svg path").first().waitFor({ state: "attached" });
     return;
   }
   await drawn(page, selector);

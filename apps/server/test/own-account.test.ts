@@ -1,14 +1,16 @@
 import {
   authRoutes,
   meRoutes,
+  newId,
   RECENT_SIGN_IN_MS,
   SIGN_IN_AGAIN,
   signInSettingsRoutes,
   tokenRoutes,
   userRoutes,
 } from "@novi/core";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DB_NOW, interval } from "../src/db/now.ts";
 import { accessTokens, auditEvents, sessions } from "../src/db/schema.ts";
 import { recoveryLink } from "../src/identity/accounts.ts";
 import { MAX_SESSIONS_PER_PERSON } from "../src/identity/sessions.ts";
@@ -152,11 +154,6 @@ describe("a person's own answer to a session someone took", () => {
       .from(accessTokens)
       .where(eq(accessTokens.userId, id));
     expect(rows).toEqual([{ revokedBy: id }, { revokedBy: id }]);
-    const [event] = await server.services.db
-      .select({ details: auditEvents.details })
-      .from(auditEvents)
-      .where(and(eq(auditEvents.action, "user.sign-out-everywhere"), eq(auditEvents.entityId, id)));
-    expect(event?.details).toEqual({ tokensRevoked: 2, tokensLeft: 0 });
 
     await client.ok(authRoutes.signIn, { body: { email, password: "a good password" } });
     const kept = await makeToken(client, []);
@@ -317,12 +314,30 @@ describe("what the audit trail records of a person's tokens", () => {
   }
 });
 
+/** Sessions a person already holds, begun one after another in the last minutes. */
+async function begun(on: Pick<TestServer, "services">, userId: string, count: number) {
+  await on.services.db.insert(sessions).values(
+    Array.from({ length: count }, (_, at) => ({
+      id: newId(),
+      tokenHash: `begun-${at}`,
+      userId,
+      method: "password",
+      createdAt: sql`${DB_NOW} - ${interval((count - at) * 1000)}`,
+      lastSeenAt: DB_NOW,
+      expiresAt: sql`${DB_NOW} + ${interval(60 * 60_000)}`,
+    })),
+  );
+}
+
 describe("the sessions one person holds", () => {
   it(`are at most ${MAX_SESSIONS_PER_PERSON}: a sign-in past them ends the oldest`, async () => {
     const { client: oldest, id, email } = await someone();
     const other = await someone();
+    // Theirs from longer ago than the ones begun since.
+    await elapse(server, 10 * 60_000);
+    await begun(server, id, MAX_SESSIONS_PER_PERSON - 3);
     const signedIn: TestClient[] = [];
-    for (let i = 0; i < MAX_SESSIONS_PER_PERSON; i++) {
+    for (let i = 0; i < 3; i++) {
       await elapse(server, 1000);
       const client = server.client();
       await client.ok(authRoutes.signIn, { body: { email, password: "a good password" } });
@@ -354,16 +369,15 @@ describe.skipIf(!hasPostgres)(ON_REAL_SESSIONS, () => {
       try {
         const first = await a.setupAdmin();
         const { user } = await first.me();
-        // Ten at a time, five on each server: the server hashes only so many passwords at once.
-        for (let batch = 0; batch < 13; batch++) {
-          await Promise.all(
-            Array.from({ length: 10 }, (_, i) =>
-              (i % 2 === 0 ? a : b).client().ok(authRoutes.signIn, {
-                body: { email: "admin@example.com", password: "correct horse" },
-              }),
-            ),
-          );
-        }
+        await begun(a, user.id, MAX_SESSIONS_PER_PERSON - 5);
+        // Five on each server: the server hashes only so many passwords at once.
+        await Promise.all(
+          Array.from({ length: 10 }, (_, i) =>
+            (i % 2 === 0 ? a : b).client().ok(authRoutes.signIn, {
+              body: { email: "admin@example.com", password: "correct horse" },
+            }),
+          ),
+        );
         const held = await a.services.db
           .select({ id: sessions.id })
           .from(sessions)

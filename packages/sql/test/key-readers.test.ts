@@ -12,7 +12,7 @@ import { expect } from "vitest";
 import { compile, type SqlParam } from "../src/index.ts";
 import { POSTGRES } from "./engines/postgres.ts";
 import { type Engine, forEachEngine, run } from "./engines.ts";
-import { tableQuery } from "./fixtures.ts";
+import { nativeTable, tableQuery } from "./fixtures.ts";
 import { info } from "./text-columns.ts";
 
 type Reading = [
@@ -159,7 +159,8 @@ async function check(engine: Engine, readings: Reading[]) {
   }
 }
 
-forEachEngine(({ engines, descriptor: { types: t, keys }, it }) => {
+forEachEngine(({ engines, descriptor, it }) => {
+  const { types: t, keys } = descriptor;
   it("matches only values shown by each configured time reader on both sides", async () => {
     const [day, clock, instant] =
       typeof keys.blankCalendar === "string" ? [null, null, null] : keys.blankCalendar;
@@ -208,43 +209,41 @@ forEachEngine(({ engines, descriptor: { types: t, keys }, it }) => {
           "2025-01-03 10:00:00",
         ],
       ]);
-  }, 60000);
-});
+  });
 
-forEachEngine(
-  ({ engines, it }) => {
-    it("keeps equal visible PostgreSQL epochs in integer, bigint and numeric", async () => {
-      for (const engine of engines) {
-        const readings: Reading[] = [];
-        for (const [type, base] of [
-          ["integer", "integer"],
-          ["bigint", "integer"],
-          ["numeric", "decimal"],
-        ] as const) {
-          readings.push(
-            [
-              `s_${type}`,
-              base,
-              type,
-              "epoch-seconds",
-              base === "decimal" ? 8_700_000_000_000 : null,
-              1700000000,
-              1700000001,
-            ],
-            [
-              `ms_${type}`,
-              base,
-              type,
-              "epoch-ms",
-              base === "decimal" ? 8_700_000_000_000_000 : null,
-              12345,
-              12346,
-            ],
-          );
-        }
-        await check(engine, readings);
+  if (descriptor !== POSTGRES) return;
+  it("keeps equal visible PostgreSQL epochs in integer, bigint and numeric", async () => {
+    for (const engine of engines) {
+      for (const table of ["key_a", "key_b"])
+        await engine.raw(`DROP TABLE IF EXISTS ${nativeTable(engine, table)}`, []);
+      const readings: Reading[] = [];
+      for (const [type, base] of [
+        ["integer", "integer"],
+        ["bigint", "integer"],
+        ["numeric", "decimal"],
+      ] as const) {
+        readings.push(
+          [
+            `s_${type}`,
+            base,
+            type,
+            "epoch-seconds",
+            base === "decimal" ? 8_700_000_000_000 : null,
+            1700000000,
+            1700000001,
+          ],
+          [
+            `ms_${type}`,
+            base,
+            type,
+            "epoch-ms",
+            base === "decimal" ? 8_700_000_000_000_000 : null,
+            12345,
+            12346,
+          ],
+        );
       }
-    }, 60000);
-  },
-  { of: [POSTGRES] },
-);
+      await check(engine, readings);
+    }
+  });
+});

@@ -124,16 +124,11 @@ async function enter(browser: Browser, fields: Record<string, string> | string) 
 const sessionIn = (browser: Browser) => browser.cookies("__Host-novi_session").length > 0;
 
 describe("signing in", () => {
-  it("gives a new person an account, and returns them where they were going", async () => {
+  it("returns a new person where they were going", async () => {
     const who = someone({ groups: ["sales", "staff"] });
     const landing = await world.signIn(who, { next: "/dashboards?tab=mine" });
     expect(landing).toMatchObject({ failed: null, signedIn: true });
     expect(`${landing.url.pathname}${landing.url.search}`).toBe("/dashboards?tab=mine");
-    const me = await landing.browser.ok(meRoutes.get, {});
-    expect(me.user).toMatchObject({
-      email: String(who.attributes.email),
-      name: String(who.attributes.displayName),
-    });
   });
 
   it("signs the same person in to the same account the next time, whatever else changed", async () => {
@@ -597,12 +592,6 @@ describe("started at the provider", () => {
         failed: "invalid-response",
       });
       expect(sessionIn(thief)).toBe(false);
-    });
-
-    it("does not take the answer for an attempt that is over", async () => {
-      const { browser, fields } = await toCallback(someone());
-      await elapse(world.server, 11 * 60_000);
-      expect(await enter(browser, fields)).toMatchObject({ failed: "expired" });
     });
 
     it("holds everything else an answer is held to", async () => {

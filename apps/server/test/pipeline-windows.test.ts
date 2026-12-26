@@ -40,6 +40,7 @@ import {
 } from "./support/sample-world.ts";
 import { changePerson, changeSource, type TestClient } from "./support/server.ts";
 import { readField } from "./support/tables.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * A table read on from the database a window at a time ("Large tables" in
@@ -304,7 +305,7 @@ beforeAll(async () => {
     },
   });
   board = { id: dashboard.id, cardId };
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 describe("a table read in windows", () => {
@@ -1447,9 +1448,10 @@ describe("what one window may cost", () => {
   it("reads on past a time more rows share than a window may skip, every row once", async () => {
     const limits = world.server.services.pipeline.limits;
     const before = limits.maxSkipRows;
-    limits.maxSkipRows = 20;
+    limits.maxSkipRows = 10;
+    // About twenty orders to a month: a place at a month goes on to the key after it.
+    const customers = 80;
     try {
-      // About seventy orders to a month: a place at a month goes on to the key after it.
       const table = composed({
         ...world.table("orders"),
         stages: [
@@ -1461,7 +1463,7 @@ describe("what one window may cost", () => {
               },
             ],
             fields: [col("id"), { type: "custom", name: "month" }],
-            filters: [call("<=", [col("customer_id"), lit(CUSTOMERS)])],
+            filters: [call("<=", [col("customer_id"), lit(customers)])],
           },
         ],
       });
@@ -1473,7 +1475,7 @@ describe("what one window may cost", () => {
       expect(read.rows.map((row) => row.id)).toEqual(
         sample(
           "SELECT id FROM orders WHERE customer_id <= ? ORDER BY strftime('%Y-%m', created_at) DESC, id",
-          CUSTOMERS,
+          customers,
         ).map((row) => row.id),
       );
     } finally {
@@ -1667,17 +1669,7 @@ describe("one person scrolling", () => {
     return sealed;
   }
 
-  async function waitFor(check: () => boolean, ms = 30_000): Promise<void> {
-    const until = Date.now() + ms;
-    while (!check()) {
-      if (Date.now() > until) throw new Error("Timed out waiting.");
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
-
-  it("has a window's statement stopped at its source when its request goes", {
-    timeout: 60_000,
-  }, async () => {
+  it("has a window's statement stopped at its source when its request goes", async () => {
     const pipeline = world.server.services.pipeline;
     const source = `source:${world.ids.source}`;
     await waitFor(() => pipeline.gate.running(source) === 0);
@@ -1700,7 +1692,7 @@ describe("one person scrolling", () => {
     if (started.type !== "started") throw new Error("The window did not start.");
     await waitFor(() => pipeline.executions.size === 1);
     await reader.cancel();
-    await waitFor(() => pipeline.executions.size === 0, 2_000);
+    await waitFor(() => pipeline.executions.size === 0);
     // The source keeps its place until the process doing the sort has exited.
     expect(pipeline.stops.sent).toBe(sent + 1);
     await waitFor(() => pipeline.gate.running(source) === 0);
@@ -1755,16 +1747,14 @@ describe("one person scrolling", () => {
     }
   });
 
-  it("twenty windows asked at once by one person leave another person served", {
-    timeout: 120_000,
-  }, async () => {
+  it("more windows asked at once by one person than may wait leave another person served", async () => {
     const pipeline = world.server.services.pipeline;
     const limits = pipeline.limits;
     const before = { perUser: limits.perUser, userQueueLength: limits.userQueueLength };
     Object.assign(limits, { perUser: 1, userQueueLength: 3 });
     try {
       let settled = 0;
-      const queries = Array.from({ length: 20 }, (_, n) => world.native(SECONDS(n)));
+      const queries = Array.from({ length: 6 }, (_, n) => world.native(SECONDS(n)));
       const sealed = await Promise.all(queries.map(sealedFor));
       const flood = queries.map((query, n) =>
         runEvents(world.clients.analyst, runRoutes.queryWindow, {
@@ -1786,7 +1776,7 @@ describe("one person scrolling", () => {
       );
       expect(served.result.rowCount).toBe(50);
       // The viewer was answered while the analyst's windows still waited or ran.
-      expect(settled).toBeLessThan(20);
+      expect(settled).toBeLessThan(6);
       const outcomes = (await Promise.all(flood)).map((events) => {
         const answered = windowOutcome(events);
         return "error" in answered ? answered.error.code : "answered";

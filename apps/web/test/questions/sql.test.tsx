@@ -112,6 +112,20 @@ describe("a SQL question on a phone", () => {
       (window as Happy).happyDOM?.setViewport({ width: 1024, height: 768 });
     }
   });
+
+  it("lists the tables and their fields in the dialog Tables opens", async () => {
+    (window as Happy).happyDOM?.setViewport({ width: 390, height: 844 });
+    try {
+      openQuestion(shop(), NEW_SQL);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Tables" }));
+      const tables = within(await screen.findByRole("dialog", { name: "Tables" }));
+      await user.click(await tables.findByRole("button", { name: "Fields of orders" }));
+      expect(await tables.findByRole("button", { name: /^status/ })).toBeDefined();
+    } finally {
+      (window as Happy).happyDOM?.setViewport({ width: 1024, height: 768 });
+    }
+  });
 });
 
 describe("a new SQL query", () => {

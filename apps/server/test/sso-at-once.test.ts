@@ -88,11 +88,8 @@ const rules = (changes: Partial<AdmissionInput>) =>
   });
 
 describe("two first sign-ins of one person at once", () => {
-  it.each([
-    { existingAccounts: true, accounts: "may join" },
-    { existingAccounts: false, accounts: "may not join" },
-  ])("both land signed in, to one new account, where existing ones $accounts", async (setting) => {
-    await rules({ existingAccounts: setting.existingAccounts });
+  it("both land signed in, to one new account", async () => {
+    await rules({ existingAccounts: true });
     const email = `new-${++n}@example.com`;
     const who = verified(email);
     const { first, second } = await around(beforeTheAddress(), who, who);

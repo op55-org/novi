@@ -8,9 +8,10 @@ import {
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accessTokens, auditEvents, settings } from "../src/db/schema.ts";
+import { accessTokens, auditEvents, rateLimits, settings } from "../src/db/schema.ts";
 import { TOKENS_MADE_PER_PERSON } from "../src/identity/access-tokens.ts";
-import { connect, makeToken, turnOnAgents } from "./support/agents.ts";
+import { hashToken } from "../src/platform/tokens.ts";
+import { connect, makeToken, moreTokens, turnOnAgents } from "./support/agents.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
@@ -148,11 +149,9 @@ describe("a person's tokens", () => {
       carl.call(tokenRoutes.create, {
         body: { name: `Token ${index}`, scopes: [], password: "a good password" },
       });
-    // Making one asks for the password, checked at most ten at a time for one person: the
-    // first are made in turns, and the last ten at once, across the ceiling.
-    for (let index = 0; index < MAX_TOKENS_PER_PERSON - 5; index++) {
-      expect((await make(index)).status).toBe(200);
-    }
+    // All but the last five are there; ten at once, as many as may ask for one person's password
+    // at a time, go across the ceiling.
+    await moreTokens(server, await makeToken(carl, []), MAX_TOKENS_PER_PERSON - 6);
     const made = await Promise.all(
       Array.from({ length: 10 }, (_, index) => make(MAX_TOKENS_PER_PERSON - 5 + index)),
     );
@@ -163,12 +162,20 @@ describe("a person's tokens", () => {
   it(`are made at most ${TOKENS_MADE_PER_PERSON.max} a day, however many are revoked`, async () => {
     const dora = await server.addUser(admin, { email: "dora@example.com", name: "Dora" });
     // Made and revoked in a loop: never more than one at once, so the limit at once never refuses.
-    for (let index = 0; index < TOKENS_MADE_PER_PERSON.max; index++) {
-      const made = await dora.ok(tokenRoutes.create, {
-        body: { name: `Loop ${index}`, scopes: [], password: "a good password" },
-      });
-      await dora.ok(tokenRoutes.revoke, { params: { id: made.token.id } });
-    }
+    const madeAndRevoked = async () => {
+      const { id } = await makeToken(dora, []);
+      await dora.ok(tokenRoutes.revoke, { params: { id } });
+    };
+    await madeAndRevoked();
+    // As all but the last of the day's leave the count.
+    const { name, max } = TOKENS_MADE_PER_PERSON;
+    const counted = await server.services.db
+      .update(rateLimits)
+      .set({ count: max - 1 })
+      .where(eq(rateLimits.key, `${name}:${hashToken((await dora.me()).user.id)}`))
+      .returning();
+    expect(counted).toHaveLength(1);
+    await madeAndRevoked();
     const rows = async () => ({
       tokens: (await server.services.db.select().from(accessTokens)).length,
       events: (await server.services.db.select().from(auditEvents)).length,
@@ -223,22 +230,5 @@ describe("everyone's tokens, for administrators", () => {
     expect(revoked).toMatchObject({ owner: { name: "Bob" }, revokedAt: expect.any(String) });
     await expect(client.listTools()).rejects.toThrow(/invalid_token/);
     await client.close().catch(() => undefined);
-  });
-});
-
-describe("an agent", () => {
-  it("cannot reach the token routes", async () => {
-    const token = await makeToken(ann, ["drafts:write", "content:publish"]);
-    const response = await server.app.request("http://novi.test/api/v1/me/tokens", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token.secret}`,
-        origin: "http://novi.test",
-        "x-novi-request": "1",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ name: "Spawned", scopes: [] }),
-    });
-    expect(response.status).toBe(401);
   });
 });

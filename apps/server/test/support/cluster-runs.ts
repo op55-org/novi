@@ -11,6 +11,7 @@ import { sql } from "drizzle-orm";
 import { vi } from "vitest";
 import { rowsOf } from "../../src/db/database.ts";
 import type { Cluster, Person } from "./cluster.ts";
+import type { LargeAnswer } from "./counting-driver.ts";
 import { ORIGIN } from "./server.ts";
 
 /** What a run on a cluster answered: its result, or its error. */
@@ -47,6 +48,25 @@ export async function run(
     if (event.type === "error") error = event.error;
   }
   return { result, error };
+}
+
+/** What an answer came to: its error, how many rows it has, and whether it was cut. */
+export const whole = (answer: Answer) => [
+  answer.error,
+  answer.result?.rowCount,
+  answer.result?.truncated,
+];
+
+/** Gives the source's statements large answers: those whose text or values hold a marker. */
+export function answerLarge(on: Cluster, answers: Record<string, LargeAnswer>): void {
+  on.source.large = (text, params) => {
+    for (const [marker, answer] of Object.entries(answers)) {
+      if (text.includes(`'${marker}'`) || params.some((value) => String(value) === marker)) {
+        return answer;
+      }
+    }
+    return null;
+  };
 }
 
 /** Starts an ad-hoc run and reads its stream by hand, so the test can close it. */

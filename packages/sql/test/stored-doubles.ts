@@ -89,18 +89,21 @@ export const FILTERS: [string, Expr, (value: number | null) => boolean][] = [
 /** Infinities of each sign and not a number, which `dim` and `facts` hold beside their keys. */
 const SPECIAL = [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN];
 
-/** `dim`, 1,000 keys, and `facts`, 10,000 rows of them, each with the values that are not finite. */
-export async function createJoined(engine: Engine): Promise<void> {
+/** `dim`, as many `keys`, and `facts`, `rows` of them, each with the values that are not finite. */
+export async function createJoined(
+  engine: Engine,
+  { keys, rows }: { keys: number; rows: number },
+): Promise<void> {
   const type = engine.descriptor.types.double;
   await engine.create(
     "dim",
     [["x", type]],
-    [...Array.from({ length: 1000 }, (_, n) => [n]), ...SPECIAL.map((value) => [value])],
+    [...Array.from({ length: keys }, (_, n) => [n]), ...SPECIAL.map((value) => [value])],
   );
   await engine.create(
     "facts",
     [["x", type]],
-    [...Array.from({ length: 10_000 }, (_, n) => [n % 1000]), ...SPECIAL.map((value) => [value])],
+    [...Array.from({ length: rows }, (_, n) => [n % keys]), ...SPECIAL.map((value) => [value])],
   );
 }
 

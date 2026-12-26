@@ -153,6 +153,9 @@ forEachEngine(({ engines, descriptor, it }) => {
         }
       });
 
+      // The other operators are these two moved by a millisecond, however the column's type is known.
+      if (operator !== "=" && operator !== "<") continue;
+
       // Where the dialect tells times finer than milliseconds by their type, a type it was not told may be one.
       it(`compares ${kind} of a type not known by its millisecond: ${operator}`, async (context) => {
         if (isLacking(fine)) {

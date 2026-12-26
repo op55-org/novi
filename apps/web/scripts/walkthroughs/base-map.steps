@@ -22,7 +22,7 @@
   eval=(async () => { const response = await fetch("/api/v1/settings/base-map", { credentials: "omit" }); const data = await response.json(); if (Object.keys(data).join() !== "baseMap") throw new Error("Expected only the public map setting."); if (data.baseMap.attribution.text !== "© Bay tiles") throw new Error("The public map credit differs."); })()
   expect=css=.viz-chart canvas
   expect=role=button[name="Zoom in"]
-  wait=400
+  settle
   tree=question::.viz-chart
   shot=02-map
   stand-in=check
@@ -32,7 +32,6 @@
   click=role=button[name="Zoom in"]
   click=role=button[name="Zoom in"]
   click=role=button[name="Pan right"]
-  wait=400
   shot=03-zoom
   click=role=button[name="Download"]
   expect=text=Pictures use country outlines without the street map.
@@ -62,12 +61,10 @@
   expect-none=role=region[name="Shops"] >> role=button[name="Map controls"]
   # A card narrower than the row of buttons offers the same ones in a menu.
   hover=role=region[name="Bay"]
-  wait=500
   click=role=region[name="Bay"] >> role=button[name="Map controls"]
   expect=role=region[name="Bay"] >> role=menuitem[name="Zoom out"]
   click=role=region[name="Bay"] >> role=menuitem[name="Zoom in"]
   expect-none=role=region[name="Bay"] >> role=menuitem[name="Zoom in"]
-  wait=500
   # Nearby cards can prepare their answer without requesting any tiles.
   expect=role=region[name="Further south"] >> css=.viz-chart
   expect-none=role=region[name="Further south"] >> css=canvas
@@ -82,8 +79,7 @@
   wait=400
   eval=if (window.scrollY !== Number(document.body.dataset.scrolled)) throw new Error("Zoom scrolled the page.")
   wheel=300
-  wait=400
-  eval=if (window.scrollY <= Number(document.body.dataset.scrolled)) throw new Error("The map took the page's wheel.")
+  until=if (window.scrollY <= Number(document.body.dataset.scrolled)) throw new Error("The map took the page's wheel.")
   scroll=role=region[name="Further south"]
   expect=role=region[name="Further south"] >> role=link[name="© Bay tiles"]
   wait=400
@@ -96,7 +92,6 @@
   expect=css=.viz__notice >> text=/The street map did not load/
   expect=css=.viz-chart svg path
   expect-none=role=link[name="© Bay tiles"]
-  wait=500
-  eval=if (document.querySelectorAll(".viz-chart svg path").length < 5) throw new Error("No country outlines.")
+  until=if (document.querySelectorAll(".viz-chart svg path").length < 5) throw new Error("No country outlines.")
   eval=if (document.querySelectorAll(".viz__notice").length !== 1) throw new Error("Expected one notice.")
   shot=06-offline

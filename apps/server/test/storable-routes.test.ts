@@ -134,7 +134,7 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
       fresh = engine === "PostgreSQL" ? await freshDatabase() : null;
       server = await createTestServer(fresh ? { database: await fresh.open() } : {});
       admin = await server.setupAdmin();
-    }, 120_000);
+    });
     afterAll(async () => {
       await server?.stop();
       await fresh?.drop();
@@ -214,7 +214,7 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
       expect(wrong).toEqual([]);
       expect(failures()).toEqual([]);
       expect(JSON.stringify(server.logs.lines)).not.toContain(MARK);
-    }, 240_000);
+    });
 
     it("refuses a name inside what is sent as it does a value, without the name", async () => {
       const key = await admin.fails(
@@ -265,7 +265,7 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
         expect(answer).toMatch(/… \(cut, [\d,]+ characters in full\)/);
         expect(answer.length).toBeLessThan(50_000);
       }
-    }, 60_000);
+    });
 
     it("refuses a body whose bytes are not UTF-8, which would become other text", async () => {
       const latin1 = Buffer.from(`{"name":"Caf\xe9","description":"${MARK}"}`, "latin1");
@@ -321,7 +321,7 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
         await ask(path);
       expect(JSON.stringify(server.logs.lines)).not.toContain(MARK);
       expect(failures()).toEqual([]);
-    }, 120_000);
+    });
 
     it("reads an address that is text as it was written, percent signs and all", async () => {
       const found = async (search: string) => {
@@ -346,22 +346,23 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
     });
 
     it("tells a password that no one can have what a wrong one is told", async () => {
-      for (const password of ["correct horse\0", "correct horse\ud83d"]) {
-        const visitor = server.client({ ip: "198.51.100.21" });
-        const error = await visitor.fails(
-          authRoutes.signIn,
-          { body: { email: "admin@example.com", password } },
-          "unauthenticated",
-        );
-        expect(error.message).toBe(
-          "That email and password do not match an active account. Check them and try again.",
-        );
-        const current = await admin.fails(
+      const told = async (password: string) => [
+        await server
+          .client({ ip: "198.51.100.21" })
+          .fails(
+            authRoutes.signIn,
+            { body: { email: "admin@example.com", password } },
+            "unauthenticated",
+          ),
+        await admin.fails(
           meRoutes.changePassword,
           { body: { currentPassword: password, newPassword: "another good one" } },
           "forbidden",
-        );
-        expect(current.message).toBe("Your current password is not right.");
+        ),
+      ];
+      const wrong = (await told("not the password")).map((error) => error.message);
+      for (const password of ["correct horse\0", "correct horse\ud83d"]) {
+        expect((await told(password)).map((error) => error.message)).toEqual(wrong);
         const chosen = await admin.fails(
           meRoutes.changePassword,
           { body: { currentPassword: "correct horse", newPassword: password } },
@@ -431,6 +432,6 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
         const saved = await admin.ok(dashboardRoutes.get, { params: { id: made.id } });
         expect(saved.cards[0], name).toMatchObject({ kind: "text", text });
       }
-    }, 120_000);
+    });
   });
 }

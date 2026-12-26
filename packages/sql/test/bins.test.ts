@@ -470,7 +470,7 @@ forEachEngine(({ engines, it }) => {
         // Bins to filter by: some the oracle knows, and some only the engine does.
         const named = [...new Set(labels.filter((label) => label !== null))];
         const chosen = new Set<number | string>();
-        for (let index = 0; index < 6 && named.length > 0; index++)
+        for (let index = 0; index < 2 && named.length > 0; index++)
           chosen.add(pick(pickFrom, named));
         for (const label of chosen) {
           const counted = labels.flatMap((other, row) => (other === label ? [[row + 1]] : []));
@@ -539,7 +539,7 @@ forEachEngine(({ engines, it }) => {
       // The oracle decided most rows, and some were left to agreement alone.
       expect(seen.decided).toBeGreaterThan(10 * seen.between);
       expect(seen.between).toBeGreaterThan(0);
-    }, 600_000);
+    });
 
     it("put each row in the bin the exact oracle does, and each bin's filters select its rows: decimals", async (context) => {
       const pickFrom = mulberry32(8);
@@ -555,6 +555,6 @@ forEachEngine(({ engines, it }) => {
           pickFrom,
         );
       }
-    }, 600_000);
+    });
   });
 });

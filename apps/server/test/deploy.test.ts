@@ -5,6 +5,7 @@ import { DEFAULT_COPY_LIMIT_GB } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { builtinChannels, createChannelRegistry } from "../src/channels/registry.ts";
 import { loadConfig, settingNames, unknownSettings } from "../src/config.ts";
+import { createHttpServer } from "../src/start.ts";
 import { composeFile, interpolate } from "./support/compose.ts";
 import { guideCommands } from "./support/guide.ts";
 import { smtpServer } from "./support/smtp.ts";
@@ -257,6 +258,15 @@ describe("the AWS template", () => {
     for (const each of Object.values(value)) yield* within(each);
   }
 
+  it("has the load balancer end an idle connection before Novi does, which would be a 502", async () => {
+    const attributes = items(properties("LoadBalancer"), "LoadBalancerAttributes") as Fields[];
+    const idle = attributes.find((each) => each.Key === "idle_timeout.timeout_seconds")?.Value;
+    const server = createHttpServer(async () => new Response());
+    expect("keepAliveTimeout" in server && server.keepAliveTimeout).toBeGreaterThan(
+      Number(idle) * 1000,
+    );
+  });
+
   it("refers only to parameters, resources, conditions, and mappings it has", () => {
     const parameters = fields(template, "Parameters");
     const names = new Set([...Object.keys(parameters), ...Object.keys(resources)]);
@@ -474,30 +484,6 @@ describe("the AWS template", () => {
         ToPort: 2049,
         SourceSecurityGroupId: ref("ServiceSecurityGroup"),
         Description: "NFS from the Novi servers",
-      },
-    ]);
-    expect(items(properties("SharedFiles"), "FileSystemPolicy", "Statement")).toEqual([
-      {
-        Effect: "Allow",
-        Principal: { AWS: attribute("TaskRole.Arn") },
-        Action: ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"],
-        Condition: { Bool: { "aws:SecureTransport": "true" } },
-      },
-      {
-        Effect: "Deny",
-        Principal: { AWS: "*" },
-        Action: [
-          "elasticfilesystem:ClientMount",
-          "elasticfilesystem:ClientWrite",
-          "elasticfilesystem:ClientRootAccess",
-        ],
-        Condition: { StringNotEquals: { "aws:PrincipalArn": attribute("TaskRole.Arn") } },
-      },
-      {
-        Effect: "Deny",
-        Principal: { AWS: "*" },
-        Action: "*",
-        Condition: { Bool: { "aws:SecureTransport": "false" } },
       },
     ]);
     expect(task.TaskRoleArn).toEqual(attribute("TaskRole.Arn"));

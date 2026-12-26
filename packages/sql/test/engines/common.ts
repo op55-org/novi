@@ -40,10 +40,3 @@ export const LOUD_UUID = (UUIDS[0] as string).toUpperCase();
 export const IPV4 = ["10.0.0.10", "10.0.0.2", "9.0.0.1", null];
 /** Labels of an enum declared `z`, `a`, `m`: the type's order is not the text's. */
 export const MOODS = ["z", "a", "m", null];
-
-/**
- * Why a filter an index serves is not timed: the index reads its rows in a
- * tenth of a millisecond, so the time is the statement's planning.
- */
-export const INDEX_READ =
-  "an index reads its rows in a tenth of a millisecond: the time is the statement's planning, not its reading";

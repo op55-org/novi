@@ -126,7 +126,6 @@ describe("a filter on a time of day, before the question is answered", () => {
     openQuestion(api, `/question/${ID}`);
     await waitFor(() => expect(api.runs).toHaveLength(1));
     await waitFor(() => expect(settings.count()).toBe(1));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(screen.queryByRole("button", { name: /^Filter: / })).toBeNull();
     act(() => settings.end());
     await screen.findByRole("button", {

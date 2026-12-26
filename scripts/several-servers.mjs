@@ -8,7 +8,7 @@
 //   node scripts/several-servers.mjs [--only <list>] [--lanes <n>] [--keep]
 //
 //   --only <list>   checks by name, comma-separated (default: all)
-//   --lanes <n>     checks run at the same time (default: 1), the last named
+//   --lanes <n>     checks run at the same time (default: 4), the last named
 //                   first, which is the longest: most of a check is waiting
 //                   (for a lease, a suspension, a slow statement), and each
 //                   has databases and servers of its own
@@ -2417,7 +2417,7 @@ async function main() {
     process.exit(2);
   }
   const lanesAt = args.indexOf("--lanes");
-  const lanes = lanesAt >= 0 ? Number(args[lanesAt + 1]) : 1;
+  const lanes = lanesAt >= 0 ? Number(args[lanesAt + 1]) : 4;
   if (!Number.isInteger(lanes) || lanes < 1) {
     console.error("--lanes takes how many checks run at the same time: 1 or more.");
     process.exit(2);

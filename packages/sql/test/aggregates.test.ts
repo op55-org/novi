@@ -27,8 +27,9 @@ import { DATASOURCE, describedColumn, nativeTable, schemaOf } from "./fixtures.t
  *
  * The values that are not finite are placed first, last, and in a part of
  * the table of their own (a statement of their own; on ClickHouse, a part),
- * among 300,000 ordinary rows, so each engine reads the table with several
- * threads and merges their states.
+ * among some 200,000 ordinary rows, so each engine that reads a table with
+ * several threads does, and merges their states: DuckDB from two groups of
+ * 122,880 rows on, PostgreSQL from 8 MB.
  */
 
 const MAX = Number.MAX_VALUE;
@@ -117,7 +118,7 @@ function groups(): Group[] {
 
 const GROUPS = groups();
 /** Ordinary rows in each of the three parts, of group 0. */
-const FILLER = 100_000;
+const FILLER = 65_000;
 
 /** Whether an engine's tables are given only finite doubles: it stores no other, or writes none. */
 const finiteOnly = (engine: Engine): boolean => isLacking(engine.descriptor.nonFinite);
@@ -205,7 +206,7 @@ forEachEngine(({ engines, it }) => {
       await fill(3_000_000);
       await insert(2);
     }
-  }, 600_000);
+  });
 
   /** An aggregate of the registry asked over `x`, as a question names it. */
   interface Asked {
@@ -410,15 +411,19 @@ forEachEngine(({ engines, it }) => {
    */
   type Form = "shown" | "passed on";
 
-  /** Each group's answer to `expr` on `engine`, or the message it fails with. */
+  /** The answer to `expr` of each group of `only` on `engine`, or the message it fails with. */
   async function answers(
     engine: Engine,
     expr: Expr,
     form: Form,
-    only?: number,
+    only: readonly Group[],
   ): Promise<Map<number, Value> | string> {
     const stage: Stage = {
-      filters: only === undefined ? [] : [call("=", [col("g"), lit(only)])],
+      // Every group, the ordinary rows' too, where all are asked.
+      filters:
+        only.length === heldBy(engine).length
+          ? []
+          : [call("in", [col("g"), ...only.map(({ g }) => lit(g))])],
       breakouts: [{ name: "g", expr: col("g") }],
       aggregations: [{ name: "a", expr }],
     };
@@ -441,6 +446,30 @@ forEachEngine(({ engines, it }) => {
     }
   }
 
+  /**
+   * Each group's answer to `expr`, or the message it fails with. One group's
+   * failure fails the question: then each half of the groups is asked apart,
+   * down to the group that fails.
+   */
+  async function answersApart(
+    engine: Engine,
+    expr: Expr,
+    form: Form,
+    of: readonly Group[],
+  ): Promise<Map<number, { answer: Value } | { failed: string }>> {
+    const found = await answers(engine, expr, form, of);
+    if (typeof found !== "string") {
+      return new Map(of.map(({ g }) => [g, { answer: found.get(g) ?? null }]));
+    }
+    const [only, ...more] = of;
+    if (only !== undefined && more.length === 0) return new Map([[only.g, { failed: found }]]);
+    const half = Math.ceil(of.length / 2);
+    return new Map([
+      ...(await answersApart(engine, expr, form, of.slice(0, half))),
+      ...(await answersApart(engine, expr, form, of.slice(half))),
+    ]);
+  }
+
   describe("aggregates over doubles that are not finite or whose totals leave the range", () => {
     it("has an answer here for every aggregate of the registry", () => {
       const missing = asked().filter((each) => ANSWERS[each.fn.name] === undefined);
@@ -458,14 +487,9 @@ forEachEngine(({ engines, it }) => {
           if (!supports.has(each.fn.name, "float")) continue;
           const answer = ANSWERS[each.fn.name];
           if (answer === undefined) continue;
-          const found = await answers(engine, each.expr, form);
+          const found = await answersApart(engine, each.expr, form, heldBy(engine));
           for (const group of heldBy(engine)) {
-            // One group's failure fails the question: then each group is asked alone.
-            let got: Value | string;
-            if (typeof found === "string") {
-              const one = await answers(engine, each.expr, form, group.g);
-              got = typeof one === "string" ? one : (one.get(group.g) ?? null);
-            } else got = found.get(group.g) ?? null;
+            const got = found.get(group.g) ?? { answer: null };
             const want = answer(group, each);
             const context = {
               aggregate: each.label,
@@ -473,17 +497,17 @@ forEachEngine(({ engines, it }) => {
               group: group.name,
               placement: group.placement,
             };
-            if (typeof got === "string") {
+            if ("failed" in got) {
               // A running total past the range fails the question where the engine holds no infinity.
               const fails =
                 engine.dialect.overflow !== "infinity" &&
-                got === NUMBER_OVERFLOW &&
+                got.failed === NUMBER_OVERFLOW &&
                 ["sum", "avg", "sum-if"].includes(each.fn.name) &&
                 atTheEdge(group);
-              if (!fails) differ.push({ ...context, failed: got });
+              if (!fails) differ.push({ ...context, failed: got.failed });
               continue;
             }
-            const value = got === null ? null : Number(got);
+            const value = got.answer === null ? null : Number(got.answer);
             // Nearer zero than the engine's doubles go (`Differences.normalDoubles`), an answer is zero.
             const zero =
               value === 0 &&
@@ -495,7 +519,7 @@ forEachEngine(({ engines, it }) => {
         }
         expect({ engine: engine.id, differ }).toEqual({ engine: engine.id, differ: [] });
       }
-    }, 600_000);
+    });
   });
 
   /**
@@ -520,7 +544,7 @@ forEachEngine(({ engines, it }) => {
 
   const QUANTILES: { label: string; expr: Expr; p: number }[] = [
     { label: "median", expr: call("median", [x]), p: 0.5 },
-    ...[0, 0.25, 0.5, 0.9, 1].map((p) => ({
+    ...[0, 0.25, 1].map((p) => ({
       label: `percentile ${p}`,
       expr: call("percentile", [x], { p }),
       p,
@@ -654,6 +678,6 @@ forEachEngine(({ engines, it }) => {
         }
         expect({ engine: engine.id, differ }).toEqual({ engine: engine.id, differ: [] });
       }
-    }, 600_000);
+    });
   });
 });

@@ -82,7 +82,7 @@ beforeAll(async () => {
     if (!view.cacheHit) statements.executed++;
     return undefined;
   });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 const overOrders = (expr: Expr, stage: Stage = {}): StructuredQuery => ({
@@ -518,7 +518,7 @@ describe("over several data sources", () => {
   let combined: CombinedWorld;
   beforeAll(async () => {
     combined = await buildCombinedWorld();
-  }, 120_000);
+  });
   afterAll(() => combined?.stop());
 
   const withTiers = (grouping: Expr, filters: Expr[]): StructuredQuery => ({

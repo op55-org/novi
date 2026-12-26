@@ -70,7 +70,7 @@ beforeAll(async () => {
   world = await buildSampleWorld();
   const found = await tablesWithFields(world.clients.admin, world.ids.source);
   tables = Object.fromEntries(found.map((table) => [table.name, table.id]));
-}, 120_000);
+});
 afterAll(async () => world?.stop());
 
 const grant = (

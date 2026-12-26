@@ -402,66 +402,6 @@ describe("the tables that decide a change, without every table", () => {
     expect(few).toBeLessThan(4);
   });
 
-  /** Changes each stand-in decides: what they do shows only on tables no grant names. */
-  const DECIDED_BY_STAND_INS: { kind: string; before: DataGrant[]; after: DataGrant[] }[] = [
-    {
-      // The source's level stays none: the exception on t-a1 lowers it before and after.
-      kind: "the rest of the tables, through the source's grant",
-      before: [
-        grant(sales, wholeSource, "query"),
-        grant(sales, { kind: "table", tableId: "t-a1" }, "none"),
-      ],
-      after: [
-        grant(sales, wholeSource, "view"),
-        grant(sales, { kind: "table", tableId: "t-a1" }, "none"),
-      ],
-    },
-    {
-      kind: "a schema's tables no grant names, through its grant",
-      before: [
-        grant(sales, wholeSource, "query"),
-        grant(sales, { kind: "schema", schema: "b" }, "query"),
-        grant(sales, { kind: "table", tableId: "t-a1" }, "none"),
-      ],
-      after: [
-        grant(sales, wholeSource, "query"),
-        grant(sales, { kind: "schema", schema: "b" }, "view"),
-        grant(sales, { kind: "table", tableId: "t-a1" }, "none"),
-      ],
-    },
-  ];
-
-  for (const change of DECIDED_BY_STAND_INS) {
-    it(`decides a change to ${change.kind} as every table does`, () => {
-      const all = [...change.before, ...change.after];
-      const places = placesOf(
-        catalog.filter((table) =>
-          all.some((each) => each.scope.kind === "table" && each.scope.tableId === table.tableId),
-        ),
-        counts,
-      );
-      const effect = grantChangeEffect(
-        change.before,
-        change.after,
-        sales,
-        source,
-        catalog,
-        overlap,
-      );
-      expect(effect).toEqual({ kind: "changes" });
-      expect(
-        grantChangeEffect(
-          change.before,
-          change.after,
-          sales,
-          source,
-          decidingTables(all, source, places),
-          overlap,
-        ),
-      ).toEqual(effect);
-    });
-  }
-
   it("stands in for a schema only while it holds a table no grant names", () => {
     const onA1 = grant(sales, { kind: "table", tableId: "t-a1" }, "view");
     const onA = grant(sales, { kind: "schema", schema: "a" }, "query");

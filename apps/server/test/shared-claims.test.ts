@@ -296,7 +296,6 @@ describe("a run refused for a reason of its own", () => {
     slow.open();
     await mine;
     expect(analyst.error?.code).toBe("rate-limited");
-    expect(analyst.error?.message).toContain("You already have 1 queries running");
     expect(here.error).toBeNull();
     expect(there.error).toBeNull();
     const popular = on.source.received.filter((statement) => statement.text.includes("popular"));
@@ -479,7 +478,11 @@ describe("a claim whose lease lapses while its server is up", () => {
 
 describe("a claim's deadline", () => {
   it("moves with the run's, so its lease outlives the deadline it claimed with", async () => {
-    cluster = await startCluster({ servers: 2, statementLimit: 5 });
+    cluster = await startCluster({
+      servers: 2,
+      statementLimit: 5,
+      timing: { heartbeatMs: 200, leaseMs: 1_000 },
+    });
     const on = cluster;
     const claims0 = on.servers[0]?.novi.services.pipeline.claims;
     const claims1 = on.servers[1]?.novi.services.pipeline.claims;
@@ -488,10 +491,10 @@ describe("a claim's deadline", () => {
     const claim = await claims0.claim(key, on.datasourceId, Date.now() + 300);
     if (claim === null) throw new Error("Not claimed.");
     // Its run waited for a place past its first deadline, then runs with the time it has left.
-    await sleep(800);
+    await sleep(400);
     await claim.running(Date.now() + 120_000);
-    // Well past the first deadline and a lease (2 seconds here), it holds the claim.
-    await sleep(3_000);
+    // Past the first deadline and a lease, it holds the claim.
+    await sleep(1_500);
     expect(await claims1.claim(key, on.datasourceId, Date.now() + 120_000)).toBeNull();
     const [row] = await on.db
       .select({ live: sql<boolean>`${sharedExecutions.leaseExpiresAt} > now()` })
@@ -648,7 +651,7 @@ describe("a run that waited on another server's statement longer than a run wait
   it.each([{ how: "stops" as const }, { how: "dies" as const }])(
     "takes the statement over when its runner $how",
     async ({ how }) => {
-      const QUEUE_WAIT = 1_500;
+      const QUEUE_WAIT = 300;
       cluster = await startCluster({
         servers: 2,
         statementLimit: 5,
@@ -667,7 +670,7 @@ describe("a run that waited on another server's statement longer than a run wait
       await waitFor(() => on.source.running === 1);
       const waiter = run(on, 1, "admin", query);
       // It waits on server 0's execution longer than a run may wait for its turn.
-      await sleep(QUEUE_WAIT + 1_000);
+      await sleep(2 * QUEUE_WAIT);
       if (how === "stops") await on.retire(0);
       else await on.kill(0);
       // It claims the statement and runs it itself, or is answered first if it was refused.

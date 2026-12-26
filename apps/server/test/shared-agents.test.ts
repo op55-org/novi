@@ -128,7 +128,6 @@ for (const database of CLUSTER_DATABASES) {
         value: {
           error: {
             code: "query-cancelled",
-            message: "Novi's server is restarting, which stopped this query. Run it again.",
             retryAfterSeconds: 2,
           },
         },

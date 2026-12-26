@@ -31,7 +31,7 @@ const SLOW =
 const MANY =
   "with recursive c(x) as (select 1 union all select x + 1 from c where x < 100000000) select x, printf('%0100d', x) as pad from c";
 /** How long the server answers not ready before it stops serving, in seconds. */
-const NOT_READY_SECONDS = 5;
+const NOT_READY_SECONDS = 3;
 
 let child: ChildProcess | null = null;
 let dataDir: string | null = null;
@@ -236,8 +236,5 @@ describe("a server that stops with a run and a download in flight", () => {
     } finally {
       await database.close();
     }
-    console.info(
-      `Stopping with a SQLite statement and a download in flight took ${Math.round(tookMs)} ms, not ready for ${NOT_READY_SECONDS * 1000} of them; the process ended by ${ending.signal ?? `exit code ${ending.code}`}.`,
-    );
   });
 });

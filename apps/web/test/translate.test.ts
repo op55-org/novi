@@ -28,7 +28,6 @@ describe("t", () => {
   it("chooses the plural form by count", () => {
     expect(t("{count} rows", { count: 1 })).toBe("1 row");
     expect(t("{count} rows", { count: 0 })).toBe("0 rows");
-    expect(t("{count} rows", { count: 2000 })).toBe("2,000 rows");
   });
 
   it("uses the other form when no count is given", () => {

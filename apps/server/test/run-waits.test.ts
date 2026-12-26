@@ -24,6 +24,7 @@ import { scopeFor } from "../src/pipeline/scope.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
 import { Pictures } from "../src/subscriptions/pictures.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
+import "./support/drawing.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import {
   buildSampleWorld,

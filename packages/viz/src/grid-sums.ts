@@ -212,6 +212,7 @@ export class ExactPivot extends RowPivot {
       indexOf: (value) => snapshot.indexOf(value),
       column: (id) => snapshot.column(id),
       cell: (row, index) => snapshot.cell(row, index),
+      size: (row, index) => snapshot.size(row, index),
       result,
       value,
       columnTotal: (index, name) => value(-1, index, name) ?? NaN,

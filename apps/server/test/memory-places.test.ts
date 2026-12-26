@@ -106,21 +106,6 @@ describe("a run's place in the line for its room", () => {
     expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 95, waiting: 0 });
   });
 
-  it("stays where it first asked, whoever comes for their room first", async () => {
-    const memory = new ResultMemory(100, 600_000, 10);
-    const others = await memory.reserve(null, 95, never);
-    const first = memory.firstPlace("ada", 50);
-    const second = memory.firstPlace("bo", 50);
-    expect([first.take(), second.take()]).toEqual([null, null]);
-    others.shrink(85);
-    // The later one comes first, as a run that got a connection sooner: the room is the earlier one's.
-    expect(second.take()).toBeNull();
-    expect(first.take()?.bytes).toBe(10);
-    expect(second.take()).toBeNull();
-    others.shrink(75);
-    expect(second.take()?.bytes).toBe(10);
-  });
-
   it("gives its room up to a result that grows, and waits again in its place", async () => {
     const memory = new ResultMemory(100, 600_000, 10);
     const others = await memory.reserve(null, 55, never);

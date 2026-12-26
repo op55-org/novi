@@ -3,7 +3,7 @@ import { outputColumns, resolve, transferChecks } from "@novi/query";
 import { expect } from "vitest";
 import { compile } from "../src/index.ts";
 import { CLICKHOUSE } from "./engines/clickhouse.ts";
-import { REGISTERED } from "./engines/index.ts";
+import { DESCRIPTORS } from "./engines/index.ts";
 import { SQLITE } from "./engines/sqlite.ts";
 import { forEachEngine } from "./engines.ts";
 import { tableQuery } from "./fixtures.ts";
@@ -61,7 +61,7 @@ for (const [descriptor, guard, first] of [
 }
 
 /** Texts are checked on their way by a statement's own means, which may add to them. */
-const CHECKED = REGISTERED.filter(({ dialect }) =>
+const CHECKED = DESCRIPTORS.filter(({ dialect }) =>
   dialect.keyTypes.some(
     (type) => type.baseType === "string" && typeof type.keepsKeyOnTransfer === "string",
   ),

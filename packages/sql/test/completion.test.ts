@@ -1,9 +1,9 @@
 import { sqlCompletion, sqlName } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { postgres } from "../src/index.ts";
-import { REGISTERED } from "./engines/index.ts";
+import { DESCRIPTORS } from "./engines/index.ts";
 
-describe.each(REGISTERED)("catalog completion in $id", ({ dialect }) => {
+describe.each(DESCRIPTORS)("catalog completion in $id", ({ dialect }) => {
   const syntax = dialect.syntax;
   const folds = syntax.identifierCase;
   /** The catalog's name a bare word of ASCII letters names. */

@@ -9,7 +9,7 @@ import {
   ROOT_COLLECTION_ID,
   trashRoutes,
 } from "@novi/core";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { makeGroup, revisionOf, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
@@ -44,13 +44,16 @@ interface Thing {
 
 describe("what `actions` says against what the routes do", () => {
   let world: World;
+  let admin: TestClient;
+  /** Each thing, by the name its test has, and who tries what on it. */
+  const table = new Map<string, { item: Thing; people: { who: string; client: TestClient }[] }>();
+  /** Someone who may edit a collection but not one inside it, and that collection. */
+  let allButOne: { client: TestClient; id: string };
+  let ownQuestions: string[];
+
   beforeAll(async () => {
     world = await buildWorld();
-  });
-  afterAll(() => world.server.stop());
-
-  it("agrees for every person, on everything, everywhere it can be", async () => {
-    const admin = world.admin;
+    admin = world.admin;
     const group = async (name: string) => {
       const id = await makeGroup(admin, name);
       const client = await world.server.addUser(admin, {
@@ -222,188 +225,210 @@ describe("what `actions` says against what the routes do", () => {
       { who: "viewer", client: world.viewer },
     ];
 
-    const said = async (client: TestClient, item: Thing): Promise<ContentActions | null> => {
-      const got = await client.call(routesOf[item.kind].get as typeof collectionRoutes.get, {
-        params: { id: item.id },
-      });
-      if (got.status === 200) return (got.body as { actions: ContentActions }).actions;
-      if (item.parent) {
-        const listed = await client.call(collectionRoutes.items, {
-          params: { id: item.parent },
-          query: { limit: 100 },
-        });
-        if (listed.status === 200) {
-          const found = (
-            listed.body as { items: { id: string; actions: ContentActions }[] }
-          ).items.find((each) => each.id === item.id);
-          if (found) return found.actions;
-        }
-      }
-      return null;
-    };
+    for (const item of things) table.set(item.label, { item, people });
+    for (const item of personalThings) table.set(item.label, { item, people: personalPeople });
+    for (const item of rootThings) table.set(item.label, { item, people: rootPeople });
+    allButOne = { client: E.client, id: H.id };
+    ownQuestions = [O.id, Ot.id, Od.id];
+  });
+  afterAll(() => world.server.stop());
 
-    const undoFailures: string[] = [];
-    /** Tries an action as the person; an administrator undoes what it did. */
-    const attempt = async (client: TestClient, item: Thing, action: Action): Promise<number> => {
-      const { id, kind } = item;
-      const revision = await revisionOf(world.server, kind, id);
-      const before = await admin.call(routesOf[kind].get as typeof collectionRoutes.get, {
-        params: { id },
+  let disagreements: string[] = [];
+  beforeEach(() => {
+    disagreements = [];
+  });
+
+  const said = async (client: TestClient, item: Thing): Promise<ContentActions | null> => {
+    const got = await client.call(routesOf[item.kind].get as typeof collectionRoutes.get, {
+      params: { id: item.id },
+    });
+    if (got.status === 200) return (got.body as { actions: ContentActions }).actions;
+    if (item.parent) {
+      const listed = await client.call(collectionRoutes.items, {
+        params: { id: item.parent },
+        query: { limit: 100 },
       });
-      const place =
-        kind === "collection"
-          ? (before.body as { parentId: string | null }).parentId
-          : (before.body as { collectionId: string | null }).collectionId;
-      if (action === "rename") {
-        if (kind === "dashboard") {
-          const read = await admin.ok(dashboardRoutes.get, { params: { id } });
-          return (
-            await client.call(dashboardRoutes.save, {
-              params: { id },
-              body: { ...documentOf(read), name: `${read.name}!` },
-            })
-          ).status;
-        }
+      if (listed.status === 200) {
+        const found = (
+          listed.body as { items: { id: string; actions: ContentActions }[] }
+        ).items.find((each) => each.id === item.id);
+        if (found) return found.actions;
+      }
+    }
+    return null;
+  };
+
+  /** Tries an action as the person; an administrator undoes what it did. */
+  const attempt = async (client: TestClient, item: Thing, action: Action): Promise<number> => {
+    const { id, kind } = item;
+    const revision = await revisionOf(world.server, kind, id);
+    const before = await admin.call(routesOf[kind].get as typeof collectionRoutes.get, {
+      params: { id },
+    });
+    const place =
+      kind === "collection"
+        ? (before.body as { parentId: string | null }).parentId
+        : (before.body as { collectionId: string | null }).collectionId;
+    if (action === "rename") {
+      if (kind === "dashboard") {
+        const read = await admin.ok(dashboardRoutes.get, { params: { id } });
         return (
-          await client.call(routesOf[kind].update as typeof collectionRoutes.update, {
+          await client.call(dashboardRoutes.save, {
             params: { id },
-            body: { revision, description: `described ${newId()}` },
+            body: { ...documentOf(read), name: `${read.name}!` },
           })
         ).status;
       }
-      if (action === "edit") {
-        if (kind === "collection") {
-          return (
-            await client.call(collectionRoutes.create, {
-              body: { name: `made ${newId()}`, parentId: id },
-            })
-          ).status;
-        }
-        if (kind === "dashboard") {
-          const read = await admin.ok(dashboardRoutes.get, { params: { id } });
-          const document = documentOf(read);
-          return (
-            await client.call(dashboardRoutes.save, {
-              params: { id },
-              body: {
-                ...document,
-                cards: [
-                  ...document.cards,
-                  {
-                    id: newId(),
-                    tabId: read.tabs[0]?.id ?? null,
-                    kind: "text",
-                    text: "note",
-                    x: 12,
-                    y: 50,
-                    w: 4,
-                    h: 2,
-                  },
-                ],
-              },
-            })
-          ).status;
-        }
-        return (
-          await client.call(questionRoutes.update, {
-            params: { id },
-            body: { revision, visualization: { type: "table", settings: { a: newId() } } },
-          })
-        ).status;
-      }
-      if (action === "delete") {
-        return (
-          await client.call(routesOf[kind].deletePreview as typeof collectionRoutes.deletePreview, {
-            params: { id },
-          })
-        ).status;
-      }
-      if (action === "move") {
-        const to = await item.moveTo(client);
-        const body = (target: string, at: number) =>
-          kind === "collection"
-            ? { revision: at, parentId: target }
-            : { revision: at, collectionId: target };
-        const status = (
-          await client.call(
-            routesOf[kind].move as typeof collectionRoutes.move,
-            { params: { id }, body: body(to, revision) } as never,
-          )
-        ).status;
-        if (status === 200 && place) {
-          const now = await revisionOf(world.server, kind, id);
-          await admin.ok(
-            routesOf[kind].move as typeof collectionRoutes.move,
-            { params: { id }, body: body(place, now) } as never,
-          );
-        }
-        return status;
-      }
-      const status = (
-        await client.call(routesOf[kind][action] as typeof collectionRoutes.trash, {
+      return (
+        await client.call(routesOf[kind].update as typeof collectionRoutes.update, {
           params: { id },
-          body: { revision },
+          body: { revision, description: `described ${newId()}` },
         })
       ).status;
-      if (status === 200) {
-        const now = await revisionOf(world.server, kind, id);
-        const undo = action === "trash" ? "restore" : "trash";
-        const undone = await admin.call(routesOf[kind][undo] as typeof collectionRoutes.trash, {
+    }
+    if (action === "edit") {
+      if (kind === "collection") {
+        return (
+          await client.call(collectionRoutes.create, {
+            body: { name: `made ${newId()}`, parentId: id },
+          })
+        ).status;
+      }
+      if (kind === "dashboard") {
+        const read = await admin.ok(dashboardRoutes.get, { params: { id } });
+        const document = documentOf(read);
+        return (
+          await client.call(dashboardRoutes.save, {
+            params: { id },
+            body: {
+              ...document,
+              cards: [
+                ...document.cards,
+                {
+                  id: newId(),
+                  tabId: read.tabs[0]?.id ?? null,
+                  kind: "text",
+                  text: "note",
+                  x: 12,
+                  y: 50,
+                  w: 4,
+                  h: 2,
+                },
+              ],
+            },
+          })
+        ).status;
+      }
+      return (
+        await client.call(questionRoutes.update, {
           params: { id },
-          body: { revision: now },
-        });
-        if (undone.status !== 200) undoFailures.push(`${action} of ${item.label}`);
+          body: { revision, visualization: { type: "table", settings: { a: newId() } } },
+        })
+      ).status;
+    }
+    if (action === "delete") {
+      return (
+        await client.call(routesOf[kind].deletePreview as typeof collectionRoutes.deletePreview, {
+          params: { id },
+        })
+      ).status;
+    }
+    if (action === "move") {
+      const to = await item.moveTo(client);
+      const body = (target: string, at: number) =>
+        kind === "collection"
+          ? { revision: at, parentId: target }
+          : { revision: at, collectionId: target };
+      const status = (
+        await client.call(
+          routesOf[kind].move as typeof collectionRoutes.move,
+          { params: { id }, body: body(to, revision) } as never,
+        )
+      ).status;
+      if (status === 200 && place) {
+        const now = await revisionOf(world.server, kind, id);
+        await admin.ok(
+          routesOf[kind].move as typeof collectionRoutes.move,
+          { params: { id }, body: body(place, now) } as never,
+        );
       }
       return status;
-    };
+    }
+    const status = (
+      await client.call(routesOf[kind][action] as typeof collectionRoutes.trash, {
+        params: { id },
+        body: { revision },
+      })
+    ).status;
+    if (status === 200) {
+      const now = await revisionOf(world.server, kind, id);
+      const undo = action === "trash" ? "restore" : "trash";
+      const undone = await admin.call(routesOf[kind][undo] as typeof collectionRoutes.trash, {
+        params: { id },
+        body: { revision: now },
+      });
+      if (undone.status !== 200) disagreements.push(`not undone: ${action}`);
+    }
+    return status;
+  };
 
-    const disagreements: string[] = [];
-    let rows = 0;
-    /** What the account of the move this row tries says: allowed or not; false when refused. */
-    const preview = async (client: TestClient, item: Thing): Promise<boolean> => {
-      const got = await client.call(
-        routesOf[item.kind].movePreview as typeof collectionRoutes.movePreview,
-        {
-          params: { id: item.id },
-          query: { to: await item.moveTo(client) },
-        },
-      );
-      return got.status === 200 && (got.body as { allowed: boolean }).allowed;
-    };
-    const row = async (who: string, client: TestClient, item: Thing) => {
-      const actions = await said(client, item);
-      // A move depends on where it goes: its account says, decided as the move is.
-      const moving = await preview(client, item);
-      if (moving && !actions?.move)
-        disagreements.push(`${who} / ${item.label}: account against actions.move`);
-      const differs: string[] = [];
-      for (const action of ACTIONS) {
-        const status = await attempt(client, item, action);
-        const done = status === 200;
-        // What a person cannot read offers nothing, and nothing of it may be done.
-        const offered = action === "move" ? moving : (actions?.[action] ?? false);
-        if (offered !== done) differs.push(`${action} (${status})`);
-      }
-      rows++;
-      if (differs.length > 0) disagreements.push(`${who} / ${item.label}: ${differs.join(", ")}`);
-    };
-    for (const item of things) for (const { who, client } of people) await row(who, client, item);
-    for (const item of personalThings) {
-      for (const { who, client } of personalPeople) await row(who, client, item);
+  /** What the account of the move this row tries says: allowed or not; false when refused. */
+  const preview = async (client: TestClient, item: Thing): Promise<boolean> => {
+    const got = await client.call(
+      routesOf[item.kind].movePreview as typeof collectionRoutes.movePreview,
+      {
+        params: { id: item.id },
+        query: { to: await item.moveTo(client) },
+      },
+    );
+    return got.status === 200 && (got.body as { allowed: boolean }).allowed;
+  };
+  const row = async (who: string, client: TestClient, item: Thing) => {
+    const actions = await said(client, item);
+    // A move depends on where it goes: its account says, decided as the move is.
+    const moving = await preview(client, item);
+    if (moving && !actions?.move) disagreements.push(`${who}: account against actions.move`);
+    const differs: string[] = [];
+    for (const action of ACTIONS) {
+      const status = await attempt(client, item, action);
+      const done = status === 200;
+      // What a person cannot read offers nothing, and nothing of it may be done.
+      const offered = action === "move" ? moving : (actions?.[action] ?? false);
+      if (offered !== done) differs.push(`${action} (${status})`);
     }
-    for (const item of rootThings) {
-      for (const { who, client } of rootPeople) await row(who, client, item);
-    }
+    if (differs.length > 0) disagreements.push(`${who}: ${differs.join(", ")}`);
+  };
+  it.each([
+    "collection C (in P)",
+    "collection H, holding H2",
+    "dashboard in C",
+    "question in C",
+    "own question of the dashboard in C",
+    "collection in the trash (in P)",
+    "dashboard in the trash",
+    "question in the trash",
+    "own question whose card was removed",
+    "own question of a dashboard in the trash",
+    "dashboard in a collection in the trash",
+    "question in a collection in the trash",
+    "personal collection (top)",
+    "collection in a personal collection",
+    "question in a personal collection",
+    "dashboard in a personal collection",
+    "the root collection",
+  ])("agrees for every person, on %s", async (label) => {
+    const { item, people } = table.get(label) ?? {};
+    if (!item || !people) throw new Error(`Nothing is called ${label}.`);
+    for (const { who, client } of people) await row(who, client, item);
     expect(disagreements).toEqual([]);
-    expect(undoFailures).toEqual([]);
-    expect(rows).toBe(things.length * people.length + personalThings.length * 3 + 3);
+  });
 
-    // Rows the rules this table holds are written for.
+  it("holds the rules it is written for: a part one may not edit, a dashboard's own question, the root", async () => {
     const actionsOf = async (client: TestClient, kind: Kind, id: string) =>
       (await client.ok(routesOf[kind].get as typeof collectionRoutes.get, { params: { id } }))
         .actions;
     // A collection holding one its mover may not edit stays where it is.
-    expect(await actionsOf(E.client, "collection", H.id)).toEqual({
+    expect(await actionsOf(allButOne.client, "collection", allButOne.id)).toEqual({
       rename: true,
       edit: true,
       move: false,
@@ -412,7 +437,7 @@ describe("what `actions` says against what the routes do", () => {
       delete: false,
     });
     // A dashboard's own question is changed only through its dashboard.
-    for (const own of [O.id, Ot.id, Od.id]) {
+    for (const own of ownQuestions) {
       expect(await actionsOf(admin, "question", own)).toEqual({
         rename: false,
         edit: false,
@@ -580,7 +605,6 @@ describe("who may move something into their own items", () => {
       ["eve", "mixedCollection", "own", 403],
       ["admin", "mixedCollection", "own", 200],
     ];
-    const table: string[] = [];
     for (const [who, thing, where, expected] of rows) {
       const client = people[who];
       const kind = kindOf(thing);
@@ -609,7 +633,6 @@ describe("who may move something into their own items", () => {
         routesOf[kind].move as typeof collectionRoutes.move,
         { params: { id }, body: body(to, revision) } as never,
       );
-      table.push(`${who} ${thing} ${where}: ${moved.status} (account ${account.allowed})`);
       expect({ who, thing, where, status: moved.status }).toEqual({
         who,
         thing,
@@ -635,7 +658,6 @@ describe("who may move something into their own items", () => {
         );
       }
     }
-    expect(table).toHaveLength(rows.length);
     // Putting a colleague's work in the trash stays as it was: the trash is where others find it.
     await fay.ok(questionRoutes.trash, {
       params: { id: made.eveQuestion },

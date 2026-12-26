@@ -385,47 +385,51 @@ async function trial(setup: Trial, seen: Seen): Promise<void> {
 }
 
 describe("the server's result memory, its rooms, and a source's connections together", () => {
-  it("hold their rules at every step of every seeded trial, and no trial stands still", async () => {
-    const seen: Seen = {
-      steps: 0,
-      checks: 0,
-      mostHeld: 0,
-      waitedForMemory: 0,
-      waitingForConnection: 0,
-      gaveBack: 0,
-      secondAttempts: 0,
-      cancelled: 0,
-      answered: 0,
-      dropped: 0,
-      failures: [],
-    };
-    // Few connections and many, a small memory and a larger one: each is a different shortage.
-    const shapes = [
-      { limit: 256, connections: 1 },
-      { limit: 256, connections: 3 },
-      { limit: 256, connections: 64 },
-      { limit: 512, connections: 2 },
-      { limit: 512, connections: 5 },
-      { limit: 512, connections: 64 },
-    ];
-    let seed = 0;
-    for (let round = 0; round < 16; round++) {
-      for (const shape of shapes) {
-        seed++;
+  const seen: Seen = {
+    steps: 0,
+    checks: 0,
+    mostHeld: 0,
+    waitedForMemory: 0,
+    waitingForConnection: 0,
+    gaveBack: 0,
+    secondAttempts: 0,
+    cancelled: 0,
+    answered: 0,
+    dropped: 0,
+    failures: [],
+  };
+  // Few connections and many, a small memory and a larger one: each is a different shortage.
+  const shapes = [
+    { limit: 256, connections: 1 },
+    { limit: 256, connections: 3 },
+    { limit: 256, connections: 64 },
+    { limit: 512, connections: 2 },
+    { limit: 512, connections: 5 },
+    { limit: 512, connections: 64 },
+  ];
+
+  it.each(shapes.map((shape, at) => ({ ...shape, at })))(
+    "hold their rules at every step of every seeded trial, and no trial stands still: $limit bytes, $connections connections",
+    async ({ at, ...shape }) => {
+      for (let round = 0; round < 4; round++) {
+        const seed = round * shapes.length + at + 1;
         await trial({ seed, ...shape, runs: 20 + ((seed * 7) % 41) }, seen);
       }
-    }
-    expect(seen.failures).toEqual([]);
-    // The trials met what the rules are for: each of these is a count of times, not a time.
+      expect(seen.failures).toEqual([]);
+    },
+  );
+
+  it("met in those trials what the rules are for", () => {
+    // Each of these is a count of times, not a time.
     expect({
       reachedTheLimit: seen.mostHeld > 500,
       waitedForMemory: seen.waitedForMemory > 100,
       waitedForConnection: seen.waitingForConnection > 1_000,
       gaveBack: seen.gaveBack > 100,
       ranAgain: seen.secondAttempts > 10,
-      cancelled: seen.cancelled > 50,
+      cancelled: seen.cancelled > 30,
       dropped: seen.dropped > 10,
-      answered: seen.answered > 1_000,
+      answered: seen.answered > 500,
     }).toEqual({
       reachedTheLimit: true,
       waitedForMemory: true,

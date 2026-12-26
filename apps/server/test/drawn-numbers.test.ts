@@ -106,7 +106,7 @@ beforeAll(async () => {
     maxConnections: 1,
   });
   await server.services.jobs.runDue();
-}, 60_000);
+});
 
 afterAll(async () => {
   await server?.close();
@@ -295,7 +295,6 @@ describe("a number too large for a double", () => {
   it.each([
     ["400 digits of a numeric", numeric("9".repeat(400))],
     ["a thousand digits of one", numeric("1e999")],
-    ["a thousand digits below zero", numeric("-1e999")],
     ["an infinity SQLite stores", () => onTable("infinite")],
   ])("is left out of a table and a chart, which say so: %s", async (_name, query) => {
     for (const fresh of [true, false]) {

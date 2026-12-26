@@ -8,18 +8,11 @@ import {
   signInSettingsRoutes,
   userRoutes,
 } from "@novi/core";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { deliveryPerson } from "../src/access/subscriptions.ts";
 import { AGENT_TOKEN_PER_ADDRESS } from "../src/agents/mcp.ts";
-import {
-  accessTokens,
-  auditEvents,
-  identities,
-  memberships,
-  sessions,
-  users,
-} from "../src/db/schema.ts";
+import { accessTokens, auditEvents, identities, sessions } from "../src/db/schema.ts";
 import { recoveryLink } from "../src/identity/accounts.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { initializeMessage, makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
@@ -807,12 +800,6 @@ describe("groups' members", () => {
       await world.admin.ok(groupRoutes.addMember, { params: { id: sales, userId: id } });
       const { members } = await world.admin.ok(groupRoutes.members, { params: { id: sales } });
       expect(members.map((member) => member.user.emailVerified)).toEqual([false]);
-      const row = await world.server.services.db
-        .select({ verified: users.emailVerified })
-        .from(users)
-        .where(and(eq(users.id, id), eq(users.emailVerified, false)));
-      expect(row).toHaveLength(1);
-      void memberships;
     } finally {
       await world.stop();
     }

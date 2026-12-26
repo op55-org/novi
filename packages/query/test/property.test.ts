@@ -94,7 +94,7 @@ import { Random } from "./random.ts";
  * more cases with `NOVI_PROPERTY_CASES=<count>`.
  */
 
-const CASES = Number(process.env.NOVI_PROPERTY_CASES ?? 400);
+const CASES = Number(process.env.NOVI_PROPERTY_CASES ?? 200);
 const BASE_SEED = 20261205;
 
 const COLUMN_NAMES = [

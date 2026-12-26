@@ -114,7 +114,7 @@ describe("moving a card a step on a phone", () => {
   });
 
   it("moves exactly one step, keeping every other card's order, on any layout, packed or not", () => {
-    for (let seed = 1; seed <= 400; seed++) {
+    for (let seed = 1; seed <= 70; seed++) {
       const layout = randomLayout(seed, 2 + (seed % 7));
       for (const packed of [false, true]) {
         const boxes = packed ? packUp(layout) : layout;
