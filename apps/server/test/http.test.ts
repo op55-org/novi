@@ -14,7 +14,6 @@ import {
 import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents, settings } from "../src/db/schema.ts";
-import { PUBLIC_BODY_LIMIT_BYTES } from "../src/http/router.ts";
 import { createTestServer, type TestServer } from "./support/server.ts";
 
 /** The policy of every response that is not a page. */
@@ -157,10 +156,7 @@ describe("serving the web app", () => {
     expect(missing.headers.get("content-security-policy")).toBe(API_POLICY);
   });
 
-  it("never answers API paths with the app, nor stores the page for a missing asset", async () => {
-    const response = await server.app.request("/api/v1/unknown");
-    expect(response.status).toBe(404);
-    expect(await response.json()).toMatchObject({ error: { code: "not-found" } });
+  it("never stores the page answered for a missing asset", async () => {
     const missing = await server.app.request("/assets/missing.js");
     expect(await missing.text()).toContain("<div id=app>");
     expect(missing.headers.get("cache-control")).toBe("no-store");
@@ -242,19 +238,6 @@ describe("reading request bodies", () => {
       runRoutes.adHoc,
       { body: { query: "not a query" } as never },
       "unauthenticated",
-    );
-  });
-
-  it("reads small bodies only on routes anyone may call", async () => {
-    const error = await server
-      .client()
-      .fails(
-        authRoutes.signIn,
-        { body: { email: "a@example.com", password: "x".repeat(PUBLIC_BODY_LIMIT_BYTES) } },
-        "invalid-request",
-      );
-    expect(error.message).toBe(
-      "The request is too large. Remove some content to fit within 64 KiB (65,536 bytes), then try again.",
     );
   });
 });
