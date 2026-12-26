@@ -40,7 +40,7 @@ import {
   WORKSPACE,
 } from "./support/databricks-standin.ts";
 import { contextFor } from "./support/languages.ts";
-import { growing, pauses, shortMargin } from "./support/quick-pauses.ts";
+import { pauses, shortMargin, waits } from "./support/quick-pauses.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { written } from "./support/written.ts";
 
@@ -417,7 +417,7 @@ describe("a Databricks statement", () => {
     expect(standin.mostOpen).toBe(1);
     // No request is open but while it is answered.
     expect(idle / looks).toBeGreaterThan(0.8);
-    expect(growing()).toBe(true);
+    expect(pauses).toEqual(waits(5, { first: 100, growth: 2, longest: 5000 }));
     // Started once, asked for until it ended.
     expect(standin.count("POST /api/2.0/sql/statements")).toBe(1);
     expect(standin.requests.filter((request) => /GET .*\/[\w-]+$/.test(request))).toHaveLength(5);
@@ -688,6 +688,10 @@ describe("a Databricks result", () => {
       if (results === "workspace") {
         for (const manifest of [{ ...listed, chunks: undefined }, { total_chunk_count: 0 }]) {
           expect((await given({}, manifest)).rows).toEqual([]);
+          expect(await failure(given({ row_count: 1 }, manifest))).toMatchObject({
+            code: "query-failed",
+            message: expect.stringMatching(/not this query's/),
+          });
         }
       }
       const rows = { data_array: [] };

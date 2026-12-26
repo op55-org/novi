@@ -24,6 +24,7 @@ import {
 } from "../../src/index.ts";
 import { nativeTimesOf } from "./languages.ts";
 import { RecordingRoom } from "./room.ts";
+import { runIds } from "./run-id.ts";
 
 declare module "vitest" {
   export interface TaskMeta {
@@ -220,9 +221,7 @@ const signal = () => new AbortController().signal;
  */
 const AMPLE_MS = 600_000;
 
-let runs = 0;
-/** A fresh run id, as the pipeline gives one to every run. */
-const runId = () => `0193a000-0000-7000-8000-${String(++runs).padStart(12, "0")}`;
+const runId = runIds();
 const options = (extra: Partial<RunOptions> = {}): RunOptions => ({
   runId: runId(),
   signal: signal(),
@@ -474,7 +473,7 @@ export function describeConformance(
   instance: ConformanceInstance,
 ): void {
   const { name } = instance;
-  describe(`${name} conformance`, { timeout: 60_000, meta: { engine: name } }, () => {
+  describe(`${name} conformance`, { meta: { engine: name } }, () => {
     let engine: Engine;
     let connection: Connection;
     let unavailable: string | undefined;
@@ -508,7 +507,7 @@ export function describeConformance(
       }
       engine = started;
       connection = await engine.driver.connect(engine.config, engine.context);
-    }, 60_000);
+    });
 
     afterAll(async () => {
       await connection?.close();

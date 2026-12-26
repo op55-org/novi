@@ -22,12 +22,15 @@ const quick = (ms: number) => {
   return ms * PACE;
 };
 
-/** That each pause since `pauses` was emptied was at least as long as the one before it, and the last longer than the first. */
-export function growing(): boolean {
-  return (
-    pauses.every((ms, index) => ms >= (pauses[index - 1] ?? 0)) &&
-    (pauses.at(-1) ?? 0) > (pauses[0] ?? 0)
-  );
+/** The first `count` waits of a driver that asks after a statement: the first, and each longer by `growth` up to the longest. */
+export function waits(
+  count: number,
+  { first, growth, longest }: { first: number; growth: number; longest: number },
+): number[] {
+  const out: number[] = [];
+  for (let wait = first; out.length < count; wait = Math.min(longest, wait * growth))
+    out.push(wait);
+  return out;
 }
 
 /** `node:timers/promises` with quick pauses. */
