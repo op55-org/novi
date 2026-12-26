@@ -278,7 +278,7 @@ for each, and the account to give it, is under
 ${table(
   ["Engine", "Written by hand in", "Its data is read"],
   all.map((engine) => [
-    engine.driver.displayName,
+    engine.driver.displayName + (engine.driver.experimental ? " (experimental)" : ""),
     listed(engineLanguages(engine).map((language) => language.displayName)),
     reads(engine),
   ]),

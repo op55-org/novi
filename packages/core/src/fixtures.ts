@@ -3,7 +3,14 @@ import { AUTO_VISUALIZATION } from "./api/questions.ts";
 import { runRoutes } from "./api/runs.ts";
 import type { ErrorBody } from "./errors.ts";
 import { newId } from "./ids.ts";
-import type { Parameter, ParameterTarget, Query, TemplateTag } from "./query.ts";
+import {
+  type Parameter,
+  type ParameterTarget,
+  QUERY_VERSION,
+  type Query,
+  SQL_LANGUAGE,
+  type TemplateTag,
+} from "./query.ts";
 import type { RouteContract } from "./route.ts";
 
 /**
@@ -16,7 +23,7 @@ import type { RouteContract } from "./route.ts";
 
 /** What the requests are about, as the test that sends them made it. */
 export interface RefusalPlace {
-  /** A collection the editor may add to. */
+  /** A collection the editor may add to, and the viewer may not see. */
   collectionId: string;
   /** Another, put in the trash. */
   trashedId: string;
@@ -24,20 +31,21 @@ export interface RefusalPlace {
    * A dashboard at revision 1 with the filter `filter` and one card, of the
    * saved question `question`, wired to it by `wire`. The editor may do
    * everything; the viewer may change the dashboard, and see its question,
-   * but not query what it reads.
+   * but not query what it reads; the builder may query that, and not write
+   * SQL on its data source.
    */
   dashboard: { id: string; name: string; cardId: string };
   question: { id: string; query: Query };
   filter: Parameter & { type: "text" };
   wire: CardWiring;
-  /** A question that belongs to another dashboard. */
+  /** A question that belongs to another dashboard, named "Its own". */
   elsewhereId: string;
 }
 
 export interface RefusedRequest {
   /** What is wrong with it. */
   name: string;
-  who: "editor" | "viewer";
+  who: "editor" | "viewer" | "builder";
   route: RouteContract;
   params: Record<string, string>;
   body: unknown;
@@ -83,7 +91,7 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       },
     ],
   };
-  const { create, save } = dashboardRoutes;
+  const { create, save, copy, move, trash, restore } = dashboardRoutes;
   const params = { id: at.dashboard.id };
 
   /** The same document, refused alike as a first save and as a save of the dashboard. */
@@ -148,6 +156,20 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       details: { parameterId: filter.id },
     },
   });
+  const written: Query = {
+    type: "native",
+    version: QUERY_VERSION,
+    language: SQL_LANGUAGE,
+    datasourceId: at.question.query.datasourceId,
+    text: "select 1 as n",
+    tags: [],
+  };
+  const added = { ...box, y: 4, id: newId(), kind: "question", questionId: newId() };
+  const noSql: ErrorBody["error"] = {
+    code: "forbidden",
+    message:
+      "SQL needs access to the whole data source, and permission to write SQL on it. Ask an administrator for access.",
+  };
   const otherwise = { ...at.filter, operator: "not-equals" as const };
 
   /**
@@ -246,6 +268,26 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
         "“ten” is not a valid choice for Amount. Change the list or remove this filter.",
       ),
     ),
+    ...either(
+      "a filter that must have a value and has none to choose",
+      {
+        parameters: [
+          {
+            id: "amount",
+            name: "Amount",
+            slug: "amount",
+            type: "number",
+            required: true,
+            values: { source: "list", options: [] },
+          },
+        ],
+      },
+      400,
+      issue(
+        "body.parameters.0.values.options",
+        "Amount must have a value, and its list has none to choose. Add one to the list, or choose another source for its choices.",
+      ),
+    ),
     ...either("a question read before and not there", owned({ revision: 1 }), 404, {
       code: "not-found",
       message: NO_QUESTION,
@@ -255,6 +297,25 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       message:
         "The dashboard's question “Every order” has an id another question has. Give it a new id, then save again.",
     }),
+    ...either(
+      "a question built on another dashboard's",
+      owned({
+        query: {
+          type: "structured",
+          version: QUERY_VERSION,
+          datasourceId: at.question.query.datasourceId,
+          source: { type: "question", questionId: at.elsewhereId },
+          stages: [{}],
+        },
+      }),
+      400,
+      {
+        code: "invalid-request",
+        message:
+          "“Its own” belongs to a dashboard, and only that dashboard's own questions can be built on it. Build on a question saved in a collection instead.",
+        details: { questionId: at.elsewhereId },
+      },
+    ),
     ...either(
       "a card of a question that is not there",
       { cards: [{ ...box, id: newId(), kind: "question", questionId: newId() }] },
@@ -286,6 +347,78 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       status: 409,
       error: { code: "conflict", message: STALE },
     },
+    {
+      name: "a copy with a blank name",
+      who: "editor",
+      route: copy,
+      params,
+      body: { revision: 1, name: " ", collectionId: at.collectionId },
+      status: 400,
+      error: issue("body.name", "A name is needed."),
+    },
+    {
+      name: "a copy into a collection in the trash",
+      who: "editor",
+      route: copy,
+      params,
+      body: { revision: 1, name: "Shop", collectionId: at.trashedId },
+      status: 409,
+      error: {
+        code: "conflict",
+        message: "That collection is in the trash. Restore it, or choose another collection.",
+        details: { collectionId: at.trashedId },
+      },
+    },
+    {
+      name: "a copy into a collection the person may not see",
+      who: "viewer",
+      route: copy,
+      params,
+      body: { revision: 1, name: "Shop", collectionId: at.collectionId },
+      status: 404,
+      error: {
+        code: "not-found",
+        message: "There is no such collection, or you do not have access to it.",
+        details: { collectionId: at.collectionId },
+      },
+    },
+    {
+      name: "a move into a collection in the trash",
+      who: "editor",
+      route: move,
+      params,
+      body: { revision: 1, collectionId: at.trashedId },
+      status: 409,
+      error: {
+        code: "conflict",
+        message: "That collection is in the trash. Restore it, or choose another collection.",
+      },
+    },
+    {
+      name: "a restore of a dashboard that is not in the trash",
+      who: "editor",
+      route: restore,
+      params,
+      body: { revision: 1 },
+      status: 409,
+      error: { code: "conflict", message: "This dashboard is not in the trash." },
+    },
+    ...[
+      { name: "a copy", route: copy, body: { name: "Shop", collectionId: at.collectionId } },
+      { name: "a move", route: move, body: { collectionId: at.collectionId } },
+      { name: "putting it in the trash", route: trash, body: {} },
+      { name: "a restore", route: restore, body: {} },
+    ].map(
+      ({ name, route, body }): RefusedRequest => ({
+        name: `${name}, over a revision that is not the latest`,
+        who: "editor",
+        route,
+        params,
+        body: { ...body, revision: 2 },
+        status: 409,
+        error: { code: "conflict", message: STALE },
+      }),
+    ),
     {
       name: "a preview of a new dashboard whose cards are not a list",
       who: "editor",
@@ -355,6 +488,70 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       body: { ...stored, parameters: [otherwise], revision: 1 },
       status: 403,
       error: preview("", otherwise).error,
+    },
+    {
+      name: "a save with a question in SQL, by someone who may only see the data",
+      who: "viewer",
+      route: save,
+      params,
+      body: {
+        ...stored,
+        cards: [...stored.cards, added],
+        questions: [
+          {
+            id: added.questionId,
+            name: "Written",
+            description: null,
+            query: written,
+            visualization: AUTO_VISUALIZATION,
+          },
+        ],
+        revision: 1,
+      },
+      status: 403,
+      error: noSql,
+    },
+    {
+      name: "a preview of a question in SQL, by someone who may only see the data",
+      who: "viewer",
+      route: runRoutes.dashboard,
+      params,
+      body: {
+        cardIds: [added.id],
+        draft: {
+          parameters: [at.filter],
+          cards: [{ id: added.id, questionId: added.questionId, query: written, wiring: [] }],
+        },
+      },
+      status: 200,
+      cardId: added.id,
+      error: noSql,
+    },
+    {
+      name: "a run of SQL, by someone who may not write it",
+      who: "builder",
+      route: runRoutes.adHoc,
+      params: {},
+      body: { query: written },
+      status: 200,
+      error: {
+        code: "forbidden",
+        message:
+          "You may build questions on this data source, but not write SQL on it or build on questions written in SQL.",
+      },
+    },
+    {
+      name: "the SQL of a question, for someone who may not write it",
+      who: "builder",
+      route: runRoutes.sql,
+      params: {},
+      body: { query: at.question.query },
+      status: 403,
+      error: {
+        code: "forbidden",
+        message:
+          "Seeing a question's SQL needs permission to write SQL on its data source. Ask an administrator for it.",
+      },
     },
   ];
 }

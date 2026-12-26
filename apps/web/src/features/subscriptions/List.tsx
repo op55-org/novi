@@ -2,8 +2,9 @@ import "./subscriptions.css";
 import { subscriptionRoutes as routes, type SubscriptionRow } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
+import { apiKey, apiQuery, call, keptRead, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
+import { useUnread } from "../../app/shell/Page.tsx";
 import { formatDateTime } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
 import {
@@ -27,6 +28,8 @@ export function Subscriptions({ admin = false }: { admin?: boolean }) {
     refetchInterval: (query) =>
       query.state.data?.subscriptions.some((r) => r.running) ? 3000 : false,
   });
+  const kept = keptRead(read);
+  useUnread(kept.unread);
   const me = useMe();
   const status = useQuery({
     ...apiQuery(routes.status),
@@ -35,15 +38,16 @@ export function Subscriptions({ admin = false }: { admin?: boolean }) {
   return (
     <section className="reports" aria-label={t("Subscriptions")}>
       <h2>{admin ? t("All subscriptions") : t("Subscriptions")}</h2>
-      {read.isError ? (
+      {kept.state === "lost" ? (
         <ErrorState
           title={t("Could not load subscriptions")}
-          error={read.error}
-          onRetry={() => void read.refetch()}
+          error={kept.error}
+          onRetry={kept.retry}
+          retrying={kept.retrying}
         />
-      ) : read.data ? (
-        read.data.subscriptions.length ? (
-          read.data.subscriptions.map((row) => <Row key={row.id} row={row} />)
+      ) : kept.state === "shown" ? (
+        kept.data.subscriptions.length ? (
+          kept.data.subscriptions.map((row) => <Row key={row.id} row={row} />)
         ) : (
           <p>
             {!admin && status.data?.ready === false ? (

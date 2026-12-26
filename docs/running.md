@@ -163,16 +163,17 @@ still works):
 
 ### Settings of one data source
 
-Two are set through the API, since the admin form does not show them
-(`PATCH /api/v1/datasources/:id`):
+An administrator sets these in the source's form, under **Admin →
+Data sources**, **Advanced options** (in brackets, the property that
+`PATCH /api/v1/datasources/:id` takes):
 
 | Setting | Default | Means |
 | --- | --- | --- |
-| `statementLimit` | The engine's (16 unless the engine says) | How many queries Novi runs on the source at once, all servers together or on each server for a synced copy. Give a warehouse its number of slots, less any kept for others. A quarter of it (at least one) is kept for people's questions: downloads and profiling never take those places, and profiling runs one query at a time and never on a source limited to one. |
-| `cacheTtlSeconds` | None | How long a result is kept and served again. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. |
+| **Queries at once** (`statementLimit`) | Empty: the engine's, which the field shows (16 unless the engine says) | How many queries Novi runs on the source at once, all servers together or on each server for a synced copy. Give a warehouse its number of slots, less any kept for others. A quarter of it (at least one) is kept for people's questions: downloads and profiling never take those places, and profiling runs one query at a time and never on a source limited to one. |
+| **Keep results** (`cacheTtlSeconds`) | Off | How long a result is kept and served again, to anyone the access rules give the same rows. A change removes the results already kept. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. |
 
-The API answers an administrator who signed in, not a token. This signs one
-in who has a password, and signs them out at the end. Put your site's
+The API takes them too, from an administrator who signed in, not a token.
+This signs one in who has a password, and signs them out at the end. Put your site's
 address in it, and save it as `source-settings.sh`:
 
 ```sh
@@ -268,7 +269,7 @@ own allowances.
 ## Statements at once and memory
 
 How many statements a server runs at once is bounded by each data
-source's `statementLimit` and each person's runs
+source's [queries at once](#with-postgresql) and each person's runs
 (4 at once on each server), not by memory: a result holds what it has
 grown to, not what it might grow to.
 
@@ -457,7 +458,7 @@ to the application's own process and memory.
 
 | Work | Processes | Resident memory threshold per process |
 | --- | --- | --- |
-| SQLite file | Up to “Queries at once” per open pool, 2 by default, at most 16 | 1 GiB |
+| SQLite file | Up to “Connections at most” per open pool, 2 by default, at most 16 | 1 GiB |
 | DuckDB file or data files | One per open source pool | 1 GiB plus the source's memory setting, 2,048 MiB by default |
 | Reading a synced copy | One per open copy pool | 2 GiB |
 | Running apart on either of the two above | Up to two extra per data source, including pools finishing work | The same as the ordinary host, 3 GiB each at DuckDB's default or 2 GiB each for a synced copy |
@@ -531,7 +532,7 @@ A SQLite statement has a process of its own.
 - Each server remembers its own exits in memory. Across three servers
   the same account could end three shared hosts, one on each server.
   Restarting a server clears its record.
-- “Queries at once” applies to each pool, across its ordinary
+- “Connections at most” applies to each pool, across its ordinary
   process and any running apart. A settings change or a new copy
   opens another pool. While the old one finishes, different people
   can use both pools' connections. The source's statement limit
@@ -557,7 +558,7 @@ host, a pool turn, room and a source place never come free together,
 other readers can pass them until their time runs out. If this keeps
 happening, check which runs occupy the pool, narrow long questions
 or stagger reports. Where the source and server have capacity, raise
-“Queries at once” for a full pool, the statement limit for a full
+“Connections at most” for a full pool, “Queries at once” for a full
 source or `NOVI_QUERY_HELD_RESULTS_MB` for a shortage of result memory.
 
 When a data source's host ends without the server ending it, or the
@@ -666,7 +667,7 @@ used for matching.
 | Setting | Default | Means |
 | --- | --- | --- |
 | File on the server that runs Novi | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach), which the form lists under it; a file on someone's own computer must be copied there, or mounted into Novi's container. |
-| Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each uses a process of its own. |
+| Connections at most (advanced) | 2 | How many queries may read the file at the same time on each server. Each uses a process of its own. |
 
 Novi opens the file read-only, with extensions off. Text in a query
 result keeps embedded NUL characters. Tables show them as ␀ and escape
@@ -737,7 +738,7 @@ read-only, and queries cannot read any other file.
 | --- | --- | --- |
 | File on the server that runs Novi | | The full path of a DuckDB file on Novi's server, such as `/data/files/analytics.duckdb`. Leave it empty to query only data files. |
 | Data files on the server that runs Novi | | CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: `/data/files/sales.csv` becomes `sales`. |
-| Queries at once (advanced) | 2 | How many queries may run at the same time. |
+| Connections at most (advanced) | 2 | How many queries may run at the same time on each server. |
 | Memory limit (MB) (advanced) | 2048 | DuckDB's memory limit for all queries together in each [engine host](#engine-hosts). A query that needs more fails instead of slowing the server. |
 | Use disk when memory runs out (advanced) | Off | Lets a query that needs more memory than the limit (a top 10 by a column with many values, an exact distinct count over a very large table) finish by writing its work to a folder Novi makes for this source in its data directory. The source's data is then on the server's disk while the query runs. Each host empties its own folder when it opens and closes. |
 | Disk at most (GB) (advanced) | 10 | With the disk on, the most disk queries may use together in each host. A query that needs more fails. |

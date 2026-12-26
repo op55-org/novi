@@ -58,10 +58,12 @@ export function describeEngine(engine: EngineDefinition): Engine {
   return {
     id: driver.id,
     displayName: driver.displayName,
+    experimental: driver.experimental,
     form: driver.form,
     ...(driver.schemaChoices ? { schemaChoices: driver.schemaChoices } : {}),
     capabilities: driver.capabilities,
     keyTypes: engine.dialect?.keyTypes,
+    defaultStatementLimit: driver.defaultStatementLimit,
     languages: describeLanguages(engine),
     ...(synced
       ? { synced: { ...synced.limits, ...(synced.managedFiles ? { managedFiles: true } : {}) } }
@@ -246,6 +248,7 @@ async function summarize(
     engine: row.engine,
     engineName: driver?.displayName ?? row.engine,
     engineAvailable: driver !== undefined,
+    timeZone: row.timeZone,
     access: {
       sourceLevel: source.level,
       canQuery: checker.isAdmin || grants.some((grant) => grant.level === "query"),
@@ -295,7 +298,6 @@ function detail(
       ...Object.fromEntries([...secretKeys].map((key) => [key, { set: false }])),
       ...secretStates(services, row),
     },
-    timeZone: row.timeZone,
     syncIntervalMinutes: row.syncIntervalMinutes,
     copyLimitGb:
       services.engines.get(row.engine)?.synced === undefined

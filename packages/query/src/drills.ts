@@ -76,7 +76,8 @@ export interface DrillOptions extends ResolveOptions {
    * The zone the clicked result's times were truncated in
    * (`ResultSet.timeZone`). A click on a time bucket that is not one span of
    * instants there (`rangeIsBuckets`) filters the bucket itself, not the
-   * instants from its start to the next bucket's. UTC when absent.
+   * instants from its start to the next bucket's. A drill's label says its
+   * times on this zone's clock. UTC when absent.
    */
   timeZone?: string | undefined;
   /**
@@ -539,7 +540,8 @@ function filterDrills(
       fn === "is-null" || fn === "not-null" ? call(fn, [subject]) : call(fn, [subject, value]);
     const next = withStage(base, target, addFilters(base.stages[target] ?? {}, [filter]));
     const words = resolve(next, metadata, options).stages[target]?.filters.at(-1);
-    return { kind: "filter", label: words ? filterText(words) : fn, query: next };
+    const label = words ? filterText(words, options?.timeZone) : fn;
+    return { kind: "filter", label, query: next };
   });
 }
 

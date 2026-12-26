@@ -16,13 +16,13 @@ for each, and the account to give it, is under
 | SQLite | SQL | As each question runs |
 | DuckDB | SQL | As each question runs |
 | ClickHouse | SQL | As each question runs |
-| Amazon Redshift | SQL | As each question runs |
-| Databricks | SQL | As each question runs |
+| Amazon Redshift (experimental) | SQL | As each question runs |
+| Databricks (experimental) | SQL | As each question runs |
 | InfluxDB | SQL and InfluxQL | As each question runs |
-| Trino | SQL | As each question runs |
-| Amazon Athena | SQL | As each question runs |
-| Azure DevOps Boards | SQL | A copy, every hour unless set, at most every 15 minutes |
-| Amazon DynamoDB | SQL | A copy, every hour unless set, at most every 15 minutes |
+| Trino (experimental) | SQL | As each question runs |
+| Amazon Athena (experimental) | SQL | As each question runs |
+| Azure DevOps Boards (experimental) | SQL | A copy, every hour unless set, at most every 15 minutes |
+| Amazon DynamoDB (experimental) | SQL | A copy, every hour unless set, at most every 15 minutes |
 | Uploaded files | SQL | A copy, made when a file is saved |
 
 ## What the question builder has on each

@@ -28,6 +28,7 @@
 .question-page__titles {
   display: grid;
   flex: 1 1 320px;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   min-width: 0;
 }
@@ -35,6 +36,32 @@
 .question-page__description {
   max-width: 75ch;
   color: var(--ink-2);
+  white-space: pre-line;
+}
+
+/* The design system's text area, drawn as the description it edits, as tall as what it holds. */
+.question-page__titles .question-page__description--field {
+  field-sizing: content;
+  width: calc(100% + 12px);
+  max-width: calc(75ch + 14px);
+  min-height: 0;
+  margin: 0 -6px;
+  padding: 0 6px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-2);
+  resize: none;
+  white-space: pre-wrap;
+}
+
+.question-page__titles .question-page__description--field:hover {
+  border-color: var(--line);
+}
+
+.question-page__titles .question-page__description--field:focus {
+  background: var(--stone-1);
+  border-color: var(--line);
+  color: var(--ink);
 }
 
 .question-page__actions {
@@ -46,8 +73,15 @@
   margin-left: auto;
 }
 
-/* Work held in memory alone: a line at the end of the actions, under the save buttons. */
-.question-page__unkept {
+/* Which of a dashboard's own questions Apply changes, beside it. */
+.question-page__changes {
+  min-width: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* Work held in memory alone, said at the end of the actions, under the save buttons. */
+.question-page__line {
   flex-basis: 100%;
   margin: 0;
   color: var(--ink-2);
@@ -59,7 +93,6 @@
 .question-title {
   margin: 0;
   font: var(--text-title);
-  overflow-wrap: anywhere;
 }
 
 /* The design system's text field, drawn as the title it edits. */
@@ -150,6 +183,7 @@
 
 .question-choices {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: calc(var(--space-1) * -1) 0 0;
 }
 
@@ -765,7 +799,7 @@
     margin-left: 0;
   }
 
-  .question-page__unkept {
+  .question-page__line {
     text-align: start;
   }
 

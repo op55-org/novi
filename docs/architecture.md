@@ -1345,7 +1345,8 @@ question would leave: its layout, and its chart as checked against it.
 A column the chart lost there stays missing in the copy, whose own
 history starts with those of the chart's names that may not be given
 again, and no other reservation. One lost since that revision counts
-too. A key the copied question was to give with its next answer
+too. A dashboard's own questions in SQL start the same way in a copy of
+the dashboard (`startOfCopy`), with the charts of its cards. A key the copied question was to give with its next answer
 becomes the one the copy gives. A new question whose chart holds a
 kept key without saying where it is from starts with the layout of a
 question the person may see that has the key, preferring the same
@@ -1619,8 +1620,8 @@ every edit on generated queries broken in each of these ways.
 | `withUnitsTaken(resolved)`, `leavesChoices(query)`, `asksForBins(query)`, `choicesTaken(resolved)` | The question with the units its automatic groupings take written in, which is what a run compiles; whether a query leaves a unit or the width of its bins to Novi, so that its columns are worked out for each reader; whether it asks for a number of bins anywhere, a filter included; and every unit, width and origin chosen in it. |
 | `buildFilter(column, operator, input)`, `readFilter(query, ref, metadata)` | The filter "this column, this operator, these values" for every operator offered, and the column, operator, and values a filter was built from (or "custom" when it has no such shape); building what was read gives the same expression. A date and time compared with a date is compared by its day in the report time zone. |
 | `editFilter(original, column, operator, input)` | `buildFilter` for a filter being changed: it starts from the filter it replaces, keeping each option the new operator takes that the input does not set (a "contains" that matches case still does). The builder changes filters only through it. |
-| `exprText(expr)`, `filterText(expr)` | The words for a resolved expression and for a filter. A time is written to its finest part (`finestTimeParts`): its seconds where it has any, its milliseconds where it has any, so 18:00 stays "18:00" and times a second or a millisecond apart read apart. The drill menu, the sentence, and a dashboard filter's words all write times so. |
-| `sentence(query, metadata)` | The question as an ordered list of parts: phrases (measures, the source, joins, custom columns, listed columns, groupings, filters, sorts, the limit) and the plain words between them. Each phrase carries its stage, its `PartRef` when it is one of a clause's parts, and the errors and warnings at or under its path in words for the person. A missing piece reads `…`, so a broken phrase stays in place to be fixed. Given the report's zone (`timeZone`), a range of times whose ends start days there reads as those days, or the whole months or years they make ("is in January 2026", "is from March 5, 2026 through March 11, 2026"; `timeRangeText`); any other range reads as its times. A grouping by time that leaves its unit to Novi reads "Created at: Automatic", and given the columns of an answer to the question (`answer`), "Created at: Automatic (Week)", by its own name where it has one ("When: Automatic (Week)"); its words in a question's name (`name`) are "Created at", since the name stays when the period changes. |
+| `exprText(expr)`, `filterText(expr)` | The words for a resolved expression and for a filter. A time is written to its finest part (`finestTimeParts`): its seconds where it has any, its milliseconds where it has any, so 18:00 stays "18:00" and times a second or a millisecond apart read apart. One whose reading the zone's clock shows twice, on the night it goes back, is written with its offset ("November 1, 2026 at 01:30 (UTC−4)"), and so are both ends of a range where either is, decided before an end at midnight is written as its day; a range of whole days is written in days. The drill menu, the sentence, and a dashboard filter's words all write times so. |
+| `sentence(query, metadata)` | The question as an ordered list of parts: phrases (measures, the source, joins, custom columns, listed columns, groupings, filters, sorts, the limit) and the plain words between them. Each phrase carries its stage, its `PartRef` when it is one of a clause's parts, and the errors and warnings at or under its path in words for the person. A missing piece reads `…`, so a broken phrase stays in place to be fixed. Given the report's zone (`timeZone`), a range of times whose ends start days there reads as those days, or the whole months or years they make ("is in January 2026", "is from March 5, 2026 through March 11, 2026"; `timeRangeText`); any other time of a filter reads as that zone's clock shows it ("is after March 5, 2026 at 09:30"). A grouping by time that leaves its unit to Novi reads "Created at: Automatic", and given the columns of an answer to the question (`answer`), "Created at: Automatic (Week)", by its own name where it has one ("When: Automatic (Week)"); its words in a question's name (`name`) are "Created at", since the name stays when the period changes. A column's name says its times in UTC, whatever the zone, since it is the answer's heading too. |
 | Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `keyMatch(field, key, types)` | The exact comparison for two stored columns, or nothing. The engine supplies its [comparison groups](extending.md#stored-column-comparisons). Without an engine only whole numbers with whole numbers, text with text, dates with dates and booleans with booleans qualify. |
@@ -1855,12 +1856,19 @@ such tables for both directions.
   the report zone. The result carries the zone, and charts and tables write
   times in it, so two people in different places see the same bars.
 - Filters of time in the web app (a dashboard's date range, the question
-  builder's calendar) are shown in the zone the answers are in (before
-  one has come, the query's zone or the instance's). A range of instants,
-  brushed on a chart or made by a drill, shows as its days there, an end
-  at midnight as the last day it includes. Changing one end writes that
-  end's day, which the server reads in the report zone; the other end
-  stays the instant or the day it was, in a row policy too.
+  builder's calendar) are shown in the zone the answers are in. An
+  answer says it for the question it answers and no other: before that
+  one has come, the builder takes the query's, else the data source's,
+  else the instance's, as the server will, and says no time until it
+  knows which. A range of instants, brushed on a chart or made by a
+  drill, shows as its days there, an end at midnight as the last day it
+  includes. Changing one end writes that end's day, which the server
+  reads in the report zone; the other end stays the instant or the day
+  it was, in a row policy too.
+- A question's sentence says a filter's times on the same clock wherever it
+  is told: on the page, in its history, to an agent, and in the review of a
+  public link. A row policy belongs to no question, so its times are said
+  and edited in the instance's zone.
 - Sync records how each temporal column is stored (instant, local date and
   time, date, ISO text, epoch seconds or milliseconds).
 - Drivers set their sessions to UTC and parse temporal and large numeric
@@ -2027,6 +2035,7 @@ written in, registered with the server as one entry
 | Member | Does |
 | --- | --- |
 | `id`, `displayName` | Names it; the id is stored on each data source. |
+| `experimental` | Whether it has never run against the engine or service itself, only against documentation, a relative, or a stand-in. The screens that offer it say so beside its name, which does not. |
 | `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". A text control that takes paths of files on the server says so (`serverPath`): the form lists under it the folders the server may open files from, which `GET /api/v1/engines` sends beside the engines (`fileRoots`), in place of an example path. |
 | `capabilities` | What it supports and how firmly (below). |
 | `defaultStatementLimit` | How many statements a source of the engine runs at once, all servers together, unless an administrator sets another number: `DEFAULT_STATEMENT_LIMIT` (16), or fewer for a warehouse with a fixed number of slots. |
@@ -2669,6 +2678,7 @@ the tables it shows, never a source's whole catalog:
 | Route | Gives |
 | --- | --- |
 | `GET /api/v1/datasources/:id/table-list` | The tables a person may see, without fields, a part at a time by schema and name, with a search (`q`). SQL lookups can narrow by `schema` and `name` before paging, with `ignoreCase=true` for ASCII case-insensitive names. With `buildable=true`, only those shown in the data model that the person may build a question on, left out in the list's own statement, so a picker's part is never emptied after it is read. Otherwise a table hidden in the data model is listed, marked `visible: false`. |
+| `GET /api/v1/search/tables` | The tables of any data source whose name or display name holds the words (`q`), a part at a time, each with its source's name: those a person may start a question on, decided for every source in one statement as `buildable` is for one. The name that is the words comes first, then names that start with them. |
 | `POST /api/v1/datasources/:id/tables/fields` | Up to 100 tables with their fields, by id or by schema and name as questions name them: those active that the person may see, hidden in the data model or not (a saved question may read one). One that is not there and one they may not see are left out alike. |
 | `GET /api/v1/tables/:id` | One table with its fields. |
 | `GET /api/v1/permissions/data/:id/schemas` | A source's schemas, by name, a part at a time with a search, each with how many tables it holds: for administrators, to add an exception on one. |
@@ -4642,7 +4652,7 @@ bounded.
 | Waiting is visible and stoppable | A run says whether it is queued or running, sends a heartbeat, reports rows and bytes read where the engine does, and carries Novi's id for it into the engine's own log. Cancelling asks the engine to stop the statement; a driver says whether its engine confirms that, only drops the connection, or may run on. | Exists in the server (what a run read and its id in the engine where the engine gives them); showing what a run read and what a driver says of cancelling is planned |
 | Fast approximations are offered, never substituted | An approximate distinct count is its own measure, offered where the engine has one. Novi never swaps an exact function for an approximate one. | Exists |
 | Cost is visible | Where an engine bills by data read: the bytes each run read and was billed for, and, where the engine can enforce one, a limit on what a statement may read. | Planned |
-| Lists are read in parts | Search, a collection's items, the collection tree, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`), each order served by an index that the part's read starts at. Names are ordered as people read them, the same on every database: a name's sort key (`core`'s `nameSortKey`, stored beside the name) sets case and accents aside and compares runs of digits by their value ("Report 9" before "Report 10"), as [Names in order](#names-in-order) describes; ties go by the name itself, then the id. What a part holds and where it stops depend only on what the person may see: it holds the next `limit` things they may see, and its `nextCursor` says that another follows. Lists decide access in their statements, from what the access module gives them (`access/statements.ts`): for a person, each collection that carries a grant of their groups with whether they have the level there (a collection's level is that of the nearest such collection on its stored path, `collections.path`), their own tree, and each data source, schema, and table their data grants name; and every table each question reads, so a question on data the person may not see, at any depth of what it is built on, is not read either ([Lists](#lists) under Access says how). What is read is judged again with the access module, read in batches until the part is full and one more visible thing is found, or candidates run out. Search with words matches part of a name or description, which no index serves in either database without an extension an administrator would install, so it reads each kind's rows not in the trash for each part: at 70,000 collections and 200,000 questions on PostgreSQL, a part took about 0.04 s for an administrator and 0.13 s for others. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), and the web app starts the list again when the order changes. A cursor is sealed with the installation's key, padded to one length whatever it holds, and bound to its list, its order, and the person it was given to: it holds the key of the last candidate judged, which can be something the person may not see, so nobody can read it, and it goes on in no other list or order and for nobody else. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. The collection tree comes a level at a time: its tops (the root, each collection whose parent the person may not see, and their own personal collection), then what a collection holds, in parts, each node saying whether it holds one the person may see; the sidebar and the collection picker open it so. Other people's personal collections, and what is in them, are never a list's candidates: search, the trash, and the tree leave them out in the database's own reading, and an administrator opens one by going to it. A list of ids goes to the database as one array, never one parameter each, whatever its length. | Exists |
+| Lists are read in parts | Search (of content, and of every source's tables), a collection's items, the collection tree, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`), each order served by an index that the part's read starts at. Names are ordered as people read them, the same on every database: a name's sort key (`core`'s `nameSortKey`, stored beside the name) sets case and accents aside and compares runs of digits by their value ("Report 9" before "Report 10"), as [Names in order](#names-in-order) describes; ties go by the name itself, then the id. Tables are the exception: they keep no sort key. A data source's tables go by schema and name as the database has them, compared as bytes. The search of every source's tables goes by how the words match (a name that is the words, then names that start with them, then the rest), then by the first 200 characters of the display name in lower case, compared as bytes, then by id, so "Report 10" comes before "Report 9" there; no index serves that order, and each part reads the name of every table. What a part holds and where it stops depend only on what the person may see: it holds the next `limit` things they may see, and its `nextCursor` says that another follows. Lists decide access in their statements, from what the access module gives them (`access/statements.ts`): for a person, each collection that carries a grant of their groups with whether they have the level there (a collection's level is that of the nearest such collection on its stored path, `collections.path`), their own tree, and each data source, schema, and table their data grants name; and every table each question reads, so a question on data the person may not see, at any depth of what it is built on, is not read either ([Lists](#lists) under Access says how). What is read is judged again with the access module, read in batches until the part is full and one more visible thing is found, or candidates run out. Search with words matches part of a name or description, which no index serves in either database without an extension an administrator would install, so it reads each kind's rows not in the trash for each part: at 70,000 collections and 200,000 questions on PostgreSQL, a part took about 0.04 s for an administrator and 0.13 s for others. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), and the web app starts the list again when the order changes. A cursor is sealed with the installation's key, padded to one length whatever it holds, and bound to its list, its order, and the person it was given to: it holds the key of the last candidate judged, which can be something the person may not see, so nobody can read it, and it goes on in no other list or order and for nobody else. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. The collection tree comes a level at a time: its tops (the root, each collection whose parent the person may not see, and their own personal collection), then what a collection holds, in parts, each node saying whether it holds one the person may see; the sidebar and the collection picker open it so. Other people's personal collections, and what is in them, are never a list's candidates: search, the trash, and the tree leave them out in the database's own reading, and an administrator opens one by going to it. A list of ids goes to the database as one array, never one parameter each, whatever its length. | Exists |
 | Documents are bounded | A name holds only characters that are shown, in the direction they are written: no control characters (line breaks, tabs), line or paragraph separators, characters that change the direction of text (embeddings, overrides, isolates, marks), or other format characters (a zero-width space, a soft hyphen), except the joiners scripts and emoji need (U+200C, U+200D) and a subdivision flag's tags; one rule in `core` (`names.ts`) for every name, whose refusal names each character to remove. The rule holds names written inside documents too: a filter's label, a tab's name, a card's title, a heading, a column's or a series' name in a chart, a table's and a field's name, and the refusal says which of these it is. Names saved before the rule are kept, run, and shown as text; saving one again asks for it to be changed. A name's sort key is at most 512 bytes, so a cursor always fits. A question's query and drawing may take up to 256 KB as JSON (someone who may change a question but not see its data is held to the chart settings they send alone, so with its query it may take twice that), a dashboard's document 1 MB (its own questions held to the question's limit), and collections nest at most 30 deep; past a limit, a save is refused saying what the limit is. History is bounded too: a hundred snapshots of one thing, none older than a year but its last, and a dashboard's snapshot holds its own questions by id and revision, so a save of its layout writes about a kilobyte. | Exists |
 | Tables read on in the database | A table the row limit cut reads on as a person scrolls, a window at a time, each window a run through the pipeline; it sorts and totals in the database, never counts unasked, and bounds how far one window skips ([Large tables](#large-tables)). Groups are read in the database too, chosen with "Group rows by" in the table's settings. | Exists |
 | Repeated answers are prepared | [Summary tables](#summary-tables) and scheduled refresh of dashboards, spread out so that refreshes do not arrive together. | Planned, after the first release |
@@ -4650,7 +4660,8 @@ bounded.
 ### Names in order
 
 Lists order names by a sort key (`core`'s `nameSortKey`), the same on
-every database and in the web app's fakes, compared as bytes:
+every database and in the web app's fakes, compared as bytes. Tables have
+none, and are ordered as "Lists are read in parts" says above.
 
 - Case is set aside, and so are accents: the diacritics of Latin, Greek,
   and Cyrillic letters, Hebrew's points, Arabic's short vowels, Thai's
@@ -6331,6 +6342,14 @@ too, for scheduled reports, and titles a chart's items the same way.
   as a question that does not exist. Whose a card, a tab, or an own
   question is, is part of its write: a save that meets an id another
   dashboard holds writes nothing and answers `conflict`.
+  **Only questions of the same dashboard are built on it.** A save of any
+  other query that names it is refused (a question in a collection, another
+  dashboard's own, an agent's draft, an earlier version restored;
+  `requireOwnSources` in `content/questions.ts`), and says to build on a
+  question in a collection: nobody on the dashboard could see what depends
+  on it. To someone who may not see the dashboard it is not there, as in
+  any query. A stored query that names one all the same is read and run as
+  it is, and so is one nobody saves.
   It exists through its dashboard alone: search, recent
   items, a collection's items, and the trash never list it; it is opened,
   run, and downloaded by id by whoever may see the dashboard, with their
@@ -6348,6 +6367,40 @@ too, for scheduled reports, and titles a chart's items the same way.
   never read as a saved question.
   Discarding the dashboard's draft discards its changes to them. A
   dashboard in the trash says of each card that it cannot be edited.
+- **A copy** is made by the server in one transaction, of the dashboard as
+  saved at the revision the person saw (`POST /api/v1/dashboards/:id/copy`,
+  `content/copies.ts`): its layout, tabs, filters and wiring, and copies of
+  the questions that belong to it, one built on another naming that one's
+  copy. A card of a saved question shows that same question. The person
+  gives it a name, a description and a collection, and is its maker. It
+  starts at revision one with a history of its own; no public link,
+  subscription or draft comes along. **It holds what its copier may see**:
+  a card comes along only if they may see its question, decided in the
+  copy's transaction as a run of the card is. One that does not is left out
+  whole, with its title there, its settings and its wires, whether the
+  question belongs to the dashboard or is saved in a collection. Without
+  that, someone who may open the dashboard and not the data could hand a
+  question, or what the dashboard says of one, to someone who may read the
+  data and not open the dashboard. **And no question in a copy names a
+  question of another dashboard**: one built, at any depth, on a question of
+  a dashboard that is not in the copy (one its copier may not see, or one in
+  the trash) does not come along either, nor do its cards. So a copy is
+  built on nothing of the dashboard it was made from, and keeps no question
+  there from being deleted. Row policies keep nothing out: each person's own
+  apply when the copy's cards run. Filters and tabs come along whole. A card
+  of a saved question that comes along shows that same question, in the
+  trash or not, decided for each person where it is, and a question built
+  on one stays built on it. The answer says how many cards were left out
+  (`leftOut`), and the dashboard as each person reads it says how many a
+  copy of theirs would leave out (`copyLeavesOut`), by the same rule
+  (`cardsInCopy` in `content/dashboards.ts`), so the page says it
+  before and after; the activity record has the number and names none of
+  them. A copy that would take more than a dashboard may be saved at
+  (`checkCopySize` in core, over what a save of it would send) is refused
+  before anything is written, in words that ask for a shorter description:
+  whoever had it could not save it. Every column of the rows a copy is made
+  of is decided in `content/copies.ts`, so one added later is not carried
+  until it is.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
   asks its kind (category or text, number, date range, single date, yes or
   no), names it after the column most of the questions have as their own,
@@ -6468,9 +6521,15 @@ too, for scheduled reports, and titles a chart's items the same way.
   dashboard" on the question page saves nothing: the
   question goes into the draft on a new card, as the dashboard's own, and
   "Edit question" on such a card brings it back the same way with "Apply
-  to dashboard", its cards keeping the wires that still fit it. Coming back after someone else saved puts the draft on their
-  save by the same merge, which says the same of what it replaced. What
-  is kept belongs to the session, and is forgotten when it ends.
+  to dashboard", its cards keeping the wires that still fit it: one built
+  in the builder, and one written in SQL in the SQL editor, for whoever may
+  write SQL on its data source. The page's address says which dashboard,
+  and which of its questions, a question is for (`dashboard`, `owned`) for
+  as long as the person builds it: starting over, choosing other data, a
+  drill and "Edit as SQL" keep both. Coming back after someone else saved
+  puts the draft on their save by the same merge, which says the same of
+  what it replaced. What is kept belongs to the session, and is forgotten
+  when it ends.
 
   | Kept in the tab | Until |
   | --- | --- |
@@ -6556,22 +6615,33 @@ too, for scheduled reports, and titles a chart's items the same way.
   date range names a whole period, a yes or no choice is a boolean, and
   numbers compare by the digits they are read as, so `1.00` and `1` are
   the same choice; two options that are the same choice are refused on
-  save, as is one the filter cannot read. The list restricts what the
-  page offers and what a click or a brush on a chart sets: a value it
-  does not hold opens the click's other choices, with no filter among
-  them. It does not restrict the address or a signed-in request, which
-  take any value of the filter's kind: a list is a convenience, never a
-  rule on who may see what (that is a row policy). Only a [public
-  page](#public-links) is held to it by the server. A default outside
-  the list stays visible for the editor to clear or replace before
-  saving.
+  save, as is one the filter cannot read, and as is a list with nothing
+  in it where the filter must have a value (`parameterIssue` in core).
+  The list restricts what the page offers and what a click or a brush on
+  a chart sets: a value it does not hold opens the click's other choices,
+  with no filter among them. It does not restrict the address or a
+  signed-in request, which take any value of the filter's kind: a list is
+  a convenience, never a rule on who may see what (that is a row policy).
+  Only a [public page](#public-links) is held to it by the server. A
+  default outside the list stays visible for the editor to clear or
+  replace before saving. A choice without a label is offered in the words
+  the filter says its value in ("Previous 7 days", "Yes"), text with the
+  blanks at its ends marked.
+  The query library decides where a filter's choices may come from, for
+  its kind and comparison (`parameterValuesFor(…).sources`): the values of
+  the wired columns (`targets`) for text and numbers compared whole ("Is",
+  "Not equal to"), a list of its own and a free-form input always; its
+  settings offer those. A choice typed there is kept exactly (`asTyped`):
+  as a number where the number gives back every character typed, and
+  otherwise as its text, blanks and digits as they are. When everything
+  the columns hold is known, the settings say that they do not hold the
+  default (`outsideColumns`), for a filter that compares whole values; it
+  can be saved, since columns change.
   A free-form filter requests no list, and neither does one whose
-  comparison is typed: the values of the wired columns (`targets`) are
-  listed for text and numbers compared whole ("Is", "Not equal to").
-  That list comes from the dashboard's values route, with the other
-  filters' values. For a filter added or changed in the editor,
-  including changes to its wiring or a wired question's query, the
-  editor asks the first wired field it can identify, with the person's
+  comparison is typed. A filter with `targets` uses the dashboard's values
+  route with the other filters' values. For a filter added or changed in
+  the editor, including changes to its wiring or a wired question's query,
+  the editor asks the first wired field it can identify, with the person's
   own access.
 - **Loading.** Cards in view run first, in one stream of the dashboard's
   run route; cards within a window's height of it follow in batches of
@@ -7181,6 +7251,8 @@ and by the admin screens to explain):
 | --- | --- |
 | See a question or run it as saved | `view` on its collection, and `view` on every table it reads, including through questions it is built on. For a native question, or one built on one: `view` on the whole source, with no row policy. |
 | See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
+| Copy a dashboard | Seeing it, outside the trash, and `edit` on the collection the copy goes in. A card of a question they may not see is left out, and so is one of the dashboard's own questions built on one not in the copy. |
+| Copy a question | What saving a new one needs: `edit` on the collection chosen, and `query` on everything it reads (`native` for SQL). |
 | Turn on public links or change framing sites | An administrator using their own session, even when sharing is off. |
 | Make, review, publish, list, take over or stop public links | An administrator using their own session while sharing is on. Publication also needs the current item outside the trash and the checks under [Public links](#public-links). Stopping needs no access to the item. |
 | Open a public page, run a card or list filter choices | Sharing on, matching digest, link in date and unrevoked, active publisher still allowed to publish and see the item, item outside the trash. Each read also needs access to the data it uses. |
@@ -8139,6 +8211,19 @@ Every response carries one (`apps/server/src/http/security.ts`).
   at every end. What this leaves: the text of an unsaved question stays in
   that tab's session storage while nobody is signed in, until the tab
   closes or someone else signs in there. Nothing shows it.
+- A page takes the reading of the thing it shows through `keptRead`
+  (`api/kept-read.ts`): it is loading, lost and why, or shown. What was
+  read stays when reading it again fails, with whatever is open on it and
+  the revision a draft was started from, and `Page` says so with Retry
+  (`unread`). A refusal (`forbidden`, `not-found`) takes the page, for
+  `LostPage` or an administration page's own words, and ends what the
+  cache held of it (`createQueryClient`), so a later reading that fails
+  otherwise brings nothing back: only one that succeeds does. A page's own list does
+  the same (`keep` of `useListParts`), and several readings on one page
+  are said as one (`allUnread`), those a section makes for itself with
+  them (`useUnread`), and those a question's page draws its fields and
+  sentence from (`useQuestionMetadata`). While a dashboard fills the
+  screen, `Page` says it inside the dashboard (`sayIn`).
 - A page opens on one answer: the sign-in state, which names the person to
   their own session. The page's first script (`public/first.js`) asks for
   it while the app's code is on its way, and the app takes that answer. It
@@ -8207,7 +8292,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   | A dashboard | Every card's question, in one request once the first answers are in (`POST /api/v1/questions/read`, at most 100, each decided and answered as reading it alone is), the saved questions those are built on the same way, then the tables they read, in rounds shared by all of them; no card's drawing waits for them, only a card's click menu. |
   | The data model | A source's tables a part at a time (100) with a search; the open table by its id. A foreign key's target is a table searched for, then one of its keys. |
   | Data permissions | The tables and schemas the grants name, with the grants; the schemas and tables to add an exception on, a part at a time with a search, once the picker opens; a policy's table when its grant shows. |
-  | Browse data | Each source's tables a question may be built on (`table-list`, `buildable`). |
+  | Browse data | Each source's tables a question may be built on (`table-list`, `buildable`), all of them or those a search's words name. |
+  | Search (Ctrl K) | The first tables of any source that the words name and a question may be started on (`search/tables`), beside the content they name. |
   | The SQL editor | Its reference's tables a part at a time with a search, and a table's fields once opened; completion's tables by the words typed; a field filter's table by name. |
 - A draft of a saved question carries the revision it was started from
   wherever it is kept or restored (the tab's store, each history entry,
@@ -8247,7 +8333,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - An edit made in place (a question's name) is sent from the revision
   shown when typing began, whatever the page reads in the background
   since (`useEditBase`); only the page's own saves and the person's
-  choice move it. Once submitted and until it is saved or given up, it is
+  choice move it. A reading in the background that fails leaves the page
+  and the edit as they are, and a refusal closes both (`keptRead`).
+  Once submitted and until it is saved or given up, it is
   kept in the tab with that revision (`question-rename.…`), and a reload
   sends it again from there. A save waiting for the person's choice is
   kept too (`question-asking.…`; a dashboard's draft in

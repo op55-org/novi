@@ -1,9 +1,11 @@
-import { ROOT_COLLECTION_ID } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { ROOT_COLLECTION_ID, tokenRoutes } from "@novi/core";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
 import { goAway } from "../../src/features/auth/away.ts";
 import { pickCollection } from "../pick.ts";
+import { refuse } from "../wire.ts";
 import { FakeBrowserNovi, newId } from "./fake.ts";
 import { openTab, remembered } from "./harness.tsx";
 
@@ -93,6 +95,36 @@ describe("making a token", () => {
     expect(api.liveTokens(ana).map((token) => token.name)).toEqual(["Claude"]);
   });
 
+  it("shows the token it made, which is shown once, though the list cannot be read after it", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    api.signedIn = ana.id;
+    openTab(api, "/account");
+    const dialog = await newTokenDialog(user, "Claude");
+    await user.type(within(dialog).getByLabelText("Your password"), ana.password);
+
+    const recover = api.wire.failWhile("GET", /^\/api\/v1\/me\/tokens$/, () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Make token" }));
+    const made = await screen.findByRole("dialog", { name: "Claude" });
+    await waitFor(() => expect(api.callsTo("GET", /\/me\/tokens$/).length).toBeGreaterThan(1));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(document.contains(made)).toBe(true);
+    expect(screen.getByText("Novi could not read this page again.")).toBeTruthy();
+    await user.click(within(made).getByRole("button", { name: "Done" }));
+
+    recover();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await within(await screen.findByRole("list", { name: "Tokens" })).findByText("Claude"),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByText("Novi could not read this page again.")).toBeNull(),
+    );
+  });
+
   it("sends someone without a password through their provider and back to the dialog", async () => {
     const user = userEvent.setup();
     const api = new FakeBrowserNovi();
@@ -129,6 +161,34 @@ describe("making a token", () => {
     await user.click(within(again).getByRole("button", { name: "Make token" }));
     expect(await screen.findByRole("dialog", { name: "Claude" })).toBeTruthy();
     expect(api.liveTokens(ana).map((token) => token.name)).toEqual(["Claude"]);
+  });
+
+  it("offers to revoke none once the list is refused, though the next reading fails", async () => {
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    api.addToken(ana, "Claude");
+    api.signedIn = ana.id;
+    const tab = openTab(api, "/account");
+    await screen.findByText("Claude");
+    const readAgain = () =>
+      act(() => tab.app.queryClient().refetchQueries({ queryKey: apiKey(tokenRoutes.list) }));
+    const route = /^\/api\/v1\/me\/tokens$/;
+    const allowed = api.wire.failWhile("GET", route, () =>
+      refuse(403, "forbidden", "Not for you."),
+    );
+    await readAgain();
+    await screen.findByText("Novi could not load your tokens");
+    allowed();
+    const recover = api.wire.failWhile("GET", route, () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    await readAgain();
+    await screen.findByText("Novi's server is restarting. Try again.");
+    expect(screen.queryByText("Claude")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Revoke/ })).toBeNull();
+    recover();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Claude")).toBeTruthy();
   });
 
   it("asks for the name and password their provider checks, and keeps what is typed", async () => {

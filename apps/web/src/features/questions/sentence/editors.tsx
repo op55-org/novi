@@ -41,6 +41,7 @@ import { DataList, type DataOption } from "../DataList.tsx";
 import { withTables } from "../metadata.ts";
 import { readOpening } from "../opening.ts";
 import { isWithheld, sourceFailure, useReadQuestion } from "../sources.ts";
+import { builtFor } from "../start.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
 import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
 import { MeasureFormula } from "./formulas.tsx";
@@ -605,7 +606,7 @@ export function SourceEditor({ close }: { close: () => void }) {
           variant="quiet"
           onClick={() => {
             close();
-            void navigate({ to: "/question/new", search: {} });
+            void navigate({ to: "/question/new", search: builtFor });
           }}
         >
           {t("Start over with other data")}

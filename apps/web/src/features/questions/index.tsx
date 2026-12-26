@@ -1,11 +1,12 @@
 import "./questions.css";
-import { isNoviError, type OwnedQuestion, QUERY_VERSION, questionRoutes } from "@novi/core";
+import { type OwnedQuestion, QUERY_VERSION, questionRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { ChartColumnBig } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiQuery, useMe } from "../../api/index.ts";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { apiQuery, keptRead, useMe } from "../../api/index.ts";
 import { useKeptWork, useUnkeptWork } from "../../app/keep.ts";
+import { LostPage } from "../../app/shell/LostPage.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -13,7 +14,6 @@ import {
   EmptyState,
   ErrorState,
   Loading,
-  NoAccess,
   PageHeader,
   Skeleton,
   SkeletonText,
@@ -32,6 +32,7 @@ import { keepOpened, type Opening, openedAt, readPlace, useOpening, usePlace } f
 import { QuestionEditor, UnkeptLine } from "./QuestionEditor.tsx";
 import { useSqlSources } from "./sql/source.ts";
 import { firstLanguageOf, inLanguage } from "./sql/syntax.ts";
+import { builtFor } from "./start.ts";
 
 /**
  * The question pages: a new question (`/question/new`), which first asks
@@ -40,6 +41,9 @@ import { firstLanguageOf, inLanguage } from "./sql/syntax.ts";
  */
 
 const newRoute = getRouteApi("/app/question/new");
+
+/** What a question started over is for (`builtFor`); nothing for one of its own. */
+type BuiltFor = Partial<ReturnType<typeof builtFor>>;
 
 /**
  * The draft an address's `q` names, as the page shows it. Until a draft is
@@ -130,7 +134,8 @@ function QuestionSkeleton() {
 
 /** `/question/new`: what data, then the question; or the draft the address names. */
 export function NewQuestionPage() {
-  const { q, mode, dashboard, owned } = newRoute.useSearch();
+  const search = newRoute.useSearch();
+  const { q, mode, dashboard, owned, collection } = search;
   const { place, read, editing, opening, readAddress } = useAddressedDraft(q);
   const keep = useKeptWork();
   // The dashboard's draft, kept while a question is built for it: while it is held in memory
@@ -141,19 +146,23 @@ export function NewQuestionPage() {
   // It waits as long as this page is open, however long the question takes.
   useEffect(() => (dashboard ? holdStashedEdit(keep, dashboard) : undefined), [keep, dashboard]);
   // The dashboard's own question being changed, as the dashboard's kept changes have it.
-  const [ownedQuestion] = useState(() =>
-    dashboard && owned ? stashedQuestion(keep, dashboard, owned) : null,
+  const ownedQuestion = useMemo(
+    () => (dashboard && owned ? stashedQuestion(keep, dashboard, owned) : null),
+    [keep, dashboard, owned],
   );
   if (read?.kind === "start") return <OpeningTable opening={opening} />;
   // SQL is one editor from its first keystroke on, before and after the address names its draft.
   if (mode === "sql" && (editing === undefined || editing.query.type === "native")) {
-    if (editing === undefined && read?.kind === "missing") return <MissingDraft />;
+    if (editing === undefined && read?.kind === "missing") {
+      return <MissingDraft over={builtFor(search)} />;
+    }
     if (editing === undefined && read?.kind === "broken") {
-      return <BrokenLink message={read.error} />;
+      return <BrokenLink message={read.error} over={builtFor(search)} />;
     }
     return (
       <NewSqlQuery
         forDashboard={dashboard}
+        startedIn={collection}
         editing={editing}
         owned={ownedQuestion ?? undefined}
         place={place}
@@ -162,12 +171,14 @@ export function NewQuestionPage() {
     );
   }
   if (editing === undefined) {
-    if (read?.kind === "missing") return <MissingDraft />;
-    if (read?.kind === "broken") return <BrokenLink message={read.error} />;
+    if (read?.kind === "missing") return <MissingDraft over={builtFor(search)} />;
+    if (read?.kind === "broken") {
+      return <BrokenLink message={read.error} over={builtFor(search)} />;
+    }
     return (
       <Page title={t("New question")}>
         <PageHeader title={t("New question")} actions={unkept ? <UnkeptLine /> : undefined} />
-        <DataPicker forDashboard={dashboard} />
+        <DataPicker forDashboard={dashboard} owned={owned} startedIn={collection} />
       </Page>
     );
   }
@@ -179,6 +190,7 @@ export function NewQuestionPage() {
       initial={editing}
       question={null}
       forDashboard={dashboard}
+      startedIn={collection}
       owned={ownedQuestion ?? undefined}
       place={place}
       readAddress={readAddress}
@@ -197,7 +209,8 @@ export function SavedQuestionPage() {
   // The question whose editor is open: from then on, the address is the editor's.
   const opened = useRef<string | null>(null);
 
-  if (question.isPending) {
+  const kept = keptRead(question);
+  if (kept.state === "pending") {
     return (
       <Page title={t("Question")} width="full">
         <Loading label={t("Loading the question")}>
@@ -206,31 +219,20 @@ export function SavedQuestionPage() {
       </Page>
     );
   }
-  if (question.isError) {
-    const error = question.error;
+  if (kept.state === "lost") {
     return (
       <Page title={t("Question")} width="full">
-        {isNoviError(error) && error.code === "forbidden" ? (
-          <NoAccess what={t("this question")} headingLevel={1} />
-        ) : isNoviError(error) && error.code === "not-found" ? (
-          <EmptyState
-            title={t("This question is not available")}
-            description={t("It does not exist, or you do not have access to it.")}
-            headingLevel={1}
-          />
-        ) : (
-          <ErrorState
-            title={t("Novi could not load this question")}
-            error={error}
-            onRetry={() => void question.refetch()}
-            headingLevel={1}
-          />
-        )}
+        <LostPage
+          lost={kept}
+          what={t("this question")}
+          missing={t("This question is not available")}
+          failed={t("Novi could not load this question")}
+        />
       </Page>
     );
   }
   if (read?.kind === "start") return <OpeningTable opening={opening} />;
-  const data = question.data;
+  const data = kept.data;
   const asSaved = savedDraft(data);
   if (opened.current !== data.id) {
     if (read?.kind === "missing") return <MissingDraft question={data.id} />;
@@ -245,6 +247,7 @@ export function SavedQuestionPage() {
       key={data.id}
       initial={initial}
       question={data}
+      unread={kept.unread}
       place={place}
       readAddress={readAddress}
     />
@@ -254,9 +257,10 @@ export function SavedQuestionPage() {
 /**
  * The address names an unsaved question of this session's that this tab
  * does not keep: said in a line, with a way on. From a saved question's
- * address, the way on is the question as saved.
+ * address, the way on is the question as saved; from a new one's, to start
+ * over for what it was for (`over`).
  */
-function MissingDraft({ question }: { question?: string }) {
+function MissingDraft({ question, over = {} }: { question?: string; over?: BuiltFor }) {
   return (
     <Page title={t("Question")}>
       <EmptyState
@@ -276,7 +280,7 @@ function MissingDraft({ question }: { question?: string }) {
           ) : (
             <ButtonLink
               to="/question/new"
-              search={{}}
+              search={over}
               variant="primary"
               icon={<ChartColumnBig aria-hidden />}
             >
@@ -289,7 +293,7 @@ function MissingDraft({ question }: { question?: string }) {
   );
 }
 
-function BrokenLink({ message }: { message: string }) {
+function BrokenLink({ message, over = {} }: { message: string; over?: BuiltFor }) {
   return (
     <Page title={t("Question")}>
       <EmptyState
@@ -299,7 +303,7 @@ function BrokenLink({ message }: { message: string }) {
         action={
           <ButtonLink
             to="/question/new"
-            search={{}}
+            search={over}
             variant="primary"
             icon={<ChartColumnBig aria-hidden />}
           >
@@ -319,12 +323,14 @@ function BrokenLink({ message }: { message: string }) {
  */
 function NewSqlQuery({
   forDashboard,
+  startedIn,
   editing,
   owned,
   place,
   readAddress,
 }: {
   forDashboard: string | undefined;
+  startedIn: string | undefined;
   editing: QuestionDraft | undefined;
   owned: OwnedQuestion | undefined;
   place: string | undefined;
@@ -388,6 +394,7 @@ function NewSqlQuery({
       initial={initial}
       question={null}
       forDashboard={forDashboard}
+      startedIn={startedIn}
       owned={owned}
       place={place}
       readAddress={readAddress}

@@ -296,6 +296,7 @@ export function clickhouseDriver(): Driver {
   return {
     id: "clickhouse",
     displayName: "ClickHouse",
+    experimental: false,
     form: FORM,
     // A server, which every server of an installation shares.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,

@@ -152,6 +152,21 @@ export function clockChangesNear(epochMs: number, timeZone: string): ClockChange
 }
 
 /**
+ * Whether `timeZone`'s clock shows the reading it has at `epochMs` at
+ * another instant too, since it goes back near then: 01:30 on the night
+ * New York's clocks go back comes half an hour before the change, and again
+ * half an hour after it. The reading alone does not say which instant is
+ * meant; its offset (`zoneOffset`) does.
+ */
+export function readsTwice(epochMs: number, timeZone: string): boolean {
+  return clockChangesNear(epochMs, timeZone).some(({ at, before, after }) => {
+    // What the clock goes back by: the readings of that long before the change come again after it.
+    const back = before - after;
+    return back > 0 && epochMs >= at - back && epochMs < at + back;
+  });
+}
+
+/**
  * Whether a change of `timeZone`'s clock sends its readings back across
  * `reading`: from it or later to before it. Then the instants whose
  * reading is `reading` or later are not one stretch from its first moment

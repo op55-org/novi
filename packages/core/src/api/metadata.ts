@@ -23,6 +23,7 @@ import {
   partQueryShape,
   partShape,
   placeNameSchema,
+  searchWordsSchema,
 } from "./common.ts";
 
 /**
@@ -167,7 +168,7 @@ export const metadataRoutes = {
       name: identifierSchema.optional(),
       ignoreCase: z.literal("true").optional(),
       /** Words to find in a table's name or display name, ignoring case. */
-      q: z.string().trim().min(1).max(200).optional(),
+      q: searchWordsSchema.optional(),
       /**
        * Only the tables a question may be started on or joined: those shown
        * in the data model (not hidden by an administrator) that the person

@@ -280,6 +280,40 @@
   eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); if (read.name !== "Weekly orders, first ten") throw new Error(`The rename was lost: ${read.name}`); if (read.query.stages[0].limit !== 10) throw new Error("The save was lost."); if (read.revision !== 3) throw new Error(`Expected two changes: revision ${read.revision}`); })()
   wait=300
   shot=30-renamed-and-saved
+  # Its description: added from the menu, read under the title, and changed where it is.
+  click=role=button[name="More"]
+  click=role=menuitem[name="Add a description"]
+  expect-focus=role=textbox[name="Question description"]
+  type=The first ten orders of the week.
+  shot=30-describing
+  press=Control+Enter
+  expect=css=.ui-toast >> text=/Saved$/
+  press=Tab
+  wait=300
+  shot=30-described
+  fill=role=textbox[name="Question description"]::Something else
+  press=Escape
+  expect-value=role=textbox[name="Question description"]::The first ten orders of the week.
+  eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); if (read.description !== "The first ten orders of the week.") throw new Error(`The description: ${read.description}`); if (read.revision !== 4) throw new Error(`Expected one more change: revision ${read.revision}`); })()
+  # One long run of letters, which the trash shows to be read, breaks rather than widen the page.
+  fill=role=textbox[name="Question description"]::AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+  press=Control+Enter
+  eval=(async () => { const id = location.pathname.split("/").pop(); for (let tries = 0; tries < 100; tries++) { const read = await (await fetch(`/api/v1/questions/${id}`)).json(); if (read.description.length === 300) return; await new Promise((next) => setTimeout(next, 100)); } throw new Error("The long description was not saved."); })()
+  # Put in the trash, opened again, and restored where it says it is there.
+  eval=(() => { sessionStorage.setItem("walkthrough-question", location.pathname); })()
+  click=role=button[name="More"]
+  click=role=menuitem[name="Move to trash"]
+  click=role=alertdialog >> role=button[name="Move to trash"]
+  expect=text=Moved to the trash
+  eval=(() => { location.assign(sessionStorage.getItem("walkthrough-question")); })()
+  expect=role=note >> text=This question is in the trash.
+  expect=css=p.question-page__description
+  eval=(() => { if (document.documentElement.scrollWidth > innerWidth) throw new Error("A long description widens the page."); })()
+  shot=30-in-the-trash
+  click=role=note >> role=button[name="Restore"]
+  expect-none=text=This question is in the trash.
+  wait=300
+  shot=30-restored
 
 # A browser that will not keep unsaved work says so in one line, and asks
 # before the tab unloads; once it keeps it again, the line goes.
@@ -328,7 +362,39 @@
   wait=600
   shot=33-back-with-the-draft
 
-# Browse data.
+# A question started in a collection is offered to be saved there.
+/collection/root
+  expect=role=heading[name="Our analytics"]
+  click=role=main >> role=button[name="New" s]
+  click=role=menuitem[name="Question" s]
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  click=role=button[name="Save" s]
+  expect=role=dialog[name="Save question"] >> text=Our analytics
+  shot=34-offered-its-collection
+  click=role=dialog[name="Save question"] >> role=button[name="Cancel"]
+  expect-none=role=dialog[name="Save question"]
+
+# Browse data, and a table found by its name there and in the palette,
+# which starts a question on it.
 /browse
   expect=role=link[name=/^Orders/]
   shot=01
+  fill=role=searchbox[name="Search tables"]::cust
+  expect-none=role=link[name=/^Orders/]
+  expect=role=link[name=/^Customers/]
+  shot=02-search
+  fill=role=searchbox[name="Search tables"]::zebra
+  expect=text=No table matches “zebra”.
+  shot=03-no-match
+  click=role=button[name="Clear the search"]
+  expect-focus=role=searchbox[name="Search tables"]
+  expect=role=link[name=/^Orders/]
+  press=Control+k
+  expect=role=combobox[name="Search and commands"]
+  fill=role=combobox[name="Search and commands"]::cust
+  expect=role=group[name="Tables"] >> role=option[name=/^Customers/]
+  shot=04-palette
+  click=role=group[name="Tables"] >> role=option[name=/^Customers/]
+  expect=role=button[name="Data: Customers"]
+  expect=css=.viz-grid

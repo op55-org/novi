@@ -107,6 +107,7 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
   return {
     id,
     displayName: "Fake engine",
+    experimental: false,
     form: {
       sections: [
         {

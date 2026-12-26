@@ -55,10 +55,10 @@ export interface DashboardDraft {
    */
   questions: OwnedQuestion[];
   /**
-   * What each filter was set to that its comparison now does not use, by
-   * filter id: not shown and not saved, and the filter's again once a
-   * comparison uses it (`changeFilter`). It is of this draft, so undo, a
-   * reload and building a question keep it.
+   * What each filter was set to that it now does not use, by filter id: not
+   * shown and not saved, and the filter's again once its comparison, or
+   * where its choices come from, uses it (`changeFilter`). It is of this
+   * draft, so undo, a reload and building a question keep it.
    */
   setAside?: Record<string, SetAside> | undefined;
   /**
@@ -70,8 +70,11 @@ export interface DashboardDraft {
   creatingIn?: string | undefined;
 }
 
-/** The settings of a filter that a comparison may have no use for. */
-export type SetAside = Pick<Parameter, "values" | "multiple">;
+/** The settings of a filter that it may have no use for. */
+export interface SetAside extends Pick<Parameter, "values" | "multiple"> {
+  /** Its own list, while its choices come from elsewhere. Choosing a list has it again. */
+  list?: Parameter["values"];
+}
 
 /** The document the editor starts from. A dashboard being made has no revision yet (zero locally). */
 export type DashboardRead = Pick<

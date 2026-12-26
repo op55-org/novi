@@ -23,6 +23,7 @@ const SOURCE_COLUMNS = {
   id: dataSources.id,
   name: dataSources.name,
   engine: dataSources.engine,
+  timeZone: dataSources.timeZone,
   settingsVersion: dataSources.settingsVersion,
   metadataGeneration: dataSources.metadataGeneration,
   grantsRevision: dataSources.grantsRevision,
@@ -30,6 +31,20 @@ const SOURCE_COLUMNS = {
 
 /** A data source as resolving a query reads it. */
 export type ScopeSource = Pick<typeof dataSources.$inferSelect, keyof typeof SOURCE_COLUMNS>;
+
+/**
+ * The zone a query's times are reported in, which cuts its days and in
+ * which its answer and its sentence say them: the one it names, else its
+ * data source's, else the instance's.
+ */
+export function reportZone(
+  query: Query,
+  source: { timeZone: string | null } | undefined,
+  settings: Pick<InstanceSettings, "reportTimeZone">,
+): string {
+  const named = query.type === "structured" ? query.options?.timeZone : undefined;
+  return named ?? source?.timeZone ?? settings.reportTimeZone;
+}
 
 /**
  * What one request (or job) has loaded to decide and run queries: the
@@ -258,8 +273,8 @@ export interface ReportCalendar {
 }
 
 /**
- * The calendar a query is reported on: its own where it names one, else
- * its data source's zone, else the installation's.
+ * The calendar a query is reported on: the days of its zone (`reportZone`),
+ * and the weeks it names, else the installation's.
  */
 export function calendarOf(
   query: Query,
@@ -268,7 +283,7 @@ export function calendarOf(
 ): ReportCalendar {
   const own = query.type === "structured" ? query.options : undefined;
   return {
-    timeZone: own?.timeZone ?? sourceZone ?? settings.reportTimeZone,
+    timeZone: reportZone(query, { timeZone: sourceZone }, settings),
     weekStart: (own?.weekStart ?? settings.weekStart) as WeekStart,
   };
 }

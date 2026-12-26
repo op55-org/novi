@@ -69,6 +69,7 @@ function toyDriver(
   return {
     id,
     displayName: `Toy (${id})`,
+    experimental: false,
     form: { sections: [{ controls: [{ key: "note", kind: "text", label: "Note" }] }] },
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
     statementLimitPerServer: false,

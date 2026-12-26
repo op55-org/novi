@@ -1127,6 +1127,7 @@ describe("a synced copy made by the release before syncs owned their copies", ()
   const ledger: SyncedKind = {
     id: "ledger",
     displayName: "Ledger",
+    experimental: false,
     form: { sections: [{ controls: [{ key: "book", kind: "text", label: "Book" }] }] },
     limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
     scope: (config) => ({ book: String(config.book ?? "") }),

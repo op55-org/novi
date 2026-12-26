@@ -27,17 +27,23 @@ export const quickPeriods = () => quick(t);
 export const pickPeriods = (ids: readonly string[]) => periods(ids, t);
 
 /**
+ * The instance's report zone: undefined while it is read, which is only
+ * where `needed`, and UTC where it could not be.
+ */
+export function useInstanceZone(needed = true): string | undefined {
+  const settings = useQuery({ ...apiQuery(settingsRoutes.get), enabled: needed });
+  return settings.data?.reportTimeZone ?? (settings.isError ? "UTC" : undefined);
+}
+
+/**
  * The zone a report's days are in, for the calendar and the words of its
- * time filters: the zone its answers are in once one has come, else the
- * zone its query names, else the instance's report zone; UTC until that is
- * known.
+ * time filters: the zone its answers are in (`answered`), else the one its
+ * data source has (`named`), else the instance's report zone; UTC until
+ * that is known.
  */
 export function useReportZone(answered: string | undefined, named?: string | undefined): string {
-  const settings = useQuery({
-    ...apiQuery(settingsRoutes.get),
-    enabled: answered === undefined && named === undefined,
-  });
-  return answered ?? named ?? settings.data?.reportTimeZone ?? "UTC";
+  const instance = useInstanceZone(answered === undefined && named === undefined);
+  return answered ?? named ?? instance ?? "UTC";
 }
 
 /**

@@ -1,5 +1,14 @@
 import type { Json, TimeUnit, ZonedParts } from "@novi/core";
-import { AUTOMATIC_UNIT, asItLooks, parseTime, startOf, zonedParts } from "@novi/core";
+import {
+  AUTOMATIC_UNIT,
+  asItLooks,
+  isDateOnly,
+  parseTime,
+  readsTwice,
+  startOf,
+  zonedParts,
+  zoneOffset,
+} from "@novi/core";
 import { arity } from "./functions/registry.ts";
 import { columnHint, generatedName, missingLabel } from "./names.ts";
 import type { ResolvedCall, ResolvedExpr, ScopeColumn } from "./resolved.ts";
@@ -124,11 +133,34 @@ export function finestTimeParts(
   return second !== 0 ? { second: "2-digit" } : {};
 }
 
+/**
+ * How far ahead of UTC `timeZone`'s clock is at an instant, which a time is
+ * written with where its reading alone does not say which instant is meant
+ * (`readsTwice`): "UTC−4", "UTC+10:30".
+ */
+export function offsetWords(epochMs: number, timeZone: string): string {
+  const offset = zoneOffset(epochMs, timeZone);
+  const seconds = Math.round(Math.abs(offset) / 1000);
+  const two = (part: number) => String(part).padStart(2, "0");
+  let words = `UTC${offset < 0 ? "−" : "+"}${Math.floor(seconds / 3600)}`;
+  if (seconds % 3600 !== 0) words += `:${two(Math.floor(seconds / 60) % 60)}`;
+  if (seconds % 60 !== 0) words += `:${two(seconds % 60)}`;
+  return words;
+}
+
 const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
 
-/** A time on UTC's clock in words, to its finest part (`finestTimeParts`): "March 5, 2026 at 14:30". */
-function dateTimeWords(date: Date): string {
-  const parts = finestTimeParts(date.getTime());
+/** A clock's reading as the date whose UTC fields are it, which the formats here write. */
+function readingDate(parts: ZonedParts): Date {
+  const date = new Date(0);
+  date.setUTCFullYear(parts.year, parts.month - 1, parts.day);
+  date.setUTCHours(parts.hour, parts.minute, parts.second, parts.millisecond);
+  return date;
+}
+
+/** A clock's reading in words, to its finest part (`finestTimeParts`): "March 5, 2026 at 14:30". */
+function dateTimeWords(reading: Date): string {
+  const parts = finestTimeParts(reading.getTime());
   const key = `${parts.second ?? ""}${parts.fractionalSecondDigits ?? ""}`;
   let format = dateTimeFormats.get(key);
   if (format === undefined) {
@@ -144,19 +176,64 @@ function dateTimeWords(date: Date): string {
     });
     dateTimeFormats.set(key, format);
   }
-  return format.format(date);
+  return format.format(reading);
+}
+
+/** An instant on `timeZone`'s clock, with its offset where `offset` says. */
+function instantText(epochMs: number, timeZone: string, offset: boolean): string {
+  const words = dateTimeWords(readingDate(zonedParts(epochMs, timeZone)));
+  return offset ? `${words} (${offsetWords(epochMs, timeZone)})` : words;
 }
 
 /**
- * A date or time as written in the query, in words: "March 5, 2026",
- * "March 5, 2026 at 14:30:05.250" (`finestTimeParts`). The reading is shown
- * as written (a time with an offset in UTC), not moved to another zone.
- * With a unit, the period it starts: "March 2026", "Q1 2026".
+ * A date or time of a query in words: "March 5, 2026", "March 5, 2026 at
+ * 14:30:05.250" (`finestTimeParts`). An instant (a time with `Z` or an
+ * offset) is what `timeZone`'s clock, the report's, reads then; a day, or a
+ * time without an offset, is that clock's reading already. One whose
+ * reading the clock shows twice, as it goes back, is written with its
+ * offset: "November 1, 2026 at 01:30 (UTC−4)". With a unit, the period it
+ * starts there: "March 2026", "Q1 2026".
  */
-export function formatTimeText(text: string, unit?: TimeUnit): string {
-  const epoch = parseTime(text, "UTC");
+export function formatTimeText(text: string, unit?: TimeUnit, timeZone = "UTC"): string {
+  return timeText(text, unit, timeZone, comesTwice(text, timeZone));
+}
+
+/** Whether a time of a query is one whose reading `timeZone`'s clock shows twice; a day never is. */
+function comesTwice(text: string, timeZone: string): boolean {
+  const epoch = isDateOnly(text.trim()) ? null : parseTime(text, timeZone);
+  return epoch !== null && readsTwice(epoch, timeZone);
+}
+
+/**
+ * The two ends of one range in words, each as `formatTimeText` writes it,
+ * and both with their offsets where the clock shows either's reading
+ * twice: "November 1, 2026 at 01:55 (UTC−4)" and "November 1, 2026 at
+ * 02:00 (UTC−5)", an hour and five minutes apart, which one offset alone
+ * does not say.
+ */
+export function timePairText(
+  first: string,
+  last: string,
+  unit?: TimeUnit,
+  timeZone = "UTC",
+): [string, string] {
+  const offset = comesTwice(first, timeZone) || comesTwice(last, timeZone);
+  return [timeText(first, unit, timeZone, offset), timeText(last, unit, timeZone, offset)];
+}
+
+/** `formatTimeText`, with an instant's offset where `offset` says. */
+function timeText(
+  text: string,
+  unit: TimeUnit | undefined,
+  timeZone: string,
+  offset: boolean,
+): string {
+  const day = isDateOnly(text.trim());
+  // A day is the same day on every clock, one whose midnight a zone skips included.
+  const zone = day ? "UTC" : timeZone;
+  const epoch = parseTime(text, zone);
   if (epoch === null) return text;
-  const date = new Date(epoch);
+  const date = readingDate(zonedParts(epoch, zone));
   switch (unit) {
     case "year":
       return String(date.getUTCFullYear());
@@ -168,12 +245,13 @@ export function formatTimeText(text: string, unit?: TimeUnit): string {
       return `the week of ${dayFormat.format(date)}`;
     case "day":
       return dayFormat.format(date);
-    case undefined:
-      return /^\d{4,6}-\d{2}-\d{2}$/.test(text.trim())
-        ? dayFormat.format(date)
-        : dateTimeWords(date);
-    default:
+    case "hour":
+      // An hour the clock shows twice is one bucket, which holds both.
       return dateTimeWords(date);
+    case undefined:
+      return day ? dayFormat.format(date) : instantText(epoch, zone, offset);
+    default:
+      return instantText(epoch, zone, offset && !day);
   }
 }
 
@@ -191,8 +269,8 @@ const monthWords = (parts: ZonedParts) =>
  * those days, or the whole months or years they make: "is in January
  * 2026", "is in 2026", "is on March 5, 2026", "is from March 5, 2026
  * through March 11, 2026", "is on or after March 5, 2026". Otherwise its
- * ends are written as they are (`formatTimeText`): "is from March 5, 2026
- * at 09:30 up to March 5, 2026 at 17:00".
+ * ends are that clock's times (`timePairText`): "is from March 5, 2026 at
+ * 09:30 up to March 5, 2026 at 17:00".
  */
 export function timeRangeText(
   from: string | undefined,
@@ -204,10 +282,13 @@ export function timeRangeText(
     const epoch = parseTime(text, timeZone);
     return epoch !== null && startOf(epoch, "day", timeZone) === epoch ? epoch : undefined;
   };
+  const words = (text: string) => formatTimeText(text, undefined, timeZone);
+  const both = (first: string, last: string) =>
+    `is from ${timePairText(first, last, undefined, timeZone).join(" up to ")}`;
   const start = dayStart(from);
   const end = dayStart(to);
   if (from !== undefined && to !== undefined && start !== undefined && end !== undefined) {
-    if (end <= start) return `is from ${formatTimeText(from)} up to ${formatTimeText(to)}`;
+    if (end <= start) return both(from, to);
     const first = zonedParts(start, timeZone);
     const next = zonedParts(end, timeZone);
     // The day of the last moment it holds.
@@ -226,18 +307,16 @@ export function timeRangeText(
       ? `is on ${dayWords(first)}`
       : `is from ${dayWords(first)} through ${dayWords(last)}`;
   }
-  if (from !== undefined && to !== undefined) {
-    return `is from ${formatTimeText(from)} up to ${formatTimeText(to)}`;
-  }
+  if (from !== undefined && to !== undefined) return both(from, to);
   if (from !== undefined) {
     return start !== undefined
       ? `is on or after ${dayWords(zonedParts(start, timeZone))}`
-      : `is on or after ${formatTimeText(from)}`;
+      : `is on or after ${words(from)}`;
   }
   if (to !== undefined) {
     return end !== undefined
       ? `is before ${dayWords(zonedParts(end, timeZone))}`
-      : `is before ${formatTimeText(to)}`;
+      : `is before ${words(to)}`;
   }
   return "is any time";
 }
@@ -253,6 +332,8 @@ export interface TextOptions {
    * Automatic"), unless that unit is a guess.
    */
   taken?: boolean | undefined;
+  /** The zone whose clock says when an instant is, the report's; UTC when absent. */
+  timeZone?: string | undefined;
   /** Words for a part of the expression, where it has others than its own. */
   part?: ((expr: ResolvedExpr) => string | undefined) | undefined;
 }
@@ -283,8 +364,31 @@ export function literalText(
   if (typeof value === "number") return formatNumber(value);
   // An exact number is written with all its digits.
   if (as === "number") return value.trim();
-  if (as !== undefined) return formatTimeText(value, options.unit);
+  if (as !== undefined) return formatTimeText(value, options.unit, options.timeZone);
   return options.quote ? JSON.stringify(value) : markBlanks(value);
+}
+
+/**
+ * Two constants that are the ends of one range, in words: two times by
+ * `timePairText`; undefined where either is anything else, which is
+ * written by itself.
+ */
+export function pairText(
+  first: ResolvedExpr | undefined,
+  last: ResolvedExpr | undefined,
+  options: TextOptions = {},
+): [string, string] | undefined {
+  const time = (expr: ResolvedExpr | undefined) =>
+    expr?.kind === "literal" &&
+    (expr.as === "date" || expr.as === "datetime") &&
+    typeof expr.value === "string"
+      ? expr.value
+      : undefined;
+  const from = time(first);
+  const to = time(last);
+  return from === undefined || to === undefined
+    ? undefined
+    : timePairText(from, to, options.unit, options.timeZone);
 }
 
 const INFIX = new Set(["+", "-", "*", "/", "and", "or", "=", "!=", "<", "<=", ">", ">="]);
@@ -318,6 +422,9 @@ function callText(call: ResolvedCall, options: TextOptions): string {
       ? `(${text})`
       : text;
   });
+  if (call.fn.operator?.values === "two") {
+    args.splice(1, 2, ...(pairText(call.args[1], call.args[2], options) ?? args.slice(1, 3)));
+  }
   // A call missing arguments it needs reads with blanks where they go.
   const { min } = arity(call.fn);
   while (args.length < min) args.push(PLACEHOLDER);

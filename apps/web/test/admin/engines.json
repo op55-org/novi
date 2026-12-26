@@ -2,6 +2,7 @@
   {
     "id": "postgres",
     "displayName": "PostgreSQL",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -131,11 +132,13 @@
         "group": "flag"
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "mysql",
-    "displayName": "MySQL (experimental)",
+    "displayName": "MySQL",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -261,11 +264,13 @@
       },
       { "baseType": "binary", "pattern": "varbinary\\(\\d+\\)", "group": "bytes" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "mariadb",
     "displayName": "MariaDB",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -392,11 +397,13 @@
       },
       { "baseType": "binary", "pattern": "varbinary\\(\\d+\\)", "group": "bytes" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "sqlite",
     "displayName": "SQLite",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -412,7 +419,7 @@
             {
               "key": "maxConnections",
               "kind": "number",
-              "label": "Queries at once",
+              "label": "Connections at most",
               "min": 1,
               "max": 16,
               "integer": true,
@@ -487,11 +494,13 @@
         "losesKeyOnGrouping": true
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "duckdb",
     "displayName": "DuckDB",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -514,7 +523,7 @@
             {
               "key": "maxConnections",
               "kind": "number",
-              "label": "Queries at once",
+              "label": "Connections at most",
               "min": 1,
               "max": 16,
               "integer": true,
@@ -611,11 +620,13 @@
       { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
       { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "clickhouse",
     "displayName": "ClickHouse",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -769,11 +780,13 @@
         "identical": true
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "redshift",
     "displayName": "Amazon Redshift",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -893,11 +906,13 @@
         "group": "instant"
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "databricks",
     "displayName": "Databricks",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -1024,11 +1039,13 @@
       { "baseType": "datetime", "pattern": "TIMESTAMP", "group": "instant" },
       { "baseType": "datetime", "pattern": "TIMESTAMP_NTZ", "group": "local" }
     ],
+    "defaultStatementLimit": 10,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "influxdb",
     "displayName": "InfluxDB",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -1135,6 +1152,7 @@
         "identical": true
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [
       { "id": "sql", "displayName": "SQL" },
       { "id": "influxql", "displayName": "InfluxQL" }
@@ -1438,6 +1456,7 @@
   {
     "id": "azure-devops-boards",
     "displayName": "Azure DevOps Boards",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -1611,12 +1630,14 @@
       { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
       { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
   },
   {
     "id": "amazon-dynamodb",
     "displayName": "Amazon DynamoDB",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -1780,12 +1801,14 @@
       { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
       { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
   },
   {
     "id": "uploaded-files",
     "displayName": "Uploaded files",
+    "experimental": false,
     "form": { "sections": [] },
     "capabilities": {
       "structured": true,
@@ -1844,6 +1867,7 @@
       { "baseType": "date", "keepsKeyOnTransfer": true, "pattern": "DATE", "group": "day" },
       { "baseType": "boolean", "keepsKeyOnTransfer": true, "pattern": "BOOLEAN", "group": "flag" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 1440, "minIntervalMinutes": 1, "managedFiles": true }
   }

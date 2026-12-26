@@ -289,6 +289,8 @@ export function databricksDriver(): Driver {
   return {
     id: "databricks",
     displayName: "Databricks",
+    // Not yet run against a warehouse, only against its API's documentation and a stand-in.
+    experimental: true,
     form: FORM,
     defaultStatementLimit: STATEMENTS_AT_ONCE,
     statementLimitPerServer: false,

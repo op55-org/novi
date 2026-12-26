@@ -155,6 +155,7 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
   return {
     id,
     displayName: "Counting engine",
+    experimental: false,
     form: { sections: [{ controls: [{ kind: "text", key: "host", label: "Host" }] }] },
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
     statementLimitPerServer: false,

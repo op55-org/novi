@@ -21,6 +21,7 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { questions } from "../src/db/schema.ts";
+import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
 import type { TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -537,6 +538,130 @@ describe("the tables a picker offers, and tables read by name", () => {
       expect(sizes.reduce((sum, size) => sum + size, 0)).toBe(tables.length);
     },
   );
+
+  // Every source at once: the other one has the same tables and events, and Everyone may only see
+  // them. Customers is hidden in the first one's data model alone.
+  const found: { who: Who; tables: string[] }[] = [
+    {
+      who: "admin",
+      tables: [
+        "warehouse.events",
+        "public.customers",
+        "public.orders",
+        "public.orders",
+        "hr.salaries",
+        "hr.salaries",
+      ],
+    },
+    { who: "analyst", tables: ["public.orders", "hr.salaries"] },
+    { who: "seller", tables: ["public.orders"] },
+    { who: "viewer", tables: [] },
+  ];
+
+  it.each(found)(
+    "finds for $who, by name, the tables of any source they may build on, every part full",
+    async ({ who, tables }) => {
+      const { items, sizes } = await everyPart(async (cursor) => {
+        const part = await world[who].ok(searchRoutes.tables, {
+          query: { q: "E", limit: 1, ...(cursor ? { cursor } : {}) },
+        });
+        return { items: part.tables, nextCursor: part.nextCursor };
+      });
+      // Names that start with the words come first, then the others by name.
+      expect(items.map(named)).toEqual(tables);
+      expect(new Set(items.map((table) => table.id)).size).toBe(tables.length);
+      expect(items.some((table) => table.id === world.ids.customers)).toBe(false);
+      expect(sizes.reduce((sum, size) => sum + size, 0)).toBe(tables.length);
+      expect(sizes.slice(0, -1).every((size) => size === 1)).toBe(true);
+    },
+  );
+
+  it("names the source of a table it finds, by either of its names, words taken as they are", async () => {
+    const find = async (q: string) =>
+      (await world.admin.ok(searchRoutes.tables, { query: { q } })).tables;
+    expect(await find("event")).toEqual([
+      {
+        id: elsewhere.id,
+        datasourceId: expect.any(String),
+        datasourceName: "Warehouse",
+        schema: "warehouse",
+        name: "events",
+        displayName: "Events",
+        description: null,
+      },
+    ]);
+    const table = { params: { id: elsewhere.id } };
+    const renamed = await world.admin.ok(metadataRoutes.updateTable, {
+      ...table,
+      body: {
+        expected: await world.admin.ok(metadataRoutes.table, table),
+        displayName: "Page views, 100%",
+      },
+    });
+    try {
+      // What people call it, and what the database does.
+      expect((await find("page views")).map(named)).toEqual(["warehouse.events"]);
+      expect((await find("EVENTS")).map(named)).toEqual(["warehouse.events"]);
+      expect((await find("0%")).map(named)).toEqual(["warehouse.events"]);
+      expect(await find("%")).toHaveLength(1);
+      expect(await find("_")).toEqual([]);
+    } finally {
+      await world.admin.ok(metadataRoutes.updateTable, {
+        ...table,
+        body: { expected: renamed, reset: ["displayName"] },
+      });
+    }
+  });
+
+  /** Asks every search of names for words that hold a NUL, a source's own list of tables included. */
+  async function refuseNul({ admin, ids }: World): Promise<void> {
+    for (const q of ["q\0r", "\0"]) {
+      const refused = [
+        await admin.fails(
+          metadataRoutes.tableList,
+          { params: { id: ids.source }, query: { q } },
+          "invalid-request",
+        ),
+      ];
+      for (const route of [searchRoutes.tables, searchRoutes.collections, searchRoutes.search]) {
+        refused.push(await admin.fails(route, { query: { q } }, "invalid-request"));
+      }
+      for (const { message } of refused) {
+        expect(message).toContain("Take it out and search again");
+      }
+    }
+  }
+
+  it("refuses words that hold a NUL, as no name can, and says what to do", () => refuseNul(world));
+
+  it.skipIf(!hasPostgres)(`refuses them the same ${ON_REAL_SESSIONS}`, async () => {
+    const fresh = await freshDatabase();
+    let real: World | undefined;
+    try {
+      real = await buildWorld({ database: await fresh.open() });
+      await refuseNul(real);
+    } finally {
+      await real?.server.stop();
+      await fresh.drop();
+    }
+  });
+
+  it("goes on only under the words, and for the person, a cursor was given for", async () => {
+    const { nextCursor } = await world.admin.ok(searchRoutes.tables, {
+      query: { q: "e", limit: 1 },
+    });
+    if (nextCursor === null) throw new Error("The list ended.");
+    for (const [client, q] of [
+      [world.admin, "s"],
+      [world.analyst, "e"],
+    ] as const) {
+      await client.fails(
+        searchRoutes.tables,
+        { query: { q, cursor: nextCursor } },
+        "invalid-request",
+      );
+    }
+  });
 
   const seen: { who: Who; tables: string[] }[] = [
     { who: "admin", tables: ["hr.salaries", "public.customers", "public.orders"] },

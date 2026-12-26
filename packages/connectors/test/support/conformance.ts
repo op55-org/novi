@@ -372,6 +372,9 @@ async function eventually(check: () => Promise<boolean>, ms: number): Promise<bo
  */
 export function checkCapabilities(driver: Driver): void {
   const capabilities = driver.capabilities;
+  // Its status is declared, not written into its name, so each screen says it once and alike.
+  expect(typeof driver.experimental).toBe("boolean");
+  expect(driver.displayName).not.toMatch(/experimental|beta|preview/i);
   expect(Object.keys(capabilities).sort()).toEqual(
     [
       "billsByRead",

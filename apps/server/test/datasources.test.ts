@@ -652,6 +652,9 @@ describe("changing a data source", () => {
       },
     });
     expect(renamed).toMatchObject({ name: "Shop warehouse", timeZone: "Europe/Podgorica" });
+    // Whoever may use it is told too: its questions say their times on that clock.
+    const [seen] = (await member.ok(datasourceRoutes.list, {})).datasources;
+    expect(seen?.timeZone).toBe("Europe/Podgorica");
     await admin.ok(datasourceRoutes.testSaved, { params: { id: sourceId } });
     expect(server.fake.connects.at(-1)?.context.sourceTimeZone).toBe("Europe/Podgorica");
 

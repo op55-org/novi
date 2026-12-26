@@ -18,7 +18,7 @@ import { UNIT_WORDS } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useMemo, useState } from "react";
-import { apiQuery, authStatusQuery, call } from "../../../api/index.ts";
+import { apiQuery, authStatusQuery, call, keptRead } from "../../../api/index.ts";
 import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
 import { ConflictDialog, LeaveDialog, useFormSave } from "../../../app/saving.tsx";
 import { locale, t } from "../../../i18n/index.ts";
@@ -51,26 +51,33 @@ import { BaseMapFields, type MapDraft, mapDraft, mapOf } from "./BaseMapFields.t
  */
 export function SettingsPage() {
   const settings = useQuery(apiQuery(settingsRoutes.administer));
+  const kept = keptRead(settings);
   return (
-    <AdminScreen area="settings" title={t("Settings")} crumbs={[t("Settings")]} width="narrow">
+    <AdminScreen
+      area="settings"
+      title={t("Settings")}
+      crumbs={[t("Settings")]}
+      width="narrow"
+      unread={kept.unread}
+    >
       <PageHeader title={t("Settings")} />
-      {settings.isPending ? (
+      {kept.state === "pending" ? (
         <Loading label={t("Loading the settings")}>
           <SkeletonText lines={6} />
         </Loading>
-      ) : settings.data === undefined ? (
-        isForbidden(settings.error) ? (
+      ) : kept.state === "lost" ? (
+        isForbidden(kept.error) ? (
           <NoAccess what={t("settings")} />
         ) : (
           <ErrorState
             title={t("Novi could not load the settings")}
-            error={settings.error}
-            onRetry={() => void settings.refetch()}
-            retrying={settings.isRefetching}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
           />
         )
       ) : (
-        <SettingsForm saved={settings.data} />
+        <SettingsForm saved={kept.data} />
       )}
     </AdminScreen>
   );

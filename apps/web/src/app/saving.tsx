@@ -80,6 +80,8 @@ export type SaveEnd<Result> = { result: Result } | { error: unknown };
 export interface EndWords<Result> {
   /** What was made or changed: "Saved “Sales”". */
   saved: (result: Result) => string;
+  /** What to say of it besides, if anything. */
+  note?: (result: Result) => string | undefined;
   /** Goes to it. */
   open?: (result: Result) => void;
   /** What was not: "Novi could not save “Sales”". */
@@ -127,6 +129,7 @@ export function useSayEnded(): <Result>(words: EndWords<Result>, end: SaveEnd<Re
       toast({
         tone: "success",
         title: words.saved(end.result),
+        description: words.note?.(end.result),
         ...(open ? { action: { label: t("Open"), onAction: () => open(end.result) } } : {}),
       });
     },

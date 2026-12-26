@@ -3,12 +3,14 @@ import {
   type CardInput,
   type CollectionNode,
   call,
+  checkCopySize,
   checkDashboardDocument,
   col,
   type Dashboard,
   type DashboardDocument,
   type DashboardDraftRun,
   type DataAudience,
+  type DatasourceSummary,
   DEFAULT_INSTANCE_SETTINGS,
   type Draft,
   dashboardDocumentSchema,
@@ -27,18 +29,26 @@ import {
   parameterValuesSchema,
   type Query,
   type Question,
+  querySchema,
   questionRoutes,
   type ResultColumn,
   type ResultSet,
   type RunEvent,
   runRoutes,
+  type SqlStatement,
   type StructuredQuery,
   settingsForEveryone,
   type TableMetadata,
   targetKey,
   toRelationInfo,
 } from "@novi/core";
-import { type FilterTarget, filterTargets, wireRefusal } from "@novi/query";
+import {
+  type FilterTarget,
+  filterTargets,
+  requiredMetadata,
+  wireRefusal,
+  withQuestions,
+} from "@novi/query";
 import type { FixtureRow, FixtureTarget, WindowsFixture } from "@novi/viz/fixtures";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
@@ -54,7 +64,7 @@ import { savedListAnswer, tableFieldsAnswer, tableListAnswer } from "../tables.t
 import { registry } from "../visualization/harness.tsx";
 import { readOf, windowAsk, windowStream } from "../windows.ts";
 import { partOf, readRequest } from "../wire.ts";
-import { DASHBOARD_ID, dashboard } from "./fixtures.ts";
+import { DASHBOARD_ID, dashboard, id } from "./fixtures.ts";
 
 /**
  * The app at a dashboard, over a Novi API held in memory: the real router,
@@ -208,6 +218,16 @@ export function shownOf(saved: Question): Extract<Card, { kind: "question" }>["q
   };
 }
 
+/** One of the dashboard's own questions as its document has it, from what is stored of it. */
+const ownedOf = (stored: Question): OwnedQuestion => ({
+  id: stored.id,
+  name: stored.name,
+  description: stored.description,
+  query: stored.query,
+  visualization: stored.visualization,
+  revision: stored.revision,
+});
+
 /** One of the dashboard's own questions as the fake stores it: a question with no collection. */
 export function ownedQuestion(owned: OwnedQuestion, revision = owned.revision ?? 1): Question {
   return {
@@ -270,6 +290,9 @@ export const STORED_FILTER_REFUSED =
 const STALE =
   "Someone saved this dashboard since you opened it. Reload it to see their changes, then make yours again.";
 
+/** What someone who may change a dashboard may do while it is in the trash. */
+const IN_TRASH = { rename: false, edit: false, move: false, trash: false, restore: true };
+
 /** An error as its request is answered. */
 const answerOf = (error: NoviError): Answer => ({ status: error.status, body: error.toBody() });
 
@@ -324,6 +347,17 @@ export function cardRows(
   };
 }
 
+/**
+ * Whether the person may see what a card shows, as the server decides it:
+ * its question is shown to them, or is in the trash, which it says only to
+ * someone who may see it. One a newer Novi wrote says why too, and is seen
+ * by no one, for whether they may see it cannot be told.
+ */
+function seesQuestion(card: Card): boolean {
+  if (card.kind !== "question" || card.question.available) return true;
+  return /\bin the trash\.$/.test(card.question.message ?? "");
+}
+
 export class FakeDashboardApi {
   /**
    * Who is signed in; null for no one, when every request but the status
@@ -333,6 +367,8 @@ export class FakeDashboardApi {
   /** Who may sign in, each with `PASSWORD`. */
   people: Me[] = [me(true), BO];
   board: Dashboard = dashboard();
+  /** The copies made of it, by id. */
+  copies = new Map<string, Dashboard>();
   /** One older dashboard, with the cards this person may still read. */
   past: Dashboard | null = null;
   /** How many questions are built on each question, by id; none when absent. */
@@ -390,7 +426,7 @@ export class FakeDashboardApi {
   filterValues = new Map<string, FilterValues>();
   /** Fields whose lists the person may read. */
   fieldValues = new Map<string, FilterValues>();
-  /** Set to make the next save find someone else's save first. */
+  /** Set to make the next save, or move, copy, trash or restore, find someone else's save first. */
   theirs: Dashboard | null = null;
   /** Answers the dashboard itself with this instead, when set. */
   refuseDashboard: Answer | null = null;
@@ -405,13 +441,21 @@ export class FakeDashboardApi {
   runsFail: "unreachable" | "ends early" | null = null;
   /** Closed: runs answer once it is released. */
   runsGate = new Gate();
-  /** Closed: saves answer once it is released. */
+  /** Closed: saves, and changes of the dashboard's place, answer once it is released. */
   savesGate = new Gate();
   /** Closed: reads of the dashboard answer once it is released. */
   readsGate = new Gate();
   /** Closed: reads of a question answer once it is released. */
   questionReadsGate = new Gate();
   readonly inputs = new Map<string, { gate: Gate; failure: Answer | null }>();
+  /** The data source, as the person may use it. */
+  datasource: DatasourceSummary = datasource;
+  /** Closed: the list of data sources answers once it is released. */
+  sourcesGate = new Gate();
+  /** Answers the list of data sources with this instead, when set. */
+  refuseSources: Answer | null = null;
+  /** The statement a built query compiles to, for "View the SQL". */
+  statement: SqlStatement = { text: 'SELECT count(*) AS "count" FROM "orders"', params: [] };
   /** The data source's tables, as the person may see them. */
   tables: TableMetadata[] = [orders, customers];
   /** Closed: reads of tables with their fields answer once it is released. */
@@ -497,7 +541,7 @@ export class FakeDashboardApi {
     if (dashboardRun) {
       const sent = heldTo(runRoutes.dashboard, body ?? {});
       if (sent instanceof NoviError) return responseOf(sent);
-      return this.streamCards(sent, signal);
+      return this.streamCards(sent, signal, undefined, dashboardRun[1]);
     }
     const cardWindow = /^POST \/api\/v1\/dashboards\/([^/]+)\/cards\/([^/]+)\/window$/.exec(route);
     if (cardWindow?.[1] && cardWindow[2]) {
@@ -581,13 +625,21 @@ export class FakeDashboardApi {
     if (route === "POST /api/v1/queries/run") {
       const query = body?.query as Query;
       this.queryRuns.push(query);
+      const refused = this.composedRefused(query);
       return stream(
-        () => [{ type: "result", result: this.answerQuery(query) }, { type: "done" }],
+        () =>
+          refused
+            ? [{ type: "error", error: refused.toBody().error }]
+            : [{ type: "result", result: this.answerQuery(query) }, { type: "done" }],
         this.runsGate,
         signal,
       );
     }
-    if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}` || route === "POST /api/v1/dashboards")
+    if (
+      route === `PUT /api/v1/dashboards/${DASHBOARD_ID}` ||
+      route === "POST /api/v1/dashboards" ||
+      /^POST \/api\/v1\/dashboards\/[^/]+\/(move|copy|trash|restore)$/.test(route)
+    )
       await this.savesGate.pass(signal);
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) await this.readsGate.pass(signal);
     const questionIds = readIds({ method, path: url.pathname, body });
@@ -598,6 +650,7 @@ export class FakeDashboardApi {
     if (route === `POST /api/v1/datasources/${DATASOURCE}/tables/fields`) {
       await this.fieldReadsGate.pass(signal);
     }
+    if (route === "GET /api/v1/datasources") await this.sourcesGate.pass(signal);
     const answer = this.route(method, url, route, body ?? {});
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,
@@ -628,6 +681,7 @@ export class FakeDashboardApi {
     body: Record<string, unknown>,
     signal: AbortSignal | null,
     creatingIn?: string,
+    dashboardId = "",
   ): Response {
     const cardIds = Array.isArray(body.cardIds) ? body.cardIds.map(String) : [];
     const parameters = (body.parameters ?? {}) as ParameterValues;
@@ -644,8 +698,9 @@ export class FakeDashboardApi {
     // The cards are answered as the board is when the answer is written.
     const events = (): RunEvent[] => {
       const list: RunEvent[] = [];
+      const { cards } = this.copies.get(dashboardId) ?? this.board;
       for (const id of cardIds) {
-        const card = this.board.cards.find((each) => each.id === id);
+        const card = cards.find((each) => each.id === id);
         if (card?.kind !== "question") {
           list.push({
             type: "error",
@@ -721,7 +776,12 @@ export class FakeDashboardApi {
         }
         if (card.query) {
           this.queryRuns.push(card.query);
-          list.push({ type: "result", key: id, result: this.answerQuery(card.query) });
+          const refused = this.composedRefused(card.query);
+          list.push(
+            refused
+              ? { type: "error", key: id, error: refused.toBody().error }
+              : { type: "result", key: id, result: this.answerQuery(card.query) },
+          );
           continue;
         }
         const shown: Extract<Card, { kind: "question" }> | undefined =
@@ -751,11 +811,7 @@ export class FakeDashboardApi {
     const me = this.person?.user.id ?? null;
     const refusal = !this.board.actions.move
       ? "You can see this dashboard but not change it. Ask an administrator for edit access."
-      : !node
-        ? "There is no such collection, or you do not have access to it."
-        : !node.canEdit
-          ? "You can see this collection but not change it. Ask an administrator for edit access."
-          : null;
+      : (this.placeRefused(to)?.message ?? null);
     const nameOf = (id: string) =>
       id === me ? (this.person?.user.name ?? "") : (this.names.get(id) ?? "Someone");
     const shown = new Set(
@@ -834,9 +890,20 @@ export class FakeDashboardApi {
       return ok({ ok: true });
     }
     if (route === "GET /api/v1/me" && this.person) return ok(this.person);
-    if (route === "GET /api/v1/datasources") return ok({ datasources: [datasource] });
+    if (route === "GET /api/v1/datasources") {
+      return this.refuseSources ?? ok({ datasources: [this.datasource] });
+    }
+    if (route === "POST /api/v1/queries/sql") {
+      return this.writesSql()
+        ? ok(this.statement)
+        : refuse(
+            403,
+            "forbidden",
+            "Seeing a question's SQL needs permission to write SQL on its data source. Ask an administrator for it.",
+          );
+    }
     if (route === `GET /api/v1/datasources/${DATASOURCE}/questions`) {
-      return savedListAnswer(datasource, this.tables, this.questions, {
+      return savedListAnswer(this.datasource, this.tables, this.questions, {
         method,
         path: url.pathname,
         query: url.searchParams,
@@ -1005,8 +1072,10 @@ export class FakeDashboardApi {
       return this.save(parsed.data);
     }
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) {
-      return this.refuseDashboard ?? ok(this.board);
+      return this.refuseDashboard ?? this.answered();
     }
+    const copy = /^GET \/api\/v1\/dashboards\/([^/]+)$/.exec(route);
+    if (copy?.[1] && this.copies.has(copy[1])) return ok(this.copies.get(copy[1]));
     if (route === "GET /api/v1/collections") {
       return ok({
         collections: this.collections,
@@ -1043,6 +1112,25 @@ export class FakeDashboardApi {
         },
         audience: node.audience,
       });
+    }
+    const listed = /^GET \/api\/v1\/collections\/([^/]+)\/items$/.exec(route);
+    if (listed?.[1]) {
+      const items = [this.board, ...this.copies.values()]
+        .filter((each) => each.collectionId === listed[1] && !each.archived)
+        .map((each) => ({
+          type: "dashboard",
+          id: each.id,
+          name: each.name,
+          description: each.description,
+          collectionId: each.collectionId,
+          dashboardId: null,
+          display: null,
+          archived: false,
+          updatedAt: each.updatedAt,
+          revision: each.revision,
+          actions: each.actions,
+        }));
+      return ok({ items, nextCursor: null });
     }
     const questionMove = /^POST \/api\/v1\/questions\/([^/]+)\/move$/.exec(route);
     if (questionMove?.[1]) {
@@ -1085,18 +1173,23 @@ export class FakeDashboardApi {
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}/move-preview`) {
       return this.previewMove(url.searchParams.get("to") ?? "");
     }
+    if (route === `POST /api/v1/dashboards/${DASHBOARD_ID}/copy`) return this.copy(body);
+    if (route === `POST /api/v1/dashboards/${DASHBOARD_ID}/trash`) {
+      return this.changePlace(body, "trash", { archived: true, actions: IN_TRASH });
+    }
+    if (route === `POST /api/v1/dashboards/${DASHBOARD_ID}/restore`) {
+      return this.changePlace(body, "restore", { archived: false, actions: dashboard().actions });
+    }
     if (route === `POST /api/v1/dashboards/${DASHBOARD_ID}/move`) {
-      if (body.revision !== this.board.revision) {
-        return refuse(409, "conflict", "Someone changed this dashboard since you opened it.");
-      }
-      const to = this.collections.find((node) => node.id === body.collectionId);
-      if (!to?.canEdit) {
-        return refuse(
-          403,
-          "forbidden",
-          "You can see this collection but not change it. Ask an administrator for edit access.",
-        );
-      }
+      const refused = this.placeChangeRefused(body.revision, "move");
+      if (refused) return answerOf(refused);
+      const collectionId = String(body.collectionId);
+      const unfit = this.placeRefused(collectionId);
+      if (unfit) return answerOf(unfit);
+      const to = this.collections.find((node) => node.id === collectionId) ?? {
+        id: collectionId,
+        audience: { kind: "personal" as const },
+      };
       // The questions named with it move in the same change: every one, or none of them.
       const along = (body.questions ?? []) as { id: string; revision: number }[];
       const shown = new Set(
@@ -1147,7 +1240,7 @@ export class FakeDashboardApi {
         audience: to.audience,
         revision: this.board.revision + 1,
       };
-      return ok(this.board);
+      return this.answered();
     }
     const draft = /^GET \/api\/v1\/drafts\/([^/]+)$/.exec(route);
     if (draft?.[1]) {
@@ -1166,7 +1259,7 @@ export class FakeDashboardApi {
       const refused = this.placeRefused(sent.collectionId);
       if (refused) return answerOf(refused);
       this.board = dashboard({ ...sent, description: sent.description ?? null });
-      return ok(this.board);
+      return this.answered();
     }
     if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) {
       const sent = heldTo(dashboardRoutes.save, body);
@@ -1181,15 +1274,10 @@ export class FakeDashboardApi {
   /**
    * The stored filter a save or a draft's run of `parameters` would change
    * in what it asks, or take off, where the person may not see every card
-   * (one whose question is unavailable to them, without a reason they may
-   * be told), refused naming it; null when there is none.
+   * (`seesQuestion`), refused naming it; null when there is none.
    */
   private storedFilterRefused(parameters: readonly Parameter[]): NoviError | null {
-    const seesEveryCard = this.board.cards.every(
-      (card) =>
-        card.kind !== "question" || card.question.available || card.question.message !== undefined,
-    );
-    if (seesEveryCard) return null;
+    if (this.board.cards.every(seesQuestion)) return null;
     const given = new Map(parameters.map((each) => [each.id, each]));
     for (const stored of this.board.parameters) {
       const kept = given.get(stored.id);
@@ -1202,6 +1290,23 @@ export class FakeDashboardApi {
     return null;
   }
 
+  /** Whether the person may write SQL on the data source. */
+  private writesSql(): boolean {
+    const { sourceLevel, canWriteNative } = this.datasource.access;
+    return sourceLevel === "query" && canWriteNative;
+  }
+
+  /** Why the person may not run, or save, a query they composed: SQL they may not write. */
+  private composedRefused(query: Query): NoviError | null {
+    if (query.type !== "native" || this.writesSql()) return null;
+    return new NoviError(
+      "forbidden",
+      this.datasource.access.sourceLevel === "query"
+        ? "You may build questions on this data source, but not write SQL on it or build on questions written in SQL."
+        : "SQL needs access to the whole data source, and permission to write SQL on it. Ask an administrator for access.",
+    );
+  }
+
   /** Why the person may not change the dashboard; null when they may. */
   private changeRefused(): NoviError | null {
     return this.board.actions.edit
@@ -1210,6 +1315,157 @@ export class FakeDashboardApi {
           "forbidden",
           "You can see this dashboard but not change it. Ask an administrator for edit access.",
         );
+  }
+
+  /**
+   * Why the person may not move the dashboard, put it in the trash, or take
+   * it out, in the order the server decides: whether they may change it,
+   * the revision, then whether it is in the trash. Someone else's save on
+   * its way (`theirs`) is there first.
+   */
+  private placeChangeRefused(
+    revision: unknown,
+    action: "move" | "trash" | "restore",
+  ): NoviError | null {
+    this.meanwhile();
+    const { actions, archived } = this.board;
+    if (!actions.edit && !actions.restore) return this.changeRefused();
+    if (revision !== this.board.revision) return new NoviError("conflict", STALE);
+    if (action === "restore")
+      return archived ? null : new NoviError("conflict", "This dashboard is not in the trash.");
+    return archived
+      ? new NoviError("conflict", "This dashboard is in the trash. Restore it before changing it.")
+      : null;
+  }
+
+  /** Puts the dashboard in the trash or takes it out, at a new revision. */
+  private changePlace(
+    body: Record<string, unknown>,
+    action: "trash" | "restore",
+    change: Pick<Dashboard, "archived" | "actions">,
+  ): Answer {
+    const sent = heldTo(dashboardRoutes[action], body);
+    if (sent instanceof NoviError) return answerOf(sent);
+    const refused = this.placeChangeRefused(sent.revision, action);
+    if (refused) return answerOf(refused);
+    this.board = { ...this.board, ...change, revision: this.board.revision + 1 };
+    return this.answered();
+  }
+
+  /** The dashboard as it answers the person, who is told how much a copy leaves out. */
+  private answered(): Answer {
+    const { board } = this;
+    return ok({ ...board, copyLeavesOut: board.archived ? 0 : this.notInCopy(board).length });
+  }
+
+  /**
+   * The cards a copy leaves out, as the server decides it: those of a
+   * question the person may not see (`seesQuestion`), and those of the dashboard's own questions that are built on a question of a
+   * dashboard that is not in the copy.
+   */
+  private notInCopy(board: Dashboard): Card[] {
+    const held = new Map(board.questions.map((each) => [each.id, each.query]));
+    const missing = (each: string) =>
+      !held.has(each) && (this.questions.get(each)?.dashboardId ?? null) !== null;
+    let before: number;
+    do {
+      before = held.size;
+      for (const [each, query] of held) {
+        if (requiredMetadata(query).questions.some(missing)) held.delete(each);
+      }
+    } while (held.size < before);
+    const own = new Set(board.questions.map((each) => each.id));
+    return board.cards.filter((card) => {
+      if (card.kind !== "question") return false;
+      if (own.has(card.questionId)) return !held.has(card.questionId);
+      return !seesQuestion(card);
+    });
+  }
+
+  /** Someone else's save, there before what the person sends. */
+  private meanwhile(): void {
+    if (this.theirs) this.board = this.theirs;
+    this.theirs = null;
+  }
+
+  /**
+   * A copy of the dashboard as saved, as the server makes it: refused in
+   * its order, to someone who may not see the dashboard before anything
+   * else, and made of new rows. Its own questions come along under ids of
+   * their own, each card shows the row made for it, and a card of any other
+   * question still shows that one. What the server would leave out
+   * (`notInCopy`) is left out, and counted.
+   */
+  private copy(body: Record<string, unknown>): Answer {
+    const sent = heldTo(dashboardRoutes.copy, body);
+    if (sent instanceof NoviError) return answerOf(sent);
+    if (this.refuseDashboard) return this.refuseDashboard;
+    this.meanwhile();
+    const { board } = this;
+    if (sent.revision !== board.revision) return refuse(409, "conflict", STALE);
+    if (board.archived)
+      return refuse(
+        409,
+        "conflict",
+        "This dashboard is in the trash. Restore it before copying it.",
+      );
+    const { collectionId } = sent;
+    const refused = this.placeRefused(collectionId);
+    if (refused) return refuse(refused.status, refused.code, refused.message, { collectionId });
+    const copyId = id();
+    const out = new Set(this.notInCopy(board));
+    const cards = board.cards.filter((card) => !out.has(card));
+    const shown = new Set(cards.map((card) => card.kind === "question" && card.questionId));
+    const own = board.questions.filter((each) => shown.has(each.id));
+    const tabIds = new Map(board.tabs.map((tab) => [tab.id, id()]));
+    const questionIds = new Map(own.map((each) => [each.id, id()]));
+    const place = this.collections.find((each) => each.id === collectionId);
+    const audience: Dashboard["audience"] = place?.audience ?? { kind: "personal" };
+    const rows = new Map(
+      own.map((each) => {
+        const made = {
+          ...each,
+          id: questionIds.get(each.id) ?? each.id,
+          query: withQuestions(each.query, questionIds),
+          revision: 1,
+        };
+        return [each.id, { ...ownedQuestion(made, 1), dashboardId: copyId, audience }] as const;
+      }),
+    );
+    const document = {
+      name: sent.name,
+      description: sent.description === undefined ? board.description : sent.description,
+      parameters: board.parameters,
+      tabs: board.tabs.map((tab) => ({ ...tab, id: tabIds.get(tab.id) ?? tab.id })),
+      cards: cards.map((card): Card => {
+        const placed = {
+          id: id(),
+          tabId: card.tabId === null ? null : (tabIds.get(card.tabId) ?? card.tabId),
+        };
+        if (card.kind !== "question") return { ...card, ...placed };
+        const row = rows.get(card.questionId);
+        return row
+          ? { ...card, ...placed, questionId: row.id, question: shownOf(row) }
+          : { ...card, ...placed };
+      }),
+    };
+    try {
+      const { questions: _none, ...layout } = documentOf({ ...document, questions: [] }, 1);
+      checkCopySize(layout);
+    } catch (error) {
+      if (error instanceof NoviError) return answerOf(error);
+      throw error;
+    }
+    for (const row of rows.values()) this.questions.set(row.id, row);
+    const copied = dashboard({
+      ...document,
+      id: copyId,
+      collectionId,
+      audience,
+      questions: [...rows.values()].map(ownedOf),
+    });
+    this.copies.set(copyId, copied);
+    return ok({ dashboard: copied, leftOut: out.size });
   }
 
   /** Why the person may not make something in a collection; null when they may. */
@@ -1351,9 +1607,18 @@ export class FakeDashboardApi {
           `The dashboard's question “${input.name}” has an id another question has. Give it a new id, then save again.`,
         );
       }
+      // A query it makes or changes is one the person composed; one as it is stored is not.
+      // The server reads what it stores by its schema, as it reads what is sent.
+      const sameQuery =
+        stored !== undefined &&
+        JSON.stringify(querySchema.parse(stored.query)) === JSON.stringify(input.query);
+      const composed = sameQuery
+        ? null
+        : (this.composedRefused(input.query) ?? this.builtElsewhere(input.query, creatingIn));
       if (!stored) {
         // One that was read and is not there is not found: it cannot be made again under its id.
         if (input.revision !== undefined) return answerOf(unseen("question"));
+        if (composed) return answerOf(composed);
         owned.set(input.id, ownedQuestion(input, 1));
         continue;
       }
@@ -1361,9 +1626,10 @@ export class FakeDashboardApi {
         !stored.archived &&
         stored.name === input.name &&
         stored.description === input.description &&
-        JSON.stringify(stored.query) === JSON.stringify(input.query) &&
+        sameQuery &&
         JSON.stringify(stored.visualization) === JSON.stringify(input.visualization);
       if (same) continue;
+      if (composed) return answerOf(composed);
       // Nothing changes a question in the trash, so one coming back takes what is sent.
       if (!stored.archived && input.revision !== stored.revision) {
         return refuse(
@@ -1401,20 +1667,26 @@ export class FakeDashboardApi {
       questions: [...shownIds].flatMap((id) => {
         const stored = this.questions.get(id);
         if (stored?.dashboardId !== DASHBOARD_ID || stored.archived) return [];
-        return [
-          {
-            id: stored.id,
-            name: stored.name,
-            description: stored.description,
-            query: stored.query,
-            visualization: stored.visualization,
-            revision: stored.revision,
-          },
-        ];
+        return [ownedOf(stored)];
       }),
       revision: creatingIn ? 1 : this.board.revision + 1,
     };
-    return ok(this.board);
+    return this.answered();
+  }
+
+  /** Why a question the dashboard's save brings may not be built on another dashboard's. */
+  private builtElsewhere(query: Query, creatingIn: string | undefined): NoviError | null {
+    for (const each of requiredMetadata(query).questions) {
+      const source = this.questions.get(each);
+      const from = source?.dashboardId ?? null;
+      if (!source || from === null || (!creatingIn && from === DASHBOARD_ID)) continue;
+      return new NoviError(
+        "invalid-request",
+        `“${source.name}” belongs to a dashboard, and only that dashboard's own questions can be built on it. Build on a question saved in a collection instead.`,
+        { details: { questionId: source.id } },
+      );
+    }
+    return null;
   }
 
   /**

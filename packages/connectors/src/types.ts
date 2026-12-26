@@ -319,8 +319,14 @@ export type ListChoices<Context> = (
 export interface Driver {
   /** Its registry id, stored on each data source (`postgres`, `sqlite`). */
   id: string;
-  /** Its name in the list of engines ("PostgreSQL"). */
+  /** Its name in the list of engines ("PostgreSQL"), which never says its status. */
   displayName: string;
+  /**
+   * Whether it has never run against the engine or service itself, only
+   * against documentation, a relative, or a stand-in: it is offered as
+   * experimental until its suites have.
+   */
+  experimental: boolean;
   /** The connection form. Controls of kind `secret` are stored encrypted. */
   form: FormSpec;
   /** The sync's schema filter, where the engine can suggest names. */

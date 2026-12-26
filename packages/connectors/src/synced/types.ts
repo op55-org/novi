@@ -371,6 +371,8 @@ export interface SyncedKind {
   id: string;
   /** Its name in the list of engines ("Azure DevOps Boards"). */
   displayName: string;
+  /** Whether it has never read the service itself, only a stand-in for it (`Driver.experimental`). */
+  experimental: boolean;
   /** The connection form. Controls of kind `secret` are stored encrypted, never returned or logged. */
   form: FormSpec;
   /** Names offered before the form is complete, through the service alone. */

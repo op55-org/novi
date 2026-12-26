@@ -20,6 +20,7 @@ import {
 } from "@novi/query";
 import { t } from "../../i18n/index.ts";
 import type { QuestionMetadata } from "../questions/metadata.ts";
+import type { DashboardDraft } from "./document.ts";
 import { numberValue } from "./filters.ts";
 import type { CardQuestion } from "./questions.ts";
 
@@ -63,7 +64,7 @@ export function sameTarget(a: ParameterTarget, b: ParameterTarget): boolean {
  * the field's column on a built question.
  */
 export function targetsFor(
-  question: Question,
+  question: Pick<Question, "query">,
   metadata: QuestionMetadata | undefined,
   parameter: ParameterKind,
 ): TargetChoice[] {
@@ -101,6 +102,44 @@ export function targetsFor(
           ? 2
           : 1,
   }));
+}
+
+/**
+ * Whether a wire still leads to something its filter fits on a question
+ * changed since. Yes where a built question's metadata is not read: nothing
+ * can be told of it here, and the save judges every wire.
+ */
+export function stillFits(
+  question: Pick<Question, "query">,
+  metadata: QuestionMetadata | undefined,
+  parameter: Parameter,
+  target: ParameterTarget,
+): boolean {
+  if (question.query.type === "structured" && !metadata) return true;
+  return targetsFor(question, metadata, parameter).some((choice) =>
+    sameTarget(choice.target, target),
+  );
+}
+
+/**
+ * The filters of a dashboard, in the bar's order, that stop filtering a
+ * question of its own on some card once it is changed to what `question`
+ * asks: what they are wired to there is gone, or is of another type.
+ */
+export function filtersLost(
+  { cards, parameters }: Pick<DashboardDraft, "cards" | "parameters">,
+  question: Pick<Question, "id" | "query">,
+  metadata: QuestionMetadata | undefined,
+): Parameter[] {
+  const wires = cards.flatMap((card) =>
+    card.kind === "question" && card.questionId === question.id ? card.wiring : [],
+  );
+  return parameters.filter((parameter) =>
+    wires.some(
+      (wire) =>
+        wire.parameterId === parameter.id && !stillFits(question, metadata, parameter, wire.target),
+    ),
+  );
 }
 
 /** A card's question and what it offers, for wiring a new filter. */

@@ -6,7 +6,7 @@
 
 .dash {
   display: grid;
-  /* As wide as the page: a long name is cut short, and does not push the actions off a phone. */
+  /* As wide as its page, whatever a name or a card's one line holds. */
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
@@ -24,6 +24,15 @@
   background: var(--stone-0);
 }
 
+/* Where full screen says that the page could not be read again: the gap below it is the grid's. */
+.dash__said:empty {
+  display: none;
+}
+
+.dash__said > .app-page__unread {
+  margin: 0;
+}
+
 /* -- Name and actions ----------------------------------------------------------------- */
 
 .dash__header {
@@ -38,13 +47,10 @@
   flex: 1 1 280px;
   min-width: 0;
   margin: 0;
-  overflow: hidden;
   font: var(--text-display);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-/* The name's field takes the name's place exactly, so nothing moves. */
+/* The name's field takes the place of a name of one line exactly, so nothing moves. */
 .dash__name--field {
   height: 40px;
   padding: 0 var(--space-2);
@@ -53,6 +59,7 @@
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   color: var(--ink);
+  text-overflow: ellipsis;
 }
 
 .dash__name--field:hover {
@@ -60,6 +67,40 @@
 }
 
 .dash__name--field:focus-visible {
+  border-color: var(--line);
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+/* What it says of itself, close under its name: words about the data, quieter than it. */
+.dash__description {
+  max-width: 75ch;
+  margin: calc(-1 * var(--space-1)) 0 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Its field takes its place exactly: the padding and border are taken back by the margins. */
+.dash__description--field {
+  display: block;
+  box-sizing: content-box;
+  width: 100%;
+  padding: 0 var(--space-2);
+  margin: calc(-1 * var(--space-1) - 1px) calc(-1 * var(--space-2) - 1px) -1px;
+  field-sizing: content;
+  resize: none;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font: inherit;
+}
+
+.dash__description--field:hover {
+  border-color: var(--line);
+}
+
+.dash__description--field:focus-visible {
   border-color: var(--line);
   box-shadow: var(--focus-ring);
   outline: none;
@@ -77,15 +118,16 @@
 /*
  * While editing, the name, Add, Discard, and Save stay in reach under the
  * app's top bar (at the top of full screen, which has none). Its padding is
- * taken back by its margin, so entering the editor moves nothing.
+ * taken back by its margin, so entering the editor moves nothing; it ends
+ * short of the ring around the description's field.
  */
 .dash[data-editing] > .dash__header {
   position: sticky;
   top: var(--header-height);
   /* Over a card being dragged, under the top bar. */
   z-index: 4;
-  padding-block: var(--space-2);
-  margin-block: calc(-1 * var(--space-2));
+  padding-block: var(--space-2) 6px;
+  margin-block: calc(-1 * var(--space-2)) -6px;
   background: var(--stone-0);
 }
 

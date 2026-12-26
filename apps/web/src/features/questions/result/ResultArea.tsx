@@ -574,7 +574,9 @@ function EmptyFilters({
                   type="button"
                   aria-label={t("Remove the filter {filter}", { filter: part.text })}
                   onClick={() =>
-                    onEdit((current) => removePart(current, ref, { metadata: metadata.provider }))
+                    onEdit((current) =>
+                      removePart(current, ref, { metadata: metadata.provider, timeZone }),
+                    )
                   }
                 >
                   <X aria-hidden />

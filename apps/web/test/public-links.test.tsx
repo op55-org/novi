@@ -960,6 +960,29 @@ describe("public links in Share", () => {
       linkId: example.id,
     });
   });
+  it("keeps the links listed when they cannot be read again, and reads them on Retry", async () => {
+    const { wire } = await share(true, { ...example });
+    await screen.findByText(/Website/);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText(/Website/)).toBeNull());
+
+    const recover = wire.failWhile("GET", /public-links$/, () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    click("Share");
+    const said = await screen.findByText("Novi could not read these links again.");
+    expect(screen.getByText(/Website/)).toBeTruthy();
+    // The dialog says it for itself: the page's own line would be behind it.
+    expect(screen.queryByText("Novi could not read this page again.")).toBeNull();
+
+    recover();
+    fireEvent.click(within(said.parentElement as HTMLElement).getByRole("button"));
+    await waitFor(() =>
+      expect(screen.queryByText("Novi could not read these links again.")).toBeNull(),
+    );
+    expect(screen.getByText(/Website/)).toBeTruthy();
+  });
+
   it("does not list or offer links without permission", async () => {
     const { wire } = await share(false);
     expect(wire.calls.map((c) => c.path)).toEqual([manage.allowed.path]);

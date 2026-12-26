@@ -738,3 +738,8 @@ it("hands over the whole SQLite text, including NULs, beside duplicate labels an
     await connection.close();
   }
 });
+
+it("names its pool's size in what it refuses, apart from the queries Novi runs at once", async () => {
+  const open = async () => sqliteDriver().connect({ path, maxConnections: 17 }, context);
+  await expect(open()).rejects.toThrow("Connections at most must be a whole number from 1 to 16.");
+});

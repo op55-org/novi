@@ -42,13 +42,20 @@ export function ActivityPage() {
     activityRoutes.list,
     { query: { ...(person ? { person } : {}), ...(kind ? { kind } : {}) } },
     (answer) => answer.events,
+    { keep: true },
   );
   const kinds = AUDIT_ACTIONS.map((action) => ({ value: action, label: kindLabel(action) })).sort(
     (a, b) => a.label.localeCompare(b.label),
   );
 
   return (
-    <AdminScreen area="activity" title={t("Activity")} crumbs={[t("Activity")]} width="narrow">
+    <AdminScreen
+      area="activity"
+      title={t("Activity")}
+      crumbs={[t("Activity")]}
+      width="narrow"
+      unread={list.unread}
+    >
       <PageHeader title={t("Activity")} />
       <div className="activity__filters">
         <PersonFilter id={person} onChange={(id) => go({ person: id })} />

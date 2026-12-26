@@ -15,8 +15,9 @@ import {
 import { controlParameter, hasValue, markBlanks, parameterValuesFor } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
+import { apiKey, apiQuery, call, keptRead, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
+import { useUnread } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Badge,
@@ -26,6 +27,7 @@ import {
   DialogError,
   DialogFooter,
   Field,
+  ListFailure,
   Loading,
   readDay,
   Select,
@@ -110,6 +112,9 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
   const me = useMe();
   const [action, setAction] = useState<Action | null>(null);
   const list = useQuery({ ...apiQuery(routes.list, { query: target ?? {} }), staleTime: 0 });
+  const kept = keptRead(list);
+  // In Share, the page's line is behind the dialog: the list says it for itself.
+  useUnread(target ? undefined : kept.unread);
   const links = list.data?.links ?? [];
 
   return (
@@ -122,14 +127,19 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
           </Button>
         </div>
       ) : null}
-      {list.isPending ? (
+      {target && kept.unread ? (
+        <ListFailure retrying={kept.unread.retrying} onRetry={kept.unread.retry}>
+          {t("Novi could not read these links again.")}
+        </ListFailure>
+      ) : null}
+      {kept.state === "pending" ? (
         <Loading label={t("Loading links")}>
           <SkeletonText lines={2} />
         </Loading>
-      ) : list.isError ? (
+      ) : kept.state === "lost" ? (
         <div>
-          <DialogError error={list.error} />
-          <Button onClick={() => void list.refetch()} loading={list.isFetching}>
+          <DialogError error={kept.error} />
+          <Button onClick={kept.retry} loading={kept.retrying}>
             {t("Retry")}
           </Button>
         </div>

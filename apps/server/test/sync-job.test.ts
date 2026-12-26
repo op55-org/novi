@@ -47,6 +47,7 @@ vi.mock("../src/datasources/sync.ts", async (importOriginal) => ({
 const kind: SyncedKind = {
   id: "ledger",
   displayName: "Ledger",
+  experimental: false,
   form: { sections: [{ controls: [{ key: "book", kind: "text", label: "Book" }] }] },
   limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
   scope: (config) => ({ book: config.book ?? null }),

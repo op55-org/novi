@@ -5,6 +5,7 @@ import {
   type DownloadFormat,
   dashboardRoutes,
   dashboardStartSchema,
+  datasourceRoutes,
   isNoviError,
   newId,
   type OwnedQuestion,
@@ -27,7 +28,7 @@ import {
   outsideList,
   type ParameterWiring,
 } from "@novi/query";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ChartColumnBig,
@@ -46,6 +47,7 @@ import {
   Search,
   Share2,
   Text,
+  TextInitial,
   Timer,
   Undo2,
 } from "lucide-react";
@@ -63,7 +65,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { apiKey, apiQuery, call, failedTableRun, isRefusal } from "../../api/index.ts";
+import {
+  apiKey,
+  apiQuery,
+  call,
+  failedTableRun,
+  isRefusal,
+  type ReadAgain,
+} from "../../api/index.ts";
 import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
 import {
@@ -115,9 +124,12 @@ import {
   CardOrderContext,
   DashboardContext,
   type DashboardEnvironment,
+  type EditedQuestion,
+  type MayEdit,
   VisibilityTracker,
 } from "./context.ts";
 import { addTabTo, DashboardTabs } from "./DashboardTabs.tsx";
+import { DescriptionField, descriptionProblem } from "./Description.tsx";
 import {
   cardsOn,
   cardTitle,
@@ -164,6 +176,7 @@ import { type Box, DEFAULT_SIZES, keyboardPlace, MIN_SIZES, readingOrder } from 
 import type { ReplacedThing } from "./merge.ts";
 import { NewDashboardDialog } from "./NewDashboardDialog.tsx";
 import { PastDashboard } from "./PastDashboard.tsx";
+import { usePlaceActions } from "./placeActions.tsx";
 import {
   arrives,
   type Choice,
@@ -204,11 +217,12 @@ import {
   stashEdit,
   stashedEditKey,
 } from "./stash.ts";
+import { TrashNotice } from "./TrashNotice.tsx";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
 import {
   clickFilters,
-  sameTarget,
   startFilter,
+  stillFits,
   type TargetChoice,
   targetsFor,
   wiringForQuestion,
@@ -276,15 +290,17 @@ type Finished =
 
 interface DashboardViewProps {
   dashboard: DashboardRead &
-    Pick<Dashboard, "id" | "collectionId" | "audience" | "archived"> & {
-      actions: Pick<Dashboard["actions"], "edit" | "move">;
+    Pick<Dashboard, "id" | "collectionId" | "audience" | "archived" | "copyLeavesOut"> & {
+      actions: Pick<Dashboard["actions"], "edit" | "move" | "trash" | "restore">;
     };
   /** A draft without a saved dashboard. Only the first save makes the document. */
   creating?: DashboardDraft & { creatingIn: string };
+  /** The latest reading of the dashboard failed: the page says so. */
+  unread?: ReadAgain | undefined;
 }
 
 /** A dashboard and its editor, including the first save from a draft. */
-export function DashboardView({ dashboard, creating }: DashboardViewProps) {
+export function DashboardView({ dashboard, creating, unread }: DashboardViewProps) {
   const leaving = useLeaveSignal();
   const router = useRouter();
   const navigate = useNavigate();
@@ -557,6 +573,8 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   useAutoRefresh(runner, refreshMinutes);
   const root = useRef<HTMLDivElement>(null);
   const fullScreen = useFullScreen(root);
+  // Full screen shows nothing outside the dashboard, so what the page says of its reading goes in it.
+  const [saidIn, setSaidIn] = useState<HTMLElement | null>(null);
   const [header, setHeader] = useState<HTMLElement | null>(null);
   useBarHeight(editing ? header : null, root);
 
@@ -640,6 +658,11 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       ),
     ) ?? [];
   const nameError = nameProblem ?? refusals.find((each) => each.part.kind === "name")?.message;
+  const invalidDescription = editing ? descriptionProblem(draft.description) : undefined;
+  const descriptionError =
+    invalidDescription ?? refusals.find((each) => each.part.kind === "description")?.message;
+  // Whether the description has its field with nothing in it yet.
+  const [describing, setDescribing] = useState(false);
   // The dialog that asks what a new dashboard starts with, open again on the one being edited.
   const [starting, setStarting] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(stash?.panel ?? null);
@@ -1022,11 +1045,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         }
         const fits = (wire: CardWiring) => {
           const parameter = parameters.find((each) => each.id === wire.parameterId);
-          // Without its metadata nothing can be judged here; the save judges every wire.
-          if (!parameter || (owned.query.type === "structured" && !entry.metadata)) return true;
-          return targetsFor(entry.question, entry.metadata, parameter).some((target) =>
-            sameTarget(target.target, wire.target),
-          );
+          return !parameter || stillFits(entry.question, entry.metadata, parameter, wire.target);
         };
         dispatch({
           type: "change-owned",
@@ -1115,10 +1134,11 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       card?.kind === "question"
         ? present.questions.find((question) => question.id === card.questionId)
         : undefined;
-    if (owned?.query.type !== "structured" || !keepForQuestion()) return;
+    if (!owned || !mayEditOwned(owned) || !keepForQuestion()) return;
     void navigate({
       to: "/question/new",
       search: {
+        ...(owned.query.type === "native" ? { mode: "sql" as const } : {}),
         q: draftAddress(keep, { query: owned.query, visualization: owned.visualization }),
         dashboard: dashboard.id,
         owned: owned.id,
@@ -1351,8 +1371,8 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       const said = refusalsOf(error, sent.draft).filter(({ part }) => {
         // A filter the draft no longer has (one taken off) has no settings to say it in.
         if (part.kind === "filter") return now.parameters.some((each) => each.id === part.id);
-        // Only a dashboard being made is asked what it starts with.
-        return part.kind === "name" || sent.draft.creatingIn !== undefined || "id" in part;
+        // Only a dashboard being made is asked where it goes.
+        return part.kind !== "place" || sent.draft.creatingIn !== undefined;
       });
       const filters = said.flatMap(({ part, message }) =>
         part.kind === "filter" ? [[part.id, message] as const] : [],
@@ -1806,6 +1826,39 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     }),
     [],
   );
+  const {
+    data: listed,
+    isError: unlisted,
+    isFetching: listing,
+    refetch: listAgain,
+  } = useQuery(apiQuery(datasourceRoutes.list));
+  const mayEdit = useCallback(
+    (question: EditedQuestion): MayEdit => {
+      // An answer from before stands for nothing while it is asked again, or where that failed:
+      // what they may do there can have been taken away since.
+      if (listing) return { answer: "asking" };
+      if (unlisted) return { answer: "failed", askAgain: () => void listAgain() };
+      if (listed === undefined) return { answer: "asking" };
+      const source = listed.datasources.find((each) => each.id === question.datasourceId);
+      const sql = question.queryType === "native";
+      if (sql ? source?.access.canWriteNative : source?.access.canQuery) return { answer: "yes" };
+      const why = sql
+        ? source
+          ? t("Editing this question needs permission to write SQL on {source}.", {
+              source: source.name,
+            })
+          : t("Editing this question needs permission to write SQL on its data source.")
+        : source
+          ? t("Editing this question needs permission to build questions on {source}.", {
+              source: source.name,
+            })
+          : t("Editing this question needs permission to build questions on its data source.");
+      return { answer: "no", why };
+    },
+    [listed, unlisted, listing, listAgain],
+  );
+  const mayEditOwned = ({ query }: OwnedQuestion): boolean =>
+    mayEdit({ queryType: query.type, datasourceId: query.datasourceId }).answer === "yes";
   const environment = useMemo<DashboardEnvironment>(
     () => ({
       dashboardId: dashboard.id,
@@ -1816,8 +1869,9 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       actions,
       writing,
       downloads,
+      mayEdit,
     }),
-    [dashboard.id, phone, runner, tracker, actions, writing, downloads],
+    [dashboard.id, phone, runner, tracker, actions, writing, downloads, mayEdit],
   );
 
   const onPlace = useCallback((id: string, box: Box) => {
@@ -1854,6 +1908,9 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     [draft.parameters, editing],
   );
   const invalidDefault = editing && draft.parameters.find((p) => outsideList(p, p.default));
+
+  // -- What is done with the whole dashboard --
+  const place = usePlaceActions(dashboard);
 
   // -- Sharing --
   const subscribe = useSubscriptionEntry("dashboard", dashboard.id);
@@ -1975,6 +2032,15 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     { label: t("Text"), icon: <Text aria-hidden />, onSelect: () => addContent("text") },
     { label: t("Heading"), icon: <Heading aria-hidden />, onSelect: () => addContent("heading") },
     { label: t("Link"), icon: <Link2 aria-hidden />, onSelect: () => setLinking(true) },
+    ...(draft.description === null
+      ? [
+          {
+            label: t("Description"),
+            icon: <TextInitial aria-hidden />,
+            onSelect: () => setDescribing(true),
+          },
+        ]
+      : []),
     ...(draft.tabs.length === 0
       ? [
           { kind: "separator" as const },
@@ -2027,6 +2093,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         disabled={
           !dirty ||
           !!nameProblem ||
+          !!invalidDescription ||
           waiting.length > 0 ||
           !!invalidFilter ||
           !!invalidDefault ||
@@ -2069,6 +2136,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         entries={[
           { label: subscribe.label, onSelect: () => setSubscribing(true) },
           showHistory,
+          ...(place.entries.length > 0 ? [{ kind: "separator" as const }, ...place.entries] : []),
           { kind: "separator" },
           { kind: "label", label: t("Refresh automatically") },
           {
@@ -2208,7 +2276,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   }
 
   return (
-    <Page title={draft.name} width="full">
+    <Page title={draft.name} width="full" unread={unread} sayIn={saidIn}>
       <DashboardContext.Provider value={environment}>
         <CardOrderContext.Provider value={cardOrder}>
           <div
@@ -2217,6 +2285,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
             data-editing={editing ? "" : undefined}
             data-full-screen={fullScreen.on ? "" : undefined}
           >
+            {fullScreen.on ? <div ref={setSaidIn} className="dash__said" /> : null}
             <header ref={setHeader} className="dash__header">
               {editing ? (
                 <input
@@ -2255,6 +2324,19 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                 <span id={nameErrorId}>{nameError}</span>
               </Notice>
             ) : null}
+            {editing ? (
+              <DescriptionField
+                description={draft.description}
+                onChange={(description) =>
+                  dispatch({ type: "describe", description, merge: "typing" })
+                }
+                open={describing}
+                onOpenChange={setDescribing}
+                error={descriptionError}
+              />
+            ) : draft.description === null ? null : (
+              <p className="dash__description">{draft.description}</p>
+            )}
             <PlacingNotices
               waiting={waiting}
               onRetry={placing.retry}
@@ -2290,6 +2372,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
               refusals={refusals}
               draft={draft}
               onStart={() => setStarting(true)}
+              editable={mayEditOwned}
               onEditQuestion={editOwned}
               onShowTab={selectTab}
               onShowCard={(card) => {
@@ -2340,9 +2423,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                 }}
               />
             ) : null}
-            {dashboard.archived ? (
-              <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
-            ) : null}
+            {dashboard.archived ? <TrashNotice dashboard={dashboard} /> : null}
             {!editing && unseen.length > 0 ? (
               <Notice
                 role="note"
@@ -2401,6 +2482,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           {panelFilter ? (
             <FilterSettings
               parameter={panelFilter}
+              leftList={draft.setAside?.[panelFilter.id]?.list}
               timeZone={timeZone}
               parameters={draft.parameters}
               saved={savedIds.has(panelFilter.id)}
@@ -2422,6 +2504,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
               onClose={() => setPanel(null)}
             />
           ) : null}
+          {place.dialog}
         </CardOrderContext.Provider>
       </DashboardContext.Provider>
 
@@ -2470,7 +2553,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           initial={{ name: draft.name, description: draft.description }}
           refused={{
             name: nameError,
-            description: refusals.find((each) => each.part.kind === "description")?.message,
+            description: descriptionError,
             collectionId: refusals.find((each) => each.part.kind === "place")?.message,
           }}
           onStart={({ name, description, collectionId }) => {
@@ -2612,6 +2695,7 @@ function RefusedNotice({
   refusals,
   draft,
   onStart,
+  editable,
   onEditQuestion,
   onShowTab,
   onShowCard,
@@ -2619,12 +2703,16 @@ function RefusedNotice({
   refusals: readonly Refusal[];
   draft: DashboardDraft;
   onStart: () => void;
+  /** Whether the person can open one of the dashboard's own questions to change it. */
+  editable: (question: OwnedQuestion) => boolean;
   onEditQuestion: (cardId: string) => void;
   onShowTab: (id: string) => void;
   onShowCard: (card: DraftCard) => void;
 }) {
-  // A name and a filter's setting are said at their own fields.
-  const refusal = refusals.find(({ part }) => part.kind !== "name" && part.kind !== "filter");
+  // A name, a description and a filter's setting are said at their own fields.
+  const refusal = refusals.find(
+    ({ part }) => part.kind !== "name" && part.kind !== "description" && part.kind !== "filter",
+  );
   if (!refusal) return null;
   const { part, message } = refusal;
   const found = (): { name: string | null; label: string; go: () => void } | null => {
@@ -2645,8 +2733,7 @@ function RefusedNotice({
           (each) => each.kind === "question" && each.questionId === part.id,
         );
         if (!question || !card) return null;
-        // One written in SQL has no page of its own to change it on.
-        return question.query.type === "structured"
+        return editable(question)
           ? { name: question.name, label: t("Edit question"), go: () => onEditQuestion(card.id) }
           : { name: question.name, label: t("Show it"), go: () => onShowCard(card) };
       }

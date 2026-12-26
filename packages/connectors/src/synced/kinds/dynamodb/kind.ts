@@ -632,6 +632,8 @@ export function amazonDynamoDb(options: DynamoDbOptions = {}): SyncedKind {
   return {
     id: "amazon-dynamodb",
     displayName: "Amazon DynamoDB",
+    // Its suites have read a stand-in for the service, never the service.
+    experimental: true,
     form: FORM,
     // Every sync reads each table whole, spending read units: hourly by default, at most every 15 minutes.
     limits: { defaultIntervalMinutes: 60, minIntervalMinutes: 15 },

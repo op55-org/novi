@@ -86,6 +86,8 @@ export interface GraphSource {
   name: string;
   /** The id of its engine (`EngineDefinition`). */
   engine: string;
+  /** Its own zone, where an administrator gave it one (`reportZone`). */
+  timeZone: string | null;
   metadata: SourceMetadata;
   /** Whether the subject may use it at all (`hasAnyDataAccess`). */
   usable: boolean;

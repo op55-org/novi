@@ -457,7 +457,7 @@ describe("a read in the background that fails", () => {
       refuse(503, "unavailable", "Novi's server is restarting. Try again."),
     );
     await user.click(screen.getByRole("button", { name: "Sync now" }));
-    expect(await screen.findByText("Novi's server is restarting. Try again.")).toBeTruthy();
+    expect(await screen.findByText("Novi could not read this page again.")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty(
       "value",
       "Warehouse, renamed",
@@ -467,7 +467,7 @@ describe("a read in the background that fails", () => {
     // The server is back: the line goes, and the typing is still there to save.
     recover();
     await waitFor(
-      () => expect(screen.queryByText("Novi's server is restarting. Try again.")).toBeNull(),
+      () => expect(screen.queryByText("Novi could not read this page again.")).toBeNull(),
       { timeout: 8000 },
     );
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty(

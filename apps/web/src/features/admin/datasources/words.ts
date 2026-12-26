@@ -1,3 +1,4 @@
+import { CACHE_TTL_SECONDS_RANGE } from "@novi/core";
 import { t } from "../../../i18n/index.ts";
 
 /** The words of the data source screens' choices, so the form and the source's page say them alike. */
@@ -46,6 +47,42 @@ export function syncIntervalChoices(
     .sort((a, b) => a - b)
     .map((minutes) => ({ value: String(minutes), label: intervalLabel(minutes) }));
 }
+
+/** How long results are offered to be kept, in seconds, within what the contract takes. */
+const RESULT_LIFETIMES = [60, 300, 900, 3600, 21_600, 86_400, 604_800].filter(
+  (seconds) => seconds >= CACHE_TTL_SECONDS_RANGE.min && seconds <= CACHE_TTL_SECONDS_RANGE.max,
+);
+
+/** A length of time in the largest unit that says it exactly: "15 minutes", "1 day". */
+function lengthOf(seconds: number): string {
+  if (seconds % 86_400 === 0) return t("{count} days", { count: seconds / 86_400 });
+  if (seconds % 3600 === 0) return t("{count} hours", { count: seconds / 3600 });
+  if (seconds % 60 === 0) return t("{count} minutes", { count: seconds / 60 });
+  return t("{count} seconds", { count: seconds });
+}
+
+/** The value of the choice to keep no results: an option's value is never empty. */
+const NOT_KEPT = "off";
+
+/**
+ * The choices for how long a source's results are kept: not at all first,
+ * then the usual lengths, with the current one even when it is not one.
+ */
+export function resultLifetimeChoices(current: number | null): { value: string; label: string }[] {
+  const lengths = new Set(RESULT_LIFETIMES);
+  if (current !== null) lengths.add(current);
+  return [
+    { value: NOT_KEPT, label: t("Off") },
+    ...[...lengths]
+      .sort((a, b) => a - b)
+      .map((seconds) => ({ value: String(seconds), label: lengthOf(seconds) })),
+  ];
+}
+
+/** The choice that says how long results are kept, and what a choice says, in seconds (null for not at all). */
+export const resultLifetimeChoice = (seconds: number | null) =>
+  seconds === null ? NOT_KEPT : String(seconds);
+export const resultLifetimeOf = (choice: string) => (choice === NOT_KEPT ? null : Number(choice));
 
 /** The time zones the browser knows, with UTC first, which its own list may leave out. */
 export function timeZones(): string[] {

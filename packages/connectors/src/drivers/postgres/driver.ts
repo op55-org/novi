@@ -37,6 +37,7 @@ export function postgresDriver(): Driver {
   return {
     id: "postgres",
     displayName: "PostgreSQL",
+    experimental: false,
     form: serverForm(FORM_OPTIONS),
     schemaChoices: { list: "schemas", requires: ["host", "database", "user"] },
     async listChoices(config, context, { search, signal, limit }) {

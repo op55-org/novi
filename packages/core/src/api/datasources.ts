@@ -89,11 +89,18 @@ export type SourceLanguage = z.infer<typeof sourceLanguageSchema>;
 export const engineSchema = z.strictObject({
   id: z.string(),
   displayName: z.string(),
+  /** Whether it has never run against the engine or service itself, as its driver declares it. */
+  experimental: z.boolean(),
   form: formSpecSchema,
   /** Schema names for the sync settings, stored apart from the connection form. */
   schemaChoices: formListSchema.optional(),
   capabilities: engineCapabilitiesSchema,
   keyTypes: keyTypesSchema.optional(),
+  /**
+   * How many statements a source of it runs at once unless an administrator
+   * sets another number (`statementLimit`).
+   */
+  defaultStatementLimit: z.number().int().min(1),
   /**
    * The languages its questions may be written in by hand, the first the
    * one a new question starts in; empty where it takes none. A question
@@ -290,6 +297,12 @@ export const datasourceSummarySchema = z.strictObject({
   engineName: z.string(),
   /** False when its engine is not available on this server. */
   engineAvailable: z.boolean(),
+  /**
+   * Its own zone: dates and times stored without one are read in it, and
+   * its questions report in it. Null for none, when those are read as UTC
+   * and its questions report in the instance's.
+   */
+  timeZone: z.string().nullable(),
   access: z.strictObject({
     /** What the person may do on every table of the source, with every row. */
     sourceLevel: dataLevelSchema,
@@ -350,12 +363,6 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
   revision: z.number().int().min(1),
   /** Whether each secret setting of the engine's form has a value, and can be read. */
   secrets: z.record(z.string(), secretStateSchema),
-  /**
-   * The zone dates and times without one are read in, and questions that
-   * name no zone are counted in. Null reads them as UTC and counts in the
-   * instance's zone, which `UTC` does not.
-   */
-  timeZone: z.string().nullable(),
   /** Minutes between syncs. */
   syncIntervalMinutes: z.number().int(),
   /**
@@ -403,20 +410,26 @@ const syncIntervalSchema = z
   .min(5, "Sync at most every 5 minutes.")
   .max(7 * 24 * 60, "Sync at least once a week.");
 
+/** The fewest and most statements an administrator may let a source run at once. */
+export const STATEMENT_LIMIT_RANGE = { min: 1, max: 1000 } as const;
+
 /** How many statements a source runs at once, every server together; null for its engine's default. */
 const statementLimitSchema = z
   .number()
   .int()
-  .min(1, "Let it run at least one query at a time.")
-  .max(1000, "At most 1000 queries at a time.")
+  .min(STATEMENT_LIMIT_RANGE.min, "Let it run at least one query at a time.")
+  .max(STATEMENT_LIMIT_RANGE.max, "At most 1000 queries at a time.")
   .nullable();
+
+/** The shortest and longest a source's results may be kept, in seconds, where they are kept at all. */
+export const CACHE_TTL_SECONDS_RANGE = { min: 1, max: 7 * 24 * 60 * 60 } as const;
 
 /** Seconds results are kept; null to keep none. */
 const cacheTtlSchema = z
   .number()
   .int()
-  .min(1, "Keep results at least a second, or not at all.")
-  .max(7 * 24 * 60 * 60, "Keep results at most a week.")
+  .min(CACHE_TTL_SECONDS_RANGE.min, "Keep results at least a second, or not at all.")
+  .max(CACHE_TTL_SECONDS_RANGE.max, "Keep results at most a week.")
   .nullable();
 
 /** The draft's own revision, so its untouched secrets come from the same read. */

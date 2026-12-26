@@ -8,6 +8,7 @@ import {
   formatLocal,
   parseTime,
   readableCalendar,
+  readsTwice,
   resolveDateRange,
   shiftBucket,
   skippedLabelDistances,
@@ -20,6 +21,37 @@ import {
 const NY = "America/New_York";
 const KOLKATA = "Asia/Kolkata";
 const utc = (text: string) => Date.parse(text);
+
+describe("readsTwice", () => {
+  it("holds for exactly the instants whose reading another instant has too", () => {
+    const zones = [
+      [NY, "2026-11-01T06:00:00Z"],
+      [NY, "2026-03-08T07:00:00Z"],
+      ["Australia/Lord_Howe", "2026-04-04T15:00:00Z"],
+      ["Pacific/Chatham", "2026-04-04T14:00:00Z"],
+      ["Antarctica/Troll", "2026-10-25T01:00:00Z"],
+      // Its clock went back a day, less an hour.
+      ["Pacific/Kwajalein", "1969-09-30T13:00:00Z"],
+    ] as const;
+    const step = 15 * 60_000;
+    for (const [zone, change] of zones) {
+      const around = Array.from({ length: 8 * 24 * 4 }, (_, i) => utc(change) + (i - 384) * step);
+      const readings = new Map<string, number>();
+      const reading = (at: number) => formatLocal(at, zone);
+      for (const at of around) readings.set(reading(at), (readings.get(reading(at)) ?? 0) + 1);
+      // Away from the edges of what was read, whose twins may lie outside it.
+      for (const at of around.slice(100, -100)) {
+        const twice = (readings.get(reading(at)) ?? 0) > 1;
+        expect([zone, new Date(at).toISOString(), readsTwice(at, zone)]).toEqual([
+          zone,
+          new Date(at).toISOString(),
+          twice,
+        ]);
+      }
+    }
+    expect(readsTwice(utc("2026-11-01T05:30:00Z"), "UTC")).toBe(false);
+  });
+});
 
 it.each(["UTC", NY, KOLKATA])("bounds the wall readings the collector can read in %s", (zone) => {
   const [first, last] = readableCalendar(zone);

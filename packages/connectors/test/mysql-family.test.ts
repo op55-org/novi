@@ -85,10 +85,11 @@ describe("the columns a table is partitioned by", () => {
 describe.each([
   { id: "mysql", name: "MySQL", driver: mysqlDriver },
   { id: "mariadb", name: "MariaDB", driver: mariadbDriver },
-])("the $name driver", ({ id, driver: makeDriver }) => {
-  it("says it is experimental in its name only where it has not run against a server", () => {
+])("the $name driver", ({ id, name, driver: makeDriver }) => {
+  it("declares itself experimental only where it has not run against a server, and not in its name", () => {
     const driver = makeDriver();
-    expect(driver.displayName.includes("experimental")).toBe(driver.id === "mysql");
+    expect(driver.experimental).toBe(driver.id === "mysql");
+    expect(driver.displayName).toBe(name);
     expect(driver.capabilities.readOnly).toBe("transaction");
   });
 

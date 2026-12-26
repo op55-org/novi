@@ -95,6 +95,32 @@ describe("adding a data source from nothing", () => {
     expect(screen.getByText("2 tables")).toBeTruthy();
   }, 20_000);
 
+  it("says beside its name, once, which engine has not met the real thing yet, as each declares", async () => {
+    const user = userEvent.setup();
+    openApp("/admin/datasources/new", new FakeNovi());
+    const kinds = await screen.findByRole("list", { name: "Kinds of database" });
+    const marked = within(kinds)
+      .getAllByRole("link")
+      .filter((link) => within(link).queryByText("Experimental") !== null)
+      .map((link) => ENGINES.find((each) => link.textContent?.startsWith(each.displayName))?.id);
+    const declared = ENGINES.filter((each) => each.experimental).map((each) => each.id);
+    expect(declared.length).toBeGreaterThan(0);
+    expect(marked).toEqual(declared);
+    // Its name says nothing of it, nor does a form's of one that has.
+    expect(ENGINES.filter((each) => /experimental/i.test(each.displayName))).toEqual([]);
+
+    await user.click(within(kinds).getByRole("link", { name: /^MySQL/ }));
+    const title = await screen.findByRole("heading", { level: 1, name: /MySQL/ });
+    expect(within(title).getByText("Experimental")).toBeTruthy();
+    expect(screen.getAllByText("Experimental")).toHaveLength(1);
+  });
+
+  it("shows no status on the form of an engine that has met the real thing", async () => {
+    openApp("/admin/datasources/new?engine=postgres", new FakeNovi());
+    await screen.findByRole("heading", { level: 1, name: "New data source: PostgreSQL" });
+    expect(screen.queryByText("Experimental")).toBeNull();
+  });
+
   it("shows the trail back to Admin above an admin page", async () => {
     openApp("/admin/datasources", new FakeNovi());
     const trail = await screen.findByRole("navigation", { name: "Breadcrumbs" });

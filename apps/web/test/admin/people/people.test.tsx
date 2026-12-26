@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openApp, refuse } from "../harness.tsx";
-import { FakePeopleNovi, ME_ID, tokenFor } from "./fake.ts";
+import { FakePeopleNovi, ME_ID, personalCollectionOf, tokenFor } from "./fake.ts";
 import { whereHeld } from "./helpers.ts";
 
 afterEach(() => {
@@ -407,6 +407,30 @@ describe("people", () => {
       { revision: 1, active: false },
       { revision: 2, active: false },
     ]);
+  });
+
+  it("leads from someone's page to what they made, also after they left, where the server lets it be opened", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com" });
+    lena.active = false;
+    openApp(`/admin/people/${lena.id}`, api);
+    await user.click(await screen.findByRole("link", { name: "Personal collection" }));
+    expect(
+      await screen.findByRole("heading", { name: "Lena Kovač's personal collection", level: 1 }),
+    ).toBeTruthy();
+  });
+
+  it("offers no way to a personal collection the server does not let this person open", async () => {
+    const api = new FakePeopleNovi();
+    api.opensPersonal = false;
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com" });
+    openApp(`/admin/people/${lena.id}`, api);
+    await screen.findByRole("heading", { name: "Lena Kovač", level: 1 });
+    const asked = `/api/v1/collections/${personalCollectionOf(lena.id)}`;
+    await waitFor(() => expect(api.calls.some((call) => call.path === asked)).toBe(true));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole("link", { name: "Personal collection" })).toBeNull();
   });
 
   it("never offers deactivating oneself or the last administrator", async () => {

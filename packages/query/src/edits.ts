@@ -107,6 +107,11 @@ export interface EditResult {
 export interface EditContext extends ResolveOptions {
   metadata: MetadataProvider;
   /**
+   * The report's time zone, whose clock says the times of a filter an edit
+   * dropped, as the sentence said them. UTC when absent.
+   */
+  timeZone?: string | undefined;
+  /**
    * How a table opens (`setSource`, which starts a question that is as it
    * opened afresh on its new table). Absent, every table opens whole.
    */
@@ -837,8 +842,8 @@ function settle(
               stage: stageIndex,
               clause,
               displayName: place
-                ? partText(resolvedBefore, place.stage, clause, place.index, part)
-                : partText(resolved, stageIndex, clause, index, part),
+                ? partText(resolvedBefore, place.stage, clause, place.index, part, context.timeZone)
+                : partText(resolved, stageIndex, clause, index, part, context.timeZone),
               reason,
             });
             return false;
@@ -928,6 +933,7 @@ function partText(
   clause: Clause,
   index: number,
   part: PartValue,
+  timeZone: string | undefined,
 ): string {
   const resolvedStage = resolved.stages[stage];
   if (!resolvedStage) return humanize(clause);
@@ -944,7 +950,7 @@ function partText(
     }
     case "filters": {
       const filter = resolvedStage.filters[index];
-      return filter ? filterText(filter) : "A filter";
+      return filter ? filterText(filter, timeZone) : "A filter";
     }
     case "orderBy": {
       const order = resolvedStage.orderBy.filter((o) => !o.implied)[index];

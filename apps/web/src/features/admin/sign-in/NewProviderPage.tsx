@@ -3,6 +3,7 @@ import type { SignInProviderKind } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { useRef } from "react";
+import { allUnread, keptRead } from "../../../api/index.ts";
 import { ofSameThing } from "../../../app/shell/keyboard.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -31,6 +32,8 @@ export function NewProviderPage() {
   const search: { type?: string | undefined } = useSearch({ strict: false });
   const kinds = useQuery(providerKindsQuery());
   const groups = useQuery(groupsQuery());
+  const keptKinds = keptRead(kinds);
+  const keptGroups = keptRead(groups);
   const offered = kinds.data?.kinds ?? [];
   const chosen =
     offered.find((kind) => kind.type === search.type) ??
@@ -43,9 +46,14 @@ export function NewProviderPage() {
     title,
   ];
   return (
-    <AdminScreen area="sign-in" title={title} crumbs={crumbs}>
+    <AdminScreen
+      area="sign-in"
+      title={title}
+      crumbs={crumbs}
+      unread={allUnread(keptKinds.unread, keptGroups.unread)}
+    >
       <PageHeader title={title} />
-      {kinds.isPending || groups.isPending ? (
+      {keptKinds.state === "pending" || keptGroups.state === "pending" ? (
         <Loading label={t("Loading the kinds of provider")}>
           <div className="app-list-skeleton">
             {Array.from({ length: 2 }, (_, index) => (
@@ -55,7 +63,7 @@ export function NewProviderPage() {
             ))}
           </div>
         </Loading>
-      ) : kinds.isError || groups.isError ? (
+      ) : keptKinds.state === "lost" || keptGroups.state === "lost" ? (
         isForbidden(kinds.error ?? groups.error) ? (
           <EmptyState title={t("You don't have access to sign-in")} />
         ) : (
@@ -70,7 +78,11 @@ export function NewProviderPage() {
           />
         )
       ) : chosen ? (
-        <NewProviderForm kind={chosen} groups={groups.data.groups} several={offered.length > 1} />
+        <NewProviderForm
+          kind={chosen}
+          groups={keptGroups.data.groups}
+          several={offered.length > 1}
+        />
       ) : search.type === undefined ? (
         <KindPicker kinds={offered} />
       ) : (

@@ -270,6 +270,8 @@ export function athenaDriver(): Driver {
   return {
     id: "athena",
     displayName: "Amazon Athena",
+    // Its suites have read a stand-in for its API, never the service.
+    experimental: true,
     form: FORM,
     schemaChoices: DATABASES,
     async listChoices(config, context, { list, search, limit, signal }) {

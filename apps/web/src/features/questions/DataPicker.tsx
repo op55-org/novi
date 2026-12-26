@@ -14,10 +14,20 @@ import { buildsQuestions, newQuestionSearch } from "./start.ts";
  * person may build on, searchable, the ones they used recently first (each
  * checked against what the server says of it now), each with its
  * description, then the saved questions they may build on.
- * `forDashboard` is the dashboard the question is built for, kept in the
- * address of the question that follows.
+ * `forDashboard` is the dashboard the question is built for, `owned` the
+ * dashboard's own question it changes, when it is one, and `startedIn` the
+ * collection it was started in, all kept in the address of the question
+ * that follows.
  */
-export function DataPicker({ forDashboard }: { forDashboard?: string | undefined } = {}) {
+export function DataPicker({
+  forDashboard,
+  owned,
+  startedIn,
+}: {
+  forDashboard?: string | undefined;
+  owned?: string | undefined;
+  startedIn?: string | undefined;
+} = {}) {
   const navigate = useNavigate();
   const me = useMe();
   const datasources = useDatasources();
@@ -101,6 +111,8 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
               search: {
                 ...newQuestionSearch(option.datasourceId, { questionId: option.question.id }),
                 dashboard: forDashboard,
+                owned,
+                collection: startedIn,
               },
             });
             return;
@@ -115,6 +127,8 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
             search: {
               ...newQuestionSearch(option.datasourceId, option.table),
               dashboard: forDashboard,
+              owned,
+              collection: startedIn,
             },
           });
         }}

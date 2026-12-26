@@ -256,6 +256,8 @@ export function trinoDriver(): Driver {
   return {
     id: "trino",
     displayName: "Trino",
+    // Its suites have read a stand-in for its protocol, never a cluster.
+    experimental: true,
     form: FORM,
     schemaChoices: SCHEMAS,
     async listChoices(config, context, { list, search, limit, signal }) {

@@ -62,11 +62,14 @@ describe("a default as an agent saved it", () => {
     const { chip, user, settings: edit } = await open(parameter("Choice", type, settings));
     expect(chip.textContent).toContain(words);
     const drawer = await edit();
-    await user.click(drawer.getByText(words));
+    // By its field: a list of the filter's own says the same words above it.
+    const field = drawer.getByText("Default").closest<HTMLElement>(".ui-field");
+    if (!field) throw new Error("The settings have a default.");
+    await user.click(within(field).getByText(words));
     const dialog = within(await screen.findByRole("dialog", { name: "Default" }));
     await user.click(dialog.getByRole("button", { name: "Use as default" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Default" })).toBeNull());
-    expect(drawer.getByText(words)).toBeDefined();
+    expect(within(field).getByText(words)).toBeDefined();
     expect(save()).toHaveProperty("disabled", true);
     expect(screen.getByRole("button", { name: "Undo" })).toHaveProperty("disabled", true);
   });

@@ -16,6 +16,7 @@ import {
   humanize,
   literalText,
   PLACEHOLDER,
+  pairText,
   timeRangeText,
 } from "./display.ts";
 import type { Clause, PartRef } from "./edits.ts";
@@ -85,9 +86,10 @@ export interface SentencePart {
 /** How a sentence is written, beside how its query is resolved. */
 export interface SentenceOptions {
   /**
-   * The report's time zone, where its days start: a range of times that
-   * starts and ends days there is said in days, months, or years
-   * (`timeRangeText`). UTC when absent.
+   * The report's time zone, where its days start: a filter's times are said
+   * as that zone's clock reads them, and a range that starts and ends days
+   * there in days, months, or years (`timeRangeText`). UTC when absent. A
+   * column's name does not depend on it: it is the answer's heading too.
    */
   timeZone?: string | undefined;
   /**
@@ -379,10 +381,16 @@ function directionText(expr: ResolvedExpr, direction: "asc" | "desc"): string {
 }
 
 /** A value in a filter, in words; a truncated time's value as its period ("March 2026"). */
-function valueText(expr: ResolvedExpr | undefined, unit: TimeUnit | undefined): string {
+function valueText(
+  expr: ResolvedExpr | undefined,
+  unit: TimeUnit | undefined,
+  timeZone: string,
+): string {
   if (expr === undefined) return PLACEHOLDER;
-  if (expr.kind === "literal") return literalText(expr.value, expr.as, { quote: false, unit });
-  return exprText(expr);
+  if (expr.kind === "literal") {
+    return literalText(expr.value, expr.as, { quote: false, unit, timeZone });
+  }
+  return exprText(expr, { quote: true, timeZone });
 }
 
 /** "a, b, or c" */
@@ -408,11 +416,11 @@ function relativeClause(options: Record<string, Json>): string {
 /**
  * A filter in words: "Status is Paid", "Created at is in the last 12
  * months", "Created at is in January 2026" (a range of whole days, months,
- * or years in `timeZone`, the report's). A missing column or value is
- * written `…`.
+ * or years in `timeZone`, the report's), "Created at is after March 5, 2026
+ * at 09:30" (a time on its clock). A missing column or value is written `…`.
  */
 export function filterText(expr: ResolvedExpr, timeZone = "UTC"): string {
-  if (expr.kind !== "call") return exprText(expr, { quote: false });
+  if (expr.kind !== "call") return exprText(expr, { quote: false, timeZone });
   const fn = expr.fn;
   const [subject, ...rest] = expr.args;
   if (fn.name === "and" || fn.name === "or") {
@@ -427,9 +435,10 @@ export function filterText(expr: ResolvedExpr, timeZone = "UTC"): string {
   }
   if (fn.name === "not") return `not (${subject ? filterText(subject, timeZone) : PLACEHOLDER})`;
   const operator = fn.operator;
-  if (!operator) return exprText(expr, { quote: false });
-  const column = subject ? exprText(subject) : PLACEHOLDER;
+  if (!operator) return exprText(expr, { quote: false, timeZone });
+  const column = subject ? exprText(subject, { quote: true, timeZone }) : PLACEHOLDER;
   const unit = subject ? bucketUnit(subject) : undefined;
+  const value = (arg: ResolvedExpr | undefined) => valueText(arg, unit, timeZone);
   const temporal = subject?.type === "date" || subject?.type === "datetime";
   // A truncated time "is March 2026"; a time "is on March 5, 2026".
   const equality = fn.name === "=" || fn.name === "!=";
@@ -444,21 +453,21 @@ export function filterText(expr: ResolvedExpr, timeZone = "UTC"): string {
       return `${column} ${rangeText(rest[0], rest[1], timeZone)}`;
     case "in":
     case "not-in": {
-      const values = rest.map((value) => valueText(value, unit));
+      const values = rest.map(value);
       const verb = fn.name === "in" ? "is" : "is not";
       if (values.length === 0) return `${column} ${verb} ${PLACEHOLDER}`;
       return values.length > 4
         ? `${column} ${fn.name === "in" ? "is one of" : "is none of"} ${formatNumber(values.length)} values`
         : `${column} ${verb} ${orList(values)}`;
     }
-    case "between":
-      return `${column} ${label} ${valueText(rest[0], unit)} and ${valueText(rest[1], unit)}`;
   }
   if (operator.values === "none") return `${column} ${label}`;
   if (operator.values === "two") {
-    return `${column} ${label} ${valueText(rest[0], unit)} and ${valueText(rest[1], unit)}`;
+    const [low, high] = rest;
+    const ends = pairText(low, high, { unit, timeZone }) ?? [value(low), value(high)];
+    return `${column} ${label} ${ends.join(" and ")}`;
   }
-  return `${column} ${label} ${valueText(rest[0], unit)}${caseNote}`;
+  return `${column} ${label} ${value(rest[0])}${caseNote}`;
 }
 
 function rangeText(
@@ -482,6 +491,6 @@ export function sentenceText(parts: readonly SentencePart[]): string {
 }
 
 /** What a resolved query asks, as one line of text. */
-export function resolvedSentence(resolved: ResolvedQuery): string {
-  return sentenceText(sentenceOf(resolved));
+export function resolvedSentence(resolved: ResolvedQuery, options: SentenceOptions = {}): string {
+  return sentenceText(sentenceOf(resolved, options));
 }

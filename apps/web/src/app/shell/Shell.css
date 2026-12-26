@@ -422,6 +422,13 @@
   max-width: calc(720px + 2 * var(--space-6));
 }
 
+/* What is on the page could not be read again: a line above all of it. */
+.app-page__unread {
+  margin: 0 0 var(--space-4);
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
 /* -- Drawer (phones) -------------------------------------------------------- */
 
 .app-drawer {

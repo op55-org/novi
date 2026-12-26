@@ -54,7 +54,12 @@ import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { FakeFiles, LIMITS } from "../files.ts";
 import { BO, PASSWORD } from "../people.ts";
-import { savedListAnswer, tableFieldsAnswer, tableListAnswer } from "../tables.ts";
+import {
+  savedListAnswer,
+  tableFieldsAnswer,
+  tableListAnswer,
+  tableSearchAnswer,
+} from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { readOf, windowAsk, windowStream } from "../windows.ts";
 import {
@@ -793,6 +798,14 @@ export class FakeQuestionApi {
         ? ok(part)
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
+    if (route === "GET /api/v1/search/tables") {
+      return tableSearchAnswer(
+        this.person?.user.id ?? "",
+        [{ source: this.datasource, tables: this.tables }, ...this.others],
+        call,
+        { emptyFirst: this.tablesEmptyFirst },
+      );
+    }
     if (route === "GET /api/v1/collections") {
       return ok({
         collections: this.collections,
@@ -973,6 +986,28 @@ export class FakeQuestionApi {
           found.audience,
       };
       this.questions.set(next.id, next);
+      return ok(next);
+    }
+    const restored = /^POST \/api\/v1\/questions\/([^/]+)\/restore$/.exec(route);
+    if (restored?.[1]) {
+      const found = this.questions.get(restored[1]);
+      if (!found)
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
+      if (body.revision !== found.revision) {
+        return refuse(409, "conflict", "Someone changed this question since you opened it.");
+      }
+      if (!found.actions.restore) return this.mayNotChange(found);
+      const next: Question = {
+        ...found,
+        archived: false,
+        revision: found.revision + 1,
+        actions: { rename: true, edit: true, move: true, trash: true, restore: false },
+      };
+      this.questions.set(found.id, next);
       return ok(next);
     }
     const trash = /^POST \/api\/v1\/questions\/([^/]+)\/trash$/.exec(route);
@@ -1166,8 +1201,8 @@ export type Opening = string | ((keep: KeptWork) => string);
 
 /** `path` with `draft` kept in the tab and named in its address, as the page names its drafts. */
 export const withDraft =
-  (path: string, draft: QuestionDraft): Opening =>
-  (keep) =>
+  (path: string, draft: QuestionDraft) =>
+  (keep: KeptWork): string =>
     `${path}?q=${draftAddress(keep, draft)}`;
 
 /**

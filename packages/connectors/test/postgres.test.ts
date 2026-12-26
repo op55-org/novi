@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { type FormValue, valueAt } from "@novi/core";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   BATCH_BYTES,
   type Connection,
@@ -226,6 +226,42 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
         broken = false;
         expect((await read()).rowCount).toBe(1);
       } finally {
+        await pool.close();
+      }
+    });
+
+    it("names the setting to raise when every connection stays in use", async () => {
+      const pool = new WirePool(
+        readServerSettings({ ...fixture.settings(), maxConnections: 1 }, { port: 5432 }),
+        contextFor("postgres"),
+        POSTGRES_WIRE,
+      );
+      let take = () => {};
+      const taken = new Promise<void>((resolve) => {
+        take = resolve;
+      });
+      let free = () => {};
+      const freed = new Promise<void>((resolve) => {
+        free = resolve;
+      });
+      const first = pool.session(60_000, () => {
+        take();
+        return freed;
+      });
+      try {
+        await taken;
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const refused = expect(pool.session(60_000, async () => {})).rejects.toMatchObject({
+          code: "datasource-unavailable",
+          message: expect.stringContaining("raise “Connections at most”"),
+        });
+        // Longer than the pool lets anything but a run wait.
+        await vi.advanceTimersByTimeAsync(60_000);
+        await refused;
+      } finally {
+        vi.useRealTimers();
+        free();
+        await first;
         await pool.close();
       }
     });

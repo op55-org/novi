@@ -1,7 +1,7 @@
 import "./people.css";
 import { isNoviError, type OneTimeLink, type UserDetail, userRoutes } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search, UserPlus, X } from "lucide-react";
+import { UserPlus } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
 import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
@@ -15,12 +15,12 @@ import {
   EmptyState,
   ErrorState,
   Field,
-  IconButton,
   Link,
   Loading,
   LoadMore,
   NoAccess,
   PageHeader,
+  SearchField as SearchInput,
   Skeleton,
   serverFieldErrors,
   Table,
@@ -49,7 +49,7 @@ export function statusWords(user: UserDetail): string {
 /** Everyone, searchable, a part at a time; inviting someone; and each person's actions. */
 export function PeoplePage() {
   const [search, setSearch] = useState("");
-  const list = usePeople(search);
+  const list = usePeople(search, { keep: true });
   const [inviting, setInviting] = useState(false);
   const invite = (
     <Button variant="primary" icon={<UserPlus />} onClick={() => setInviting(true)}>
@@ -58,7 +58,7 @@ export function PeoplePage() {
   );
   const forbidden = isForbidden(list.firstError) && list.total === undefined;
   return (
-    <AdminScreen area="people" title={t("People")} crumbs={[t("People")]}>
+    <AdminScreen area="people" title={t("People")} crumbs={[t("People")]} unread={list.unread}>
       <PageHeader title={t("People")} actions={forbidden ? undefined : invite} />
       {forbidden ? (
         <NoAccess what={t("people")} />
@@ -114,7 +114,7 @@ export function PeoplePage() {
   );
 }
 
-/** A search box with a way to clear it, and how many it finds. */
+/** A list's search field, and how many it finds. */
 export function SearchField({
   value,
   onChange,
@@ -128,25 +128,7 @@ export function SearchField({
 }) {
   return (
     <div className="people-search">
-      <TextField
-        type="search"
-        icon={<Search />}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        aria-label={label}
-        placeholder={label}
-        end={
-          value ? (
-            <IconButton
-              size="compact"
-              variant="quiet"
-              label={t("Clear the search")}
-              icon={<X />}
-              onClick={() => onChange("")}
-            />
-          ) : undefined
-        }
-      />
+      <SearchInput value={value} onValueChange={onChange} aria-label={label} placeholder={label} />
       {count ? (
         <p className="people-search__count" aria-live="polite">
           {count}

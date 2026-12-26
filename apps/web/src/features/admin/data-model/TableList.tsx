@@ -1,11 +1,10 @@
 import type { TableSummary } from "@novi/core";
 import { databaseName } from "@novi/query";
 import { useNavigate } from "@tanstack/react-router";
-import { Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ListParts } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
-import { IconButton, Link, LoadMore, listEnd, Skeleton, TextField } from "../../../ui/index.ts";
+import { Link, LoadMore, listEnd, SearchField, Skeleton } from "../../../ui/index.ts";
 import { tableWords } from "../datasources/index.ts";
 import { usePendingSaves } from "./saves.tsx";
 import { rowEstimateText } from "./words.ts";
@@ -203,13 +202,10 @@ export function TableList({
   return (
     <div className="dm-list">
       <div className="dm-list__search">
-        <TextField
-          className="ui-list-search"
-          type="search"
-          icon={<Search />}
+        <SearchField
           value={search}
-          onChange={(event) => {
-            onSearch(event.target.value);
+          onValueChange={(words) => {
+            onSearch(words);
             setActive(undefined);
             if (scroller.current) scroller.current.scrollTop = 0;
             setScrollTop(0);
@@ -233,17 +229,6 @@ export function TableList({
           }}
           aria-label={t("Search tables")}
           placeholder={t("Search tables")}
-          end={
-            search ? (
-              <IconButton
-                size="compact"
-                variant="quiet"
-                label={t("Clear the search")}
-                icon={<X />}
-                onClick={() => onSearch("")}
-              />
-            ) : undefined
-          }
         />
         <p className="dm-list__count" aria-live="polite">
           {countText}

@@ -35,6 +35,7 @@ const service = {
 const ledger: SyncedKind = {
   id: "ledger",
   displayName: "Ledger",
+  experimental: false,
   form: {
     sections: [{ controls: [{ key: "book", kind: "text", label: "Book", required: true }] }],
   },

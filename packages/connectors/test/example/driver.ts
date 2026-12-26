@@ -38,6 +38,7 @@ export function exampleDriver(): Driver {
   return {
     id: "example",
     displayName: "Example",
+    experimental: false,
     form: serverForm(FORM_OPTIONS),
     // A server, which every server of an installation shares.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,

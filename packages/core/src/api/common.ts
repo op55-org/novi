@@ -41,6 +41,21 @@ export const partQueryShape = {
  */
 export const partShape = { nextCursor: cursorSchema.nullable() };
 
+/**
+ * Words to search names for. A NUL is refused here, before anything is
+ * read: PostgreSQL's text holds none, so no name has one, and a statement
+ * with one in it fails.
+ */
+export const searchWordsSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine(
+    (words) => !words.includes("\0"),
+    "The words hold a hidden character (NUL) that no name can hold. Take it out and search again",
+  );
+
 /** A route parameter that is an id. */
 export const idParamsSchema = z.strictObject({ id: idSchema });
 

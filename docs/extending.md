@@ -820,7 +820,7 @@ and the builder does not offer it there.
 
 | File | Holds |
 | --- | --- |
-| `packages/connectors/src/drivers/<id>/driver.ts` | The driver: id, display name, connection form, capabilities, statement limits, and `connect`. Helpers of its own sit beside it (ClickHouse's `types.ts` reads its type names). |
+| `packages/connectors/src/drivers/<id>/driver.ts` | The driver: id, display name, whether it is experimental, connection form, capabilities, statement limits, and `connect`. Helpers of its own sit beside it (ClickHouse's `types.ts` reads its type names). |
 | `packages/connectors/src/index.ts` | One export. |
 | `packages/sql/src/dialects/<id>.ts` | The dialect. |
 | `packages/sql/src/dialects/index.ts` | One export. |
@@ -1507,8 +1507,8 @@ none of it. Required beside the obvious ones: `fence`,
 `mergesSubqueries`, `maxStatementBytes`, `aggregateConflict`,
 `orderByOutputs`, `orderByInputs`, `definite`, `freeOrder`, `session`,
 `nativeTimes`, `finite`, and in `time` `finerThanMilliseconds`,
-`storedInstant`, and `zoneRange`; a driver's `defaultStatementLimit` and
-`statementLimitPerServer`. What is left optional is held by a shared test
+`storedInstant`, and `zoneRange`; a driver's `experimental`,
+`defaultStatementLimit`, and `statementLimitPerServer`. What is left optional is held by a shared test
 on every engine, or its default is never wrong, only slower:
 
 | Member | Left out | What holds it |
@@ -2096,7 +2096,9 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 
 An engine that cannot run here is checked as SQL text, through the code
 it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
-(Redshift's functions, Databricks' API, Trino, Athena), and says so in its status until it runs against a server.
+(Redshift's functions, Databricks' API, Trino, Athena), and declares
+`experimental: true` until its suites have run against a server: the form that offers it then says **Experimental** beside
+its name. A synced kind declares the same until it has read its service.
 
 ### The engines' example
 
@@ -2152,7 +2154,7 @@ Nothing outside its files names it.
 
 | File | Holds |
 | --- | --- |
-| `packages/connectors/src/synced/kinds/<id>/` | The kind (`kind.ts`: id, display name, form, limits, `scope`, `connect`) and what reads the service, in as many files as it needs. Azure DevOps Boards has `odata.ts` (signing in, paging, refusals), `model.ts` (its tables), and `pulls.ts` (how each is read); Amazon DynamoDB has `aws.ts` (the SDK over `context.fetch`, credentials, refusals), `scan.ts` (a parallel scan under a read ceiling), and `items.ts` (items to rows and typed columns). |
+| `packages/connectors/src/synced/kinds/<id>/` | The kind (`kind.ts`: id, display name, whether it is experimental, form, limits, `scope`, `connect`) and what reads the service, in as many files as it needs. Azure DevOps Boards has `odata.ts` (signing in, paging, refusals), `model.ts` (its tables), and `pulls.ts` (how each is read); Amazon DynamoDB has `aws.ts` (the SDK over `context.fetch`, credentials, refusals), `scan.ts` (a parallel scan under a read ceiling), and `items.ts` (items to rows and typed columns). |
 | `packages/connectors/src/synced/kinds/<id>/index.ts` | Its export. |
 | `packages/connectors/src/index.ts` | One export. |
 | `apps/server/src/engines.ts` | One entry in `builtinSyncedKinds()`. |
@@ -2272,6 +2274,7 @@ core:
 const ledgerKind = (ledger: Ledger): SyncedKind => ({
   id: "ledger",
   displayName: "Ledger",
+  experimental: true,
   form: {
     sections: [
       {

@@ -429,3 +429,8 @@ it("interrupts just one of two statements in a single host", async () => {
     await connection.close();
   }
 }, 15000);
+
+it("names its pool's size in what it refuses, apart from the queries Novi runs at once", async () => {
+  const open = async () => duckdbDriver().connect({ path, maxConnections: 17 }, context);
+  await expect(open()).rejects.toThrow("Connections at most must be a whole number from 1 to 16.");
+});

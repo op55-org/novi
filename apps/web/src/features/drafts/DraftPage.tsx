@@ -284,8 +284,9 @@ function NewEditor({ id, edit }: { id: string; edit: Edit & { creatingIn: string
         cards: [],
         questions: [],
         archived: false,
-        actions: { edit: true, move: false },
+        actions: { edit: true, move: false, trash: false, restore: false },
         audience: { kind: "groups", groups: [], more: 0 },
+        copyLeavesOut: 0,
       }}
     />
   );
