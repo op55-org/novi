@@ -62,7 +62,7 @@ beforeAll(async () => {
       WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 59)
       SELECT i + 1, datetime('2025-11-02 05:00:00', '+' || i || ' minutes'), i FROM n`),
   );
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 const automatic = call("time-bucket", [col("created_at")], { unit: AUTOMATIC_UNIT });
