@@ -199,8 +199,13 @@ describe("the shared result store", () => {
     await store.write("cached 3", resultOf(noise(150_000)), await metaOf(on));
     await tidyStoredResults(on.db, 1024 * 1024);
     expect(handed && (await store.read(handed))).not.toBeNull();
-    // Three cached entries of about 200 KB stored fit in 1 MB; with a bound of 450 KB, the oldest goes.
-    await tidyStoredResults(on.db, 450 * 1024);
+    // The three fit in 1 MB; with a bound a byte less than they take as stored, the oldest goes.
+    const [stored] = rowsOf(
+      await on.db.execute(
+        sql`select sum(stored_bytes)::int as bytes from stored_results where kind = 'cache'`,
+      ),
+    );
+    await tidyStoredResults(on.db, Number(stored?.bytes) - 1);
     expect(await store.find("cached 1")).toBeNull();
     expect(await store.find("cached 2")).not.toBeNull();
     expect(await store.find("cached 3")).not.toBeNull();

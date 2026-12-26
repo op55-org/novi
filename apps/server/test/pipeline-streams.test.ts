@@ -147,7 +147,10 @@ describe("identical statements, with one place per person", () => {
       });
       open.push((await readUntil(response, (events) => events.length > 0)).reader);
     }
-    await waitFor(() => pipeline.executions.size === 1);
+    // A stream's first event can come before its run waits on the statement: one still on its way
+    // would be refused in place of the next.
+    await waitFor(() => pipeline.executions.waiters === 25);
+    expect(pipeline.executions.size).toBe(1);
     const error = await runError(world.clients.analyst, runRoutes.adHoc, { body: { query } });
     expect(error).toMatchObject({
       code: "rate-limited",
