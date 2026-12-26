@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiQuery, tableKey, tableQuery } from "../../src/api/index.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
+import { LIMITS } from "../files.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
 import { customers, DATASOURCE, orders, ordersQuery } from "./fixtures.tsx";
@@ -245,7 +246,7 @@ describe("a new question on a large table", () => {
           ...DEFAULT_INSTANCE_SETTINGS,
           largeTablePeriod: { amount: 9, unit: "month" },
           revision: 0,
-          limits: { downloadRows: 1_000_000, combineValues: 100_000 },
+          limits: LIMITS,
         }),
       });
       const restore = api.wire.failWhile(method, path, () =>

@@ -47,6 +47,7 @@ import type { z } from "zod";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { documentOf, draftOf } from "../../src/features/dashboards/document.ts";
 import { type Answer, type Call, me, ok, refuse } from "../admin/harness.tsx";
+import { type FakeFiles, LIMITS } from "../files.ts";
 import { BO, PASSWORD } from "../people.ts";
 import { customers, DATASOURCE, datasource, orders } from "../questions/fixtures.tsx";
 import { savedListAnswer, tableFieldsAnswer, tableListAnswer } from "../tables.ts";
@@ -429,6 +430,10 @@ export class FakeDashboardApi {
   /** Every card window asked for, the refused ones included. */
   windowCalls: { cardId: string; body: Record<string, unknown> | undefined }[] = [];
   questionRuns: string[] = [];
+  /** Closed: a card's file sends its headings, and the rest once it is released. */
+  filesGate = new Gate();
+  /** The files a card's download answers with, and how each ended; null for a server that gives none. */
+  files: FakeFiles | null = null;
   /** The queries run as composed: a card whose question the dashboard's draft made or changed. */
   queryRuns: Query[] = [];
   /**
@@ -535,6 +540,37 @@ export class FakeDashboardApi {
         }
         return readOf(fixture, windowAsk(body), signal, cardRows(card, parameters));
       }, signal);
+    }
+    const cardFile = /^POST \/api\/v1\/dashboards\/([^/]+)\/cards\/([^/]+)\/download$/.exec(route);
+    if (cardFile && this.files) {
+      const card = this.board.cards.find((each) => each.id === cardFile[2]);
+      const question = card?.kind === "question" && card.question.available ? card : null;
+      // As the server: the card as the dashboard saved it, at the revisions the page read.
+      const refused =
+        cardFile[1] !== this.board.id || question === null
+          ? refuse(404, "not-found", "There is no such question card on this dashboard.")
+          : body?.revision !== this.board.revision
+            ? refuse(
+                409,
+                "conflict",
+                "This dashboard changed since you opened it. Reload it to download what it shows now.",
+              )
+            : body?.questionRevision !== this.questions.get(question.questionId)?.revision
+              ? refuse(
+                  409,
+                  "conflict",
+                  "This card's question changed since you opened the dashboard. Reload it to download what it shows now.",
+                )
+              : null;
+      if (refused !== null || question === null) {
+        return new Response(JSON.stringify(refused?.body), {
+          status: refused?.status ?? 404,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      const title = question.overrides.title ?? this.questions.get(question.questionId)?.name;
+      const extension = body?.format === "jsonl" ? "jsonl" : "csv";
+      return this.files.answer(`${title}.${extension}`, this.person, signal);
     }
     const questionRun = /^POST \/api\/v1\/questions\/([^/]+)\/run$/.exec(route);
     if (questionRun?.[1]) {
@@ -819,12 +855,14 @@ export class FakeDashboardApi {
       if (this.refuseFieldReads) return this.refuseFieldReads;
       return tableFieldsAnswer(this.tables, body);
     }
+    const ended = /^GET \/api\/v1\/downloads\/([^/]+)$/.exec(route)?.[1];
+    if (ended !== undefined && this.files) return this.files.outcome(ended, this.person);
     if (route === "GET /api/v1/settings") {
       return ok(
         settingsForEveryone({
           ...DEFAULT_INSTANCE_SETTINGS,
           revision: 0,
-          limits: { downloadRows: 1_000_000, combineValues: 100_000 },
+          limits: { ...LIMITS, downloadRows: this.files?.limit ?? LIMITS.downloadRows },
         }),
       );
     }

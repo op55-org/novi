@@ -1,5 +1,6 @@
 import type { ClickedValue, DownloadFormat } from "@novi/core";
 import { createContext, type Dispatch, useContext } from "react";
+import type { Downloads } from "../runs/index.ts";
 import type { TableReads, VisualizationClickEvent } from "../visualization/index.ts";
 import type { EditorAction } from "./editor.ts";
 import type { DashboardRunner, Visibility } from "./runs.ts";
@@ -60,6 +61,8 @@ export interface DashboardEnvironment {
   actions: CardActions;
   /** The text cards being written, by id: each says so, and one named here opens for it. */
   writing: Set<string>;
+  /** The page's downloads, by the id of the card each was started from. */
+  downloads: Downloads;
 }
 
 export const DashboardContext = createContext<DashboardEnvironment | null>(null);

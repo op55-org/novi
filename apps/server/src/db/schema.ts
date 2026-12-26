@@ -4,6 +4,7 @@ import {
   cardOverridesSchema,
   cardWiringSchema,
   channelDocument,
+  type DownloadCut,
   EVERYONE_GROUP_ID,
   exprSchema,
   fieldDisplaySchema,
@@ -1190,7 +1191,14 @@ export const queryExecutions = pgTable(
     durationMs: integer("duration_ms"),
     rowCount: integer("row_count"),
     cacheHit: boolean("cache_hit").notNull().default(false),
+    /** The code the run failed with; null for one that did not, a download that a limit cut included. */
     errorCode: text("error_code"),
+    /**
+     * For a download whose file ended before its answer's last row, the
+     * limit that ended it. Null for every other run, and for a download
+     * recorded before Novi kept this.
+     */
+    cut: text("cut").$type<DownloadCut>(),
     /**
      * For a window of a table's reading: the reading's id, the same for each
      * of its windows. Nothing reads by it yet, so it has no index: building

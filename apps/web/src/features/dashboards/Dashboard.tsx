@@ -97,7 +97,7 @@ import { DrillMenu, type MenuReturn, menuReturn } from "../drills/index.ts";
 import { useReportZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
-import { downloadRun, downloadSortOf, tableReads } from "../runs/index.ts";
+import { downloadSortOf, tableReads, useDownloads } from "../runs/index.ts";
 import { Subscribe, useSubscriptionEntry } from "../subscriptions/Subscribe.tsx";
 import {
   type KeptView,
@@ -1599,6 +1599,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     });
   }, [waitingFor, readRevision, answerRevision]);
 
+  const downloads = useDownloads();
   const onDownload = (cardId: string, format: DownloadFormat) => {
     const card = draft.cards.find(
       (each): each is QuestionCardData => each.id === cardId && each.kind === "question",
@@ -1611,7 +1612,8 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     if (!question) return;
     // In the order the card's table on screen reads on in, where a person sorted it.
     const sort = downloadSortOf(cardViews.current.get(cardId), answerOf(runner.snapshot(cardId)));
-    downloadRun(
+    downloads.start(
+      cardId,
       routeUrl(runRoutes.downloadCard.path, { id: dashboard.id, cardId }),
       {
         format,
@@ -1621,12 +1623,6 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         ...sort,
       },
       name,
-    ).catch((error: unknown) =>
-      toast({
-        title: t("Novi could not download this question"),
-        description: messageOf(error),
-        tone: "error",
-      }),
     );
   };
 
@@ -1819,8 +1815,9 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       dispatch,
       actions,
       writing,
+      downloads,
     }),
-    [dashboard.id, phone, runner, tracker, actions, writing],
+    [dashboard.id, phone, runner, tracker, actions, writing, downloads],
   );
 
   const onPlace = useCallback((id: string, box: Box) => {

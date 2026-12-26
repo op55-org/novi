@@ -25,6 +25,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
+import { LIMITS } from "../files.ts";
 import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { type Answer, type Call, ok, refuse, Wire } from "../wire.ts";
 import { ENGINES } from "./engines.ts";
@@ -251,7 +252,7 @@ export class FakeNovi {
           ...DEFAULT_INSTANCE_SETTINGS,
           reportTimeZone: this.reportTimeZone,
           revision: 0,
-          limits: { downloadRows: 1_000_000, combineValues: 100_000 },
+          limits: LIMITS,
         }),
       );
     }

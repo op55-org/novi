@@ -36,7 +36,9 @@ import {
 } from "../../../ui/index.ts";
 import { DrillMenu, type MenuReturn, menuReturn } from "../../drills/index.ts";
 import {
+  DownloadNotices,
   type DownloadSort,
+  type Downloads,
   downloadSortOf,
   formatDuration,
   queryTarget,
@@ -66,6 +68,9 @@ const drillOptions = (result: ResultSet | null) => ({
   timeZone: result?.timeZone,
   answer: result?.columns,
 });
+
+/** The place the page's downloads are started from, and what is said of them shows. */
+export const ANSWER = "answer";
 
 export interface ResultAreaProps {
   snapshot: RunSnapshot;
@@ -107,6 +112,8 @@ export interface ResultAreaProps {
    * when the question cannot run.
    */
   onDownload?: ((format: DownloadFormat, sort?: DownloadSort) => void) | undefined;
+  /** The page's downloads: what is said of the answer's (`ANSWER`) shows under it. */
+  downloads: Downloads;
   /** Shown instead of the answer: why the question cannot run yet. */
   notice?: ReactNode;
 }
@@ -135,6 +142,7 @@ export function ResultArea({
   onEdit,
   onDrill,
   onDownload,
+  downloads,
   notice,
   tableFirst = false,
 }: ResultAreaProps) {
@@ -492,6 +500,7 @@ export function ResultArea({
           </aside>
         ) : null}
       </div>
+      <DownloadNotices downloads={downloads} place={ANSWER} />
       {result && !notice && run?.status !== "failed" ? (
         current ? (
           reading ? null : (

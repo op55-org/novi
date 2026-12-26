@@ -52,6 +52,7 @@ import { draftAddress, type QuestionDraft } from "../../src/features/questions/d
 import { questionInfo, questionMetadata } from "../../src/features/questions/metadata.ts";
 import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
+import { FakeFiles, LIMITS } from "../files.ts";
 import { BO, PASSWORD } from "../people.ts";
 import { savedListAnswer, tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
@@ -179,10 +180,12 @@ export class FakeQuestionApi {
   questions = new Map<string, Question>();
   /** How many questions are built on each, by id; none when absent. */
   dependents = new Map<string, number>();
-  /** The most rows a download writes, as the server's settings say. */
-  downloadRows = 1_000_000;
   /** The instance's settings. */
   settings: InstanceSettings = DEFAULT_INSTANCE_SETTINGS;
+  /** Closed: a download's file sends its headings, and the rest once it is released. */
+  filesGate = new Gate();
+  /** The files downloads answer with, and how each ended. */
+  files = new FakeFiles(this.filesGate);
   /** Dashboards search finds, with what the person may do to each. */
   dashboards: Item[] = [];
   tables: TableMetadata[] = [orders, customers];
@@ -512,11 +515,11 @@ export class FakeQuestionApi {
         });
       }
       // As the server lists a table that reads on: every row its windows read, in the order asked.
-      const file =
-        this.windows === null
-          ? "id\n1\n"
-          : this.windows.file(viewSortSchema.array().parse(body?.sort ?? []));
-      return new Response(file, { headers: { "Content-Type": "text/csv" } });
+      const lines = this.windows
+        ?.file(viewSortSchema.array().parse(body?.sort ?? []))
+        .split("\r\n");
+      const name = `${current?.name ?? "Query"}.${body?.format === "jsonl" ? "jsonl" : "csv"}`;
+      return this.files.answer(name, this.person, signal, lines);
     }
     return this.wire.fetch(input, init);
   });
@@ -769,10 +772,12 @@ export class FakeQuestionApi {
         settingsForEveryone({
           ...this.settings,
           revision: 0,
-          limits: { downloadRows: this.downloadRows, combineValues: 100_000 },
+          limits: { ...LIMITS, downloadRows: this.files.limit },
         }),
       );
     }
+    const ended = /^GET \/api\/v1\/downloads\/([^/]+)$/.exec(route)?.[1];
+    if (ended !== undefined) return this.files.outcome(ended, this.person);
     if (route === "GET /api/v1/recents") return ok({ items: [] });
     if (route === "GET /api/v1/search") {
       // The dashboards it holds, in parts as the server gives them: a cursor it never gave is refused.

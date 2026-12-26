@@ -781,8 +781,14 @@ describe("search and recent items", () => {
 
 describe("settings and audit", () => {
   it("lets administrators change instance settings", async () => {
-    const { downloadMaxRows, combineValues } = world.server.services.pipeline.limits;
-    const limits = { downloadRows: downloadMaxRows, combineValues };
+    const held = world.server.services.pipeline.limits;
+    const limits = {
+      downloadRows: held.downloadMaxRows,
+      downloadBytes: held.downloadMaxBytes,
+      downloadRowBytes: held.downloadMaxRowBytes,
+      downloadMs: held.downloadTimeoutMs,
+      combineValues: held.combineValues,
+    };
     expect(await world.viewer.ok(settingsRoutes.get, {})).toEqual({
       siteName: "Novi",
       reportTimeZone: "UTC",
@@ -824,12 +830,21 @@ describe("settings and audit", () => {
 
   it("says the limits the server holds downloads and combined questions to", async () => {
     const server = await createTestServer({
-      runLimits: { downloadMaxRows: 2500, combineValues: 4000 },
+      runLimits: {
+        downloadMaxRows: 2500,
+        downloadMaxBytes: 5_000_000,
+        downloadMaxRowBytes: 70_000,
+        downloadTimeoutMs: 90_000,
+        combineValues: 4000,
+      },
     });
     try {
       const admin = await server.setupAdmin();
       expect((await admin.ok(settingsRoutes.get, {})).limits).toEqual({
         downloadRows: 2500,
+        downloadBytes: 5_000_000,
+        downloadRowBytes: 70_000,
+        downloadMs: 90_000,
         combineValues: 4000,
       });
     } finally {

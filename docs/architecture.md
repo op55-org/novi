@@ -124,7 +124,7 @@ The application database holds:
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
 | Revision | [History](#history) holds a snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
 | Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. Kept for the days an administrator sets, at least 30 (730 unless changed; or all of it): Activity, its only reader, goes back no further. |
-| Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. Kept for the days an administrator sets (90 unless changed; or all of them). Only the run that wrote one reads it back (an agent's `run_query`, for what was read and billed): nothing on a page lists runs, and agents' budgets are counted apart (`agent_usage`), so a shorter time removes only what an operator could query in the database. |
+| Query execution | One row per run: who, what, duration, row count, cache hit, error code, what cut a download's file (`cut`), and the rows and bytes the engine read (and billed) where it says. Kept for the days an administrator sets (90 unless changed; or all of them). It is read back by the run that wrote it (an agent's `run_query`, for what was read and billed) and by whoever downloaded a file, for how that ended ([Running a query](#running-a-query), Downloads): nothing on a page lists runs, and agents' budgets are counted apart (`agent_usage`), so a shorter time removes only what an operator could query in the database. |
 | Server, share, claim, stored result | What servers on one database share of query work: each server that is up, its part of each source's statement limit, the statements claimed to run once, and results kept for every server ([Several servers](#several-servers)). |
 
 - Runs' records and audit events older than their settings keep are
@@ -3108,7 +3108,9 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
    keep the result if caching is on.
 8. **Normalize** to a result set, described by `describe()`.
 9. **Record** one `query_executions` row: who, what, how long, how many
-   rows, whether the cache answered, the error code, and what the engine
+   rows, whether the cache answered, the error code, for a download the
+   limit that cut its file (`cut`: `rows`, `bytes`, or `value`; no error,
+   so whatever looks for failed runs passes it by), and what the engine
    says the statement read (rows, bytes, bytes billed, and whether those
    are its totals; nothing for a run the cache or another run answered),
    whether the run succeeded, failed, or was cancelled. It holds a hash of the
@@ -3129,7 +3131,7 @@ logged and fails nothing. Field values for filters, drill-through rows, previews
 profiling, and downloads are runs like any other. A download runs the phases
 to **Compile** and its hooks to `afterCompile`, then writes rows as the
 driver reads them (nothing is cached or collected), and is recorded with the
-rows it wrote.
+rows it wrote and what cut them short, if a limit did.
 
 Connection tests, the catalog listing for a sync, and names offered while
 an administrator sets up a source are outside this pipeline. PostgreSQL
@@ -3147,6 +3149,7 @@ reads the catalog and closes the connection when the request ends.
 | `POST /api/v1/questions/:id/download` | Every row of a saved question, with values for its tags | A file |
 | `POST /api/v1/dashboards/:id/cards/:cardId/download` | Every row of a dashboard card, with the dashboard's filters | A file |
 | `POST /api/v1/queries/download` | Every row of an ad-hoc query | A file |
+| `GET /api/v1/downloads/:id` | How a download of one's own ended: whether its file holds every row, how many it holds, and what cut it | JSON |
 | `GET /api/v1/fields/:id/values` | A field's distinct values, with search; needs `query` on its table | JSON |
 | `POST /api/v1/dashboards/:id/parameters/:parameterId/values` | A dashboard filter's values: its own list, nothing for a free-form input, or, for one that lists its columns' values, those of the cards wired to it that the person may see, within the other filters' values (`parameters`) | JSON |
 
@@ -3615,9 +3618,10 @@ cancellation or shutdown. The driver byte budget and a hard limit of
 checked download before the first byte. See
 [temporary storage for downloads](running.md#temporary-storage-for-downloads).
 In the web app a
-dashboard's card and the question page offer the same "Download up to 1,000,000 rows" menu (CSV,
-JSON lines), its number the server's download limit as the instance's
-settings say it (`GET /api/v1/settings`, `limits.downloadRows`), and a
+dashboard's card and the question page offer the same menu (CSV, JSON
+lines), headed by every limit that can end the file, "Download up to
+1,000,000 rows, 1 GB (64 MB a row), in 30 min", as the instance's
+settings say them (`GET /api/v1/settings`, `limits`), and a
 table cut short offers all its rows: the question
 page downloads a saved question by its route, and a draft as the query
 it is. A download of a saved question names the revision the page shows,
@@ -3649,16 +3653,51 @@ is what was on screen.
   a file ending exactly at the row limit if there are no more rows.
   A direct stream ends at the row or byte limit, and before a row of
   more than 64 MB, which is never taken in: no value is made into text
-  longer than the runtime can hold. A download holds a
+  longer than the runtime can hold. Only the row and time limits are
+  settings. A download holds a
   place of the download class at its data source (and its person's) until
   its last row is read from it; the file is queued 64 KB at a time as its
   client reads, and is closed only once nothing of it waits to be read. A
   combined download's answer is held until then.
+- **A file cut short says so beside itself, never in itself.** One that
+  ends at a limit is a valid file of the answer's first rows, and holds
+  nothing that is not a row. Its headers are sent before the server
+  knows, so they name the download instead (`X-Novi-Download`), and how it
+  ended is asked for by that id (`GET /api/v1/downloads/:id`): `whole`,
+  `cut` with the limit that did it (`rows`; `bytes`, what a download
+  reads; `value`, the next row past what one may hold), or `failed` with
+  its error code, each with the rows the file holds (for one that failed,
+  the rows written before it stopped, of which its reader may have
+  fewer). It is recorded with the run before the file ends or breaks, so
+  whoever has read to there gets the answer at once, from any server, for
+  as long as runs' records are kept. Until then, and for a download of anyone
+  else's, an administrator asking included, the answer is `not-found` in
+  one wording (`access/downloads.ts`). An agent and a public link's
+  visitor download nothing, and are told of no one's.
+- The web app asks as soon as the file has ended or broken, saves a file
+  that ended without waiting for the answer, and says a cut one in one
+  line under the answer it was downloaded from
+  (`features/runs/downloads.tsx`): the file's name, how many rows it
+  holds, that there are more, and what to do about the limit it met. A
+  file that broke is not saved, so nobody takes a part for the file, and
+  its line says that, why by the outcome's code, after how many rows, and
+  what to do. While the server cannot answer (it is restarting), the page
+  asks again for some 15 seconds. If how a file ended cannot be learned,
+  that is said too; of one that broke, that the connection closed. If the
+  place has gone from the page meanwhile, a toast says it.
+- A report attaches a whole CSV or none: at any limit the attachment is
+  refused, and the message says it could not be attached.
 - A refusal before the file starts answers as any route does. After that a
-  failure, the time limit, or a client that reads nothing for 30 seconds
-  breaks the stream, so the file is not taken for whole, and everything
-  the download holds is given back. Closing the connection cancels the
-  statement.
+  failure, the time limit, the server stopping, or a client that reads
+  nothing for 30 seconds breaks the stream, so the file is not taken for
+  whole, and everything the download holds is given back. A script sees
+  its connection close before the answer's end (an error in any HTTP
+  client: `curl` exits with a code other than 0), keeps or drops what it
+  has, and can ask why by the download's id: `query-timeout`,
+  `datasource-unavailable`, `query-cancelled` (stopped, by a server
+  restarting among others), or another of Novi's codes. A server that was
+  killed records nothing, and the answer stays `not-found`. Closing the
+  connection cancels the statement.
 
 **Errors.** A failed run returns one of Novi's error codes and a message a
 person can act on, with the paths of any resolve problems. The database's

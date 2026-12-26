@@ -3,6 +3,7 @@ export type {
   ApiClient,
   CallArgs,
   CallOptions,
+  ReadFile,
   RunStreamEvent,
   RunStreamOptions,
 } from "./client.ts";

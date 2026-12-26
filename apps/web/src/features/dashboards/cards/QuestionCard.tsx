@@ -28,7 +28,7 @@ import {
   NoAccess,
   useToast,
 } from "../../../ui/index.ts";
-import { RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
+import { DownloadNotices, RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
 import {
   pictureEntries,
   useVisualizationRegistry,
@@ -151,7 +151,7 @@ export const QuestionCard = memo(function QuestionCard({
   planned,
   onPlace,
 }: QuestionCardProps) {
-  const { runner, dispatch, actions, phone } = useDashboard();
+  const { runner, dispatch, actions, phone, downloads } = useDashboard();
   const registry = useVisualizationRegistry();
   const limitLabel = useDownloadLimitLabel();
   const navigate = useNavigate();
@@ -421,6 +421,7 @@ export const QuestionCard = memo(function QuestionCard({
         stale={outOfDate}
       >
         {body}
+        <DownloadNotices downloads={downloads} place={card.id} />
       </CardShell>
       {renaming ? (
         <TitleDialog
