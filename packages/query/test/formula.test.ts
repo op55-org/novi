@@ -537,7 +537,7 @@ describe("checking a formula where it goes", () => {
         [
           [
             "case([Total], 1, 2)",
-            'Value 1 of a case is where a condition goes: write a comparison there, such as [Status] = "paid".',
+            'Value 1 of a case is where a condition goes, and Total is a number: write a comparison there, such as [Status] = "paid".',
           ],
         ],
       ],

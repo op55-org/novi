@@ -99,7 +99,7 @@
   |click=role=button[name="Different access to a table or schema for Analysts"]|expect=role=dialog[name="Different access for Analysts"]
   |click=role=dialog >> role=combobox[name="Schema or table"]|click=role=option[name="Orders"]
   |click=role=dialog[name="Different access for Analysts"] >> role=button[name="Add"]
-  |expect=text=Different access to a table takes away SQL.|shot=sql-taken
+  |expect=text=Different access to a table takes away writing SQL.|shot=sql-taken
   |click=role=button[name="Different access to a table or schema for Analysts"]|expect=role=dialog[name="Different access for Analysts"]
   |click=role=dialog >> role=combobox[name="Schema or table"]|click=role=option[name="Products"]
   |click=role=combobox[name="What Analysts may do there"]|click=role=option[name="can build questions"]

@@ -905,6 +905,12 @@ export class FakeBrowserNovi {
       }
       const token = this.addToken(person, parsed.data.name);
       token.createdAt = NOW;
+      // A collection is named to someone who may see it.
+      token.collections =
+        parsed.data.collectionIds?.map((id) => {
+          const seen = this.level(person.id, id) !== "none";
+          return { id, name: (seen && this.collections.get(id)?.name) || null };
+        }) ?? null;
       return ok({ token, secret: `novi_pat_${token.id}` });
     }
     const revoke = /^\/api\/v1\/me\/tokens\/([^/]+)\/revoke$/.exec(path);

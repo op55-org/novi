@@ -6765,13 +6765,15 @@ and by the admin screens to explain):
   narrowed there. An installation set up before keeps the grants it has:
   no migration widens anyone's access.
 - **Who can open a collection** is part of every collection the API
-  returns (`audience`): its owner alone for a personal collection,
+  returns (`audience`): its owner for a personal collection,
   everyone when Everyone may see it, or the groups that may (the first
   three by name, and how many more), each decided by `core`'s
   `groupsThatCanSee`: every group's grants are read once for a request and
   indexed by collection (`ContentGrantIndex`), and each collection's path
-  is walked once, reading only the grants on it. Screens say it wherever a
-  collection is offered or shown.
+  is walked once, reading only the grants on it. Administrators can open
+  every collection, so `audience` leaves them out; screens say it wherever
+  a collection is offered or shown, and name administrators where nobody
+  but them and an owner can open it.
 - New data sources ask who may use them: everyone may build questions,
   everyone may see saved questions, or administrators only.
 
@@ -7131,9 +7133,9 @@ checker decides as for the person, then narrows:
   results may hold: it is how the organization is arranged, not content
   or data, and no tool acts on it.
 - A limit to data sources hides every other source; a limit to
-  collections hides every other collection and what it holds. The
-  person's own collection is not implied: a token limited to Finance does
-  not write to it.
+  collections hides every collection but those and the ones inside them,
+  with what it holds. The person's own collection is not implied: a token
+  limited to Finance does not write to it.
 - Where an agent may write is part of the narrowing, so every change
   decides it as it decides a person's level: inside the change's own
   transaction, under the collection tree's lock. A folder of the person's
@@ -7731,13 +7733,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
   discards them.
 - **Share**, on a saved question's page and in a dashboard's header,
   says who can open it from the `audience` the server sends with it, and
-  copies its link. It never changes a grant: where only its owner can open
-  it, it moves it to a collection the person may add to and others can
-  open, through the routes Move uses; a dashboard's questions its new
-  readers could not open (each card's question carries its own
-  `audience`) move first, the dashboard last, so its readers never meet a
-  card left behind. The tree's answer says whether the person may add to
-  any shared collection (`canAddShared`), so Share can say whom to ask.
+  copies its link. It never changes a grant: where only its owner and
+  administrators can open it, it moves it to a collection the person may
+  add to and others can open, through the routes Move uses; a dashboard's
+  questions its new readers could not open (each card's question carries
+  its own `audience`) move first, the dashboard last, so its readers never
+  meet a card left behind. The tree's answer says whether the person may
+  add to any shared collection (`canAddShared`), so Share can say whom to
+  ask.
   **Add to dashboard** on a saved question opens a dashboard the person
   may edit, or a new one, in its editor with the question on a new card.
 - The browse, question, and dashboard pages, with the query library and

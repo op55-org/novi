@@ -47,11 +47,13 @@ export function syncIntervalChoices(
     .map((minutes) => ({ value: String(minutes), label: intervalLabel(minutes) }));
 }
 
-/** The time zones the browser knows, for "read dates and times in". */
+/** The time zones the browser knows, with UTC first, which its own list may leave out. */
 export function timeZones(): string[] {
+  let zones: string[] = [];
   try {
-    return Intl.supportedValuesOf("timeZone");
+    zones = Intl.supportedValuesOf("timeZone");
   } catch {
-    return [];
+    zones = [];
   }
+  return ["UTC", ...zones.filter((zone) => zone !== "UTC")];
 }

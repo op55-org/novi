@@ -971,8 +971,8 @@ A paused cluster refuses connections until it is resumed; testing the
 connection says so.
 
 **Times.** `TIMESTAMPTZ` columns hold instants. `TIMESTAMP` columns hold
-wall-clock times, read in the data source's zone; where they hold UTC, as
-in many warehouses, set the data source's zone to UTC.
+wall-clock times, read in the data source's zone, and as UTC, which many
+warehouses hold, while it has none.
 
 **Text.** Redshift compares text without regard to trailing spaces, and
 in a database or column created `CASE_INSENSITIVE`, without regard to
@@ -2377,8 +2377,8 @@ last used, and revokes any of them.
 | Save drafts for me to open | `drafts:write` |
 | Publish its drafts | `content:publish`, with the one before: into your own collection and those inside it, or into the collection the token is limited to and those inside that, where you may edit |
 
-Under **Advanced options**: one data source, one collection (and what it
-holds), and how long it lasts. Making it asks for the person's password;
+Under **Advanced options**: one data source, one collection (and those
+inside it), and how long it lasts. Making it asks for the person's password;
 someone who signs in only through a provider must have signed in within
 the last 10 minutes, and signs in through it again if not. The
 token is shown once, with the server's address; copy it then. **Revoke**

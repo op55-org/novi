@@ -29,7 +29,7 @@
   goto=/dashboard/${SHARING_DASHBOARD}
   expect=role=region[name="Products by category"]
   click=role=button[name="Share"]
-  expect=role=dialog[name="Share “Shop review”"] >> text=Only you can open this dashboard.
+  expect=role=dialog[name="Share “Shop review”"] >> text=Only you and administrators can open this dashboard.
   click=role=dialog >> role=button[name=/Move it to/]
   expect=role=dialog[name="Collections"]
   click=role=dialog[name="Collections"] >> role=button[name="Show what is in Our analytics"]

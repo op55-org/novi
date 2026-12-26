@@ -7,7 +7,7 @@ import {
 } from "../../contracts.ts";
 import { shopExample } from "../../examples.ts";
 import { type ResultStats, statsOf } from "../../stats.ts";
-import { fit, misfit, shapeOf } from "../../suitability.ts";
+import { atMostCounted, fit, misfit, shapeOf } from "../../suitability.ts";
 
 /** Why a trend does not fit a result whose periods are not one row each. */
 export const ONE_ROW_PER_PERIOD = "Needs one row per period: group by one time unit alone.";
@@ -29,7 +29,11 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
     own.distinctCapped ||
     own.distinct + missing < shape.rows
   ) {
-    return misfit(ONE_ROW_PER_PERIOD);
+    return misfit(
+      shape.dimensions.length === 1 && stats.uniqueGroups
+        ? atMostCounted("periods")
+        : ONE_ROW_PER_PERIOD,
+    );
   }
   if (shape.rows < 2) return misfit("Needs at least two periods to compare.");
   return fit(0.65);
