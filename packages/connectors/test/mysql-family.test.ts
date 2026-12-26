@@ -28,7 +28,7 @@ import { closedPort } from "./support/loopback.ts";
 import { splits } from "./support/random.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
-import { processorMs, until } from "./support/waiting.ts";
+import { until } from "./support/waiting.ts";
 
 /**
  * The MySQL and MariaDB drivers without a server: what they share, checked
@@ -496,26 +496,33 @@ describe("reading MySQL's rows in batches", () => {
   });
 
   it("takes a row without moving the rows read ahead behind it", async () => {
-    /** What reading 100,000 rows costs where `ahead` of them are read ahead: the least of three. */
-    const cost = async (width: number, ahead: (rows: number) => void) => {
-      const value = "x".repeat(width);
-      let least = Number.POSITIVE_INFINITY;
-      for (let round = 0; round < 3; round++) {
-        const { queue, connection } = statement(100_000, 0, () => [value]);
-        await until(() => connection.paused, "the connection is paused");
-        ahead(queue.length);
-        const took = await processorMs(async () => {
-          const meter = new ByteMeter(undefined);
-          while (!(await readRows(queue, 2000, meter)).done);
-        });
-        least = Math.min(least, took);
-      }
-      return least;
+    const { queue, connection } = statement(20_000, 0, () => ["x"]);
+    await until(() => connection.paused, "the connection is paused");
+    expect(queue.length).toBeGreaterThan(8_000);
+    // The entries every array moves or copies while the rows are read.
+    let moved = 0;
+    const own = Array.prototype;
+    const { shift, slice, splice } = own;
+    own.shift = function () {
+      moved += this.length;
+      return shift.call(this);
     };
-    const many = await cost(1, (rows) => expect(rows).toBeGreaterThan(8_000));
-    const few = await cost(100, (rows) => expect(rows).toBeLessThan(700));
-    // A third of the few's, whose rows are longer; twice it, were the many moved for each.
-    expect(many / few).toBeLessThan(1);
+    own.slice = function (...given) {
+      moved += this.length;
+      return slice.apply(this, given);
+    };
+    own.splice = function (...given: Parameters<typeof splice>) {
+      moved += this.length;
+      return splice.apply(this, given);
+    };
+    try {
+      const meter = new ByteMeter(undefined);
+      while (!(await readRows(queue, 2000, meter)).done);
+    } finally {
+      Object.assign(own, { shift, slice, splice });
+    }
+    // Each row a few times at most, and not once for every row taken before it.
+    expect(moved).toBeLessThan(5 * 20_000);
   });
 
   it("ends a batch at about BATCH_BYTES, whatever its row count", async () => {
