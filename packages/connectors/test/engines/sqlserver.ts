@@ -421,6 +421,11 @@ export function conformanceAnswers({ text, values }: TdsAsked): TdsAnswer | null
   switch (text) {
     case "SELECT * FROM types_demo ORDER BY id":
       return TYPES_DEMO;
+    case "SELECT @p1 AS code":
+      return {
+        columns: [{ name: "code", type: "nvarchar(4000)" }],
+        rows: [[String(values.get("p1") ?? "")]],
+      };
     case "SELECT created_at FROM orders":
       return {
         columns: [{ name: "created_at", type: "datetime2(3)" }],
