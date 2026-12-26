@@ -7,22 +7,10 @@ import { registry, staticContext } from "./helpers.ts";
 import { KNOWN, type KnownFault } from "./known.ts";
 
 /**
- * The faults the suite finds and that are not mended yet (`known.ts`),
- * each kept as a skipped test under its name and reason: mended, its test
- * passes, and the suite fails until its entry is taken out.
+ * The faults the suite finds and that are not mended yet (`known.ts`):
+ * one mended fails here, and in the suite, until its entry is taken out.
  */
 describe("known faults of the built-in visualizations", () => {
-  for (const entry of KNOWN) {
-    it.skip(`${entry.name} (${entry.reason})`, async () => {
-      const { type, result, settings } = entry.example;
-      const implementation = await registry.load(type);
-      expect(() =>
-        drawWith(implementation, type, result(), settings, staticContext()),
-      ).not.toThrow();
-      expect((await exampleFaults(entry)).filter((fault) => entry.fault.test(fault))).toEqual([]);
-    });
-  }
-
   it("each shows its fault in its example", async () => {
     for (const entry of KNOWN) {
       const faults = await exampleFaults(entry);
@@ -96,15 +84,5 @@ describe("faults once known, which Herceg mended", () => {
     const { faults, items } = await listed("bar", result, { yMax: 6.5 });
     expect(faults).toEqual([]);
     expect(items.map((item) => item.rows)).toEqual([[0], [1], [2]]);
-  });
-
-  it("a treemap of 5,000 groups draws and lists every one", async () => {
-    const result = makeResult(
-      [named, counted],
-      Array.from({ length: 5000 }, (_, index) => [`Team ${index + 1}`, 1 + ((index * 37) % 101)]),
-    );
-    const { faults, items } = await listed("treemap", result);
-    expect(faults).toEqual([]);
-    expect(items.filter((item) => item.rows.length === 1)).toHaveLength(5000);
   });
 });

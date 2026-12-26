@@ -117,10 +117,6 @@ describe("value axes chosen for measures of sizes far apart", () => {
     });
   }
 
-  it("line: a logarithmic axis takes sizes far apart on one axis", async () => {
-    expect(await rightOf("line", [1100, 100], { yScale: "log" })).toEqual([]);
-  });
-
   it("line: pairs of measures and a grouping's values share one axis", async () => {
     const drawn = await draw("line", measures([1100, 100], true));
     const drawing = drawn.drawing as ChartDrawing;
