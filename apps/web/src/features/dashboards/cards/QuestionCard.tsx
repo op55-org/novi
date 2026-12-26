@@ -1,4 +1,4 @@
-import { type ClickedValue, isNoviError, newId } from "@novi/core";
+import { type ClickedValue, isNoviError, newId, type ResultSet } from "@novi/core";
 import type { VisualizationRegistry } from "@novi/viz";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -96,6 +96,8 @@ export interface CardAnswer {
   title: string;
   visualization: CardQuestionVisualization;
   run: VisualizationRun;
+  /** The result on screen, by which what is said of its downloads knows it; null while there is none. */
+  result: ResultSet | null;
   /** The type to draw: the question's, or what an automatic one will be before its answer. */
   type: string;
   /**
@@ -145,6 +147,7 @@ export function cardAnswer(
     title: cardTitle(card) ?? question.name,
     visualization,
     run,
+    result: result ?? null,
     type,
     outOfDate,
     // A wire the person may not make names its filter, in the save's words: the card says them.
@@ -432,7 +435,7 @@ export const QuestionCard = memo(function QuestionCard({
         stale={outOfDate}
       >
         {body}
-        <DownloadNotices downloads={downloads} place={card.id} />
+        <DownloadNotices downloads={downloads} answer={answer.result} />
       </CardShell>
       {renaming ? (
         <TitleDialog

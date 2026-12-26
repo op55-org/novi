@@ -69,9 +69,6 @@ const drillOptions = (result: ResultSet | null) => ({
   answer: result?.columns,
 });
 
-/** The place the page's downloads are started from, and what is said of them shows. */
-export const ANSWER = "answer";
-
 export interface ResultAreaProps {
   snapshot: RunSnapshot;
   runner: QuestionRunner;
@@ -111,8 +108,10 @@ export interface ResultAreaProps {
    * table on screen reads on in where a person sorted it (`sort`); absent
    * when the question cannot run.
    */
-  onDownload?: ((format: DownloadFormat, sort?: DownloadSort) => void) | undefined;
-  /** The page's downloads: what is said of the answer's (`ANSWER`) shows under it. */
+  onDownload?:
+    | ((format: DownloadFormat, sort: DownloadSort | undefined, answer: ResultSet | null) => void)
+    | undefined;
+  /** The page's downloads: what is said of the answer's shows under it. */
   downloads: Downloads;
   /** Shown instead of the answer: why the question cannot run yet. */
   notice?: ReactNode;
@@ -160,6 +159,7 @@ export function ResultArea({
   const [tableView] = useState(keptView);
 
   // Callbacks read the latest values through refs, so the visualization keeps its props and does not draw again.
+  const current = answersRequest(snapshot, request);
   const latest = useRef({
     query,
     metadata,
@@ -169,6 +169,7 @@ export function ResultArea({
     onVisualizationChange,
     visualization,
     result,
+    current,
   });
   latest.current = {
     query,
@@ -179,10 +180,10 @@ export function ResultArea({
     onVisualizationChange,
     visualization,
     result,
+    current,
   };
 
   // An answer takes clicks only while it answers the question as it stands; its drills are its own.
-  const current = answersRequest(snapshot, request);
   if (menu && !current) setMenu(null);
   const answered = snapshot.answers?.query;
   const latestAnswer = useRef({ query: answered, result });
@@ -218,8 +219,11 @@ export function ResultArea({
   const onRetry = useCallback(() => runner.retry(), [runner]);
   // Every row, in the order the table on screen reads on in.
   const downloadAs = useCallback(
-    (format: DownloadFormat) =>
-      latest.current.onDownload?.(format, downloadSortOf(tableView, latest.current.result)),
+    (format: DownloadFormat) => {
+      const { onDownload: start, result: given, current: answers } = latest.current;
+      // The rows are the question's as it stands: an answer out of date is not theirs.
+      start?.(format, downloadSortOf(tableView, given), answers ? given : null);
+    },
     [tableView],
   );
   const downloadCsv = useCallback(() => downloadAs("csv"), [downloadAs]);
@@ -500,7 +504,10 @@ export function ResultArea({
           </aside>
         ) : null}
       </div>
-      <DownloadNotices downloads={downloads} place={ANSWER} />
+      <DownloadNotices
+        downloads={downloads}
+        answer={notice || run?.status === "failed" ? null : result}
+      />
       {result && !notice && run?.status !== "failed" ? (
         current ? (
           reading ? null : (
