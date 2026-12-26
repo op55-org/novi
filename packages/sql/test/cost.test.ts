@@ -32,9 +32,9 @@ import { planShape } from "./plans.ts";
  * Enough rows that a planner reads an index for a range rather than the
  * table, and no more than PostgreSQL's ANALYZE reads whole (300 for each of
  * its 100 statistics targets): of more it takes a sample, and a plan may turn
- * on which rows those are.
+ * on which rows those are. The values that are not finite come on top of `kept`.
  */
-const SIZES = { facts: 20_000, kept: 30_000 };
+const SIZES = { facts: 20_000, kept: 29_000 };
 /** The most a compiled statement's text may be, as a multiple of the plain one's. */
 const TEXT_BUDGET = 30;
 

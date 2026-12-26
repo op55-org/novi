@@ -1055,19 +1055,16 @@ forEachDialect(
         );
       });
       it("refuses more values than it binds", () => {
+        const values = Array.from({ length: 70_000 }, (_, index) => lit(index));
         const query = tableQuery("postgres", "orders", {
-          filters: [call("in", [col("id"), lit(1), lit(2), lit(3)])],
+          filters: [call("in", [col("id"), ...values])],
         });
-        const result = tryCompile(
-          resolve(query, metadata),
-          { ...postgres, maxParams: 2 },
-          {
-            reportTimeZone: "UTC",
-            weekStart: 1,
-          },
-        );
+        const result = tryCompile(resolve(query, metadata), postgres, {
+          reportTimeZone: "UTC",
+          weekStart: 1,
+        });
         expect(result.ok === false && result.diagnostics[0]?.message).toMatch(
-          /uses 3 values, more than PostgreSQL accepts/,
+          /uses 70000 values, more than PostgreSQL accepts/,
         );
       });
 

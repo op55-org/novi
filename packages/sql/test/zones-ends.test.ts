@@ -355,7 +355,7 @@ forEachEngine(({ engines, it }) => {
      * moved, filtered on, and clicked, with the times the engine does not
      * convert missing. A bucket that holds the first instant the engine
      * converts but starts before it keeps its first moment in each of those.
-     * Days are held by `daysHold`; a quarter and a year begin as a month does.
+     * Days are held by `daysHold`; a quarter begins as a month does.
      */
     async function bucketsHold(
       engine: Engine,
@@ -366,7 +366,7 @@ forEachEngine(({ engines, it }) => {
       report: string,
     ): Promise<void> {
       const converted = (at: number) => converts(engine, at);
-      for (const unit of ["hour", "week", "month"] as const) {
+      for (const unit of ["hour", "week", "month", "year"] as const) {
         const bucket = call("time-bucket", [col(column)], { unit });
         const rows = await edgeRows(
           engine,

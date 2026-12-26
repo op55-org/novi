@@ -215,7 +215,7 @@ forEachEngine(({ engines, descriptor, it }) => {
   it("keeps equal visible PostgreSQL epochs in integer, bigint and numeric", async () => {
     for (const engine of engines) {
       for (const table of ["key_a", "key_b"])
-        await engine.raw(`DROP TABLE ${nativeTable(engine, table)}`, []);
+        await engine.raw(`DROP TABLE IF EXISTS ${nativeTable(engine, table)}`, []);
       const readings: Reading[] = [];
       for (const [type, base] of [
         ["integer", "integer"],
