@@ -3,7 +3,13 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { ConfigError, loadConfig, settingNames, unknownSettings } from "../src/config.ts";
+import {
+  ConfigError,
+  hideFolders,
+  loadConfig,
+  settingNames,
+  unknownSettings,
+} from "../src/config.ts";
 import { RELEASE } from "../src/db/database.ts";
 import { createAddressResolver } from "../src/http/client-address.ts";
 import { DataDirectoryError, openDataDirectory } from "../src/platform/data-dir.ts";
@@ -150,7 +156,7 @@ describe("configuration", () => {
     }
   });
 
-  it("refuses for every setting what may be a secret put there, and repeats none of it", () => {
+  it("repeats of no setting what may be a secret put there", () => {
     const held = [
       "http://someone:not-for-logs@localhost:8080",
       // A password with a comma in it is two entries of a list.
@@ -173,28 +179,40 @@ describe("configuration", () => {
       const all = problems(Object.fromEntries(names.map((name) => [name, value]))).join("\n");
       expect(all, value).not.toMatch(/not-?for-?logs/);
     }
-    // A setting that takes them all would say none here, and might wherever a start names it.
-    expect([...refused].sort()).toEqual([...names].sort());
+    // A setting that takes them all says none here, and might wherever a start names it. Folders
+    // do, whatever they are called: see the next test.
+    const folders = ["NOVI_DATA_DIR", "NOVI_SYNC_DIR", "NOVI_SYNC_WORK_DIR", "NOVI_FILE_ROOTS"];
+    expect([...refused, ...folders].sort()).toEqual([...names].sort());
   });
 
-  it("takes a folder for a folder, however long its path", () => {
+  it("takes a folder whatever it is called, and hides only what is said of it", () => {
     const long = "a-folder-with-a-name-as-long-as-a-key-has";
     const config = loadConfig(
       {
-        NOVI_DATA_DIR: `/srv/${long}`,
-        NOVI_SYNC_DIR: `./${long}`,
-        NOVI_FILE_ROOTS: "/srv/someone@example.com/files, samples",
+        NOVI_DATA_DIR: "reports@west",
+        NOVI_SYNC_DIR: long,
+        NOVI_SYNC_WORK_DIR: "/srv/region=west",
+        NOVI_FILE_ROOTS: "/data/files, /srv/someone@example.com/files, samples, /",
       },
       "/srv/novi",
     );
     expect(config).toMatchObject({
-      dataDir: `/srv/${long}`,
+      dataDir: "/srv/novi/reports@west",
       syncDir: `/srv/novi/${long}`,
-      fileRoots: ["/srv/someone@example.com/files", "/srv/novi/samples"],
+      syncWorkDir: "/srv/region=west",
+      fileRoots: ["/data/files", "/srv/someone@example.com/files", "/srv/novi/samples", "/"],
     });
-    expect(problems({ NOVI_SYNC_DIR: "s3://copies" })).toEqual([
-      expect.stringMatching(/^NOVI_SYNC_DIR: "s3:\/\/copies" is not plainly a folder/),
-    ]);
+    const said = (text: string) => hideFolders(config.hiddenFolders, text);
+    const named = (setting: string) =>
+      `(the folder ${setting} gives, not shown as it may hold a secret)`;
+    expect(said("mkdir '/srv/novi/reports@west/db'")).toBe(`mkdir '${named("NOVI_DATA_DIR")}/db'`);
+    expect(said(`/srv/novi/${long}`)).toBe(named("NOVI_SYNC_DIR"));
+    expect(said("/srv/region=west/x")).toBe(`${named("NOVI_SYNC_WORK_DIR")}/x`);
+    expect(said("/srv/someone@example.com/files")).toBe(named("NOVI_FILE_ROOTS"));
+    expect(said("/data/files and /srv/novi")).toBe("/data/files and /srv/novi");
+
+    const plain = loadConfig({ NOVI_DATA_DIR: "/data", NOVI_SYNC_DIR: "copies" }, "/srv/novi");
+    expect(plain.hiddenFolders).toEqual([]);
   });
 
   it("knows every setting its source reads, and no other", async () => {

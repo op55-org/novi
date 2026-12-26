@@ -39,6 +39,8 @@ export interface Config {
    * Holds the embedded database, its lock, and its secret key.
    */
   dataDir: string;
+  /** Folders given above and below whose paths the log must not repeat (`hideFolders`). */
+  hiddenFolders: HiddenFolder[];
   databaseUrl: string | null;
   /**
    * Keys from `NOVI_SECRET_KEY`, 32 bytes each; the first encrypts and all
@@ -188,6 +190,7 @@ const intIn = (min: number, max: number) => z.coerce.number().int().min(min).max
  * place: a URL or a connection string with a password in it (`@`, `=`), a
  * key or a token (32 characters or more with no dot between them). The one
  * judge of it: whatever a start says of a setting's value asks this first.
+ * It decides what is said, never what is accepted.
  * `part` is one entry of a list, and `whole` all the setting holds: a
  * password with a comma in it is several entries, each harmless alone.
  */
@@ -198,13 +201,24 @@ export const mayHoldSecret = (part: string, whole: string = part): boolean =>
 const given = (part: string, whole: string = part): string =>
   mayHoldSecret(part, whole) ? "a value not shown here (it may hold a secret)" : `"${part}"`;
 
+/** A folder a setting gives that may hold a secret, at the path it is read as. */
+export interface HiddenFolder {
+  setting: string;
+  path: string;
+}
+
 /**
- * Whether a folder's setting is plainly one, and so may be named wherever a
- * folder is: not a URL, and no key or password, which would be read as a
- * folder of that name beside the server's own.
+ * `text` with each of `folders` called by its setting, in every path made
+ * from it. A folder is used whatever it is called; what is hidden is only
+ * what the server says of it.
  */
-const isFolder = (text: string): boolean =>
-  !text.includes("://") && (isAbsolute(text) || text.startsWith(".") || !mayHoldSecret(text));
+export function hideFolders(folders: readonly HiddenFolder[], text: string): string {
+  return folders.reduce(
+    (said, { setting, path }) =>
+      said.replaceAll(path, `(the folder ${setting} gives, not shown as it may hold a secret)`),
+    text,
+  );
+}
 
 /** Text that can be a host's name: labels of letters, digits, hyphens, and underscores. */
 const HOST_NAME = /^[A-Za-z0-9_-]{1,63}(\.[A-Za-z0-9_-]{1,63})*\.?$/;
@@ -270,20 +284,16 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     }
   }
 
-  /** Refuses each of `entries`, folders `name` gives, that is not plainly one. */
-  const checkFolders = (name: string, entries: readonly string[]) => {
-    for (const entry of entries) {
-      if (isFolder(entry)) continue;
-      problems.push(
-        `${name}: ${given(entry, env[name])} is not plainly a folder. Give its whole path, such as /srv/novi, or begin it with ./ where it is beside the server.`,
-      );
-    }
-  };
-  const folder = (name: string, text: string | undefined): string | null => {
-    const path = text?.trim();
-    if (!path) return null;
-    checkFolders(name, [path]);
-    return resolve(cwd, path);
+  const hiddenFolders: HiddenFolder[] = [];
+  /** The folder `text` gives, taken whatever it holds: what may be a secret is only not said. */
+  const folder = (setting: string, text: string | undefined, whole = text): string | null => {
+    const asked = text?.trim();
+    if (!asked) return null;
+    const path = resolve(cwd, asked);
+    // The root's own path is in every other.
+    if (path !== resolve("/") && mayHoldSecret(asked, isAbsolute(asked) ? asked : whole))
+      hiddenFolders.push({ setting, path });
+    return path;
   };
 
   const dataDir = folder("NOVI_DATA_DIR", env.NOVI_DATA_DIR) ?? resolve(cwd, ".novi");
@@ -320,9 +330,9 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     );
   }
 
-  const roots = list(env.NOVI_FILE_ROOTS);
-  checkFolders("NOVI_FILE_ROOTS", roots);
-  const fileRoots = roots.map((root) => resolve(cwd, root));
+  const fileRoots = list(env.NOVI_FILE_ROOTS).flatMap(
+    (root) => folder("NOVI_FILE_ROOTS", root, env.NOVI_FILE_ROOTS) ?? [],
+  );
   const allowedHosts = list(env.NOVI_ALLOWED_HOSTS);
   for (const item of allowedHosts) {
     if (!isAddressOrNetwork(item) && !/^[A-Za-z0-9.*-]+(:\d+)?$/.test(item)) {
@@ -499,6 +509,8 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     host,
     site,
     dataDir,
+    // The longest first, so one inside another is called by its own setting.
+    hiddenFolders: hiddenFolders.sort((a, b) => b.path.length - a.path.length),
     databaseUrl,
     secretKeys,
     filesDir: join(dataDir, "files"),

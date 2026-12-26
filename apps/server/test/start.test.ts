@@ -33,8 +33,8 @@ afterAll(async () => {
   }
 });
 
-async function scratch(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "novi-start-"));
+async function scratch(within = tmpdir()): Promise<string> {
+  const dir = await mkdtemp(join(within, "novi-start-"));
   roots.push(dir);
   return dir;
 }
@@ -58,10 +58,12 @@ const OUTSIDE = Object.fromEntries(
 async function run(
   env: Record<string, string>,
   command = "serve",
+  cwd?: string,
 ): Promise<{ code: number | null; output: string }> {
   const child = spawn(process.execPath, [MAIN, command], {
     env: { ...OUTSIDE, NOVI_LOG_LEVEL: "info", NOVI_HOST: "127.0.0.1", ...env },
     stdio: ["ignore", "pipe", "pipe"],
+    ...(cwd === undefined ? {} : { cwd }),
   });
   let output = "";
   child.stdout.on("data", (chunk: Buffer) => {
@@ -191,7 +193,8 @@ describe("what a database's refusal says", () => {
 
 describe("starting embedded", () => {
   it("says the data directory cannot be written, and where", async () => {
-    const root = await scratch();
+    // Short enough to be plainly no key: the system's own folder for these may be longer.
+    const root = await scratch("/tmp");
     await chmod(root, 0o500);
     const dir = join(root, "data");
     const { code, output } = await run({ NOVI_DATA_DIR: dir, NOVI_PORT: String(await freePort()) });
@@ -218,6 +221,66 @@ describe("starting embedded", () => {
       await new Promise<void>((resolve) => taken.close(() => resolve()));
     }
   }, 60_000);
+
+  it.each(["reports@west", "region=west", "a-folder-as-long-as-a-key-might-be"])(
+    "starts again on relative folders called %s, and names their settings instead",
+    async (name) => {
+      const cwd = await scratch();
+      const taken: Server = createServer();
+      await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+      const address = taken.address();
+      if (address === null || typeof address === "string") throw new Error("No port.");
+      const env = {
+        NOVI_DATA_DIR: name,
+        NOVI_SYNC_DIR: `${name}-copies`,
+        NOVI_FILE_ROOTS: `${name}-files`,
+        // Taken, so the server ends once everything before listening has been done.
+        NOVI_PORT: String(address.port),
+      };
+      try {
+        const keys: string[] = [];
+        for (let start = 0; start < 2; start++) {
+          const { code, output } = await run(env, "serve", cwd);
+          expect(code).toBe(1);
+          expect(failure(output)).toContain("another process is listening on that port");
+          expect(output).toContain("PGlite in (the folder NOVI_DATA_DIR gives, not shown");
+          expect(output).not.toContain(name);
+          keys.push(await readFile(join(cwd, name, "secret.key"), "utf8"));
+        }
+        expect(keys[1]).toBe(keys[0]);
+        expect(await readdir(cwd)).toEqual(expect.arrayContaining([name, `${name}-copies`]));
+      } finally {
+        await new Promise<void>((resolve) => taken.close(() => resolve()));
+      }
+    },
+    120_000,
+  );
+
+  it("never says a key given as its data directory, where it can be written and where not", async () => {
+    // Made up: 32 bytes whose base64 begins with a slash, as one key in 64 does.
+    const key = `/${Buffer.alloc(32, "novi").toString("base64").slice(1)}`;
+    expect(Buffer.from(key, "base64")).toHaveLength(32);
+    const writable = await scratch();
+    const refused = await scratch();
+    await chmod(refused, 0o500);
+    const file = join(await scratch(), "file");
+    await writeFile(file, "");
+    // Past the longest name there may be: the file system's own words repeat the path.
+    const long = `${key}${"x".repeat(300)}`;
+    for (const dir of [key, `${writable}${key}`, `${refused}${key}`, `${file}${key}`, long]) {
+      const { code, output } = await run({
+        NOVI_DATA_DIR: dir,
+        NOVI_PORT: "1",
+        NOVI_HOST: "192.0.2.1",
+      });
+      expect(code).toBe(1);
+      expect(failure(output)).toContain("Novi could not start:");
+      expect(output).toContain("NOVI_DATA_DIR");
+      expect(output).not.toContain(key.slice(1, 12));
+    }
+    // Only where whoever runs the tests may write at the root.
+    await rm(key, { recursive: true, force: true });
+  }, 120_000);
 
   it("does not repeat a host it cannot listen on that may be a secret put there", async () => {
     const { code, output } = await run({

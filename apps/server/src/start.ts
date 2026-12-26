@@ -10,6 +10,7 @@ import {
   askedLogLevel,
   type Config,
   ConfigError,
+  hideFolders,
   loadConfig,
   mayHoldSecret,
   type UnknownSettings,
@@ -468,7 +469,10 @@ export async function startNovi(options: StartOptions): Promise<void> {
     else logger.error("Novi could not start.", { error });
     process.exit(1);
   }
-  const logger = createLogger({ level: config.logLevel });
+  const logger = createLogger({
+    level: config.logLevel,
+    hide: (text) => hideFolders(config.hiddenFolders, text),
+  });
   try {
     if (command === "serve") await runServer(config, logger, options.engines);
     else if (command === "migrate") await runMigrations(config, logger);

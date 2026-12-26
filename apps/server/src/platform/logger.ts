@@ -133,6 +133,8 @@ export interface LoggerOptions {
   /** Where lines go; standard output by default. */
   write?: (line: string) => void;
   fields?: LogFields;
+  /** What every text of a line is written as: takes out what the log must not repeat. */
+  hide?: (text: string) => string;
 }
 
 export function createLogger(options: LoggerOptions): Logger {
@@ -146,7 +148,13 @@ export function createLogger(options: LoggerOptions): Logger {
       msg: message,
       ...(sanitize({ ...base, ...fields }) as LogFields),
     };
-    write(JSON.stringify(line));
+    const { hide } = options;
+    write(
+      JSON.stringify(
+        line,
+        hide && ((_, value: unknown) => (typeof value === "string" ? hide(value) : value)),
+      ),
+    );
   };
   return {
     debug: (message, fields) => emit("debug", message, fields),
