@@ -8,7 +8,7 @@ import {
   table,
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
-import { layoutAmounts } from "../../charts/amounts.ts";
+import { amountWriter, layoutAmounts } from "../../charts/amounts.ts";
 import { baseOptions, isSmall, requireColumn, valueNames } from "../../charts/common.ts";
 import {
   defaultMeasure,
@@ -175,10 +175,20 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
       value: key,
       text: valueNames(input.fields, starts ? source.name : target.name)(name),
     }));
+    // A thing's amount is written from its digits, as every sum is: Herceg has only its double.
+    const write = value && amountWriter(input.fields, value, context);
+    const amounts = write
+      ? things.map(({ total }, at) => ({ value: sizes.values[at] ?? 0, text: write(total) }))
+      : [];
     const fields: FieldRule[] = [
       ...input.fields,
       { match: ROWS, label: say("Rows"), format: { maximumFractionDigits: 0 } },
-      { match: SIZE, label: say("Size"), ...(format === undefined ? {} : { format }) },
+      {
+        match: SIZE,
+        label: say("Size"),
+        ...(format === undefined ? {} : { format }),
+        mappings: amounts,
+      },
       { match: NODE, mappings: names },
       // Where the ends have fields of their own, those are written as the groupings are.
       ...(found.from === source.name

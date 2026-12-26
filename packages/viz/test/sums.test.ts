@@ -297,10 +297,10 @@ const saidIn = (words: string) =>
 
 for (const [type, { columns, places, settings, whole }] of Object.entries(SAID)) {
   for (const [what, { values, base }] of Object.entries(AMOUNTS)) {
-    // A radar has three spokes; a tree and a flow draw nothing below zero.
+    // A radar has three spokes; a tree, a flow and a network draw nothing below zero.
     if (type === "radar" && values.length < 3) continue;
     const drawnValues =
-      type === "waterfall" || !whole
+      type === "waterfall" || (!whole && type !== "network")
         ? values
         : values.filter((value) => !String(value).startsWith("-"));
     it(`${type} says one sum one way: amounts ${what}`, async () => {

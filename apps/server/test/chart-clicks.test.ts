@@ -541,7 +541,6 @@ function chartClicks(
   const size = { width: CONTEXT.width, height: CONTEXT.height };
   const { items, unlisted } = renderToSVG({ ...drawing.options, ...size }, { report: "items" });
   const marks = drawing.options.marks;
-  const summary = result.columns.some((column) => column.kind === "aggregation");
   for (const [id, info] of Object.entries(drawing.marks)) {
     const index = marks.findIndex((mark) => (mark as { spec?: { id?: unknown } }).spec?.id === id);
     const listed = !unlisted.some((entry) => entry.markId === id);
@@ -646,9 +645,8 @@ function chartClicks(
             ? [0]
             : []
           : // No condition on two numbers says which rows lie nearest a hexagon's
-            // center, and none is needed for the group that holds every other:
-            // it stands for rows only by the groups of a summary's number.
-            shape?.type === "hexbin" || (!summary && gathers && namesNoGroup(info, positions))
+            // center.
+            shape?.type === "hexbin"
             ? []
             : bin !== undefined
               ? inRange(result, bin)
@@ -715,12 +713,6 @@ function chartClicks(
   }
   return out;
 }
-
-/** Whether items hold no value of any grouping: a tree's whole. */
-const namesNoGroup = (info: ChartDrawing["marks"][string], positions: number[]): boolean =>
-  positions.every((position) =>
-    info.dimensions.every((field) => info.table.value(field, position) == null),
-  );
 
 /** The result's rows whose value of a column lies in a bin. */
 function inRange(

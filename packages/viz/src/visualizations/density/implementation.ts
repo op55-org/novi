@@ -12,7 +12,12 @@ import {
   table,
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
-import { amountDiffers, amountWriter, sayApproximate } from "../../charts/amounts.ts";
+import {
+  amountDiffers,
+  amountWriter,
+  sayApproximate,
+  sumsNeedDigits,
+} from "../../charts/amounts.ts";
 import {
   axisTitle,
   baseOptions,
@@ -453,10 +458,18 @@ function sumsOf(
   const digits = groups.map((rows) =>
     amount && each ? sumDigits(rows.map((row) => amount(each[row] ?? 0))) : String(rows.length),
   );
-  const write =
-    value === undefined
-      ? (count: string) => writeDigits(count, undefined, input.context.locale)
-      : amountWriter(input.fields, value, input.context);
+  const { fields, context } = input;
+  const writer = (column: VizColumn): ((amount: string) => string) => {
+    const parts = groups.map((rows, at) => ({ rows: [...rows], amount: digits[at] ?? null }));
+    if (sumsNeedDigits(input, input.table, column, fields, parts))
+      return amountWriter(fields, column, context);
+    // Each reads as its double, which is what the scale and the description write.
+    const own = valueWriter(fields, column, context);
+    return (amount) => own.amount(Number(amount));
+  };
+  const write = value
+    ? writer(value)
+    : (count: string) => writeDigits(count, undefined, context.locale);
   return {
     digits,
     places: exactColumn(digits, digits.length).values,
