@@ -52,6 +52,7 @@ function relationOf(
     rowEstimate: row.rowEstimate,
     partitionKey: row.partitionKey,
     sortKey: row.sortKey,
+    mainTime: row.mainTime,
     fields: fieldRows
       .filter((field) => field.tableId === row.id)
       .map(describeField)

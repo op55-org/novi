@@ -33,6 +33,7 @@ import {
   Field,
   Form,
   formValueToSubmit,
+  holdsUnreadNumber,
   initialFormValue,
   Notice,
   RadioGroup,
@@ -489,6 +490,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     const missing =
       draft.name.trim() === "" ||
       (limit !== null && typeof limit !== "number") ||
+      holdsUnreadNumber(formRef.current) ||
       Object.keys(validateForm(engine.form, draft.settings, secrets)).length > 0;
     if (missing) {
       // After React draws the marks, take the person to the first one.

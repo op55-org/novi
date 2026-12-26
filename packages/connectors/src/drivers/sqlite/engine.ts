@@ -436,5 +436,7 @@ function introspected(table: Table, ddl: unknown, revision: string): Introspecte
     ),
     partitionKey: [],
     sortKey: [],
+    // SQLite keeps a table by its row id or its primary key, and declares no column a time.
+    mainTime: null,
   };
 }

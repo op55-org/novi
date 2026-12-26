@@ -6,7 +6,7 @@ import {
   type RouteInput,
   TABLE_EDITS,
   type TableEdit,
-  type TableMetadata,
+  type TableState,
 } from "@novi/core";
 
 /**
@@ -15,7 +15,10 @@ import {
  * to what sync found when it was sync's before. `saves.tsx` sends them.
  */
 
-export type TableChange = NonNullable<RouteInput<typeof metadataRoutes.updateTable>["body"]>;
+export type TableChange = Omit<
+  NonNullable<RouteInput<typeof metadataRoutes.updateTable>["body"]>,
+  "expected"
+>;
 export type FieldChange = Omit<
   NonNullable<RouteInput<typeof metadataRoutes.updateField>["body"]>,
   "expected"
@@ -25,7 +28,7 @@ const touches = <K extends string>(change: { reset?: K[] | undefined }, key: K, 
   value !== undefined || change.reset?.includes(key) === true;
 
 /** The change that undoes `change` on `table` as it was before it. */
-export function undoTableChange(table: TableMetadata, change: TableChange): TableChange {
+export function undoTableChange(table: TableState, change: TableChange): TableChange {
   const edited = table.edited ?? [];
   const undo: TableChange = {};
   const reset: TableEdit[] = [];
@@ -35,9 +38,20 @@ export function undoTableChange(table: TableMetadata, change: TableChange): Tabl
       reset.push(key);
       continue;
     }
-    if (key === "displayName") undo.displayName = table.displayName;
-    else if (key === "description") undo.description = table.description;
-    else undo.visible = table.visible;
+    switch (key) {
+      case "displayName":
+        undo.displayName = table.displayName;
+        break;
+      case "description":
+        undo.description = table.description;
+        break;
+      case "visible":
+        undo.visible = table.visible;
+        break;
+      case "mainTime":
+        undo.mainTime = table.mainTime;
+        break;
+    }
   }
   return reset.length > 0 ? { ...undo, reset } : undo;
 }

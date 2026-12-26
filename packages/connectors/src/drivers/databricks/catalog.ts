@@ -1,5 +1,6 @@
 import { identifierSchema, NoviError } from "@novi/core";
 import { invalidSetting } from "../../errors.ts";
+import { timeOfKeys } from "../../main-time.ts";
 import type { IntrospectedTable, IntrospectOptions, SqlParam } from "../../types.ts";
 import { unreadable } from "./errors.ts";
 import { databricksBaseType, databricksTemporalStorage, databricksType } from "./types.ts";
@@ -325,6 +326,7 @@ function readTable(row: readonly (string | null)[]): ListedTable {
       partitionKey: [],
       // The columns a table is clustered by are not in the information schema.
       sortKey: [],
+      mainTime: null,
     },
   };
 }
@@ -447,6 +449,7 @@ ORDER BY c.table_schema, c.table_name, c.constraint_name, k.ordinal_position`,
   }
   for (const [table, parts] of partitions) {
     table.partitionKey = parts.sort(([a], [b]) => a - b).map(([, name]) => name);
+    table.mainTime = timeOfKeys(table.columns, table.partitionKey);
   }
   /** Each foreign key's columns, by its table and its name. */
   const links = new Map<IntrospectedTable, Map<string, (string | null)[][]>>();

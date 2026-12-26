@@ -218,6 +218,8 @@ describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
     expect(names).toEqual(
       expect.arrayContaining(["sales", "events", "people", "customers", "orders"]),
     );
+    // DuckDB keeps no table by a time: an administrator names its main one.
+    expect(tables.every((table) => table.mainTime === null)).toBe(true);
     const sales = tables.find((table) => table.name === "sales");
     expect(sales?.columns.map((column) => [column.name, column.baseType])).toEqual([
       ["region", "string"],

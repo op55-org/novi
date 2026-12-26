@@ -40,6 +40,9 @@ export interface FakeTable {
   foreignKeys?: IntrospectedTable["foreignKeys"];
   partitionKey?: string[];
   sortKey?: string[];
+  mainTime?: string | null;
+  /** The engine's estimate of its rows; none when absent. */
+  rowEstimate?: number | null;
 }
 
 export interface FakeState {
@@ -176,7 +179,7 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
             name: table.name,
             kind: table.kind ?? "table",
             description: table.description ?? null,
-            rowEstimate: null,
+            rowEstimate: table.rowEstimate ?? null,
             columns: table.columns.map((column, position) => ({
               name: column.name,
               databaseType:
@@ -192,6 +195,7 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
             foreignKeys: table.foreignKeys ?? [],
             partitionKey: table.partitionKey ?? [],
             sortKey: table.sortKey ?? [],
+            mainTime: table.mainTime ?? null,
           }));
           const size = state.pageSize ?? Math.max(1, Math.ceil(tables.length / 2));
           for (let start = 0, page = 0; start < tables.length; start += size, page++) {

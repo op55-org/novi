@@ -106,6 +106,20 @@
   |click=role=dialog[name="Different access for Analysts"] >> role=button[name="Add"]
   |expect=text=Changes nothing|shot=redundant
   |click=role=region[name="Changes not saved"] >> role=button[name="Discard"]|expect-none=role=region[name="Changes not saved"]
+# A policy on a period whose number is emptied: it limits nothing until there is one.
+/admin/permissions|expect=role=list[name="Groups on Sample data"]
+  |click=role=button[name="Limit the rows of Finance on Orders"]|expect=role=dialog[name="Limit rows"]
+  |click=role=dialog >> role=combobox[name="Column"]|click=role=option[name="Created at"]
+  |click=role=dialog >> role=combobox[name="Condition"]|click=role=option[name="is in" s]
+# The list gives focus back to its button a moment after it closes.
+  |expect-focus=role=dialog >> role=combobox[name="Condition"]
+  |fill=role=spinbutton[name="How many"]::|press=Enter
+  |expect=role=dialog >> text=A number is needed.|expect-value=role=spinbutton[name="How many"]::
+  |expect-none=role=region[name="Changes not saved"]|shot=number-needed
+  |press=Escape|expect-value=role=spinbutton[name="How many"]::30
+  |fill=role=spinbutton[name="How many"]::7|press=Enter
+  |expect=role=button[name="Rows of Finance on Orders: Created at is in the previous 7 days"]
+  |click=role=region[name="Changes not saved"] >> role=button[name="Discard"]|expect-none=role=region[name="Changes not saved"]
 # A save someone else got ahead of: another save lands between reading and saving.
 /admin/permissions|expect=role=list[name="Groups on Sample data"]
   |expect-error=**/api/v1/permissions/data/*

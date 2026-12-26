@@ -23,6 +23,8 @@ import {
   ROOT_COLLECTION_ID,
   resolveContentLevel,
   resolveSourceAccess,
+  type SettingsAdministered,
+  settingsForEveryone,
   settingsRoutes,
   type TableMetadata,
   tileAddressIssues,
@@ -866,7 +868,13 @@ export class FakePeopleNovi {
       }
     }
     if (route === "GET /api/v1/settings") {
-      return ok({ ...this.settings, revision: this.settingsRevision, limits: LIMITS });
+      return ok(settingsForEveryone(this.administered()));
+    }
+    // As the server does: every one of them is an administrator's to read.
+    if (route === "GET /api/v1/settings/all") {
+      return this.isAdmin(ME_ID)
+        ? ok(this.administered())
+        : refuse(403, "forbidden", "Only administrators can do this.");
     }
     if (route === "PATCH /api/v1/settings") {
       // As the server does: what the contract refuses is refused before the revision is read.
@@ -894,7 +902,7 @@ export class FakePeopleNovi {
         );
       }
       this.changeSettings(changes as Partial<InstanceSettings>);
-      return ok({ ...this.settings, revision: this.settingsRevision, limits: LIMITS });
+      return ok(this.administered());
     }
     if (route === "GET /api/v1/agents/settings") return ok(this.agents);
     if (route === "GET /api/v1/agents/tokens") return ok({ tokens: [], nextCursor: null });
@@ -909,6 +917,10 @@ export class FakePeopleNovi {
       return ok(this.agents);
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);
+  }
+
+  private administered(): SettingsAdministered {
+    return { ...this.settings, revision: this.settingsRevision, limits: LIMITS };
   }
 
   private conflict(): Answer {

@@ -120,7 +120,7 @@ The application database holds:
 | Public link | A label, a hashed token, a publisher, a versioned copy of one question or dashboard, a publication id and revision, a cache lifetime, an optional end day and the last day used. Revocation keeps the row for the execution and audit records. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
-| Setting | Instance settings by key: site name, report time zone, week start, the optional base map, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
+| Setting | Instance settings by key: site name, report time zone, week start, the optional base map, how many days runs' records and the audit trail are kept, and from how many rows a table counts as large (which only administrators read) with the period one [opens on](#opening-a-large-table). Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
 | Revision | [History](#history) holds a snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
 | Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. Kept for the days an administrator sets, at least 30 (730 unless changed; or all of it): Activity, its only reader, goes back no further. |
@@ -1930,6 +1930,28 @@ written in, registered with the server as one entry
   keys, which are reported as not enforced). A sort key that is not unique (ClickHouse's
   primary key, Redshift's sort key) is a sort key, not a primary key. Sync stores each table's partition and
   sort columns.
+- A driver names each table's **main time column** (`mainTime`): the date
+  or date and time the engine partitions the table by, or else sorts it
+  by, as `timeOfKeys` finds it among the keys; null where the engine keeps
+  the table by no time or does not say, never a guess from a name. Sync
+  reads it knowing no engine.
+
+  | Driver | Reports |
+  | --- | --- |
+  | `clickhouse` | The partition key's first time (`toYYYYMM(day)`: `day`), else the sort key's, inside a function too (`toStartOfHour(at)`: `at`). A part of a key that names two times says neither. |
+  | `redshift` | The sort key's first time, compound or interleaved; of an external table, the partition key's. |
+  | `influxdb` | `time`, which every table has. |
+  | `postgres` | The partition key's first time, of a partitioned table; no key written as an expression. |
+  | `mysql`, `mariadb` | The first time among the columns the partition expression names (``to_days(`at`)``: `at`), and not a column named like a word of the expression (`year`). |
+  | `sqlite`, `duckdb`, synced sources | None: they keep a table by no time. |
+
+- A row estimate is the engine's own statistic. PostgreSQL's of a
+  partitioned table is its partitions' together (`reltuples`, at any
+  depth), since autovacuum counts them and not it. MySQL's and MariaDB's
+  is the catalog's `TABLE_ROWS`, for engines that keep a count of their
+  own (InnoDB, MyISAM, Aria, RocksDB): exact for some, and for InnoDB a
+  guess from a few pages, often within half of the count and far off for
+  a table changed much since it was sampled, which `ANALYZE TABLE` mends.
 - One shared normalizer turns driver values into result columns (below), so
   every engine's numbers, booleans, and times arrive alike.
 - Connections return to the pool with their session state reset.
@@ -2270,7 +2292,8 @@ explore. It is offered once; deleting it does not bring it back.
 After a source is added, and on a schedule, Novi:
 
 1. **Introspects** it and upserts tables and fields, with each table's
-   partition and sort columns and which keys the engine enforces. New fields get a
+   partition and sort columns, its main time column, and which keys the
+   engine enforces. New fields get a
    humanized display name and an inferred semantic type. Tables and fields
    that disappear are marked inactive; one that returns under the same name
    is the same table, with its metadata and grants.
@@ -2347,7 +2370,8 @@ After a source is added, and on a schedule, Novi:
      none.
 
 Admins can edit display names, descriptions, semantic types, visibility,
-displays, how a column stores times, and foreign keys. A working key the
+displays, how a column stores times, foreign keys, and a table's main
+time column: any of its fields that hold dates or times, or none. A working key the
 database declares is read-only. An unusable one can be cleared or redirected.
 A key can be saved only to an active column in the source that passes
 `keyMatch` with the referencing field. When asked for `checkKeys`, the table
@@ -2361,15 +2385,15 @@ administrator check the data model as for a hidden target. A table read
 by id carries its own link issues, independent of any list. The agents' `describe_table`
 marks each visible link with `usable`.
 
-A field PATCH includes `expected`, the identity, stored type, editable
-values and edit marks the administrator saw. Under the source lock the
-server compares that snapshot with the current field. Object member
-order is immaterial, including in nested display settings. Array order,
-types and text must match. A difference returns a 409 with the current
-values in `details.current`. The draft keeps its snapshot
-through a background read. A successful save advances other edits in the
-same queue only when based on that same snapshot. Undo uses the field
-returned by the save.
+A table's or a field's PATCH includes `expected`, the identity, editable
+values and edit marks the administrator saw (and a field's stored type).
+Under the source lock the server compares that snapshot with the current
+table or field. Object member order is immaterial, including in nested
+display settings. Array order, types and text must match. A difference
+returns a 409 with the current values in `details.current`.
+The draft keeps its snapshot through a background read. A successful save
+advances other edits in the same queue only when based on that same
+snapshot. Undo uses the table or field returned by the save.
 
 A sync never overwrites an edit: every change to a source's tables
 and fields (a sync's page, an edit, putting a property back) holds the
@@ -2377,10 +2401,14 @@ source's row first and reads what it changes after, so a page and an edit
 wait for each other and an edit committed at any moment is kept. The lock
 is `FOR NO KEY UPDATE`, so a run recording an execution on the source does
 not wait for a page. Sync also records what it read
-from the database (comments, how times are stored, declared keys), so an
-edit can be put back to what sync found, one property at a time; sync then
-keeps that property current again. Administrators see which properties are
-edits.
+from the database (comments, how times are stored, declared keys, main
+time columns), so an edit can be put back to what sync found, one property
+at a time; sync then keeps that property current again. Administrators see
+which properties are edits. An administrator's main time column outlasts a
+sync that reports another, and so does having none; a table synced before
+Novi kept it has none until its next sync. The data model offers "From the
+database" beside the columns and "None", so choosing the column sync found,
+or none where it found none, is a choice that later syncs leave alone.
 
 Field visibility tidies what people see. It does not protect data: anyone
 who may query a table may read all of its fields. To keep columns from a
@@ -4252,7 +4280,8 @@ whose last stage has no order: [Some rows](#structured-queries)) carries
 table whole (`wholeTable`: one stage, no filter of the question's, a
 dashboard's, or a drill's, no join, grouping, or limit) and the person
 sees every row of it (`seesAllRows`), and null otherwise, as a reading's
-estimate ([Large tables](#large-tables)). Where a limit cut it, the answer's
+estimate ([Large tables](#large-tables)). It is null for every visitor of
+a [public link](#public-requests), whoever published it. Where a limit cut it, the answer's
 footer says "2,000 of about 1.2 billion rows, in no particular order"
 where the estimate is more than the rows shown, and "The first 2,000 rows
 the database returned" where none is known; a drawing's notice says the
@@ -4278,7 +4307,7 @@ bounded.
 | Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. A bucket a clock change sends readings back across the edge of is compared as computed, with a range of the stored column that surely holds it beside it. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. A double read with its infinities as missing is compared as stored with the infinity beside it as a second bound ([Stored values read as missing](#structured-queries)). | Exists; asserted per storage kind and dialect, and checked in DuckDB's and ClickHouse's plans |
 | The database reduces | Grouping, bucketing, binning, sorting, and limits are always in the statement. No chart is fed raw rows to reduce in the browser beyond the row limit. | Exists |
 | A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. | Planned, first release |
-| Big tables open small | A table whose row estimate passes a threshold, and that has a main time column (the partition or sort key where the engine reports one; an administrator can set it), opens in the builder with a recent period already in the sentence. | Planned, first release |
+| Big tables open small | A table whose row estimate reaches a threshold, and that has a main time column (the partition or sort key where the engine reports one; an administrator can set it), opens in the builder with a recent period already in the sentence ([Opening a large table](#opening-a-large-table)). | Exists |
 | Answers are bounded | Row, byte, and time limits on every run, with the engine's own limits set too where it has them; batches and single values bounded by bytes before they are held; a limit on what the whole process holds in results at once; results written in pieces with back-pressure; downloads streamed from the driver without being held. | Exists |
 | A statement runs once | Identical statements share one execution: within a dashboard, across requests, and across servers, claimed in the application database with a lease. Each person waiting can leave on their own, and the statement is cancelled when nobody is waiting on any server. Results are cached, for sources that allow it, in the application database for every server (sealed, bounded, least recently used evicted), with small ones also in each server's memory; an entry about to expire while in demand is recomputed once. Refresh replaces it for everyone. | Exists ([Several servers](#several-servers)) |
 | Limits hold however many servers run | How many statements a source runs at once is a setting of the source (a warehouse with five slots is given five), divided among the servers that are up, by demand, with part of it kept for people's questions ahead of downloads and maintenance. | Exists ([Several servers](#several-servers)) |
@@ -4353,6 +4382,88 @@ before it answers (`apps/server/src/db/sort-keys.ts`).
   the rules above ("a statement runs once", "limits hold however many
   servers run") are what keep more servers from meaning more load on the
   warehouse ([Several servers](#several-servers)).
+
+### Opening a large table
+
+A new question on a table of billions of rows would, with its first
+measure, read all of them. Where Novi knows that a table is large and
+which of its columns says when, the question opens on a recent period
+instead: an ordinary filter, "Created at is in the previous 30 days and
+today", in the sentence and in its SQL, which the person changes or
+removes like any other. Nothing is added to a statement that the
+sentence does not show.
+
+| It takes | From |
+| --- | --- |
+| A large table | The engine's row estimate as sync read it, never a count, against the instance's setting (`largeTableRows`, 10 million at first; null when no table is large). The server compares them (`isLargeTable`) and tells the page the answer with the table (`TableMetadata.large`). |
+| Its main time column | What its driver reports ([Drivers](#drivers)), or what an administrator chose in the data model, none included. It must still be a column of the table that holds dates or times, and not be hidden. |
+| The period | The instance's setting (`largeTablePeriod`, the previous 30 days at first), with the day, week, month, quarter or year it is now. It is relative: a question saved with it goes on reading the latest days. Each unit has its own limit, about a hundred years (`LARGE_TABLE_PERIOD_LIMITS`), so that every engine holds the time it starts at. |
+
+Without any one of them the question opens on the whole table.
+
+**What it tells of a table's size.** How many rows a table has counts
+rows that someone under a row policy may not see, so they are not told it:
+not with the table, not in a list, and not with an answer or a reading.
+A table that many tenants share, each seeing their own rows, is also where
+a period matters most, so one thing is told: that the table is large.
+
+| Said | To whom |
+| --- | --- |
+| That a table is large (`large: true`) | Someone who can build a question on it (`canBuildOn` in `packages/query`, which the pages that offer data ask too: they may query it, it is not hidden in the data model, and its data source's engine takes questions built), where it has a main time column a question can use. A question they start on it shows the period anyway. |
+| `large: false` | Anyone else, whatever the table's size: someone who may only view it, and of a table without such a column, a hidden one, or one of a data source that takes only queries written by hand. |
+| How many rows it has, estimated | Someone who sees every row of it (`seesAllRows`), signed in. Never a visitor of a [public link](#public-requests). |
+| From how many rows a table is large (`largeTableRows`) | Administrators (`GET /api/v1/settings/all`). Everyone else reads the settings without it (`GET /api/v1/settings`), the period included. |
+
+One function decides it (`openingOf` in
+`apps/server/src/datasources/metadata.ts`), for both routes that read a
+table and for both tools of an agent, which says what its person's page
+would.
+
+So someone under a row policy who may build learns that the estimate
+reaches a number they are not told. It is one bit, and it can be more over
+time: whoever knows the setting (a new installation's is 10 million)
+learns that the table has at least about that many rows, or fewer, and
+someone who sees the word change as an administrator moves the setting,
+and is told each value, can narrow the estimate down to between two of
+them. A table whose size must not be guessed at all is kept from this by
+giving it no main time column.
+
+`isLargeTable`, `openingFilter`, and `newQuery` (`packages/query`) hold
+the rule, and nothing else says what large means:
+
+- It applies where a person starts from a table: Browse data, the list of
+  data, a recent table, and choosing another table for a question that is
+  untouched since it opened (`setSource`). A saved question, a question on
+  a question, SQL, and a dashboard's card are never given a period.
+- Untouched is kept with the draft and not read off what it asks
+  (`QuestionDraft.asOpened`, `EditContext.asOpened`): a draft carries it
+  through undo, back and forward, and a reload, and any edit of what the
+  question asks ends it. So a period the person removed stays removed on
+  the next table, one they changed stays theirs though it is the setting's
+  own by then, and a saved question of a whole table stays whole.
+- Each attempt at an opening asks the server for the table and the
+  settings itself (`readOpening`), whatever the page holds of them, and
+  whatever read of them is on its way from before, and runs nothing until
+  both have answered. It opens by that pair. When either cannot be read
+  the other is let go, and the page says so, with Retry, which asks for
+  both again: it does not open the whole table instead, nor by an earlier
+  setting. A question already open is left as it is.
+- A new question's address names the table alone (`?q=start.`), so
+  someone else who opens it gets the period their settings and access come
+  to. Two questions started from one table have the same address and are
+  two starts, told apart by their entries in the browser's history
+  (`usePlace`): each opens by what is so when it is started, and for as
+  long as the app stays loaded, back and forward find each as it opened.
+- An answer without rows whose only filter is a relative period on the
+  main time column (`onlyPeriod`) says "No rows from the previous 30 days
+  and today" and offers "Show all dates", which removes the filter.
+- Rows of a period come in no order the question asks for, so the table
+  shows the first of them and [reads on](#large-tables) once a header
+  sorts it, as any filtered table does. Opened whole, a table with a key
+  reads on by itself. No sort is added to make up for it.
+- An agent is told instead: `list_tables` and `describe_table` say whether
+  a table is large, as its person's page is told, and what its main time
+  column is. Nothing is added to an agent's query.
 
 ### Large tables
 
@@ -7208,8 +7319,8 @@ checker decides as for the person, then narrows:
 | `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. Only where results may hold rows does it give card text, link addresses and drawings of its own questions and card overrides. |
 | `read_history`, `read_version` | `content:read` | metadata | A question or dashboard's changes, a part at a time, or one revision. Change labels contain names. The two query texts or sentences, filter defaults, chart settings and free text are content. Neither tool runs data or publishes changes. |
 | `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
-| `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
-| `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
+| `list_tables` | `content:read` | metadata | Tables of a source, a part at a time, each with whether it counts as [large](#opening-a-large-table), as its person's page is told, and the main time column a question can use. |
+| `describe_table` | `content:read` | metadata | The same of one table, with its fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
 | `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
 | `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. To keep a drawing, pass it as `visualization`. A measure’s `axis` takes `left`, `right` or `own`. |
@@ -7543,6 +7654,8 @@ The API ignores cookies. A POST needs the site's origin and request header
 and takes at most 64 KiB. Novi checks the link before reading the body
 and again before loading the published copy. No CORS preflight is granted. A visitor can
 supply filter values only, never SQL, a query, wiring or a table window.
+An answer says that its rows are some of a table's and never of how many
+(`someRows.of` is null): what was approved is the rows and their names.
 The page and data responses use `Cache-Control: no-store` to keep private
 answers out of browser and proxy caches, `X-Robots-Tag: noindex, nofollow`
 to discourage indexing and following links, and `Referrer-Policy:
@@ -7711,8 +7824,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   question, or a new one, and says nothing of it). One of this session's that the tab does not keep says
   so in a line. A link shared on purpose is a saved question; a new
   question on a table holds nothing of anyone's and has an address of its
-  own (`?q=start.`) that opens anywhere. An address that holds a whole
-  draft, as earlier releases wrote, is not opened.
+  own (`?q=start.`) that opens anywhere; it names the table, and what the
+  question [opens on](#opening-a-large-table) is decided when it is opened.
+  An address that holds a whole draft, as earlier releases wrote, is not
+  opened.
   Editors keep a reducer with undo, whose edits are `@novi/query`'s;
   leaving a saved question with changes asks first.
 - A data source's tables are held one entry each, by data source,

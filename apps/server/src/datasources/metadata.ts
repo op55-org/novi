@@ -8,18 +8,30 @@ import {
   type FieldVisibility,
   fieldEditSchema,
   fieldStateSchema,
+  type InstanceSettings,
   jsonSchema,
   NoviError,
   sameFieldState,
+  sameTableState,
   type TableAccess,
   type TableEdit,
   type TableMetadata,
   type TableName,
+  type TableState,
   type TableSummary,
   type TemporalStorage,
   tableEditSchema,
+  tableStateSchema,
+  toRelationInfo,
 } from "@novi/core";
-import { keyMatch } from "@novi/query";
+import {
+  type BuildingEngine,
+  canBuildOn,
+  holdsTimes,
+  isLargeTable,
+  keyMatch,
+  mainTimeColumn,
+} from "@novi/query";
 import { and, asc, eq, getTableColumns, ilike, isNull, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows, seesAllRows, unseenSource } from "../access/checker.ts";
 import { tableAllows } from "../access/statements.ts";
@@ -32,6 +44,7 @@ import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "..
 import { dataSources, fields, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
+import { readInstanceSettings } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { describeField } from "./field.ts";
 import { keyColumn, keyIssues, sourceKeyTypes, storedKeys } from "./keys.ts";
@@ -61,7 +74,8 @@ export function describeFieldForAdmin(row: FieldRow): Field {
  * A table as `access` lets it be told. What is learnt from all its rows
  * (how many there are, and each field's profile of values) is told only to
  * someone who sees all its rows (`seesAllRows`): under a row policy,
- * neither, whatever the list or tool asking. The one place a table's
+ * neither, whatever the list or tool asking. One thing learnt from them is
+ * told: that the table is large (`openingOf`). The one place a table's
  * metadata is given out from.
  */
 function describeSummary(row: TableRow, access: TableAccess, forAdmin: boolean): TableSummary {
@@ -79,18 +93,59 @@ function describeSummary(row: TableRow, access: TableAccess, forAdmin: boolean):
     rowEstimate: limited ? null : row.rowEstimate,
     partitionKey: row.partitionKey,
     sortKey: row.sortKey,
+    mainTime: row.mainTime,
     access: { level: access.level, rowsLimited: limited },
     ...(forAdmin && row.uploadedBy ? { canManageUpload: true } : {}),
     ...(forAdmin ? { edited: knownEdits(row.edited, tableEditSchema.options) } : {}),
   };
 }
 
+/** How a new question on a table opens, as far as its person is told. */
+export interface TableOpening {
+  /**
+   * The name of the main time column a question can use: null where the
+   * table has none, or the one it had has gone, been hidden, or holds no
+   * time any more, whatever an administrator chose.
+   */
+  mainTime: string | null;
+  /** Whether it opens on a recent period of it (`TableMetadata.large`). */
+  large: boolean;
+}
+
+/**
+ * How a question on a table opens for someone with `access` to it: the one
+ * rule, for their pages and for an agent of theirs. That a table is large
+ * is told only where they can build a question on it (`canBuildOn`: the
+ * grant, the data model, and what its data source's engine takes) and it
+ * has a main time column to open on. The period in the sentence then says
+ * it anyway, so someone under a row policy, who is not told how many rows
+ * there are, is told this: a table many tenants share opens on a recent
+ * period for each of them. Anywhere else it would tell them something of
+ * the rows they may not see for nothing. `fieldRows` are the table's active
+ * fields, or the one of them its main time names.
+ */
+function openingOf(
+  row: TableRow,
+  fieldRows: readonly FieldRow[],
+  access: TableAccess,
+  engine: BuildingEngine,
+  settings: InstanceSettings,
+): TableOpening {
+  const table = { ...describeSummary(row, access, false), fields: fieldRows.map(describeField) };
+  const mainTime = mainTimeColumn(toRelationInfo(table))?.name ?? null;
+  const opens = canBuildOn(table, engine) && mainTime !== null;
+  return { mainTime, large: opens && isLargeTable(row, settings) };
+}
+
+/** A table with its fields, as `access` lets it be told, and whether it is large (`openingOf`). */
 function describeTable(
   row: TableRow,
   fieldRows: FieldRow[],
   access: TableAccess,
   checker: AccessChecker,
   secrets: Services["secrets"],
+  engine: BuildingEngine,
+  settings: InstanceSettings,
 ): TableMetadata {
   const summary = describeSummary(row, access, checker.isAdmin);
   const describe = checker.isAdmin ? describeFieldForAdmin : describeField;
@@ -100,7 +155,12 @@ function describeTable(
       ...describe(field),
       ...(summary.access.rowsLimited ? { fingerprint: null } : {}),
     }));
-  return { ...summary, fields, accessKey: checker.tableAccessKey(secrets, row.id, access, fields) };
+  return {
+    ...summary,
+    fields,
+    large: openingOf(row, fieldRows, access, engine, settings).large,
+    accessKey: checker.tableAccessKey(secrets, row.id, access, fields),
+  };
 }
 
 async function fieldsOf(executor: Executor, tableIds: string[]): Promise<Map<string, FieldRow[]>> {
@@ -123,22 +183,27 @@ async function fieldsOf(executor: Executor, tableIds: string[]): Promise<Map<str
 const unseenTable = () => new NoviError("not-found", "There is no such table.");
 
 /**
- * Refuses a source that does not exist, or one the subject has no data
- * access to, alike (`unseenSource`): access is decided before the source is
- * looked for.
+ * The id of a source's engine. Refuses a source that does not exist, or one
+ * the subject has no data access to, alike (`unseenSource`): access is
+ * decided before the source is looked for.
  */
 async function requireSource(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   datasourceId: string,
-): Promise<void> {
+): Promise<string> {
   if (!(await checker.hasAnyDataAccess(datasourceId))) throw unseenSource();
   const [source] = await services.db
-    .select({ id: dataSources.id })
+    .select({ engine: dataSources.engine })
     .from(dataSources)
     .where(eq(dataSources.id, datasourceId));
   if (!source) throw unseenSource();
+  return source.engine;
 }
+
+/** What the engine `id` takes; undefined for one this server does not have. */
+const taking = (services: Pick<Services, "engines">, id: string): BuildingEngine =>
+  services.engines.get(id)?.driver.capabilities;
 
 /** The subject's access to a table, when they may see it. */
 async function seenAccess(
@@ -305,6 +370,38 @@ export async function tableSummaries(
   return out;
 }
 
+/**
+ * How a question on each of the tables `ids` opens for the subject
+ * (`openingOf`), for a list that says so of tables without their fields:
+ * only the field each one's main time names is read. A table that is not
+ * there, or that they may not see, is left out.
+ */
+export async function tableOpenings(
+  services: Pick<Services, "db" | "engines">,
+  checker: AccessChecker,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, TableOpening>> {
+  const openings = new Map<string, TableOpening>();
+  if (ids.length === 0) return openings;
+  const settings = await readInstanceSettings(services.db);
+  const rows = await services.db
+    .select({ table: tables, field: fields, engine: dataSources.engine })
+    .from(tables)
+    .innerJoin(dataSources, eq(dataSources.id, tables.datasourceId))
+    .leftJoin(
+      fields,
+      and(eq(fields.tableId, tables.id), eq(fields.name, tables.mainTime), eq(fields.active, true)),
+    )
+    .where(and(inIds(tables.id, [...ids]), eq(tables.active, true)));
+  for (const { table, field, engine } of rows) {
+    const access = await seenAccess(checker, table);
+    if (!access) continue;
+    const named = field ? [field] : [];
+    openings.set(table.id, openingOf(table, named, access, taking(services, engine), settings));
+  }
+  return openings;
+}
+
 /** Tables asked for by id, and by schema and name as questions name them. */
 export interface TablesAsked {
   ids?: readonly string[] | undefined;
@@ -319,12 +416,12 @@ export interface TablesAsked {
  * key to a table they may not see is left out.
  */
 export async function tablesWithFields(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "engines">,
   checker: AccessChecker,
   datasourceId: string,
   asked: TablesAsked,
 ): Promise<TableMetadata[]> {
-  await requireSource(services, checker, datasourceId);
+  const engine = taking(services, await requireSource(services, checker, datasourceId));
   const ids = asked.ids ?? [];
   const names = asked.names ?? [];
   // Nothing asked reads nothing (an empty condition would read every table).
@@ -367,13 +464,22 @@ export async function tablesWithFields(
     const key = JSON.stringify([name.schema, name.name]);
     if (!order.has(key)) order.set(key, ids.length + index);
   });
+  const settings = await readInstanceSettings(services.db);
   const place = (row: TableRow) =>
     order.get(row.id) ?? order.get(JSON.stringify([row.schema, row.name])) ?? 0;
   return visible
     .sort((a, b) => place(a.row) - place(b.row))
     .map(({ row, access }) =>
       shownTo(
-        describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets),
+        describeTable(
+          row,
+          byTable.get(row.id) ?? [],
+          access,
+          checker,
+          services.secrets,
+          engine,
+          settings,
+        ),
         checker.isAdmin ? undefined : seen,
       ),
     );
@@ -502,7 +608,29 @@ function syncedTable(row: TableRow, reset: readonly TableEdit[]) {
     ...(reset.includes("displayName") ? { displayName: humanize(row.name) } : {}),
     ...(reset.includes("description") ? { description: row.found.description ?? null } : {}),
     ...(reset.includes("visible") ? { visible: true } : {}),
+    // One last synced before Novi kept it has none until the next sync sets it.
+    ...(reset.includes("mainTime") ? { mainTime: row.found.mainTime ?? null } : {}),
   };
+}
+
+/** A table's main time column is one of its fields that hold times: any other would open nothing. */
+async function requireTimeField(tx: Executor, table: TableRow, name: string): Promise<void> {
+  const [field] = await tx
+    .select()
+    .from(fields)
+    .where(and(eq(fields.tableId, table.id), eq(fields.name, name), eq(fields.active, true)));
+  if (!field) {
+    throw new NoviError(
+      "invalid-request",
+      `${table.displayName} has no field ${name}. Choose a field that holds dates or times.`,
+    );
+  }
+  if (!holdsTimes(describeField(field))) {
+    throw new NoviError(
+      "invalid-request",
+      `${field.displayName} does not hold dates or times. Choose a field that does, or say how this one stores times first.`,
+    );
+  }
 }
 
 /** An administrator's changes to how a table is presented, which sync then leaves alone. */
@@ -512,27 +640,42 @@ export async function updateTable(
   actor: Actor,
   id: string,
   input: {
+    expected: TableState;
     displayName?: string;
     description?: string | null;
     visible?: boolean;
+    mainTime?: string | null;
     reset?: TableEdit[];
   },
 ): Promise<TableMetadata> {
-  const { reset = [], ...changes } = input;
+  const { expected, reset = [], ...changes } = input;
   const changed = Object.keys(changes);
   // Read under the source's lock, so neither a sync nor another edit committed meanwhile is undone.
-  const row = await transaction(services.db, async (tx) => {
+  const { row, engine } = await transaction(services.db, async (tx) => {
     const [owner] = await tx
-      .select({ datasourceId: tables.datasourceId })
+      .select({ datasourceId: tables.datasourceId, engine: dataSources.engine })
       .from(tables)
+      .innerJoin(dataSources, eq(dataSources.id, tables.datasourceId))
       .where(eq(tables.id, id));
     if (!owner || !(await holdSource(tx, owner.datasourceId))) {
       throw unseenTable();
     }
     const [current] = await tx.select().from(tables).where(eq(tables.id, id));
     if (!current) throw unseenTable();
+    const state = tableStateSchema.parse({
+      ...current,
+      edited: knownEdits(current.edited, tableEditSchema.options),
+    });
+    if (!sameTableState(expected, state)) {
+      throw new NoviError(
+        "conflict",
+        "This table changed. Check the saved values before saving again.",
+        { details: { current: jsonSchema.parse(state) } },
+      );
+    }
     if (current.uploadedBy && (changes.displayName !== undefined || reset.includes("displayName")))
       throw new NoviError("invalid-request", "Rename this uploaded table from Browse data.");
+    if (typeof changes.mainTime === "string") await requireTimeField(tx, current, changes.mainTime);
     const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx
       .update(tables)
@@ -551,14 +694,23 @@ export async function updateTable(
       entityId: id,
       details: { changed, reset },
     });
-    return updated!;
+    return { row: updated!, engine: owner.engine };
   });
   const access = await checker.tableAccess(row.datasourceId, {
     tableId: row.id,
     schema: row.schema,
   });
   const byTable = await fieldsOf(services.db, [row.id]);
-  return describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets);
+  const settings = await readInstanceSettings(services.db);
+  return describeTable(
+    row,
+    byTable.get(row.id) ?? [],
+    access,
+    checker,
+    services.secrets,
+    taking(services, engine),
+    settings,
+  );
 }
 
 /**

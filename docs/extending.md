@@ -1044,6 +1044,22 @@ In short:
   enforces it; a key it only declares is `declaredPrimaryKey`, and a
   foreign key it does not check has `enforced: false`; a sort key that is
   not unique is `sortKey`.
+- **The main time column is one the engine keeps the table by**: `mainTime`
+  names the date or date and time a table is partitioned by, or else
+  sorted by; `timeOfKeys(columns, partitionKey, sortKey)` finds it. Where
+  a part of a key is an expression, give the columns it names
+  (`[["at"], "site"]`), read as the engine writes them: whole names, in
+  the key's order, and no word of the engine's own that a column is also
+  called (`EXTRACT(YEAR FROM placed)` names `placed`, not `year`). A part
+  that names two times is passed over. It is
+  null where the engine keeps the table by no time or does not say: never
+  a guess from a column's name, since a large table opens on a recent
+  period of it ([Large data](architecture.md#large-data)) and a filter on
+  a column the engine does not keep the table by reads all of it. A time
+  the engine keeps as a number or text is an administrator's to name.
+- **Estimates come from the engine's own statistics**: `rowEstimate` is
+  null where it keeps none, and never a count. A table made of partitions
+  has its partitions' together.
 - **No connection is left behind**, and none returns to the pool with
   session state.
 - **Every connection goes through the `ConnectContext`**: `resolveHost`
@@ -1736,6 +1752,7 @@ with ClickHouse's answer and what Novi does about it.
 | What does a read-only account allow? | `readonly = 1` forbids settings; `readonly = 2` allows them | `readonly = 2`, and `test()` explains a user at 1 |
 | Which limits cut silently? | Result limits with `break`; its byte count cannot be related to Novi's (a `FixedString`'s padding) | The row limit with `break`, which returns at least its rows, so fewer means the end was reached; no byte limit; the profile's are overridden |
 | Where are keys and estimates? | `system.tables`: sorting and partition keys, `total_rows` | Read from there, never `COUNT(*)` |
+| Which time is a table kept by? | The partition key's (`toYYYYMM(day)`), or the sort key's, which may read it through a function (`toStartOfHour(at)`) | `is_in_partition_key` and `is_in_sorting_key` in `system.columns` say which columns each key reads: the first that is a time is `mainTime` |
 
 What Redshift taught, beside ClickHouse's answers:
 
@@ -1779,7 +1796,9 @@ What MySQL and MariaDB taught, first run against a server:
 | What is a zero date? | `0000-00-00`, a zero month or day, and with `ALLOW_INVALID_DATES` a day the month does not have, where the SQL mode lets them be stored; the server orders them among real days and compares them in ranges | Missing, by the column's type, in the driver and in SQL (`storedRead`, with the day checked beside each range); text is never looked at |
 | Is a `BOOLEAN` a boolean? | `TINYINT(1)`: any small number, and the server treats any but 0 as true in a condition, but groups and compares the numbers | Read as "not zero" (`storedRead`), so -1, 1, and 2 are one true |
 | How does the client check a certificate for an address? | `mysql2` names no server to TLS for an IP address, so checks against "localhost" | Verified TLS needs a host name |
-| Which catalog reads open tables? | MariaDB scans a whole schema for a list of names, and opens each table's definition for its kind, comment, `TABLE_ROWS`, and keys | Names a page at a time after the last page's, by code point (`Skip_open_table`), then one `SELECT` a table by equality, joined by `UNION ALL`, for that page's kinds, columns, and keys; no row estimates |
+| Which catalog reads open tables? | MariaDB scans a whole schema for a list of names, and opens each table's definition for its kind and comment, and the table itself for its keys and `TABLE_ROWS` | Names a page at a time after the last page's, by code point (`Skip_open_table`), then one `SELECT` a table by equality, joined by `UNION ALL`, for that page's kinds, columns, keys, partitions, and row estimates |
+| What does an estimate of rows cost, and how good is it? | `TABLE_ROWS` reads no rows of the table: InnoDB answers from the statistics it holds (sampled again first, a few pages of each index, where `innodb_stats_on_metadata` is on and a table's statistics are not kept on disk; it is off by default), and MySQL 8 from a copy up to a day old. InnoDB's is often off by up to half, and far off for a table changed much since it was sampled; MyISAM's and Aria's are exact. FEDERATED and Spider ask another server, and CONNECT may read a file | Read for InnoDB, MyISAM, Aria, and RocksDB tables, after the keys, which open the same tables; none said where it is 0. `ANALYZE TABLE` mends one that is far off |
+| How is a partition key read? | `information_schema.PARTITIONS` gives an expression (``to_days(`at`)``), not columns | The columns it names, in its order; the first that is a time is `mainTime` |
 | Does cancelling reach a statement waiting for a connection? | The pool's wait knows nothing of it | The wait ends with the cancel, a connection that arrives later is given back, and the read says it was cancelled |
 
 What InfluxDB taught, beside the others' answers:
@@ -1803,7 +1822,7 @@ What InfluxDB taught, beside the others' answers:
 | Can an error arrive after rows? | Yes: the chunked response ends without its last chunk, and the error is only in the server's log | A response that ends so fails the result |
 | How is a statement stopped? | By closing its request, which the server notices; nothing confirms it, and there is no time limit | Held to the run's own time limit (`StopOutcome` not confirmed) |
 | What does a read-only token allow? | Core has administrator tokens only; Enterprise has tokens for reading a database | The query API plans reads only, whatever the token |
-| Where are keys and estimates? | `information_schema`; files in `system.parquet_files`, partitioned by time and sorted by tags | Partition key `time`, sort key the tags and `time`; row estimates from the files |
+| Where are keys and estimates? | `information_schema`; files in `system.parquet_files`, partitioned by time and sorted by tags | Partition key and main time column `time`, sort key the tags and `time`; row estimates from the files |
 | How does a deleted table look? | Listed as `name-YYYYMMDDTHHMMSS` until removed, which a table may be named too; marked `deleted` in `_internal`'s `system.tables` | Left out by the catalog's mark, never by its name; listed where the token may not read `_internal` |
 
 What Databricks' documentation taught, none of it run against a warehouse:

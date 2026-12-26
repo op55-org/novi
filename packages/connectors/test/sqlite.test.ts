@@ -564,6 +564,8 @@ describe("SQLite specifics", () => {
       const tables = [];
       for await (const page of connection.introspect()) tables.push(...page);
       expect(tables.map((table) => [table.name, table.rowEstimate])).toEqual([["t", 500]]);
+      // SQLite keeps no table by a time: an administrator names its main one.
+      expect(tables.map((table) => table.mainTime)).toEqual([null]);
       const plain = await sqliteDriver().connect({ path }, context);
       const unanalyzed = [];
       for await (const page of plain.introspect()) unanalyzed.push(...page);

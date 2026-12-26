@@ -1,3 +1,4 @@
+export * from "./building.ts";
 export { type Calculation, calculationWords } from "./calculations.ts";
 export * from "./choices.ts";
 export * from "./columns.ts";
@@ -26,6 +27,7 @@ export * from "./joins.ts";
 export * from "./keys.ts";
 export * from "./listing.ts";
 export * from "./names.ts";
+export * from "./opening.ts";
 export * from "./parameter-values.ts";
 export * from "./parameter-words.ts";
 export * from "./parameters.ts";

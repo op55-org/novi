@@ -2,18 +2,29 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type FormEvent, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { NumberField, type NumberFieldProps } from "../../src/ui/NumberField.tsx";
+import {
+  holdsUnreadNumber,
+  NumberField,
+  type NumberFieldProps,
+} from "../../src/ui/NumberField.tsx";
 
-/** A page keeping a number, starting at `start`, and every value it was given. */
+/** A page keeping a number, starting at `start`, every value it was given, and those its form saved. */
 function setup(start: number | null, props: Partial<NumberFieldProps> = {}) {
   const given: (number | null)[] = [];
+  const saved: (number | null)[] = [];
   let set: (value: number | null) => void = () => {};
   const submitted = vi.fn((event: FormEvent) => event.preventDefault());
   function Page() {
     const [value, setValue] = useState(start);
     set = setValue;
     return (
-      <form onSubmit={submitted}>
+      <form
+        aria-label="Page"
+        onSubmit={(event) => {
+          submitted(event);
+          saved.push(value);
+        }}
+      >
         <NumberField
           aria-label="Amount"
           value={value}
@@ -24,6 +35,7 @@ function setup(start: number | null, props: Partial<NumberFieldProps> = {}) {
           {...props}
         />
         <button type="submit">Save</button>
+        <button type="button">Test</button>
         <output>{String(value)}</output>
       </form>
     );
@@ -33,6 +45,7 @@ function setup(start: number | null, props: Partial<NumberFieldProps> = {}) {
     user: userEvent.setup(),
     field: screen.getByRole<HTMLInputElement>("spinbutton", { name: "Amount" }),
     given,
+    saved,
     submitted,
     /** The value the page holds. */
     held: () => screen.getByRole("status").textContent,
@@ -42,6 +55,9 @@ function setup(start: number | null, props: Partial<NumberFieldProps> = {}) {
 }
 
 const PLAIN = "Type the number with digits only, like 1000 or 0.5.";
+const COUNT = "Type the number with digits only, like 1000.";
+const WHOLE = "Type a whole number, like 1000.";
+const TOO_MANY = "This has too many digits to keep. Type up to 15.";
 
 describe("a number field", () => {
   it("gives each number on the way to one, and shows it as it was typed until it is left", async () => {
@@ -220,6 +236,77 @@ describe("a number field", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "Type the number with digits only, like 1000.",
     );
+  });
+
+  it.each([
+    ["1.5", WHOLE],
+    ["1.", WHOLE],
+    [".5", WHOLE],
+    ["1e3", COUNT],
+    ["25k", COUNT],
+    ["7 days", COUNT],
+    ["1 2", COUNT],
+    ["9\t2", COUNT],
+    ["-", COUNT],
+    // One more than the last whole number a JavaScript number holds exactly, and a larger one it does hold.
+    ["9007199254740993", TOO_MANY],
+    ["90000000000000000000", TOO_MANY],
+  ])("saves no part of %j as a whole number, by Enter or by the button", async (typed, why) => {
+    const { user, field, held, saved } = setup(30, { integer: true });
+    await user.clear(field);
+    await user.paste(typed);
+    expect(held()).toBe("30");
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("alert").textContent).toBe(why);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(saved).toEqual([]);
+    expect(field.value).toBe(typed);
+    expect(document.activeElement).toBe(field);
+
+    await user.clear(field);
+    await user.type(field, "45{Enter}");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(saved).toEqual([45]);
+  });
+
+  it.each([
+    [" 12 ", 12],
+    ["\u00a012", 12],
+    ["0012", 12],
+    ["-3", -3],
+    ["9007199254740991", 9007199254740991],
+  ])("saves %j as the whole number it is", async (typed, whole) => {
+    const { user, field, saved } = setup(30, { integer: true });
+    await user.clear(field);
+    await user.paste(typed);
+    await user.keyboard("{Enter}");
+    expect(saved).toEqual([whole]);
+  });
+
+  it("goes back on Escape to what Enter saved, and saves that again", async () => {
+    const { user, field, saved } = setup(30, { integer: true });
+    await user.clear(field);
+    await user.type(field, "600{Enter}");
+    await user.type(field, "k{Escape}{Enter}");
+    expect(field.value).toBe("600");
+    // A number typed after it is dropped by Escape as well.
+    await user.type(field, "1{Escape}{Enter}");
+    expect(saved).toEqual([600, 600, 600]);
+  });
+
+  it("tells a button that sends the page's values of an entry that is no number", async () => {
+    const { user, field } = setup(5);
+    const page = screen.getByRole<HTMLFormElement>("form", { name: "Page" });
+    expect(holdsUnreadNumber(page)).toBe(false);
+    await user.type(field, "-");
+    expect(holdsUnreadNumber(page)).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Test" }));
+    // Left by the press, it says why as well.
+    expect(screen.getByRole("alert").textContent).toBe(PLAIN);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    await user.type(field, "{Escape}");
+    expect(holdsUnreadNumber(page)).toBe(false);
+    expect(holdsUnreadNumber(null)).toBe(false);
   });
 
   it("steps from what is typed, within its bounds", async () => {

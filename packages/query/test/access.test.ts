@@ -296,6 +296,15 @@ describe("choosing other data whose keys lead to a table the person may not buil
     expect(result.dropped.map((part) => [part.clause, part.reason])).toEqual(dropped);
   });
 
+  it("refuses the same of a question as it opened, which has no parts to keep", () => {
+    const opened = { ...seesProducts, asOpened: true };
+    const refused = setSource(ordersQuery({}), table("products"), opened);
+    expect(refused.refused).toBe("You may not build questions on Products.");
+    expect(refused.asOpened).toBeUndefined();
+    expect(refused.query).toEqual(ordersQuery({}));
+    expect(setSource(ordersQuery({}), table("archive"), opened)).toMatchObject({ asOpened: true });
+  });
+
   it.each<{ edit: string; stage: Stage; to: string }>([
     { edit: "a lookup that stays", stage: { fields: [id, userId] }, to: "archive" },
     {

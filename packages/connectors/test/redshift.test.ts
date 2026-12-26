@@ -368,6 +368,7 @@ describe("Redshift's catalog", () => {
       rowEstimate: 3,
       sortKey: ["id"],
       partitionKey: [],
+      mainTime: null,
     });
     expect(customers?.columns[0]).toMatchObject({
       name: "id",
@@ -379,6 +380,7 @@ describe("Redshift's catalog", () => {
     const orders = byName.get("orders");
     // Interleaved sort keys are alternately negative; their order is the absolute value.
     expect(orders?.sortKey).toEqual(["created_at", "id"]);
+    expect(orders?.mainTime).toBe("created_at");
     expect(orders?.columns[1]).toMatchObject({ baseType: "datetime", temporalStorage: "local" });
     expect(orders?.foreignKeys).toEqual([
       {
@@ -434,6 +436,7 @@ describe("Redshift's catalog", () => {
       rowEstimate: 1200,
       partitionKey: ["region", "day"],
       sortKey: [],
+      mainTime: "day",
     });
     expect(table?.columns.map((column) => [column.name, column.baseType, column.nullable])).toEqual(
       [

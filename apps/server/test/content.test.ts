@@ -789,6 +789,7 @@ describe("settings and audit", () => {
       weekStart: 1,
       runsKeptDays: 90,
       auditKeptDays: 730,
+      largeTablePeriod: { amount: 30, unit: "day" },
       baseMap: null,
       revision: 0,
       limits,
@@ -813,6 +814,8 @@ describe("settings and audit", () => {
       weekStart: 0,
       runsKeptDays: 90,
       auditKeptDays: 730,
+      largeTableRows: 10_000_000,
+      largeTablePeriod: { amount: 30, unit: "day" },
       baseMap: null,
       revision: 1,
       limits,
@@ -845,7 +848,7 @@ describe("settings and audit", () => {
       { body: { revision: read.revision, siteName: "Late BI" } },
       "conflict",
     );
-    const now = await world.admin.ok(settingsRoutes.get, {});
+    const now = await world.admin.ok(settingsRoutes.administer, {});
     expect(now).toMatchObject({
       siteName: read.siteName,
       reportTimeZone: "Europe/Podgorica",

@@ -2366,6 +2366,7 @@ describe("Databricks' tables", () => {
       schema: "main.sales",
       description: "People who buy",
       rowEstimate: null,
+      mainTime: null,
       columns: [
         // Declared, and never enforced: not to be trusted as unique.
         {
@@ -2386,6 +2387,7 @@ describe("Databricks' tables", () => {
     });
     expect(lines).toMatchObject({
       partitionKey: ["day", "region"],
+      mainTime: "day",
       foreignKeys: [
         {
           column: "customer",

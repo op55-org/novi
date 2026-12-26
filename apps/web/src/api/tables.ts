@@ -92,6 +92,45 @@ export function holdTable(queryClient: QueryClient, table: TableMetadata): void 
 }
 
 /**
+ * Asks the server for one table by itself, for a caller who acts on how it
+ * is now: neither an answer held, nor one already on its way for someone
+ * else. Null where it is not there for the person. The answer is the
+ * caller's alone; `holdAsked` gives it to the page.
+ */
+export async function askTable(
+  address: TableAddress,
+  signal: AbortSignal,
+): Promise<TableMetadata | null> {
+  const tables = [{ schema: address.schema, name: address.table }];
+  try {
+    const answer = await call(
+      metadataRoutes.tableFields,
+      { params: { id: address.datasourceId }, body: { tables } },
+      { signal },
+    );
+    const id = addressId(address);
+    return answer.tables.find((table) => addressId(addressOf(table)) === id) ?? null;
+  } catch (error) {
+    if (signal.aborted || !refused(error)) throw error;
+    return null;
+  }
+}
+
+/** Puts what `askTable` gave into the table's entry, over any read on its way since before. */
+export function holdAsked(
+  queryClient: QueryClient,
+  address: TableAddress,
+  table: TableMetadata | null,
+): void {
+  if (table) {
+    holdTable(queryClient, table);
+    return;
+  }
+  withdrawTable(queryClient, address);
+  absent(queryClient, tableKey(address));
+}
+
+/**
  * Query options for a table read by its id (a link names a table so), the
  * answer held in its entry too, where the screens that show it read it.
  */
@@ -377,7 +416,7 @@ export function savedTable(
       );
     },
   });
-  const { fields: _, accessKey: _accessKey, ...summary } = table;
+  const { fields: _, large: _large, accessKey: _accessKey, ...summary } = table;
   client.setQueriesData<TableList>({ queryKey }, (part) => {
     if (!part?.tables.some((row) => row.id === table.id)) return undefined;
     return { ...part, tables: part.tables.map((row) => (row.id === table.id ? summary : row)) };

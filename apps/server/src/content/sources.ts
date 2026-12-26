@@ -1,4 +1,5 @@
 import { querySchema, type SourceQuestion, SQL_LANGUAGE } from "@novi/core";
+import { takesBuiltQuestions } from "@novi/query";
 import { and, eq, ilike, isNull, or, type SQL, sql } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows, unseenSource } from "../access/checker.ts";
@@ -87,7 +88,7 @@ async function questionSourcesOnce(
     .where(eq(dataSources.id, datasourceId));
   if (!source) throw unseenSource();
   const engine = services.engines.get(source.engine);
-  if (!engine?.dialect || !engine.driver.capabilities.structured) {
+  if (!engine || !takesBuiltQuestions(engine.driver.capabilities)) {
     return { questions: [], nextCursor: null };
   }
   const parts: KeyPart[] = [

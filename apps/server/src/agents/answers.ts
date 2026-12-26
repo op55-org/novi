@@ -1,4 +1,5 @@
 import type { QueryColumn, ResultSet, ToolColumn } from "@novi/core";
+import { takesBuiltQuestions } from "@novi/query";
 import { type EngineDefinition, engineLanguages } from "../engines.ts";
 
 /**
@@ -32,7 +33,7 @@ export function engineTakes(engine: EngineDefinition | undefined): {
   if (engine === undefined) return { structured: false, languages: [] };
   const { capabilities } = engine.driver;
   return {
-    structured: capabilities.structured && engine.dialect !== undefined,
+    structured: takesBuiltQuestions(capabilities),
     languages: capabilities.native
       ? engineLanguages(engine).map((language) => ({
           id: language.id,

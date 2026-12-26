@@ -277,6 +277,13 @@ const WALKTHROUGHS = [
     prepare: { script: "large-tables-prepare.mjs", dataDir: true },
   },
   {
+    name: "opening-small",
+    script: "opening-small.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "large-tables-prepare.mjs", dataDir: true },
+  },
+  {
     name: "base-map",
     script: "base-map.steps",
     sizes: "desktop",

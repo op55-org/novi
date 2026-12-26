@@ -9,6 +9,7 @@ import {
   type DashboardDocument,
   type DashboardDraftRun,
   type DataAudience,
+  DEFAULT_INSTANCE_SETTINGS,
   type Draft,
   dashboardDocumentSchema,
   dashboardRoutes,
@@ -32,6 +33,7 @@ import {
   type RunEvent,
   runRoutes,
   type StructuredQuery,
+  settingsForEveryone,
   type TableMetadata,
   targetKey,
   toRelationInfo,
@@ -818,16 +820,13 @@ export class FakeDashboardApi {
       return tableFieldsAnswer(this.tables, body);
     }
     if (route === "GET /api/v1/settings") {
-      return ok({
-        siteName: "Novi",
-        reportTimeZone: "UTC",
-        weekStart: 1,
-        runsKeptDays: 90,
-        auditKeptDays: 730,
-        baseMap: null,
-        revision: 0,
-        limits: { downloadRows: 1_000_000, combineValues: 100_000 },
-      });
+      return ok(
+        settingsForEveryone({
+          ...DEFAULT_INSTANCE_SETTINGS,
+          revision: 0,
+          limits: { downloadRows: 1_000_000, combineValues: 100_000 },
+        }),
+      );
     }
     if (route === "GET /api/v1/search" && this.refuseSearch) return this.refuseSearch;
     if (route === "GET /api/v1/recents" || route === "GET /api/v1/search") {

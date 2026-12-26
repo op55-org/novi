@@ -449,9 +449,10 @@ describe("the tables a picker offers, and tables read by name", () => {
   beforeAll(async () => {
     world = await buildWorld();
     // Hidden in the data model: no picker offers it, and a question may still read it.
+    const params = { id: world.ids.customers };
     await world.admin.ok(metadataRoutes.updateTable, {
-      params: { id: world.ids.customers },
-      body: { visible: false },
+      params,
+      body: { expected: await world.admin.ok(metadataRoutes.table, { params }), visible: false },
     });
     const shop = world.server.fake.tables;
     world.server.fake.tables = [
