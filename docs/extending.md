@@ -1714,8 +1714,8 @@ covers. What most often needs care:
   that squares its values through `varianceOf`. Bind an exact number as
   written or refuse it with `numberOutOfRange`, never saturate or round
   it, and map the engine's error for a number past its range to
-  `numberOverflow`. `packages/sql/test/cost.test.ts` holds the result to
-  the cost budget, and `doubles.test.ts` and `numbers.test.ts` to IEEE 754.
+  `numberOverflow`. `packages/sql/test/cost.test.ts` holds the plans and
+  the size of the statements, and `doubles.test.ts` and `numbers.test.ts` to IEEE 754.
 - **Another shape of a select** (`truth`, `window`, `applies`,
   `orderByInputs: "always"`, `countRows`, `textConstant`,
   `nativeColumns.plainSubqueries`): most engines need none. T-SQL needs
@@ -2340,7 +2340,7 @@ and what was not observed.
 | Member | Says |
 | --- | --- |
 | `id`, `dialect`, `languages`, `schema` | The dialect, the languages the server registers for it (its SQL first), and the schema the tests' tables are made in. |
-| `instances` | The engines the tests run statements on, each opened empty: one, or several (PostgreSQL on PGlite and on a server). One that cannot start here says why, and its cases are skipped with that reason. |
+| `instances` | The engines the tests run statements on, each opened empty: one, or several (PostgreSQL on a server and on PGlite): the shared suites run on the first that can start here, the engine's own file on each (`every`). One that cannot start here says why, and its cases are skipped with that reason. |
 | `types` | The engine's type for each kind of column the shared tests make (`ColumnTypes`): whole numbers, doubles, text, short text, true or false, days, instants, wall-clock times, the widest ranges. |
 | `keys` | Expected comparison groups, additional types, and the exact SQL for stored keys. |
 | `asDouble`, `nullable`, `asText` | SQL a person writes: a number read as a double, the type a driver reports for a nullable column, a cast to text. |
@@ -2398,7 +2398,8 @@ drivers start hosts. Compiler fixtures and PGlite run in the test
 process. A PostgreSQL
 server starts from its programs (`scripts/postgres-test-server.mjs`),
 found at `NOVI_TEST_POSTGRES` or where Homebrew or the system put them,
-and the PostgreSQL cases run on it as well as on PGlite. ClickHouse
+and the PostgreSQL cases run on it, or on PGlite where there is none;
+PostgreSQL's own (`postgres.test.ts`) run on both. ClickHouse
 starts from its single-file binary (`scripts/clickhouse-test-server.mjs`),
 found at `NOVI_TEST_CLICKHOUSE` or `tmp/engines/clickhouse`. MariaDB
 starts from an unpacked installation (`scripts/mariadb-test-server.mjs`),
@@ -2482,7 +2483,7 @@ read it, in the engine's descriptor (`declare module "vitest"`).
 | Native queries | `packages/sql/test/native.test.ts` | The lexer, template tags, optional clauses, field filters. |
 | SQL text | `packages/sql/test/compile.test.ts`, `<id>.test.ts` | The SQL as text. |
 | Times finer than milliseconds | `packages/sql/test/fine-times.test.ts` | A filter on a time as shown selects the rows shown at it, instants and wall-clock readings. |
-| The tests' engines | `registry.test.ts` in `packages/sql` and `packages/connectors` | The descriptors are the engines the server registers (`registered.json`), each once, the examples apart. |
+| The tests' engines | `registry.test.ts` in `packages/sql` and `packages/connectors` | The descriptors are the engines the server registers (`registered.json`), each once. |
 | The guide | `packages/connectors/test/guide.test.ts` | Every block of code in this section is in the file named over it; its commands name packages and files that exist. |
 | Registration | `apps/server/test/engines.test.ts` | An engine added from outside goes the whole way, in SQL and in a language of its own, with and without a dialect. |
 
@@ -2513,8 +2514,9 @@ its name. A synced kind declares the same until it has read its service.
 ### The engines' example
 
 An engine written in the tests with nothing but the packages' entry
-points, registered in each package's tests, and run through every suite
-there, as the charts' example is:
+points, as the charts' example is. Its driver is registered in the
+connectors' tests and runs through every suite there; its dialect writes
+PostgreSQL's statements, which the compiler's suites run:
 
 | Where | What it shows |
 | --- | --- |
@@ -2522,8 +2524,7 @@ there, as the charts' example is:
 | `packages/connectors/test/example/batches.ts` | The cursor reader of [One run](#one-run-from-request-to-last-batch), run by `test/batches.test.ts`. |
 | `packages/connectors/test/engines/example.ts` | Its descriptor: on PostgreSQL's PGlite fixture, through the conformance suite. |
 | `packages/sql/test/example/dialect.ts` | Its dialect: PostgreSQL's, under an id of its own. |
-| `packages/sql/test/engines/example.ts` | Its descriptor: on PGlite, through the compiler's suites. |
-| `test/example.test.ts` in both packages | Holds the example's files to the entry points: they import nothing else of Novi's. |
+| `test/example.test.ts` in both packages | Holds the example's files to the entry points: they import nothing else of Novi's. In `packages/sql`, that its statements are PostgreSQL's, whatever its id. |
 | `apps/server/test/support/own-build/engine.ts` | An engine whole, in one file, in [a build of one's own](#a-build-of-ones-own). |
 
 ### What still takes shared code

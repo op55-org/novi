@@ -1023,8 +1023,10 @@ the engine, because guarding it costs past the budget below: guarded on
 each row, a weighted average of a million rows took three times the plain
 statement's time on PostgreSQL and four on SQLite.
 
-**What the rules cost (`packages/sql/test/cost.test.ts`).** On a million
-rows of ordinary values, on every engine the tests run, a ratio of two
+**What the rules cost.** Two things hold it: `packages/sql/test/cost.test.ts`
+what is the same on every run, and `node scripts/measure-statements.mjs` the
+times ([how](running.md#the-cost-of-statements)). On ordinary values, on every
+engine the tests run, a ratio of two
 sums, a margin, growth, a weighted average, a sum for each group, a count
 for each day or text, a range of days, and a join on whole numbers are
 planned as the plain statement a person would write: read from each
@@ -1036,12 +1038,12 @@ blank, since the days are grouped as stored and then merged), and
 no arithmetic check for values ordinary tables do not hold is computed for each row;
 MariaDB's and MySQL's plans show the tables read and not where an
 expression is computed. Their text is at most 30 times the plain text.
-Their time aims at 1.15 times the plain statement's with the same bound
-parameters, measured in interleaved pairs, by processor time where the
-engine runs in the test's process and by the clock where it is a server,
-and is reported with its spread; it fails the test only past 1.5 times by
-processor time and 2 by the clock, far outside the noise measured on a
-loaded machine. SQLite keeps a blank as text among numbers, so each number
+Their time over a million rows aims at 1.15 times the plain statement's
+with the same bound parameters, measured in interleaved pairs, by processor
+time where the engine runs in the measuring process and by the clock where
+it is a server, and is reported with its spread. No test holds it: a time
+is evidence, not a verdict. An engine that another stands in for is not
+timed. SQLite keeps a blank as text among numbers, so each number
 read is compared with the empty text: its aims are 1.4 for a ratio, a
 margin and growth, 1.45 for a weighted average, 1.5 for the join and 1.8
 for a sum for each whole number. SQLite can store unreadable text even between two valid
@@ -1052,14 +1054,13 @@ the value short. The aim for this count is four times the bare range,
 which takes about 0.04 ms for 3,000 rows on the million-row fixture.
 
 A wall-clock time moved in a named zone, once and five
-times (a day and an hour in turn), is held the same way against the same
-moves of the stored reading with no zone, each engine to an aim a little
+times (a day and an hour in turn), is measured the same way against the same
+moves of the stored reading with no zone, each engine's aim a little
 over what it reached: one move takes 2.6 times the plain statement's
 time on ClickHouse, 3.3 on InfluxDB, 3.9 on SQLite, 6.9 on a PostgreSQL
-17 server and 10.5 on PGlite, 17 on DuckDB, 38 on MariaDB, and 487 on the
-Redshift stand-in, whose planner copies each part into each of its uses
-(below; at 45 s a run it is timed only for the record); five take 6.2,
-7.7, 9.4, 99 and 63, 63, and 98, and the stand-in refuses five. The aim was 3 for one move. Where a zone's conversions are the engine's own,
+17 server and 10.5 on PGlite, 17 on DuckDB, and 38 on MariaDB; five take 6.2,
+7.7, 9.4, 99 and 63, 63, and 98. Redshift's planner may copy each part into
+each of its uses, so it is refused five. The aim was 3 for one move. Where a zone's conversions are the engine's own,
 each costs several plain moves (on DuckDB a move of a `TIMESTAMP` is
 about 18 ns a row, a conversion through ICU about 70), and R2 takes two
 to show the stored reading as its instant does (a reading the zone skips
@@ -1070,9 +1071,8 @@ the offsets either side of each reading, and compute each copy of a part
 a writer repeats; so does InfluxDB, whose text is 58 times the plain
 text for one move and 162 for five, a quarter of it the check, on each
 copy of a reading, that its time is before 2100. Each engine's aims and
-text budgets are the test's
-`MOVES`, and that each statement grows by a step for each move is
-asserted. A step that groups is written as
+text budgets are in its descriptor (`differences.costs`), and that each
+statement grows by a step for each move is asserted. A step that groups is written as
 two selects where something combines its aggregates: the inner one groups
 and computes each grouping and each distinct aggregate once, as the
 engine's own aggregate of the column as stored, so an index, a sort key,
@@ -9620,10 +9620,11 @@ packages named in configuration is on the [roadmap](roadmap.md).
 - `sql`: each registry function has test vectors every dialect runs, and
   is run with a missing argument in each place against its `missing` rule;
   compiled queries are asserted as SQL and executed on every engine the
-  server registers, each described once (`test/engines/`), and on the
-  example engine built from the package's entry point alone: the embedded
-  engines (SQLite, DuckDB, PGlite for PostgreSQL), servers the tests start
-  from their own programs (PostgreSQL, ClickHouse, MariaDB, InfluxDB),
+  server registers, each described once (`test/engines/`): the embedded
+  engines (SQLite, DuckDB), servers the tests start
+  from their own programs (PostgreSQL, ClickHouse, MariaDB, InfluxDB; PGlite
+  stands for PostgreSQL where its programs are not here, and runs
+  PostgreSQL's own tests besides),
   Redshift on PGlite with
   stand-ins for the Redshift functions PostgreSQL lacks, or on a cluster
   (`NOVI_TEST_REDSHIFT_URL`), and Trino and Snowflake on DuckDB with stand-ins for
