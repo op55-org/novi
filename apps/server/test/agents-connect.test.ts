@@ -1430,13 +1430,17 @@ describe("what a person may be asked for", () => {
     const other = await savedDashboard("analyst", world.table("orders"));
     const { draft } = await savedDashboard("analyst", world.table("orders"));
     const none = await savedDashboard("admin", world.table("orders"));
-    const { replaces: _, ...anew } = other.draft(byHand);
+    const inNew = (id: string) => {
+      const { replaces: _, ...anew } = other.draft(byHand, { id });
+      return anew;
+    };
     const cases: [string, Record<string, unknown>][] = [
       ["another dashboard's", draft(byHand, { id: other.id })],
       ["one in a collection", draft(byHand, { id: world.ids.questions.native })],
       ["one there is not", draft(byHand, { id: newId() })],
       ["one of a dashboard they may not see", none.draft(byHand)],
-      ["one another dashboard holds, in a new one", anew],
+      ["one another dashboard holds, in a new one", inNew(other.id)],
+      ["one in a collection, in a new one", inNew(world.ids.questions.native)],
     ];
     for (const [what, args] of cases) {
       expect(await toldToAsk("analyst", DRAFTS, "draft_dashboard", args), what).toBeNull();
