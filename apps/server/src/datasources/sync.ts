@@ -15,10 +15,10 @@ import {
   type SyncProgress,
   type TableEdit,
 } from "@novi/core";
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { inIds, inTexts, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
-import { dataSources, fields, syncedCopies, tables } from "../db/schema.ts";
+import { dataSources, fields, jobs, syncedCopies, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { queueProfile } from "../pipeline/profile.ts";
 import type { Services } from "../services.ts";
@@ -1028,8 +1028,8 @@ export const syncKey = (datasourceId: string) => `sync:${datasourceId}`;
 /**
  * Queues a sync of one source now, unless one is already waiting or
  * running; `sooner` (a person asked, or changed what it failed for) brings
- * one that waits to be tried again forward to now. Returns the new job's id,
- * or null when one was already there.
+ * one that waits to be tried again forward to now, and forgets a stop asked
+ * of it before. Returns the new job's id, or null when one was already there.
  */
 export async function queueSync(
   services: Pick<Services, "jobs">,
@@ -1037,10 +1037,23 @@ export async function queueSync(
   datasourceId: string,
   { sooner = false }: { sooner?: boolean } = {},
 ): Promise<string | null> {
-  return services.jobs.enqueue(executor, {
+  const added = await services.jobs.enqueue(executor, {
     kind: "sync",
     payload: { datasourceId },
     dedupeKey: syncKey(datasourceId),
     sooner,
   });
+  if (added === null && sooner) {
+    const waiting = executor
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(and(eq(jobs.dedupeKey, syncKey(datasourceId)), eq(jobs.status, "queued")));
+    await executor
+      .update(syncedCopies)
+      .set({ stopJobId: null })
+      .where(
+        and(eq(syncedCopies.datasourceId, datasourceId), inArray(syncedCopies.stopJobId, waiting)),
+      );
+  }
+  return added;
 }

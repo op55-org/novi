@@ -8132,7 +8132,8 @@ model's group and measure titles and totals. A cell over 4 KiB becomes
 an omission notice before the worker sends the table back. Each of two sending slots has at most one drawing
 worker. Starting it and loading the charts has a minute of its own, since a
 small server takes long over it, and a drawing 15 seconds from when the
-worker begins it (`DRAWING_LIMITS`). It accepts results and settings, checks the static markup again
+worker begins it (`DRAWING_LIMITS`). A worker that fails between two
+drawings is replaced for the next one. It accepts results and settings, checks the static markup again
 before rasterizing, and limits drawings to 8 MiB of SVG and 1216 by
 1920 pixels. The sending caches up to 10 MiB of output by a digest of
 the answer, title, locale and settings. The run id, elapsed time and
@@ -9475,7 +9476,9 @@ startup.
   is seen to change: a server that finds one watches it on its monotonic
   clock for 4 seconds, is refused if it changes, and takes it over (by a
   hard link to the next number, which one of several taking it at once
-  gets) if it does not. The process id and host it names are for messages
+  gets) if it does not. The highest number has the directory: a server
+  held up before it wrote its own gives it back where a higher one is
+  there. The process id and host it names are for messages
   only. A clean stop deletes the lock; the holder checks its lock is still
   its own at each heartbeat, and before any statement once its last
   heartbeat is older than one can be, so one stopped past the watch
@@ -9573,7 +9576,7 @@ startup.
   seconds and 2 minutes, unless its handler says another attempt would
   meet the same failure (`WouldRepeat`): it then fails at once. A sync a
   person asks for, or whose connection they change, does not wait out that
-  pause. How each
+  pause, nor heed a stop asked of the one that waited. How each
   way a run ends is handled is stated once, in `jobs/queue.ts`; for a
   synced source's sync, in `datasources/synced.ts`.
 - `/api/v1/health/live` says the process is up; `/api/v1/health/ready`

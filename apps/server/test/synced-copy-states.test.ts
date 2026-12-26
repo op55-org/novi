@@ -16,6 +16,7 @@ import { WorkingCopy } from "@novi/connectors";
 import { datasourceRoutes, type Json, NoviError, runRoutes } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { syncKey } from "../src/datasources/sync.ts";
 import {
   claimSyncFolder,
   installationId,
@@ -175,6 +176,26 @@ describe("starting a copy over", () => {
       expect(after.copy?.lastRun?.outcome).toBe("published");
     });
   }
+
+  it.each([
+    { asked: "the copy started over", route: datasourceRoutes.startCopyOver },
+    { asked: "a sync", route: datasourceRoutes.sync },
+  ])(
+    "begins $asked though the sync that waited to be tried again was asked to stop",
+    async ({ route }) => {
+      const id = await addLedger();
+      service.refuse = new NoviError("datasource-unavailable", "The ledger did not answer.");
+      await runJobs();
+      expect(await server.services.jobs.pending(server.services.db, syncKey(id))).toMatchObject({
+        status: "queued",
+      });
+      service.refuse = null;
+      await admin.ok(datasourceRoutes.stopSync, { params: { id } });
+      await admin.ok(route, { params: { id } });
+      await runJobs();
+      expect((await detail(id)).copy?.lastRun?.outcome).toBe("published");
+    },
+  );
 
   it("is an administrator's to ask: anyone else is answered alike whether the source is there or not", async () => {
     const id = await addLedger();
