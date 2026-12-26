@@ -25,7 +25,13 @@ declare module "vitest" {
   export interface ProvidedContext {
     /** The MariaDB server of the run (`scripts/mariadb-test-server.mjs`), or why there is none. */
     mariadb: {
-      server: { host: string; port: number; user: string; password: string } | null;
+      server: {
+        host: string;
+        port: number;
+        user: string;
+        password: string;
+        ca: string | null;
+      } | null;
       reason: string | null;
     };
   }
@@ -35,7 +41,8 @@ declare module "vitest" {
 async function open(): Promise<Engine | Lacking> {
   const started = inject("mariadb");
   if (started.server === null) return { lacking: started.reason ?? "No MariaDB server." };
-  return openFamily(MARIADB, mariadb, started.server);
+  const { ca: _, ...server } = started.server;
+  return openFamily(MARIADB, mariadb, server);
 }
 
 export const MARIADB: EngineDescriptor = {

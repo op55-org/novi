@@ -54,10 +54,22 @@ forEachDialect(({ id, dialect }) => {
    * its uses: a deep chain is refused before it is sent.
    */
   const merges = dialect.mergesSubqueries === true;
+  /** Whether it tests a square root's argument before computing it, writing it twice. */
+  const twice = (() => {
+    const root = resolve(
+      tableQuery(id, "orders", {
+        fields: [col("id")],
+        filters: [call(">", [call("sqrt", [col("total")]), lit(0)])],
+      }),
+      metadataFrom(relations(id)),
+    );
+    const { text } = compile(root, dialect, { reportTimeZone: "UTC", weekStart: 1 }).request;
+    return (text.match(/\btotal\b/g)?.length ?? 0) > 1;
+  })();
 
   describe("the statement budget", () => {
     it("computes once a part a dialect writes twice, so a row's expression grows linearly", () => {
-      // A dialect may test a square root's argument before computing it, writing it twice.
+      // Written once, nothing is copied, whatever the planner does.
       let expr: Expr = col("total");
       for (let level = 0; level < 60; level++) expr = call("sqrt", [expr]);
       const resolved = resolve(
@@ -73,19 +85,19 @@ forEachDialect(({ id, dialect }) => {
       );
       expect(ms).toBeLessThan(1000);
       expect(heapMb).toBeLessThan(8);
-      expect(refusals(result)).toEqual(merges ? ["too-large"] : []);
+      expect(refusals(result)).toEqual(merges && twice ? ["too-large"] : []);
       if (result.ok) expect(result.request.text.length).toBeLessThan(100_000);
     });
 
     it("computes an aggregate once, and what is built on it once for each group, or refuses it in milliseconds", () => {
-      // Each square root tests its argument before computing it. Where
+      // A square root may test its argument before computing it. Where
       // arithmetic over the groups is guarded (`Dialect.double`), each level
       // is computed once in a select of its own over the groups, and the
       // statement grows linearly. Elsewhere the step is one select, whose
       // engine computes each distinct aggregate once by itself: each level
       // writes the one below twice, and the question is refused before
-      // memory is spent.
-      const split = dialect.double !== undefined && !merges;
+      // memory is spent, unless the square root writes its argument once.
+      const grows = twice && (dialect.double === undefined || merges);
       let expr: Expr = call("sum", [col("total")]);
       for (let level = 0; level < 60; level++) expr = call("sqrt", [expr]);
       const resolved = resolve(
@@ -98,7 +110,7 @@ forEachDialect(({ id, dialect }) => {
       );
       expect(ms).toBeLessThan(1000);
       expect(heapMb).toBeLessThan(8);
-      expect(refusals(result)).toEqual(split ? [] : ["too-large"]);
+      expect(refusals(result)).toEqual(grows ? ["too-large"] : []);
       if (result.ok) {
         expect(result.request.text.length).toBeLessThan(100_000);
         expect(result.request.text.match(/SUM\(/g)?.length).toBe(1);
