@@ -526,6 +526,11 @@ more, a count ("4 more") that opens them all.
   patterns; popovers and dialogs return focus to what opened them. When
   that is gone (its row was removed), focus goes to the dialog still open
   over the page, or else to the page's main area.
+- A choice in a list that decides which control takes a value (a filter's
+  condition), what is already chosen included, puts the keyboard in that
+  control: the value is typed at once, and Enter adds it. Where the choice
+  needs no value, or none come to choose from, focus returns to the list's
+  button.
 - A select, and a combobox whose list is searched, are told alike, as the
   practices' select-only combobox: named by their label, their value the
   chosen option's label (the placeholder while nothing is chosen),
