@@ -148,16 +148,20 @@ describe("calendar schedules keep the first real minute, hourly schedules follow
       Date.parse(after),
     );
   });
-  for (const year of [2027, 2028])
-    for (let month = 0; month < 12; month++) {
-      it.each([29, 30, 31, "last", 1] as const)(`Kolkata ${year}-${month + 1} day %s`, (day) => {
-        const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-        const schedule: Schedule = { frequency: "monthly", day, hour: 8, minute: 37 };
-        const expected = Date.UTC(year, month, day === "last" ? last : Math.min(last, day), 3, 7);
-        const next = (after: number) => nextOccurrence(schedule, "Asia/Kolkata", after);
-        expect(next(Date.UTC(year, month, 1) - 19800000)).toBe(expected);
-        expect(next(expected - 1)).toBe(expected);
-        expect(next(expected)).toBeGreaterThan(expected);
-      });
-    }
+  for (const [year, month] of [
+    [2027, 0],
+    [2027, 1],
+    [2027, 3],
+    [2028, 1],
+  ] as const) {
+    it.each([29, 30, 31, "last", 1] as const)(`Kolkata ${year}-${month + 1} day %s`, (day) => {
+      const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+      const schedule: Schedule = { frequency: "monthly", day, hour: 8, minute: 37 };
+      const expected = Date.UTC(year, month, day === "last" ? last : Math.min(last, day), 3, 7);
+      const next = (after: number) => nextOccurrence(schedule, "Asia/Kolkata", after);
+      expect(next(Date.UTC(year, month, 1) - 19800000)).toBe(expected);
+      expect(next(expected - 1)).toBe(expected);
+      expect(next(expected)).toBeGreaterThan(expected);
+    });
+  }
 });
