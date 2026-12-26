@@ -547,6 +547,13 @@ more, a count ("4 more") that opens them all.
 
 - Everything works from the keyboard, with a visible focus ring (2 px
   mimosa, or `--on-ink-accent` on a toast, over a 2 px surface gap).
+- Going to another page moves focus to its main area, so it is read from
+  the start; the first page opened leaves focus alone. An address that
+  changes under what a person is on goes nowhere: a search or a tab
+  written into it, or the address a first save gives what it made. Focus,
+  the caret, and a selection stay, and what is typed goes on in the same
+  field. A page that gives the thing on screen its own address says so
+  with `ofSameThing` (`app/shell/keyboard.ts`); the shell does the rest.
 - Controls are native elements or follow the ARIA Authoring Practices
   patterns; popovers and dialogs return focus to what opened them. When
   that is gone (its row was removed), focus goes to the dialog still open

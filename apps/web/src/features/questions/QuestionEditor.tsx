@@ -27,7 +27,7 @@ import {
   templateTags,
 } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
+import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ArrowLeft,
   Code,
@@ -63,6 +63,7 @@ import {
   useSaveMutation,
 } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
+import { ofSameThing } from "../../app/shell/keyboard.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
@@ -219,6 +220,7 @@ export function QuestionEditor({
   place,
   readAddress,
 }: QuestionEditorProps) {
+  const router = useRouter();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -1297,7 +1299,7 @@ export function QuestionEditor({
                     ? draftAddress(keep, kept)
                     : undefined,
               },
-              replace: question === null,
+              ...(question === null ? ofSameThing(router) : {}),
               ignoreBlocker: true,
             });
           }}

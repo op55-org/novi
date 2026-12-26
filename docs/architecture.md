@@ -7953,7 +7953,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   - A page can stay on screen, and take edits, while the next one loads. A
     person who chose to leave during a save is not brought back by its
     answer; what is changed on a new dashboard's page after its first save
-    was sent is kept until the dashboard's own page shows it.
+    was sent is kept until the dashboard's own page shows it, with the panel
+    and the text cards that were open. Where the keyboard is then is in the
+    [design guide](design.md#accessibility).
   - A toast's action that needs the screen it was offered on, such as Undo
     of a change to the data model, goes when that screen does (`until`).
   When someone else saved first, the person

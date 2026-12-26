@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Outlet, useMatchRoute, useNavigate, useRouterState } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { apiQuery, useMe } from "../../api/index.ts";
 import { NewCollectionDialog } from "../../features/collections/dialogs.tsx";
 import { collectionIdFromParam, collectionParam } from "../../features/collections/items.tsx";
@@ -24,6 +24,7 @@ import { NARROW, PHONE, useMediaQuery } from "../media.ts";
 import { AdminSidebar } from "./AdminSidebar.tsx";
 import { ShellContext, type ShellContextValue } from "./context.ts";
 import { Header } from "./Header.tsx";
+import { useKeyboard } from "./keyboard.ts";
 import { SearchPalette } from "./SearchPalette.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 
@@ -65,9 +66,19 @@ export function Shell() {
     return me.user.personalCollectionId;
   }, [viewing, queryClient, me]);
 
+  const main = useRef<HTMLElement>(null);
+  // The phone's menu holds focus until it is gone. Closed by going somewhere, it hands focus to
+  // the page; by the person, to the button that opened it.
+  const wentFromDrawer = useRef(false);
+  const keyboard = useKeyboard(main, () => {
+    wentFromDrawer.current = drawerOpen && phone;
+    setDrawerOpen(false);
+  });
+
   const value = useMemo<ShellContextValue>(
     () => ({
       crumbsTarget,
+      keyboard,
       collapsed: narrow && !phone,
       uploadStart,
       newUpload: () => {
@@ -81,21 +92,8 @@ export function Shell() {
       newDashboard: (collectionId) =>
         setCreating({ kind: "dashboard", in: collectionId ?? defaultPlace() }),
     }),
-    [crumbsTarget, narrow, phone, defaultPlace, navigate, uploadStart],
+    [crumbsTarget, keyboard, narrow, phone, defaultPlace, navigate, uploadStart],
   );
-
-  // A new page: close the drawer, and move focus to the page so assistive
-  // technology starts reading there (not on the first load).
-  const main = useRef<HTMLElement>(null);
-  const first = useRef(true);
-  useEffect(() => {
-    setDrawerOpen(false);
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    main.current?.focus({ preventScroll: true });
-  }, [pathname]);
 
   const sidebar = admin ? <AdminSidebar /> : <Sidebar />;
 
@@ -127,7 +125,12 @@ export function Shell() {
             ref={drawer}
             className="app-drawer"
             aria-describedby={undefined}
-            onCloseAutoFocus={returnFromDrawer}
+            onCloseAutoFocus={(event) => {
+              if (!wentFromDrawer.current) return returnFromDrawer(event);
+              wentFromDrawer.current = false;
+              event.preventDefault();
+              main.current?.focus({ preventScroll: true });
+            }}
             // Start on the drawer itself, not its close button, whose tooltip would open.
             onOpenAutoFocus={(event) => {
               event.preventDefault();

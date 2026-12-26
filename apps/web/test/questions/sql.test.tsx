@@ -727,6 +727,13 @@ describe("a new SQL query", () => {
       tags: [{ name: "status", kind: "value", type: "text" }],
     });
     await waitFor(() => expect(tab.router.state.location.pathname).toMatch(/^\/question\/0193b/));
+    // The dialog held the keyboard until then. It is on the page now, and not in the SQL.
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("main")));
+    await user.keyboard("x");
+    expect((await sqlEditor()).state.doc.toString()).toBe(
+      "SELECT id FROM orders [[WHERE status = {{status}}]]",
+    );
   });
 });
 
