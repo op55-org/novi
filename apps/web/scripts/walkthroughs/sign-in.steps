@@ -104,14 +104,15 @@
   click=role=dialog[name="Add"] >> role=button[name="10 rows"]
   expect=role=button[name="Save changes"]
   settle
-  # The next change is ready to be made as the session ends, before anything else the page asks.
+  # The next change is made while the session lasts, and its run is held until it has ended.
+  api-hold=**/api/v1/**/run*
   click=role=button[name=/^Row limit/]
-  expect=role=dialog[name="Row limit"] >> role=button[name="100 rows"]
-  settle
+  click=role=dialog[name="Row limit"] >> role=button[name="100 rows"]
+  expect=role=button[name=/^Row limit: .*100/]
   expect-error=**/api/v1/**
   eval=(async () => { const ended = await fetch("/api/v1/auth/sign-out-everywhere", { method: "POST", headers: { "X-Novi-Request": "1" } }); if (!ended.ok) throw new Error(`Ending the session: ${ended.status}`); })()
-  # The next request, the run of the change, finds the session over.
-  click=role=dialog[name="Row limit"] >> role=button[name="100 rows"]
+  # The run finds the session over, where nothing the page asks by itself found it first.
+  online=**/api/v1/**/run*
   expect=text=Your session ended. Sign in to go on.
   expect=text=Your unsaved changes are kept.
   shot=13-session-ended
