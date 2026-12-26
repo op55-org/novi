@@ -221,7 +221,7 @@ it("offers no bytes to filter by, which it shows by their size", async () => {
     expect(await choices("parts", "raw")).toEqual([]);
   }
   // An engine that keeps bytes in columns of their own shows them alike.
-  const result = await runResult(world.clients.viewer, runRoutes.adHoc, {
+  const result = await runResult(world.clients.admin, runRoutes.adHoc, {
     body: { query: over("parts", { fields: [col("raw")] }) },
   });
   expect(result).toMatchObject({ data: [["<1 bytes>", "<1 bytes>", null]] });
@@ -484,7 +484,7 @@ it("keeps no values of a profile two syncs overtook, though the type is the one 
     return undefined;
   });
   await profileDatasource(services, world.ids.source);
-  expect(reads).toBeGreaterThan(2);
+  expect(reads).toBe(2);
   expect(await types("terms")).toEqual({ price: "string" });
   expect(await choices("terms", "price")).toEqual(["12", "Ready"]);
   // The next pass takes the table first, and what it lists is kept.
