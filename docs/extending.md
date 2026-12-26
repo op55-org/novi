@@ -1462,7 +1462,9 @@ covers. What most often needs care:
   of it, `placeholders.paths`, and which `:name` numbers a value in Novi's
   own statements, `placeholders.numbered`), comments (`--` and whether it
   needs a space after it, `#`, nested `/* */`, and comments the server
-  runs, `/*! … */`), and what its text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is
+  runs, `/*! … */`), how it reads a name without quotes
+  (`identifierCase`: as written, in small letters, in capitals, or in any
+  case), and what its text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is
   plain data, one declaration for each language, read by everything that
   reads the language's text: the template reader of `@novi/query`, which
   finds tags outside strings, names, and comments; the driver's statement
@@ -1693,6 +1695,7 @@ hash join instead of a lookup by an ordinary index.
 | MariaDB | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. DATETIME and TIMESTAMP stay separate, including precision. |
 | MySQL | Whole numbers of like sign, identical decimals, VARBINARY, matching BIT(1) or TINYINT(1). Text and varchar require known utf8mb4 on both ends. No temporal keys. |
 | Redshift | Whole numbers, booleans, dates, identical decimals with specified precision and scale, and timestamps of the same zone kind. No text or floating keys. |
+| Snowflake | Whole numbers, identical decimals, text by its bytes whatever its collation, UUID by value, booleans, dates, and timestamps of the same zone kind. No floating keys. |
 | Databricks | Whole numbers, booleans, dates, identical decimals, timestamps of the same zone kind, and `STRING` of the default collation, which compares by bytes. No text of another collation, `CHAR`, or `VARCHAR`, and no floating keys. |
 | Trino, Amazon Athena | Whole numbers, like doubles, booleans, dates, varchar by value, UUID by value, and identical decimals and timestamps. |
 
@@ -1701,7 +1704,7 @@ let ordinary equality serve the index alongside the byte comparison.
 
 Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite, ClickHouse, Trino and
 Athena qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
-MySQL, Redshift, Databricks, Trino and Athena declarations need verification against those servers.
+MySQL, Redshift, Snowflake, Databricks, Trino and Athena declarations need verification against those servers.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
@@ -1912,6 +1915,41 @@ What InfluxDB taught, beside the others' answers:
 | Where are keys and estimates? | `information_schema`; files in `system.parquet_files`, partitioned by time and sorted by tags | Partition key and main time column `time`, sort key the tags and `time`; row estimates from the files |
 | How does a deleted table look? | Listed as `name-YYYYMMDDTHHMMSS` until removed, which a table may be named too; marked `deleted` in `_internal`'s `system.tables` | Left out by the catalog's mark, never by its name; listed where the token may not read `_internal` |
 
+What Snowflake taught, from its documentation alone, beside the others'
+answers:
+
+| Ask | Snowflake | Novi |
+| --- | --- | --- |
+| Which interface can a service speak without a client library? | The SQL API: JSON over HTTPS, one host for statements and rows. It sets only a dozen session parameters | The SQL API; the dialect relies on `timezone` alone |
+| Can a statement be stopped before it answered? | By its handle, which the API gives once a statement is submitted to run on its own | `async=true` always, then asked after with growing waits and no connection held |
+| What if the request that submits it is lost? | A `requestId` sent again with `retry=true` does not run it twice | One id a statement, sent again a few times |
+| Does refusing to cancel mean it still runs? | It does not say: a statement that ended is refused as one that is not there | Its status is asked for, and decides where it names this statement as over; otherwise the place is held until the statement's own time limit |
+| How is a large result sent? | In partitions of one JSON document each, all but the first compressed | Read by a scanner a row at a time (`answer.ts`), up to the run's own limits, and held until the partition has said whose it is (`rows.ts`) |
+| Can an answer of status 200 be wrong? | It names the statement, a code, and the rows of each partition, the first two after the rows | All three are checked, and nothing may be given twice or follow the end (`result.ts`): a mismatch is a refusal, not a result. Every part is parsed, one nothing is made of too, so that none hides what follows it |
+| Can a partition be the wrong one? | A later one describes nothing, by one page, and the whole result, by another's example | Asked for by number, each once; one that does describe the result has to have its columns, and rows that none before it had |
+| What does "not found" say of a statement? | That it is not known, be it over, or accepted and not yet started | Nothing: it is asked for again until the statement's own time limit |
+| What does a name without quotes mean? | The name in capitals | `identifierCase: "upper"`, so completion and `{{table}}` write quotes where a name needs them |
+| Are names compared alike everywhere? | The API's `role`, `warehouse`, and `database` are case-sensitive, where `USE` is not | The form lists them; a connection is refused until its session is seen to have the ones it names |
+| Can a setting change what quotes mean? | `QUOTED_IDENTIFIERS_IGNORE_CASE` | Seen by a column's own name before a connection is used, and refused |
+| Does the role bound all a statement can read? | Not the results of the user's own earlier statements, kept for 24 hours (`RESULT_SCAN`) | A user for each reach, documented; a statement naming it is refused as a first lock |
+| Do strings end where others' do? | A backslash escapes; `$$…$$` has no tag, so `$a$ … $a$` is no string | Declared; a tagged dollar quote and `//` are refused, since Novi and Snowflake could read them differently |
+| How does a result write its times? | Described two ways, as seconds and as nanoseconds, which near 1970 look alike; a statement may set the format | One form asked for with every statement, and no other read (`TIME_FORMATS`) |
+| Can one statement hold another that writes? | `->>` pipes one into the next; `WITH … AS PROCEDURE … CALL` | Both refused |
+| What do products of decimals keep? | At most 12 places, or the larger operand's, rounded | Computed as `DECFLOAT` where they would lose any |
+| What does a quotient of decimals keep? | Six places more than the dividend has, up to 12 | Both cast to doubles, constants too, which are bound as `NUMBER`s |
+| Does its widest exact type fail past its digits? | `NUMBER` does; `DECFLOAT` rounds to 38 | Sums, differences, products, and totals of a `DECFLOAT` column are refused before they run |
+| What is a number bound as? | `FIXED` holds 38 digits; `REAL` takes an exponent | By the kind the compiler gave it: a double is a `REAL` though it is whole |
+| What type has a choice among numbers of different places? | Not documented; `ROUND` to two places gives a number of two | Each is cast to the most places of any before one is chosen |
+| How does it round a double? | "A floating point number might not round as expected" | As its 15 significant digits, a small one's too (`shown-doubles.ts`) |
+| Do session parameters change functions? | `WEEK_START` changes `DATE_TRUNC('week')` and `DAYOFWEEK`; `TIMESTAMP_TYPE_MAPPING` changes what `TIMESTAMP` is | ISO days; full type names |
+| Which `CONVERT_TIMEZONE`? | Two arguments give a `TIMESTAMP_TZ`; three convert readings, undocumented at a clock change | Three arguments, from UTC only |
+| Does a collation change answers? | A column may have one that sets aside case, accents, or blanks; many text functions then refuse it; and the catalog does not say which have one (`COLLATION_NAME` is "not applicable") | Every text column is read through `COLLATE(column, '')` (`storedRead`), so no row policy lets through a value it does not name |
+| Are keys enforced? | In hybrid tables only | `primaryKey` there, `declaredPrimaryKey` elsewhere |
+| Does listing tables cost anything? | `INFORMATION_SCHEMA` needs a running warehouse and refuses unselective queries; `SHOW` needs none, and stops at 10,000 rows without a word | Views by schema and page; `SHOW` for keys, left out where it may have stopped; the cost documented |
+| How is a listing known to be whole? | An answer may say it holds only part (`391908`) | Refused, as is a page that does not follow the last: what a sync does not see it takes to be gone. One table whose columns cannot be read is found by halves and listed as `unread` |
+| What is a foreign key of several columns? | A row for each column, numbered within the key | No link: one of its columns alone joins rows the key keeps apart |
+| What does a warehouse bill? | Time, a minute at least | `billsByRead: false`; the bounds are the warehouse's own, documented |
+
 What Databricks' documentation taught, none of it run against a warehouse:
 
 | Ask | Databricks SQL | Novi |
@@ -1992,8 +2030,9 @@ An engine that cannot start here runs the compiler's suites on another
 with stand-ins: Redshift's run on PGlite with SQL functions that imitate
 the Redshift functions PostgreSQL lacks, each linked to the documentation
 of the one it imitates, and a rewrite of the syntax PostgreSQL cannot
-parse (`packages/sql/test/redshift-stand-ins.ts`). Trino's run on DuckDB
-the same way (`packages/sql/test/engines/trino-stand-ins.ts`). Such an
+parse (`packages/sql/test/redshift-stand-ins.ts`). Trino's and
+Snowflake's run on DuckDB the same way
+(`packages/sql/test/engines/trino-stand-ins.ts`, `snowflake-stand-ins.ts`). Such an
 engine's descriptor (`engines/redshift.ts`, `engines/trino.ts`) marks it
 `standIn`, so suites that measure a planner leave it out, and it runs on a
 real server when a URL is given. What only the real engine can show goes in
@@ -2056,7 +2095,8 @@ The fixture is the same everywhere, in the engine's `schema`:
 
 The rest of `Engine` is the means for each check, or the reason it
 cannot be observed: `param` (its placeholder), `slowQuery`, `manyRows`,
-`wideRows`, `denseRows`, `engineLimit` (how to read its own time limit),
+`wideRows`, `denseRows`, `engineLimit` (how to read its own time limit,
+or why no statement can),
 `comments`, `wideDecimals`, `createdAt` (how `orders.created_at` is
 stored), `declaresKeys`, `typesDemo` and `listing` (for a fixture of
 another shape), `failures` (settings that fail, with the code and words
@@ -2089,6 +2129,13 @@ Without one of these, its tests are skipped with a message saying so. MySQL runs
 Redshift runs on a cluster named by `NOVI_TEST_REDSHIFT_URL`
 ([Connecting Redshift](running.md#amazon-redshift)), and otherwise on
 PGlite with stand-ins; its conformance suite is skipped without one.
+Snowflake runs on an account named by `NOVI_TEST_SNOWFLAKE_URL`
+([Connecting Snowflake](running.md#snowflake)), and otherwise on DuckDB
+with stand-ins. Its conformance suite runs on a stand-in for its SQL API
+(`packages/connectors/test/support/snowflake-standin.ts`), which checks
+each request as the service's reference says and answers from a script,
+on a thread of its own: the suite measures what the driver's thread
+holds.
 Trino's compiler suites run on a server named by `NOVI_TEST_TRINO_URL`
 ([Trino](running.md#trino)), and otherwise on DuckDB with stand-ins. Its
 conformance suite runs on a stand-in for its coordinator
@@ -2132,6 +2179,7 @@ export NOVI_TEST_MARIADB=/path/to/mariadb          # optional: MariaDB's, from a
 export NOVI_TEST_INFLUXDB=/path/to/influxdb3       # optional: InfluxDB's, from its release archive
 export NOVI_TEST_MYSQL_URL=mysql://…               # optional: MySQL's, on a server
 export NOVI_TEST_REDSHIFT_URL=postgres://…         # optional: Redshift's, on a cluster
+export NOVI_TEST_SNOWFLAKE_URL=snowflake://…       # optional: Snowflake's, on an account
 export NOVI_TEST_DATABRICKS_URL=https://…          # optional: Databricks', on a warehouse
 export NOVI_TEST_TRINO_URL=http://…                # optional: Trino's, on a server
 pnpm --filter @novi/connectors test                # the drivers
@@ -2142,7 +2190,7 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 
 An engine that cannot run here is checked as SQL text, through the code
 it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
-(Redshift's functions, Databricks' API, Trino, Athena), and declares
+(Redshift's functions, Databricks' API, Snowflake's, Trino, Athena), and declares
 `experimental: true` until its suites have run against a server: the form that offers it then says **Experimental** beside
 its name. A synced kind declares the same until it has read its service.
 

@@ -93,6 +93,10 @@ export interface ConformanceInstance {
  * - `orders (id, customer_id -> customers.id, total, created_at)`: 3 rows;
  *   the reference is a foreign key where the engine has them.
  * - `big_orders`: a view of orders with `total > 100`.
+ * - `branches (region, number)` and `visits (id, region, branch)`, no rows
+ *   in either, where the driver reports foreign keys
+ *   (`capabilities.foreignKeys`): `(region, number)` is the key of the
+ *   first, and `(region, branch)` of the second refers to it.
  * - `types_demo`: one row of every base type and one row of nulls, below.
  */
 export interface Engine {
@@ -124,7 +128,8 @@ export interface Engine {
   denseRows(count: number): string;
   /**
    * A statement that returns the engine's own time limit for the statement
-   * running it, in milliseconds; or why there is none.
+   * running it, in milliseconds; or why there is none, or, for an engine
+   * that has one (`capabilities.limits.time`), why no statement can say it.
    */
   engineLimit: string | Lacking;
   /** The schema the fixture's tables are in; null where the engine has none. */
@@ -1279,6 +1284,27 @@ export function describeConformance(
       expect(rest.slice(-(listed.length - 1))).toEqual(listed.slice(1).map(key));
     });
 
+    it("offers no link for a column of a foreign key of several", async (context) => {
+      if (!engine.driver.capabilities.foreignKeys) {
+        context.skip("The driver reports no foreign keys (capabilities.foreignKeys)");
+        return;
+      }
+      const tables: IntrospectedTable[] = [];
+      for await (const page of connection.introspect()) tables.push(...page);
+      const visits = tables.find(
+        ({ schema, name }) => schema === engine.schema && name === "visits",
+      );
+      expect(visits?.columns.map((column) => column.name)).toEqual(["id", "region", "branch"]);
+      // A link holds one column, and one alone matches every branch of a region.
+      expect(visits?.foreignKeys).toEqual([]);
+      const branches = tables.find(
+        ({ schema, name }) => schema === engine.schema && name === "branches",
+      );
+      // Both columns are its key, which neither is by itself.
+      const keyed = branches?.columns.map((key) => key.primaryKey || key.declaredPrimaryKey);
+      expect(keyed).toEqual([true, true]);
+    });
+
     it("lists tables and views with columns, keys, and foreign keys", async (context) => {
       const tables: IntrospectedTable[] = [];
       for await (const page of connection.introspect()) tables.push(...page);
@@ -1461,11 +1487,13 @@ export function describeConformance(
     });
 
     it("sets the engine's own time limit a little above the run's, where it has one", async (context) => {
-      expect(!isLacking(engine.engineLimit)).toBe(engine.driver.capabilities.limits.time);
+      const { time } = engine.driver.capabilities.limits;
       if (isLacking(engine.engineLimit)) {
-        context.skip(engine.engineLimit.lacking);
+        if (!time) context.skip(engine.engineLimit.lacking);
+        await notObserved(context, "the engine's own time limit", engine.engineLimit);
         return;
       }
+      expect(time).toBe(true);
       const result = await rowsOf(await run(connection, engine.engineLimit, [], [], 10_000));
       const limit = Number(at(result.columns[0]?.data, 0));
       expect(limit).toBeGreaterThan(10_000);

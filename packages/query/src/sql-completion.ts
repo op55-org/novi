@@ -15,6 +15,7 @@ export interface SqlCompletion {
 }
 
 const lower = (name: string) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+const upper = (name: string) => name.replace(/[a-z]/g, (letter) => letter.toUpperCase());
 const clauses = new Set(
   "as where group order having limit offset join left right inner outer full cross on using union except intersect natural window fetch for qualify".split(
     " ",
@@ -32,7 +33,12 @@ export function sqlCompletion(
   syntax: NativeSyntax,
 ): SqlCompletion | undefined {
   const tokens: Token[] = [];
-  const bare = (name: string) => (syntax.identifierCase === "lower" ? lower(name) : name);
+  const bare = (name: string) =>
+    syntax.identifierCase === "lower"
+      ? lower(name)
+      : syntax.identifierCase === "upper"
+        ? upper(name)
+        : name;
   let offset = 0;
   let protectedPosition = false;
   const ordinary = (end: number) => {
