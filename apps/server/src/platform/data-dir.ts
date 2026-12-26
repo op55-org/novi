@@ -249,9 +249,22 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
   let watched: { generation: number; text: string; mtimeMs: number; since: number } | null = null;
   let path: string | null = null;
 
+  /** Just before the lock was written: what this process may write under it counts from here. */
+  let placed = momentNow();
+  /**
+   * Writes the lock `next`, and keeps it only while it is the newest: this
+   * process may have been held up since it chose the name, and find it free
+   * because others took the directory meanwhile and tidied it away. Whoever
+   * tidies holds a newer lock, placed before the older ones went.
+   */
   const place = async (next: string): Promise<boolean> => {
     await options.beforePlace?.();
-    return writeWhole(next, mine, "link", write);
+    placed = momentNow();
+    if (!(await writeWhole(next, mine, "link", write))) return false;
+    const [newest] = await lockFiles(dir);
+    if (newest?.path === next) return true;
+    await unlink(next).catch(() => {});
+    return false;
   };
 
   while (path === null) {
@@ -307,9 +320,10 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
   }
 
   const own = path;
-  for (const older of await lockFiles(dir)) {
-    if (older.path !== own) await unlink(older.path).catch(() => {});
-  }
+  // Those before this one, never one placed after it: whoever placed that has the directory.
+  const found = await lockFiles(dir);
+  const at = found.findIndex((each) => each.path === own);
+  for (const older of at < 0 ? [] : found.slice(at + 1)) await unlink(older.path).catch(() => {});
 
   const lost =
     options.onLost ??
@@ -324,7 +338,7 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
   let lostReason: string | null = null;
   let timer: NodeJS.Timeout | null = null;
   /** When the last heartbeat that was written began: a contender's watch cannot end before it plus `watchMs`. */
-  let confirmed = momentNow();
+  let confirmed = placed;
   /** How long after `confirmed` this process may still write without looking: a margin short of `watchMs`. */
   const freshMs = watchMs - heartbeatMs;
 

@@ -421,6 +421,43 @@ describe("the data directory's lock", () => {
     ]);
   });
 
+  it.each([
+    { found: "no lock", stale: 0 },
+    { found: "an abandoned one", stale: 1 },
+  ])(
+    "is not taken by a process that found $found, and was held up while two others took it",
+    async ({ stale }) => {
+      const dir = await temp();
+      if (stale > 0) await abandonedLock(dir, `novi.lock.${stale}`, 999_999_999);
+      let placing!: () => void;
+      let goOn!: () => void;
+      const about = new Promise<void>((resolve) => {
+        placing = resolve;
+      });
+      const free = new Promise<void>((resolve) => {
+        goOn = resolve;
+      });
+      const heldUp = openDataDirectory(dir, KEY, memoryLogger(), {
+        ...CONTENDED,
+        beforePlace: () => {
+          placing();
+          return free;
+        },
+      });
+      const refused = expect(heldUp).rejects.toThrow(/is still changing/);
+      await about;
+      // One took the name it is about to write, and died; the next holds the directory, tidied.
+      await abandonedLock(dir, `novi.lock.${stale + 1}`, 999_999_998);
+      const holder = await openDataDirectory(dir, KEY, memoryLogger(), CONTENDED);
+      expect(await locks(dir)).toEqual([`novi.lock.${stale + 2}`]);
+      goOn();
+      await refused;
+      expect(await locks(dir)).toEqual([`novi.lock.${stale + 2}`]);
+      await holder.held();
+      await holder.release();
+    },
+  );
+
   it("leaves no temporary file behind when a heartbeat cannot be written whole", async () => {
     const dir = await temp();
     let full = false;
