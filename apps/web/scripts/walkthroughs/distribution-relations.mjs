@@ -252,6 +252,30 @@ async function step(figure, what) {
 }
 
 /**
+ * Whether two pictures show a drawing alike. Chrome smooths an edge a
+ * little otherwise when it paints a part of the page again (by up to 30 of
+ * 255); a mark that moved a pixel or took another color differs by more.
+ */
+const alike = async (page, one, other) =>
+  one.equals(other) ||
+  page.evaluate(
+    async (pictures) => {
+      const [a, b] = await Promise.all(
+        pictures.map(async (picture) => {
+          const bytes = Uint8Array.from(atob(picture), (each) => each.charCodeAt(0));
+          const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+          canvas.drawImage(bitmap, 0, 0);
+          return canvas.getImageData(0, 0, bitmap.width, bitmap.height);
+        }),
+      );
+      if (a.width !== b.width || a.height !== b.height) return false;
+      return a.data.every((value, at) => Math.abs(value - b.data[at]) <= 48);
+    },
+    [one.toString("base64"), other.toString("base64")],
+  );
+
+/**
  * A drawing's picture once two in a row are the same; given the one from
  * `before` a change, once they are another, or as they are when they stay it.
  */
@@ -260,7 +284,7 @@ async function still(figure, before) {
   for (let tries = 0; tries < 30; tries++) {
     await figure.page().waitForTimeout(100);
     const next = await figure.screenshot();
-    if (next.equals(last) && !before?.equals(next)) break;
+    if (next.equals(last) && !(before && (await alike(figure.page(), before, next)))) break;
     last = next;
   }
   return last;
@@ -332,7 +356,7 @@ async function onQuestion(page, type, id) {
   await choose(page, type.setting);
   if (type.changed) await described(figure, type.changed, `${type.name}, changed`);
   assert.ok(
-    !picture.equals(await still(figure, picture)),
+    !(await alike(figure.page(), picture, await still(figure, picture))),
     `${type.name} is drawn the same after its setting changed`,
   );
   await shot(page, `${type.name}-4-setting`);
@@ -484,10 +508,13 @@ async function walk() {
     await described(large, /Network of/, "The network, expanded on a tablet");
     const drawn = await still(large);
     await swipe(held, large);
-    assert.ok(drawn.equals(await still(large)), "A swipe moved the network");
+    assert.ok(await alike(held, drawn, await still(large)), "A swipe moved the network");
     await large.tap();
     await dialog.getByRole("button", { name: "Zoom in", exact: true }).tap();
-    assert.ok(!drawn.equals(await still(large, drawn)), "Zoom in moved nothing of the network");
+    assert.ok(
+      !(await alike(held, drawn, await still(large, drawn))),
+      "Zoom in moved nothing of the network",
+    );
     await shot(held, "dashboard-5-tablet-network-moved");
     await context.close();
   });
