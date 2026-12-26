@@ -1130,7 +1130,8 @@ function lineFaults(
     const pixels =
       position === undefined ? undefined : placePixels(options, result, position, "x", table);
     if (pixels === undefined) {
-      faults.push("a line's places cannot be read");
+      // A line with no row that has a place, and nothing drawn, has none to read.
+      if (points.length > 0) faults.push("a line's places cannot be read");
       continue;
     }
     // Each series' line, told by its color, against its own rows' values at their places.

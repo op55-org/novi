@@ -206,10 +206,12 @@ describe("the same pivot of the whole answer in the page and in windows", () => 
       expect(pair.remote.totals).toBeNull();
       expect(pair.remote.rows[0]?.[2]).toBe("Several values");
       expect(pair.remote).toEqual(pair.local);
-      // Several values are no one record's, so a click opens the cell's groupings.
+      // Several values are no one record's, so a click says none: it is of every record of the cell.
       const [here, there] = pair.clicks(0, 2);
       expect(there).toEqual(here);
-      expect(there).toHaveLength(2);
+      expect(there).toHaveLength(3);
+      expect(there?.at(-1)).toMatchObject({ column: "rate", whole: true });
+      expect(there?.at(-1)).not.toHaveProperty("value");
     } finally {
       pair.close();
     }
@@ -282,8 +284,8 @@ describe("the same pivot of the whole answer in the page and in windows", () => 
       expect(pair.remote).toEqual(pair.local);
       for (let r = 0; r < pair.local.rows.length; r++)
         for (let i = 0; i < pair.local.titles.length; i++) {
-          const [here, there] = pair.clicks(r, i);
-          expect(there, `row ${r} column ${i}`).toEqual(here);
+          const [here = [], there] = pair.clicks(r, i);
+          expect(there, `row ${r} column ${i}`).toEqual(unlisted(here));
         }
     } finally {
       pair.close();
@@ -367,7 +369,12 @@ describe("what a cell the grid holds says and opens", () => {
     const { model, drawing } = pair;
     try {
       const before = [0, 1, 2].map((row) => pair.clicks(row, 1)[1]);
-      expect(before.map((click) => click?.length)).toEqual([3, 3, 2]);
+      // The last is of two records, so it says no value of one.
+      expect(before.map((click) => click?.map((one) => "value" in one))).toEqual([
+        [true, true, true],
+        [true, true, true],
+        [true, true, false],
+      ]);
       await toTheEnd(pair);
       const at = { rowIndex: 0, column: model.columnLayout[1]?.id ?? "" };
       expect(model.row(0).kind).toBe("placeholder");
@@ -600,6 +607,7 @@ describe("what a remote pivot can show", () => {
             kind: "row",
             values: { down: key, across: key, amount: values.indexOf(key) + 1 },
             column: "amount",
+            every: true,
           });
         }
       }
