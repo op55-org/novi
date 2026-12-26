@@ -6,6 +6,7 @@ import {
   isNoviError,
   NoviError,
   questionRoutes,
+  ROOT_COLLECTION_ID,
   searchRoutes,
   trashRoutes,
 } from "@novi/core";
@@ -13,7 +14,14 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiKey, call } from "../../api/index.ts";
-import { type Conflict, SavingDialog, shortValues, useSubmit } from "../../app/saving.tsx";
+import {
+  type Conflict,
+  lateLine,
+  SavingDialog,
+  shortValues,
+  useSayEnded,
+  useSubmit,
+} from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -21,12 +29,16 @@ import {
   DialogError,
   DialogFooter,
   Field,
+  Link,
   serverFieldErrors,
   TextArea,
   TextField,
-  useToast,
 } from "../../ui/index.ts";
-import { CollectionPicker } from "./CollectionPicker.tsx";
+import {
+  CollectionPicker,
+  type PickedCollection,
+  useShownCollection,
+} from "./CollectionPicker.tsx";
 import { collectionParam } from "./items.tsx";
 import { ThereLines, useMovePreview } from "./preview.tsx";
 
@@ -94,7 +106,31 @@ export interface NewCollectionDialogProps {
   onCreated?: (collection: Collection) => void;
 }
 
-/** Makes a collection: a name, a sentence about it, and where it goes. */
+/**
+ * Said when nothing answers what was sent to make something (`Dialog`'s
+ * `late`): it may be there by now, and the way to look, in a tab of its
+ * own, leaves what was typed where it is.
+ */
+export function MayBeMade({ name, in: collectionId }: { name: string; in: string | null }) {
+  return (
+    <>
+      {t("There is no answer yet. “{name}” may have been created.", { name: name.trim() })}{" "}
+      <Link
+        to="/collection/$id"
+        params={{ id: collectionParam(collectionId ?? ROOT_COLLECTION_ID) }}
+        target="_blank"
+      >
+        {t("Look before you create it again")}
+        <span className="visually-hidden"> {t("(opens in a new tab)")}</span>
+      </Link>
+    </>
+  );
+}
+
+/**
+ * Makes a collection: a name, a sentence about it, and where it goes, which
+ * is a collection the dialog shows by its name and who can open it.
+ */
 export function NewCollectionDialog({
   open,
   onOpenChange,
@@ -103,11 +139,13 @@ export function NewCollectionDialog({
 }: NewCollectionDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const toast = useToast();
+  const say = useSayEnded();
   const create = useSubmit();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [parent, setParent] = useState<string | null>(parentId);
+  const [picked, setPicked] = useState<PickedCollection | null>(null);
+  const place = useShownCollection(open ? parent : null, picked);
   const [tried, setTried] = useState(false);
 
   // Each opening starts empty, in the place it was opened for.
@@ -116,6 +154,7 @@ export function NewCollectionDialog({
       setName("");
       setDescription("");
       setParent(parentId);
+      setPicked(null);
       setTried(false);
     }
   }, [open, parentId]);
@@ -128,39 +167,38 @@ export function NewCollectionDialog({
   const nameError =
     tried && name.trim() === "" ? t("A name is needed.") : bodyError(create.error, "name");
   const parentError =
-    tried && parent === null
+    tried && !place.reading && place.shown === null
       ? t("Choose where the collection goes.")
       : bodyError(create.error, "parentId");
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (name.trim() === "" || parent === null) return;
+    if (name.trim() === "" || parent === null || place.shown === null) return;
     const body = {
       name: name.trim(),
       description: description.trim() || null,
       parentId: parent,
     };
+    // Sent again once its answer was late: whatever the first one made is told when it answers.
+    if (create.late) create.end();
     void create.run(() => call(collectionRoutes.create, { body }), {
       settle: () => invalidateContent(queryClient),
       done: (collection) => {
         close();
         onCreated?.(collection);
       },
-      doneAfterLeaving: (collection) => {
+      left: (end) => {
         void invalidateContent(queryClient);
-        toast({
-          tone: "success",
-          title: t("Created “{name}”", { name: collection.name }),
-          action: {
-            label: t("Open"),
-            onAction: () =>
-              void navigate({
-                to: "/collection/$id",
-                params: { id: collectionParam(collection.id) },
-              }),
+        say(
+          {
+            saved: ({ name }) => t("Created “{name}”", { name }),
+            open: ({ id }) =>
+              void navigate({ to: "/collection/$id", params: { id: collectionParam(id) } }),
+            failed: t("Novi could not create “{name}”", { name: body.name }),
           },
-        });
+          end,
+        );
       },
     });
   };
@@ -170,6 +208,8 @@ export function NewCollectionDialog({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("New collection")}
+      held={create.busy}
+      late={create.late ? <MayBeMade name={name} in={parent} /> : null}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={nameError} required>
@@ -188,14 +228,27 @@ export function NewCollectionDialog({
           />
         </Field>
         <Field label={t("Where it goes")} error={parentError} required>
-          <CollectionPicker value={parent} onValueChange={setParent} />
+          <CollectionPicker
+            value={parent}
+            onValueChange={(id, chosen) => {
+              setParent(id);
+              setPicked(chosen);
+            }}
+          />
         </Field>
         <DialogError
           error={create.error && !nameError && !parentError ? withWhoCanChange(create.error) : null}
         />
         <DialogFooter>
-          <Button onClick={close}>{t("Cancel")}</Button>
-          <Button type="submit" variant="primary" loading={create.busy}>
+          <Button data-while-held="" onClick={close}>
+            {t("Cancel")}
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={(create.busy && !create.late) || place.reading}
+            data-while-held={create.late ? "" : undefined}
+          >
             {t("Create collection")}
           </Button>
         </DialogFooter>
@@ -239,7 +292,7 @@ export function RenameCollectionDialog({
 }: RenameDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const toast = useToast();
+  const say = useSayEnded();
   const save = useSubmit();
   const [base, setBase] = useState<RenameBase>(() => renameBase(collection));
   const [name, setName] = useState(collection.name);
@@ -313,20 +366,17 @@ export function RenameCollectionDialog({
           close();
           onRenamed?.(saved);
         },
-        doneAfterLeaving: (saved) => {
+        left: (end) => {
           void invalidateContent(queryClient);
-          toast({
-            tone: "success",
-            title: t("Saved “{name}”", { name: saved.name }),
-            action: {
-              label: t("Open"),
-              onAction: () =>
-                void navigate({
-                  to: "/collection/$id",
-                  params: { id: collectionParam(saved.id) },
-                }),
+          say(
+            {
+              saved: ({ name }) => t("Saved “{name}”", { name }),
+              open: ({ id }) =>
+                void navigate({ to: "/collection/$id", params: { id: collectionParam(id) } }),
+              failed: t("Novi could not save “{name}”", { name: base.name }),
             },
-          });
+            end,
+          );
         },
       },
     );
@@ -337,6 +387,8 @@ export function RenameCollectionDialog({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("Rename collection")}
+      held={save.busy}
+      late={lateLine(save)}
       conflict={
         theirs
           ? {
@@ -393,7 +445,9 @@ export function RenameCollectionDialog({
           error={save.error && !nameError && !conflict ? withWhoCanChange(save.error) : null}
         />
         <DialogFooter>
-          <Button onClick={close}>{t("Cancel")}</Button>
+          <Button data-while-held="" onClick={close}>
+            {t("Cancel")}
+          </Button>
           <Button type="submit" variant="primary" loading={save.busy}>
             {t("Save")}
           </Button>
@@ -439,7 +493,7 @@ export function MoveDialog({
 }: MoveDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const toast = useToast();
+  const say = useSayEnded();
   const move = useSubmit();
   const [target, setTarget] = useState<string | null>(null);
 
@@ -483,6 +537,7 @@ export function MoveDialog({
       title={t("Move “{name}”", { name: item.name })}
       conflict={conflict}
       held={move.busy}
+      late={lateLine(move)}
       description={
         item.type === "collection"
           ? t("Everything in it moves too, and takes the access of where it goes.")
@@ -502,17 +557,17 @@ export function MoveDialog({
               close();
               onMoved?.(to);
             },
-            doneAfterLeaving: (to) => {
+            left: (end) => {
               void invalidateContent(queryClient);
-              toast({
-                tone: "success",
-                title: t("Moved “{name}”", { name }),
-                action: {
-                  label: t("Open"),
-                  onAction: () =>
+              say(
+                {
+                  saved: () => t("Moved “{name}”", { name }),
+                  open: (to) =>
                     void navigate({ to: "/collection/$id", params: { id: collectionParam(to) } }),
+                  failed: t("Novi could not move “{name}”", { name }),
                 },
-              });
+                end,
+              );
             },
           });
         }}

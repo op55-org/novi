@@ -36,6 +36,8 @@ export interface LexProblem {
 }
 
 const IDENT_CHAR = /[A-Za-z0-9_$]/;
+/** What ends a value or a quoted name, after which a `:` may read a part of it (`placeholders.paths`). */
+const ENDS_VALUE = /[\])"'`]/;
 const TAG = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/y;
 const DOLLAR_TAG = /\$([A-Za-z_][A-Za-z0-9_]*)?\$/y;
 const DOLLAR_NUMBER = /\$\d+/y;
@@ -140,16 +142,17 @@ export function lex(
     // Strings.
     const stringSyntax = syntax.strings.find((candidate) => candidate.quote === char);
     if (stringSyntax) {
+      // A prefix is a letter of its own before the quote, not a name's last.
+      const prefix =
+        i > 1 && IDENT_CHAR.test(text[i - 2] as string) ? undefined : previous?.toLowerCase();
       const escaped =
-        stringSyntax.backslash ||
-        (syntax.escapeStrings &&
-          char === "'" &&
-          (previous === "E" || previous === "e") &&
-          !(i > 1 && IDENT_CHAR.test(text[i - 2] as string)));
+        stringSyntax.backslash || (syntax.escapeStrings && char === "'" && prefix === "e");
       const end =
-        stringSyntax.triple === true && text.startsWith(char.repeat(3), i)
-          ? tripledEnd(text, i, char, escaped)
-          : quotedEnd(text, i, char, escaped);
+        syntax.rawStrings === true && prefix === "r"
+          ? rawEnd(text, i, char)
+          : stringSyntax.triple === true && text.startsWith(char.repeat(3), i)
+            ? tripledEnd(text, i, char, escaped)
+            : quotedEnd(text, i, char, escaped);
       span?.("literal", i, end);
       keep(i, end);
       operand(end);
@@ -209,8 +212,7 @@ export function lex(
       continue;
     }
     if (char === "[" && syntax.identifiers.includes("[")) {
-      const close = text.indexOf("]", i + 1);
-      const end = close === -1 ? text.length : close + 1;
+      const end = bracketEnd(text, i, syntax.identifierBracketDoubled === true);
       span?.("identifier", i, end);
       keep(i, end);
       operand(end);
@@ -225,7 +227,13 @@ export function lex(
       (char === "{" && syntax.placeholders.braces === true ? matchAt(BRACES, i) : null) ??
       ((char === ":" || char === "@" || char === "$") &&
       syntax.placeholders.named.includes(char) &&
-      !(char === ":" && (next === ":" || previous === ":")) &&
+      !(
+        char === ":" &&
+        (next === ":" ||
+          previous === ":" ||
+          (syntax.placeholders.paths === true && previous && ENDS_VALUE.test(previous)))
+      ) &&
+      !(char === "@" && previous === "@" && syntax.placeholders.serverValues === true) &&
       !(previous && IDENT_CHAR.test(previous))
         ? matchAt(NAMED, i)
         : null);
@@ -390,6 +398,19 @@ function tripledEnd(text: string, from: number, quote: string, backslash: boolea
   return text.length;
 }
 
+/** The index after a `[…]` name starting at `from`; `]]` stands for one `]` where `doubled`. */
+function bracketEnd(text: string, from: number, doubled: boolean): number {
+  let close = text.indexOf("]", from + 1);
+  while (doubled && close !== -1 && text[close + 1] === "]") close = text.indexOf("]", close + 2);
+  return close === -1 ? text.length : close + 1;
+}
+
+/** The index after a raw string starting at `from`: nothing escapes in one, so its first quote ends it. */
+function rawEnd(text: string, from: number, quote: string): number {
+  const close = text.indexOf(quote, from + 1);
+  return close === -1 ? text.length : close + 1;
+}
+
 /** A tag's use in the text. */
 export interface TagUse {
   name: string;
@@ -492,18 +513,20 @@ export function extraStatement(tokens: readonly TemplateToken[]): number | undef
 const RESERVED = new Set(
   (
     "all alter analyse analyze and any array as asc asymmetric authorization between both by " +
-    "case cast check collate column constraint create cross current current_catalog " +
+    "case cast check collate column connect constraint create cross current current_catalog " +
     "current_date current_role current_schema current_time current_timestamp current_user " +
     "database default deferrable delete desc distinct div do drop else end except exists " +
-    "false fetch for foreign from full grant group groups having ilike in index inner insert " +
+    "false fetch following for foreign from full grant group groups having ilike in increment " +
+    "index inner insert " +
     "intersect interval into is isnull join key keys lateral leading left like limit " +
-    "localtime localtimestamp mod natural not notnull null offset on only or order outer " +
-    "over overlaps partition placing primary range rank references returning right row rows " +
-    "schema select session_user similar some symmetric system table tablesample then to " +
-    "trailing true union unique update user using values variadic verbose when where window with " +
-    "assert_rows_modified at contains cube define enum escape exclude extract following " +
-    "graph_table grouping groups hash if ignore lookup merge new no nulls of preceding proto " +
-    "qualify recursive respect rollup set struct treat unbounded unnest within"
+    "assert_rows_modified at contains cube define enum escape exclude extract graph_table " +
+    "grouping hash if ignore localtime localtimestamp lookup merge minus mod natural new no " +
+    "not notnull null nulls of offset on only or order outer over overlaps partition placing " +
+    "preceding primary proto qualify range rank recursive references regexp respect " +
+    "returning revoke right rlike rollup row rows sample schema select session_user set " +
+    "similar some start struct symmetric system table tablesample then to trailing treat " +
+    "trigger true try_cast unbounded union unique unnest update user using values variadic " +
+    "verbose when whenever where window with within"
   ).split(" "),
 );
 
@@ -532,15 +555,17 @@ export const quotedName = (name: string, syntax: NativeSyntax): string =>
  * it is a plain lower-case name that no engine reserves, else quoted as
  * `quotedName` quotes it, a path part by part. A bare name of lower-case
  * letters is read as itself by engines that fold unquoted names to lower
- * case and by those that keep or ignore case; an engine that folded them to
- * upper case would need to say so in its syntax.
+ * case and by those that keep or ignore case; one that folds them to upper
+ * case (`identifierCase`) reads itself only in upper case.
  */
-export const sqlName = (name: string, syntax: NativeSyntax): string =>
-  nameParts(name, syntax)
+export const sqlName = (name: string, syntax: NativeSyntax): string => {
+  const plain = syntax.identifierCase === "upper" ? /^[A-Z_][A-Z0-9_]*$/ : /^[a-z_][a-z0-9_]*$/;
+  return nameParts(name, syntax)
     .map((part) =>
-      /^[a-z_][a-z0-9_]*$/.test(part) && !RESERVED.has(part) ? part : quotedPart(part, syntax),
+      plain.test(part) && !RESERVED.has(part.toLowerCase()) ? part : quotedPart(part, syntax),
     )
     .join(".");
+};
 
 function quotedPart(name: string, syntax: NativeSyntax): string {
   const quote = syntax.identifiers[0] ?? '"';
@@ -551,13 +576,34 @@ function quotedPart(name: string, syntax: NativeSyntax): string {
   return `${quote}${escaped}${quote}`;
 }
 
+/**
+ * The names SQL of this syntax writes for a schema, outermost first, each
+ * quoted apart: its catalog and itself where schemas are kept in catalogs
+ * (`NativeSyntax.catalogs`), else its one name whatever it holds.
+ */
+export function schemaPath(schema: string, syntax: Pick<NativeSyntax, "catalogs">): string[] {
+  const dot = syntax.catalogs === true ? schema.indexOf(".") : -1;
+  return dot < 0 ? [schema] : [schema.slice(0, dot), schema.slice(dot + 1)];
+}
+
 /** A table as SQL of this syntax names it: in its schema, when it has one. */
 export function sqlTableName(
   table: { schema: string | null; name: string },
   syntax: NativeSyntax,
 ): string {
-  const name = sqlName(table.name, syntax);
-  return table.schema === null ? name : `${sqlName(table.schema, syntax)}.${name}`;
+  const path = table.schema === null ? [] : schemaPath(table.schema, syntax);
+  return [...path, table.name].map((name) => sqlName(name, syntax)).join(".");
+}
+
+/** Which value a placeholder says it stands for; undefined for one that stands for the next. */
+function numberOf(placeholder: string, syntax: NativeSyntax): number | undefined {
+  const { numbered } = syntax.placeholders;
+  const digits = placeholder.startsWith(":")
+    ? numbered !== undefined && placeholder.startsWith(numbered)
+      ? /^\d+$/.exec(placeholder.slice(numbered.length))?.[0]
+      : undefined
+    : /\d+/.exec(placeholder)?.[0];
+  return digits === undefined ? undefined : Number(digits);
 }
 
 /** A value bound to a compiled statement's placeholder. */
@@ -569,7 +615,10 @@ type BoundValue = string | number | boolean | null;
  * becomes a value tag (`{{value1}}`, …) whose default is the value it was
  * bound to, typed by that value, so the values stay bound and nothing is
  * written into the text. A placeholder bound to nothing is written `NULL`.
- * The same placeholder written twice is one tag.
+ * One that says its number (`$2`, `?2`, `{p2:Int64}`, and `:p2` where the
+ * engine declares that form, `placeholders.numbered`) is that value, so the
+ * same placeholder written twice is one tag; others stand for the values in
+ * order.
  */
 export function templateFromStatement(
   statement: { text: string; params: readonly BoundValue[] },
@@ -586,9 +635,8 @@ export function templateFromStatement(
     else if (token.kind === "close") text += "]]";
     else if (token.kind === "tag") text += statement.text.slice(token.start, token.end);
     else {
-      const numbered = /(\d+)/.exec(token.text);
       sequence += 1;
-      const index = numbered && token.text[0] !== ":" ? Number(numbered[1]) : sequence;
+      const index = numberOf(token.text, syntax) ?? sequence;
       const value = statement.params[index - 1];
       if (value === undefined || value === null) {
         text += "NULL";

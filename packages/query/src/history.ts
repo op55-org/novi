@@ -22,6 +22,8 @@ export interface HistoryNames {
     card: Extract<CardInput, { kind: "question" }>,
     dashboard: DashboardSnapshot,
   ): string | undefined;
+  /** Where a card stands on `dashboard`, counted from 1, if its title alone could mean another. */
+  place?(card: CardInput, dashboard: DashboardSnapshot): number | undefined;
   sentence(question: QuestionSnapshot): string | null;
 }
 
@@ -257,7 +259,9 @@ function cardChanges(before: DashboardSnapshot, after: DashboardSnapshot, names:
                   : card.kind === "heading"
                     ? card.text
                     : undefined;
-              return label ? [`“${label}”`] : [];
+              const place = label === undefined ? undefined : names.place?.(card, dashboard);
+              const words = [label && `“${label}”`, place && `card ${place}`].filter(Boolean);
+              return words.length ? [words.join(" ")] : [];
             });
       return `${verb} ${cards.length} ${cards.length === 1 ? "card" : "cards"}${titles.length ? ` (${titles.join(", ")})` : ""}`;
     }),

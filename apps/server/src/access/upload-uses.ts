@@ -12,8 +12,8 @@ import {
 } from "@novi/core";
 import { filterTargets, parameterFits, sqlTableUse, withFilterTargets } from "@novi/query";
 import { eq } from "drizzle-orm";
-import { describeField } from "../datasources/field.ts";
-import { humanize, inferSemanticType } from "../datasources/naming.ts";
+import { describeField, uploadedFields } from "../datasources/field.ts";
+import { inferSemanticType } from "../datasources/naming.ts";
 import type { Executor } from "../db/database.ts";
 import { fields } from "../db/schema.ts";
 import { type EngineDefinition, queryLanguage } from "../engines.ts";
@@ -36,16 +36,16 @@ export function namedColumns(choices: FileChoices, reading: FileReading) {
 }
 
 /** How sync will describe the new copy. A field returning by name
- * recovers its administrator's edits even when it is inactive today. */
+ * recovers its administrator's edits even when it is inactive today.
+ * Each column is under the name of its field, which questions use,
+ * with the spelling the copy will have. */
 export async function uploadRelation(
   db: Executor,
   id: string,
   name: string,
   reading: FileReading,
 ): Promise<RelationInfo> {
-  const prior = new Map(
-    (await db.select().from(fields).where(eq(fields.tableId, id))).map((f) => [f.name, f]),
-  );
+  const held = uploadedFields(await db.select().from(fields).where(eq(fields.tableId, id)));
   return {
     name,
     displayName: name,
@@ -54,11 +54,13 @@ export async function uploadRelation(
       .filter((c) => !c.omit)
       .map((c) => {
         const info = uploadedColumn(c);
-        const saved = prior.get(c.name);
+        const saved = held(c.name);
         const field = saved && describeField(saved);
         return {
           ...info,
-          displayName: field?.displayName ?? humanize(c.name),
+          name: saved?.name ?? c.name,
+          ...(saved && saved.name !== c.name ? { storedAs: c.name } : {}),
+          displayName: saved?.edited.includes("displayName") ? saved.displayName : c.name,
           primaryKey: false,
           temporalStorage:
             field && saved?.edited.includes("temporalStorage")

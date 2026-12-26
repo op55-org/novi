@@ -2,6 +2,7 @@ import type { FieldDisplay as StoredDisplay, TimeUnit } from "@novi/core";
 import type { DisplayedKind, FieldDisplay, FieldRule, ValueMapping } from "herceg/fields";
 import { displayOf } from "herceg/fields";
 import { family, isDimension, type VizColumn } from "./columns.ts";
+import { ownValue } from "./records.ts";
 import { chartKey, EMPTY, FALSE_LABEL, TRUE_LABEL } from "./table.ts";
 
 /**
@@ -62,8 +63,13 @@ export function timeFormat(column: Pick<VizColumn, "unit" | "baseType">): string
   return undefined;
 }
 
-/** A column's display before its metadata and settings: from what it is. */
-export function defaultDisplay(column: VizColumn): FieldDisplay {
+/**
+ * A column's display before its metadata and settings: from what it is.
+ * One declared whole that holds a fraction all the same (`fractions`; an
+ * engine may give each value a type of its own) is written as a decimal
+ * column is, or a value that is not zero would read 0.
+ */
+export function defaultDisplay(column: VizColumn, fractions = false): FieldDisplay {
   const display: FieldDisplay = { label: column.displayName };
   const kind = fieldKind(column);
   if (kind === "time") {
@@ -100,10 +106,11 @@ export function defaultDisplay(column: VizColumn): FieldDisplay {
       display.format = { maximumFractionDigits: 4 };
       break;
     default:
-      if (column.binning === undefined && isDimension(column) && column.baseType === "integer") {
+      if (column.baseType !== "integer" || fractions) break;
+      if (column.binning === undefined && isDimension(column)) {
         // Years, codes, and counts people group by: "2026", not "2,026".
         display.format = { useGrouping: false, maximumFractionDigits: 0 };
-      } else if (column.baseType === "integer" && column.kind !== "aggregation") {
+      } else if (column.kind !== "aggregation") {
         display.format = { maximumFractionDigits: 0 };
       }
   }
@@ -128,6 +135,8 @@ export interface RuleWords {
   raw?: boolean;
   /** Date and datetime columns whose default format must distinguish eras. */
   eras?: ReadonlySet<string>;
+  /** Columns that hold a number with a fraction (`ColumnStats.fractions`), which their default format must show. */
+  fractions?: ReadonlySet<string>;
 }
 
 const ENGLISH_RULE_WORDS: RuleWords = { empty: "(empty)" };
@@ -158,7 +167,7 @@ export function fieldRulesWithIssues(
   const issues: DisplayIssue[] = [];
   for (const column of columns) {
     const kind = fieldKind(column);
-    const defaults = defaultDisplay(column);
+    const defaults = defaultDisplay(column, words.fractions?.has(column.name));
     if (words.eras?.has(column.name)) {
       const date = { year: "numeric", month: "short", day: "numeric", era: "short" } as const;
       defaults.format =
@@ -173,7 +182,7 @@ export function fieldRulesWithIssues(
         rules.push({ match: column.name, ...(column.display as FieldDisplay) });
       else issues.push({ column: column.name, source: "metadata", message: problem });
     }
-    const own = columnSettings?.[column.name];
+    const own = ownValue(columnSettings, column.name);
     if (own?.display !== undefined) {
       const problem = check(own.display, column.name, kind);
       if (problem === undefined)
@@ -199,12 +208,7 @@ export function fieldRulesWithIssues(
  * rules end with (a later rule's mappings replace earlier ones whole).
  */
 function emptyRule(rules: readonly FieldRule[], name: string, fallback: string): FieldRule {
-  let mappings: readonly ValueMapping[] = [];
-  for (const rule of rules) {
-    if (rule.match !== name) continue;
-    if (rule.mappings === false) mappings = [];
-    else if (rule.mappings !== undefined) mappings = rule.mappings;
-  }
+  const mappings = mappingsOf(rules, name);
   const text = missingText(rules, name) ?? fallback;
   return {
     match: name,
@@ -217,6 +221,15 @@ function emptyRule(rules: readonly FieldRule[], name: string, fallback: string):
       ),
     ],
   };
+}
+
+/** The value mappings the rules end with for a column: a later rule's replace earlier ones whole. */
+export function mappingsOf(rules: readonly FieldRule[], name: string): readonly ValueMapping[] {
+  let mappings: readonly ValueMapping[] = [];
+  for (const rule of rules) {
+    if (rule.match === name && rule.mappings !== undefined) mappings = rule.mappings || [];
+  }
+  return mappings;
 }
 
 /** The missing text the rules end with for a column, where they give one. */

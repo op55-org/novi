@@ -1,7 +1,11 @@
 import { generateKeyPairSync } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import {
+  datasetName,
+  openAccount,
+  type TestAccount,
+} from "../../../../scripts/bigquery-test-account.ts";
 import { bigqueryDriver, type ConnectContextOptions } from "../../src/index.ts";
-import { datasetName, openAccount, type TestAccount } from "../support/bigquery-account.ts";
 import type { ConformanceDescriptor, Engine } from "../support/conformance.ts";
 import { contextFor } from "../support/languages.ts";
 

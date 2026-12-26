@@ -59,7 +59,7 @@ describe("a dialect whose WITH takes no column list", () => {
           names.map((name) => sql`NULL AS ${name}`),
           ", ",
         )} FROM (SELECT 1) WHERE FALSE UNION ALL (${text})`,
-      invented: (name) => /^f\d+_$/.test(name),
+      unnamed: (name) => /^f\d+_$/.test(name),
     },
   };
   const read = (names: string[], used: string): string => {

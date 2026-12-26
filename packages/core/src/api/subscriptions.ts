@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { formSpecSchema, formValueSchema } from "../form.ts";
+import { formSpecSchema, formValueSchema, secretStateSchema } from "../form.ts";
 import { idSchema } from "../ids.ts";
 import { parameterValuesSchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
@@ -13,6 +13,8 @@ export const REPORT_LIMITS = {
   subscriptions: 25,
   cards: 20,
   perMinute: 120,
+  /** Reports one person may send by hand in an hour, across every subscription. */
+  byHandPerHour: 10,
   durationMs: 15 * 60_000,
   lateMs: 6 * 60 * 60_000,
   tableRows: 10,
@@ -27,8 +29,10 @@ const channelSettings = label.extend({
   form: formSpecSchema,
   revision,
   value: formValueSchema,
-  secrets: z.array(z.string()),
+  /** Whether each saved secret can be read, by its setting's key. */
+  secrets: z.record(z.string(), secretStateSchema),
   resetOn: z.array(z.string()),
+  /** Whether reports can go out by it: tested settings are saved, and this server can read them all. */
   ready: z.boolean(),
 });
 /** Public settings and names alone of secrets that have been set. */
@@ -58,6 +62,8 @@ const row = z.strictObject({
   revision,
   item: historyTargetSchema,
   name: z.string(),
+  /** The dashboard's tab it sends, where the reader may open the dashboard and it still has the tab. */
+  tab: z.string().nullable(),
   owner: label,
   schedule: scheduleSchema,
   recipients: z.int(),
@@ -74,6 +80,8 @@ const row = z.strictObject({
 });
 /** An account or administration row. Only managers can receive the definition. */
 export type SubscriptionRow = z.infer<typeof row>;
+/** What saving a schedule leads to. `due` says that a report goes at once, before the one at `nextAt`. */
+const foreseen = z.strictObject({ nextAt: instantSchema, zone: z.string(), due: z.boolean() });
 const options = z.strictObject({
   channels: z.array(label),
   others: z.boolean(),
@@ -141,9 +149,10 @@ export const subscriptionRoutes = {
   preview: defineRoute({
     method: "POST",
     path: "/api/v1/subscriptions/preview",
-    body: scheduleSchema,
-    response: z.strictObject({ nextAt: instantSchema, zone: z.string() }),
-    summary: "Next sending in the installation's time zone.",
+    /** `edit` is the subscription whose schedule is being edited, null for a new one. */
+    body: z.strictObject({ schedule: scheduleSchema, edit: idSchema.nullable() }),
+    response: foreseen,
+    summary: "What saving a schedule now leads to, in the installation's time zone.",
   }),
   save: defineRoute({
     method: "POST",
@@ -151,9 +160,15 @@ export const subscriptionRoutes = {
     body: z.strictObject({
       edit: idParamsSchema.extend({ revision }).nullable(),
       spec: subscriptionSpec,
+      /**
+       * What the preview said saving leads to, as the person saw it. When
+       * that is no longer so nothing is saved, and the `conflict` holds what
+       * a preview says now in its `details`.
+       */
+      expected: foreseen.omit({ zone: true }),
     }),
     response: idParamsSchema,
-    summary: "Create or edit a subscription.",
+    summary: "Create or edit a subscription, as its preview said.",
   }),
   list: defineRoute({
     method: "GET",

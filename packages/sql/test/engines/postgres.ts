@@ -12,7 +12,16 @@ import {
   type PlanShape,
   texts,
 } from "../plans.ts";
-import { INDEX_READ, IPV4, LOUD_UUID, MOODS, qualified, quote, UUIDS } from "./common.ts";
+import {
+  INDEX_READ,
+  IPV4,
+  infinities,
+  LOUD_UUID,
+  MOODS,
+  qualified,
+  quote,
+  UUIDS,
+} from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -207,6 +216,14 @@ export const POSTGRES: EngineDescriptor = {
     { name: "postgres (server)", open: openServer },
   ],
   keys: {
+    blankCalendar: ["300000-01-01", "290000-01-01 00:00:00", "290000-01-01 00:00:00+00"],
+    blankEpoch: [8_700_000_000_000, 8_700_000_000_000_000],
+    blankEnds: infinities([
+      ["date", "date"],
+      ["timestamp", "local"],
+      ["timestamptz", "instant"],
+    ]),
+    changedGroups: ["text"],
     catalog: catalogTypes,
     spellings: [
       ["integer", "integer", "int2", "int4", "int8"],
@@ -330,7 +347,7 @@ export const POSTGRES: EngineDescriptor = {
       },
       "count by day": {
         states: 2,
-        why: "a date may be infinite, which reads as missing: the days are grouped as stored, then each group read once and the infinite ones counted together",
+        why: "a date may be infinite, or lie past the last day a result shows, and reads as blank: the days are grouped as stored, then each group read once and those counted with the missing ones",
       },
       "first groups by a double kept in order": {
         perRow: 1,

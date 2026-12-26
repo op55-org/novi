@@ -88,9 +88,10 @@ describe("toRelationInfo", () => {
       kind: "table",
       visible: true,
       active: true,
-      rowEstimate: null,
+      rowEstimate: 4_000_000_000,
       partitionKey: [],
       sortKey: [],
+      mainTime: "created_at",
       fields: [
         field("customer_id", 2, {
           foreignKey: { schema: "public", table: "customers", column: "id", declaredBy: "admin" },
@@ -99,8 +100,11 @@ describe("toRelationInfo", () => {
         field("gone", 3, { active: false }),
       ],
     };
-    const relation = core.toRelationInfo(table);
+    const relation = core.toRelationInfo({ ...table, large: true });
     expect(relation).toMatchObject({ schema: "public", name: "orders", displayName: "Orders" });
+    // What decides how a question on it opens.
+    expect(relation).toMatchObject({ large: true, mainTime: "created_at" });
+    expect(core.toRelationInfo(table)).not.toHaveProperty("large");
     expect(relation.columns.map((column) => column.name)).toEqual(["id", "customer_id"]);
     expect(relation.columns[1]?.foreignKey).toEqual({
       schema: "public",
@@ -108,5 +112,57 @@ describe("toRelationInfo", () => {
       column: "id",
     });
     expect(core.relationInfoSchema.safeParse(relation).success).toBe(true);
+  });
+});
+
+describe("the settings that say how large tables open", () => {
+  const settings = (changes: Record<string, unknown>) =>
+    core.instanceSettingsSchema.safeParse({ ...core.DEFAULT_INSTANCE_SETTINGS, ...changes })
+      .success;
+
+  it("take a number of rows, or none, and a period of days or longer", () => {
+    expect(settings({})).toBe(true);
+    expect(settings({ largeTableRows: null })).toBe(true);
+    expect(settings({ largeTableRows: 1 })).toBe(true);
+    for (const rows of [0, -1, 1.5, "10"]) expect(settings({ largeTableRows: rows })).toBe(false);
+    expect(settings({ largeTablePeriod: { amount: 1, unit: "quarter" } })).toBe(true);
+    for (const period of [
+      null,
+      { amount: 0, unit: "day" },
+      { amount: 2.5, unit: "day" },
+      { amount: "30", unit: "day" },
+      // The builder's own periods are of days or longer.
+      { amount: 6, unit: "hour" },
+    ]) {
+      expect(settings({ largeTablePeriod: period })).toBe(false);
+    }
+  });
+
+  it("take of each unit only as many as start where every engine still holds a time", () => {
+    // The clock goes on from here, and the start of a period with it; the farthest zones' days.
+    const now = Date.parse("2025-12-25T00:00:00Z");
+    // The earliest date and time ClickHouse holds, the latest of the engines' earliest.
+    const earliest = Date.parse("1900-01-01T00:00:00Z");
+    const units = Object.entries(core.LARGE_TABLE_PERIOD_LIMITS) as [core.TimeUnit, number][];
+    expect(units.map(([unit]) => unit)).toEqual(["day", "week", "month", "quarter", "year"]);
+    for (const [unit, amount] of units) {
+      expect([unit, settings({ largeTablePeriod: { amount, unit } })]).toEqual([unit, true]);
+      expect([unit, settings({ largeTablePeriod: { amount: amount + 1, unit } })]).toEqual([
+        unit,
+        false,
+      ]);
+      for (const zone of ["Pacific/Kiritimati", "Pacific/Niue"]) {
+        const { from } = core.resolveDateRange(
+          { type: "relative", direction: "last", amount, unit, includeCurrent: true },
+          now,
+          zone,
+        );
+        expect(from).toBeGreaterThan(earliest);
+      }
+    }
+    // What was saved, and then no question could run.
+    for (const unit of ["quarter", "year"]) {
+      expect(settings({ largeTablePeriod: { amount: 10_000, unit } })).toBe(false);
+    }
   });
 });

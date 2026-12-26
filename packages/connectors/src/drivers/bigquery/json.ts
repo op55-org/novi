@@ -1,3 +1,5 @@
+import { UnreadableAnswer } from "../../json-rows.ts";
+
 /**
  * Reading Google's JSON. A member that is not there, or is null, reads as
  * absent, which the reference allows of most; one that is there and is not
@@ -8,24 +10,26 @@
 
 export type JsonObject = Record<string, unknown>;
 
-/** An answer that ended before its JSON did, or that is not what the reference describes. */
-export class UnreadableAnswer extends Error {}
+export { UnreadableAnswer };
 
-/** An answer that holds the token it was asked with, which is shown, kept, and logged nowhere. */
+/**
+ * An answer that holds what Novi signs in with (the token it was asked
+ * with, a part of the key), which is shown, kept, and logged nowhere.
+ */
 export class SaidBack extends UnreadableAnswer {
   constructor() {
-    super("The answer says its request's token back.");
+    super("The answer says back a secret Novi signs in with.");
   }
 }
 
-/** Refuses (`SaidBack`) an answer that holds `token` in any of its names or texts, as they read once decoded. */
-export function refuseEcho(answer: unknown, token: string): void {
+/** Refuses (`SaidBack`) an answer that holds one of `secrets` in any of its names or texts, as they read once decoded. */
+export function refuseEcho(answer: unknown, secrets: readonly string[]): void {
   // Not by calling itself: an answer may be nested as deep as it is long.
   const waiting: unknown[] = [answer];
   while (waiting.length > 0) {
     const value = waiting.pop();
     if (typeof value === "string") {
-      if (value.includes(token)) throw new SaidBack();
+      if (secrets.some((secret) => value.includes(secret))) throw new SaidBack();
     } else if (Array.isArray(value)) {
       for (const item of value) waiting.push(item);
     } else if (typeof value === "object" && value !== null) {

@@ -3,6 +3,16 @@ import type { ClientRequest } from "node:http";
 import { Readable } from "node:stream";
 import { type NoviError, type ParamKind, valueAt } from "@novi/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  type Answer,
+  BigqueryStandIn,
+  type Instead,
+  type Json,
+  type JsonObject,
+  refusalBody,
+  type Seen,
+  type WireField,
+} from "../../../scripts/bigquery-test-service.ts";
 import { readServiceAccount, Tokens } from "../src/drivers/bigquery/auth.ts";
 import { Catalog } from "../src/drivers/bigquery/catalog.ts";
 import {
@@ -13,7 +23,7 @@ import {
 } from "../src/drivers/bigquery/failures.ts";
 import { UnreadableAnswer } from "../src/drivers/bigquery/json.ts";
 import { Rest, startedNothing } from "../src/drivers/bigquery/rest.ts";
-import { PageReader } from "../src/drivers/bigquery/rows.ts";
+import { Page } from "../src/drivers/bigquery/rows.ts";
 import { PageTokens } from "../src/drivers/bigquery/tokens.ts";
 import {
   baseTypeOf,
@@ -36,16 +46,6 @@ import {
   type StopOutcome,
   TOO_LONG,
 } from "../src/index.ts";
-import {
-  type Answer,
-  BigqueryStandIn,
-  type Instead,
-  type Json,
-  type JsonObject,
-  refusalBody,
-  type Seen,
-  type WireField,
-} from "./support/bigquery-standin.ts";
 import { checkCapabilities } from "./support/conformance.ts";
 import { contextFor } from "./support/languages.ts";
 import { RecordingRoom } from "./support/room.ts";
@@ -53,7 +53,7 @@ import { TEST_RUN } from "./support/run-id.ts";
 
 /**
  * The BigQuery driver against a stand-in for its REST API
- * (`support/bigquery-standin.ts`), reached over plain HTTP on this machine:
+ * (`scripts/bigquery-test-service.ts`), reached over plain HTTP on this machine:
  * nothing here goes to Google. What the real service does with what the
  * driver sends is the conformance suite's to say, on an account
  * `NOVI_TEST_BIGQUERY_KEY` names (`engines/bigquery.ts`).
@@ -1508,23 +1508,23 @@ describe("a page of rows", () => {
 
   it("is read the same however it is cut on its way", async () => {
     for (const size of [1, 2, 3, 7, 64, 10_000]) {
-      const page = new PageReader(inPieces(answer, size));
-      await page.open();
-      expect(page.inRows).toBe(true);
-      expect(page.envelope()).toMatchObject({ kind: "k", note: '"rows": [', rows: [] });
+      const page = new Page(inPieces(answer, size), []);
+      const head = await page.head();
+      expect(page.hasRows).toBe(true);
+      expect(head).toMatchObject({ kind: "k", note: '"rows": [', rows: [] });
       const rows: unknown[] = [];
       for (let row = await page.row(1000); row !== null; row = await page.row(1000)) {
         rows.push(JSON.parse(String(row)));
       }
       expect(rows).toEqual([{ f: [{ v: "a]}" }] }, { f: [{ v: 'b"}' }] }, { f: [{ v: null }] }]);
-      expect(page.envelope()).toMatchObject({ pageToken: "next", jobComplete: true, rows: [] });
+      expect(await page.rest()).toMatchObject({ pageToken: "next", jobComplete: true, rows: [] });
       expect(page.held).toBe(0);
     }
   });
 
   it("does not build a row of more than it may", async () => {
-    const page = new PageReader(inPieces(`{"rows":[{"f":[{"v":"${"x".repeat(1000)}"}]}]}`, 100));
-    await page.open();
+    const page = new Page(inPieces(`{"rows":[{"f":[{"v":"${"x".repeat(1000)}"}]}]}`, 100), []);
+    await page.head();
     expect(await page.row(500)).toBe(TOO_LONG);
     expect(page.held).toBe(0);
   });
@@ -1555,12 +1555,12 @@ describe("a page of rows", () => {
       "<html>",
     ]) {
       const whole = async () => {
-        const page = new PageReader(inPieces(text, 4));
-        await page.open();
+        const page = new Page(inPieces(text, 4), []);
+        await page.head();
         while ((await page.row(1000)) !== null) {
           // Read everything.
         }
-        page.envelope();
+        await page.rest();
       };
       await expect(whole(), text).rejects.toBeInstanceOf(UnreadableAnswer);
     }

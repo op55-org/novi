@@ -32,6 +32,7 @@ import {
 import { type Dialect, sqlite } from "@novi/sql";
 import { expect } from "vitest";
 import type { ToolRegistry } from "../../src/agents/registry.ts";
+import type { EngineDefinition } from "../../src/engines.ts";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
 import {
   changePerson,
@@ -126,14 +127,18 @@ export type CardName =
 export const CLOCK_START = new Date("2026-03-02T09:00:00Z");
 
 export async function buildSampleWorld(
-  options: { runLimits?: Partial<RunLimits>; tools?: ToolRegistry; dialect?: Dialect } = {},
+  options: {
+    runLimits?: Partial<RunLimits>;
+    tools?: ToolRegistry;
+    engines?: EngineDefinition[];
+  } = {},
 ): Promise<SampleWorld> {
   const dir = mkdtempSync(join(tmpdir(), "novi-pipeline-"));
   const path = join(dir, "sample.sqlite");
   await createSampleDatabase(path, { now: CLOCK_START.getTime() });
   const sample = new DatabaseSync(path, { readOnly: true });
   const server = await createTestServer({
-    engines: [{ driver: sqliteDriver(), dialect: options.dialect ?? sqlite }],
+    engines: options.engines ?? [{ driver: sqliteDriver(), dialect: sqlite }],
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     ...(options.tools ? { tools: options.tools } : {}),
   });
@@ -500,7 +505,7 @@ export async function runError<R extends RouteContract>(
 
 /** A request for a route as the client sends it, for reading a stream by hand. */
 export async function rawRequest<R extends RouteContract>(
-  server: TestServer,
+  server: Pick<TestServer, "app">,
   client: TestClient,
   route: R,
   input: RouteInput<R>,

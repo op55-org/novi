@@ -25,12 +25,15 @@
     "@novi/sql": "workspace:*",
     "@novi/viz": "workspace:*",
     "@resvg/resvg-js": "^2.6.2",
+    "@xmldom/xmldom": "^0.8.15",
     "drizzle-orm": "^0.45.4",
     "herceg": "catalog:",
     "hono": "^4.13.23",
+    "ldapts": "9.3.11",
     "nodemailer": "^10.6.7",
     "openid-client": "catalog:",
     "pg": "catalog:",
+    "xml-crypto": "^6.4.0",
     "zod": "catalog:"
   },
   "devDependencies": {

@@ -89,7 +89,7 @@ describe("groups", () => {
     // Someone else renames it meanwhile; the draft keeps the read it was opened on.
     support.name = "Service";
     support.revision++;
-    await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(
       await within(dialog).findByText(
         "Someone changed Service while you were editing. Reload it and make your changes again.",
@@ -111,12 +111,78 @@ describe("groups", () => {
     dialog = await screen.findByRole("dialog", { name: "Rename “Service”" });
     await user.clear(within(dialog).getByRole("textbox", { name: "Name" }));
     await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Help desk");
-    await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("heading", { name: "Help desk", level: 1 })).toBeTruthy();
     expect(api.callsTo("PATCH", /\/groups\//).at(-1)?.body).toEqual({
       revision: 2,
       name: "Help desk",
     });
+  });
+
+  it("says what a group is for: given when it is made, changed later, and taken away", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/groups", api);
+    await user.click(await screen.findByRole("button", { name: "New group" }));
+    let dialog = await screen.findByRole("dialog", { name: "New group" });
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Analysts");
+    await user.type(
+      within(dialog).getByRole("textbox", { name: /^Description/ }),
+      "Whoever answers for <b>the numbers</b>",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Make group" }));
+    const table = await screen.findByRole("table", { name: "Groups" });
+    const row = await within(table).findByRole("rowheader", { name: /^Analysts/ });
+    // A person's words are text, whatever they hold.
+    expect(within(row).getByText("Whoever answers for <b>the numbers</b>")).toBeTruthy();
+
+    await user.click(within(row).getByRole("link", { name: "Analysts" }));
+    await screen.findByRole("heading", { name: "Analysts", level: 1 });
+    expect(screen.getByText("Whoever answers for <b>the numbers</b>")).toBeTruthy();
+    const change = async (words: string) => {
+      await user.click(screen.getByRole("button", { name: "More" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+      dialog = await screen.findByRole("dialog", { name: "Rename “Analysts”" });
+      const field = within(dialog).getByRole("textbox", { name: /^Description/ });
+      await user.clear(field);
+      if (words) await user.type(field, words);
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+    await change("The finance team");
+    expect(await screen.findByText("The finance team")).toBeTruthy();
+    await change("");
+    await waitFor(() => expect(screen.queryByText("The finance team")).toBeNull());
+    // Only what was changed is sent, with the revision it was changed from.
+    expect(api.callsTo("PATCH", /\/groups\//).map((call) => call.body)).toEqual([
+      { revision: 1, description: "The finance team" },
+      { revision: 2, description: null },
+    ]);
+  });
+
+  it("refuses a description someone else changed meanwhile, keeping what was typed", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const support = api.group("Support");
+    openApp(`/admin/groups/${support.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename “Support”" });
+    const field = within(dialog).getByRole("textbox", { name: /^Description/ });
+    await user.type(field, "Mine");
+    support.description = "Theirs";
+    support.revision++;
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(
+      await within(dialog).findByText(
+        "Someone changed Support while you were editing. Reload it and make your changes again.",
+      ),
+    ).toBeTruthy();
+    // The name was not at fault, and nothing was written over.
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    expect(name.getAttribute("aria-invalid")).not.toBe("true");
+    expect(field).toHaveProperty("value", "Mine");
+    expect(support.description).toBe("Theirs");
   });
 
   it("says a name another group has beside the name", async () => {

@@ -10,6 +10,7 @@ import {
   JOIN_STRATEGIES,
   NoviError,
   newId,
+  type SecretStates,
   type SourceLanguage,
   type SyncRequest,
   type SyncState,
@@ -17,10 +18,10 @@ import {
 import { and, asc, count, eq, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { writeInitialGrant } from "../access/grants.ts";
-import { inIds } from "../db/arrays.ts";
+import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
-import { dataSources, storedResults, tables } from "../db/schema.ts";
+import { dataSources, jobs, storedResults, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { type EngineDefinition, engineLanguages } from "../engines.ts";
 import { functionsOf } from "../pipeline/pipeline.ts";
@@ -28,7 +29,13 @@ import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { datasourceSecret, wordsOf } from "./connections.ts";
-import { checkFormValue, secretControlKeys, splitSecrets } from "./forms.ts";
+import {
+  checkFormValue,
+  refuseLostSecrets,
+  savedSecrets,
+  secretControlKeys,
+  splitSecrets,
+} from "./forms.ts";
 import { queueSync, syncKey } from "./sync.ts";
 import { copyState, startCopyOver, stopCopySync, syncAgain } from "./synced.ts";
 
@@ -52,10 +59,12 @@ export function describeEngine(engine: EngineDefinition): Engine {
   return {
     id: driver.id,
     displayName: driver.displayName,
+    experimental: driver.experimental,
     form: driver.form,
     ...(driver.schemaChoices ? { schemaChoices: driver.schemaChoices } : {}),
     capabilities: driver.capabilities,
     keyTypes: engine.dialect?.keyTypes,
+    defaultStatementLimit: driver.defaultStatementLimit,
     languages: describeLanguages(engine),
     ...(synced
       ? { synced: { ...synced.limits, ...(synced.managedFiles ? { managedFiles: true } : {}) } }
@@ -142,9 +151,10 @@ async function loadSource(services: Pick<Services, "db">, id: string): Promise<S
  * for administrators: anyone else gets the state alone.
  */
 function syncState(
-  services: Pick<Services, "secrets" | "engines">,
+  services: Pick<Services, "secrets">,
   row: SourceRow,
   administers: boolean,
+  job: SyncState["job"],
 ): SyncState {
   return {
     status: row.syncStatus,
@@ -152,6 +162,7 @@ function syncState(
     lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
     lastError: administers ? row.lastSyncError : null,
     progress: administers ? toldProgress(services, row) : null,
+    ...(administers && job !== undefined ? { job } : {}),
   };
 }
 
@@ -159,15 +170,12 @@ function syncState(
  * How far a sync got, as it is told: the place it stands at is kept with
  * the exact names it goes on from, which the source gave (`wordsOf`).
  */
-function toldProgress(
-  services: Pick<Services, "secrets" | "engines">,
-  row: SourceRow,
-): SyncState["progress"] {
+function toldProgress(services: Pick<Services, "secrets">, row: SourceRow): SyncState["progress"] {
   const progress = row.syncProgress;
   if (progress === null || progress.through === null) return progress;
   const { schema, name } = progress.through;
   try {
-    const said = wordsOf(services, row);
+    const said = wordsOf(services.secrets, row);
     const through = { schema: schema === null ? null : said(schema), name: said(name) };
     return { ...progress, through };
   } catch {
@@ -176,12 +184,46 @@ function toldProgress(
   }
 }
 
-/** How many active tables each source has, for administrators' summaries. */
+/** Where each sync job that has not ended stands, by its source's `syncKey`. */
+type SyncJobs = ReadonlyMap<string, NonNullable<SyncState["job"]>>;
+
+/**
+ * The sync jobs that have not ended, of every source or of `id`, for an
+ * administrator; none for anyone else. A server takes a job before it says
+ * so on the source, and says how the sync went there before it ends the
+ * job, so this is read before the sources are: a source read after a job
+ * that has ended is as that job left it.
+ */
+async function syncJobs(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  id?: string,
+): Promise<SyncJobs> {
+  const found: Map<string, NonNullable<SyncState["job"]>> = new Map();
+  if (!checker.isAdmin) return found;
+  const rows = await services.db
+    .select({ key: jobs.dedupeKey, status: jobs.status })
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.kind, "sync"),
+        inTexts(jobs.status, ["queued", "running"]),
+        id === undefined ? undefined : eq(jobs.dedupeKey, syncKey(id)),
+      ),
+    );
+  for (const { key, status } of rows) {
+    if (key !== null && (status === "queued" || status === "running")) found.set(key, status);
+  }
+  return found;
+}
+
+/** How many active tables each source has, for administrators' summaries; none for anyone else. */
 async function tableCounts(
   services: Pick<Services, "db">,
+  checker: AccessChecker,
   ids: readonly string[],
 ): Promise<Map<string, number>> {
-  if (ids.length === 0) return new Map();
+  if (!checker.isAdmin || ids.length === 0) return new Map();
   const rows = await services.db
     .select({ datasourceId: tables.datasourceId, tables: count() })
     .from(tables)
@@ -194,7 +236,7 @@ async function summarize(
   services: Pick<Services, "engines" | "pipeline" | "secrets">,
   checker: AccessChecker,
   row: SourceRow,
-  counts: ReadonlyMap<string, number>,
+  known: { tables: ReadonlyMap<string, number>; syncs: SyncJobs },
 ): Promise<DatasourceSummary> {
   const engine = services.engines.get(row.engine);
   const driver = engine?.driver;
@@ -207,12 +249,13 @@ async function summarize(
     engine: row.engine,
     engineName: driver?.displayName ?? row.engine,
     engineAvailable: driver !== undefined,
+    timeZone: row.timeZone,
     access: {
       sourceLevel: source.level,
       canQuery: checker.isAdmin || grants.some((grant) => grant.level === "query"),
       canWriteNative: source.native,
     },
-    sync: syncState(services, row, checker.isAdmin),
+    sync: syncState(services, row, checker.isAdmin, known.syncs.get(syncKey(row.id))),
     capabilities: driver?.capabilities ?? null,
     keyTypes: engine?.dialect?.keyTypes ?? [],
     ...(engine?.dialect
@@ -224,12 +267,20 @@ async function summarize(
         }
       : {}),
     ...(engine ? { languages: sourceLanguages(engine) } : {}),
-    ...(checker.isAdmin ? { tableCount: counts.get(row.id) ?? 0 } : {}),
+    ...(checker.isAdmin ? { tableCount: known.tables.get(row.id) ?? 0 } : {}),
   };
 }
 
+/** Each saved secret of a source that `given`, a form's new settings, leaves alone. */
+const secretStates = (
+  services: Pick<Services, "secrets">,
+  row: Pick<SourceRow, "id" | "secrets">,
+  given?: FormValue,
+): SecretStates =>
+  savedSecrets(services.secrets, row.secrets, (key) => datasourceSecret(row.id, key), given);
+
 function detail(
-  services: Pick<Services, "engines">,
+  services: Pick<Services, "engines" | "secrets">,
   summary: DatasourceSummary,
   row: SourceRow,
   copy: DatasourceDetail["copy"],
@@ -244,10 +295,10 @@ function detail(
     settings: row.settings,
     settingsVersion: row.settingsVersion,
     revision: row.revision,
-    secrets: Object.fromEntries(
-      [...secretKeys].map((key) => [key, { set: row.secrets[key] !== undefined }]),
-    ),
-    timeZone: row.timeZone,
+    secrets: {
+      ...Object.fromEntries([...secretKeys].map((key) => [key, { set: false }])),
+      ...secretStates(services, row),
+    },
     syncIntervalMinutes: row.syncIntervalMinutes,
     copyLimitGb:
       services.engines.get(row.engine)?.synced === undefined
@@ -269,10 +320,14 @@ export async function describeDatasource(
   checker: AccessChecker,
   id: string,
 ): Promise<DatasourceDetail> {
+  const syncs = await syncJobs(services, checker, id);
   const row = await loadSource(services, id);
-  const counts = checker.isAdmin ? await tableCounts(services, [id]) : new Map<string, number>();
+  const summary = await summarize(services, checker, row, {
+    syncs,
+    tables: await tableCounts(services, checker, [id]),
+  });
   const copy = await copyState(services, id, services.syncedKinds.get(row.engine));
-  return detail(services, await summarize(services, checker, row, counts), row, copy);
+  return detail(services, summary, row, copy);
 }
 
 /** The sources the subject may use: any grant above `none` (administrators: all). */
@@ -280,17 +335,21 @@ export async function listDatasources(
   services: Pick<Services, "engines" | "db" | "pipeline" | "secrets">,
   checker: AccessChecker,
 ): Promise<DatasourceSummary[]> {
+  const syncs = await syncJobs(services, checker);
   const rows = await services.db.select().from(dataSources).orderBy(asc(dataSources.name));
-  const counts = checker.isAdmin
-    ? await tableCounts(
-        services,
-        rows.map((row) => row.id),
-      )
-    : new Map<string, number>();
+  const known = {
+    syncs,
+    tables: await tableCounts(
+      services,
+      checker,
+      rows.map((row) => row.id),
+    ),
+  };
+  await checker.loadDataGrants(rows.map((row) => row.id));
   const out: DatasourceSummary[] = [];
   for (const row of rows) {
     if (!(await checker.hasAnyDataAccess(row.id))) continue;
-    out.push(await summarize(services, checker, row, counts));
+    out.push(await summarize(services, checker, row, known));
   }
   return out;
 }
@@ -497,7 +556,11 @@ export async function updateDatasource(
     let secretsChanged: string[] = [];
     if (fields.settings !== undefined) {
       const driver = requireDriver(services, current.engine);
-      checkFormValue(driver.form, fields.settings, new Set(Object.keys(current.secrets)));
+      checkFormValue(
+        driver.form,
+        fields.settings,
+        secretStates(services, current, fields.settings),
+      );
       const split = splitSecrets(driver.form, fields.settings);
       secretsChanged = Object.keys(split.secrets);
       connection = {
@@ -665,7 +728,7 @@ export async function connectionForm(
   const driver = requireDriver(services, input.engine);
   const config: FormValue = { ...input.settings };
   let timeZone: string | null = null;
-  let stored = new Set<string>();
+  let stored: SecretStates = {};
   if (input.datasourceId !== undefined) {
     const source = await loadSource(services, input.datasourceId);
     if (source.engine !== input.engine) {
@@ -675,10 +738,11 @@ export async function connectionForm(
       throw new NoviError("conflict", "The connection changed. Open the data source again.");
     }
     timeZone = source.timeZone;
-    stored = new Set(Object.keys(source.secrets));
+    stored = secretStates(services, source, config);
+    refuseLostSecrets(driver.form, config, stored);
     for (const key of secretControlKeys(driver.form)) {
       const sealed = source.secrets[key];
-      if (config[key] === undefined && sealed !== undefined) {
+      if (config[key] === undefined && sealed !== undefined && !stored[key]?.lost) {
         config[key] = services.secrets.open(sealed, datasourceSecret(source.id, key));
       }
     }

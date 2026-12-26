@@ -3,6 +3,7 @@ import {
   type DatabasePosition,
   databaseDetails,
   EngineInterrupted,
+  numberOverflow,
   queryFailed,
   redact,
   resourcesExhausted,
@@ -190,9 +191,6 @@ export function readableBytes(bytes: number): string {
   return `${shown} ${unit}`;
 }
 
-const NUMBER_OVERFLOW =
-  "A number this question computes is past the largest the database holds. Leave out the largest values, or compute with smaller ones.";
-
 /**
  * The place an error names, `[line:column]` counted from 1, as a place in
  * the statement: the column counts characters, a tab as far as the next
@@ -378,7 +376,7 @@ function knownFailure(error: ServiceError, context: FailureContext): NoviError |
   const filter = partitionFilter(message, context);
   if (filter !== undefined) return failed("query-failed", filter);
   if (/\boverflow\b|\bout of range\b|bad int64 value/i.test(message)) {
-    return failed("query-failed", NUMBER_OVERFLOW);
+    return numberOverflow(message, options);
   }
   return undefined;
 }

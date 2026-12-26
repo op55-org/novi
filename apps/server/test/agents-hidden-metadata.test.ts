@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Client } from "@modelcontextprotocol/client";
+import { sqliteDriver } from "@novi/connectors";
 import {
   call,
   col,
@@ -33,7 +34,12 @@ const tool = async (client: Client, name: string, args: Record<string, unknown>)
 beforeAll(async () => {
   // An engine whose `SELECT *` would leave the customers' cities out.
   world = await buildSampleWorld({
-    dialect: { ...sqlite, outsideStar: (column) => column === "city" },
+    engines: [
+      {
+        driver: sqliteDriver(),
+        dialect: { ...sqlite, outsideStar: (column) => column === "city" },
+      },
+    ],
   });
   await turnOnAgents(world.clients.admin, { results: "rows" });
   customers = await tableIdOf(world.clients.admin, world.ids.source, "customers");

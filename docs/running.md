@@ -2,7 +2,8 @@
 
 How to start Novi, keep it running, and move it to a new version.
 [Architecture: Deployment](architecture.md#deployment) describes the two
-modes and lists every setting.
+modes, and [Environment variables](guide/reference/settings.md) lists every
+setting the server reads.
 
 - [Try it](#try-it)
 - [The first administrator](#the-first-administrator)
@@ -12,12 +13,16 @@ modes and lists every setting.
 - [Connecting data sources](#connecting-data-sources)
 - [Single sign-on](#single-sign-on)
 - [Email and subscriptions](#email-and-subscriptions)
+- [Public links](#public-links)
+- [Agents](#agents)
+- [Deleting for good](#deleting-for-good)
 - [Behind a proxy](#behind-a-proxy)
 - [New versions](#new-versions)
 - [Backups](#backups)
 - [Locked out](#locked-out)
 - [When Novi does not start](#when-novi-does-not-start)
 - [On AWS](#on-aws)
+- [Measuring](#measuring)
 
 ## Try it
 
@@ -43,7 +48,8 @@ pnpm start
 ```
 
 Either way Novi is at <http://localhost:3000>. This is embedded mode: one
-process, with its database in the data directory. It suits a trial or one
+process, with its database in the data directory, which `pnpm start` makes
+at `apps/server/.novi`. It suits a trial or one
 small team. For anything people depend on, use
 [PostgreSQL](#with-postgresql).
 
@@ -73,7 +79,7 @@ from the admin screens.
 `deploy/compose.yaml` runs Novi with PostgreSQL as its application database.
 
 ```sh
-cp deploy/example.env deploy/.env     # then fill it in
+install -m 600 deploy/example.env deploy/.env     # for you alone to read; then fill it in
 docker compose -f deploy/compose.yaml up -d
 docker compose -f deploy/compose.yaml logs novi   # the setup link
 ```
@@ -84,20 +90,37 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
 | `NOVI_DB_PASSWORD` | The password of Novi's own database. Letters and digits (`openssl rand -hex 24`). |
 | `NOVI_SECRET_KEY` | The key that encrypts data source passwords (`openssl rand -base64 32`). Keep a copy somewhere safe. |
 | `NOVI_ALLOWED_HOSTS` | Optional: the only hosts data sources may connect to. |
-| `NOVI_TRUSTED_PROXIES` | Optional: the proxy in front of Novi. |
+| `NOVI_TRUSTED_PROXIES` | Optional: the [proxy in front of Novi](#behind-a-proxy). |
+| `NOVI_SIGN_IN_PROXIES` | Optional: a [proxy that signs people in](#behind-a-proxy-that-signs-people-in), and nothing else. |
 | `NOVI_PUBLISH` | Where Novi is published: `127.0.0.1:3000` by default, for a proxy on the same machine. |
 
+- The compose file hands these and every other line of `deploy/.env` to
+  Novi, so any [other setting](guide/reference/settings.md) goes there too.
+  `deploy/example.env` has a line for each one most often set. A line left
+  blank counts as not set, and one Novi does not know is
+  [named in its log](#when-novi-does-not-start). `NOVI_DATA_DIR` alone has
+  no effect there: in the container the folder is `/data`, on the `files`
+  volume, which is what a [backup](#backups) holds.
+- A setting given in the shell that runs `docker compose` wins over the
+  file's. It reaches Novi for those in the table, `NOVI_DATABASE_URL`,
+  `NOVI_HOST`, `NOVI_PORT`, and `NOVI_LOG_LEVEL`; write any other in
+  `deploy/.env`.
 - `NOVI_SITE_URL` must be exactly what is in the browser's address bar.
   Novi refuses sign-in and every change from any other origin, so a wrong
   value shows as "sign-in does not work".
 - With your own PostgreSQL (15 or later), set `NOVI_DATABASE_URL` and
-  `NOVI_SECRET_KEY` on the `novi` container and leave the `db` service out.
-  Give Novi a database of its own; it creates its tables at startup.
+  `NOVI_SECRET_KEY` in `deploy/.env`, and take the `db` service, and the
+  `depends_on` that waits for it, out of the compose file. Give Novi a
+  database of its own; it creates its tables at startup.
 - Any number of Novi containers may share one database. Give them one
   shared folder for `NOVI_SYNC_DIR` (a shared volume) if they serve
   [synced sources](#azure-devops-boards), including [uploads](#uploaded-files). Each copy and every uploaded part is a file there.
+  Data sources on SQLite and DuckDB files need a folder of their own
+  mounted at the same path on every server ([`NOVI_FILE_ROOTS`](#what-data-sources-may-reach)).
 
-**What several servers share.** Servers act as one installation through
+### What several servers share
+
+Servers act as one installation through
 the application database and, for synced sources, the sync folder.
 
 | Shared | So that |
@@ -124,7 +147,9 @@ pooler in front of PostgreSQL must let `LISTEN` through (session
 pooling), or the servers fall back to looking five times a second while
 they wait.
 
-**Limits on every connection.** Novi sets these on each session as it
+### Limits on every connection
+
+Novi sets these on each session as it
 opens (by statements, so a pooler that refuses connection parameters
 still works):
 
@@ -137,13 +162,92 @@ still works):
 | Opening a connection | 10 seconds | |
 | Keepalive | Probes after 10 seconds of silence | A connection to a database that went away is found lost |
 
-**What an administrator sets per data source** (the admin form shows neither yet; set them through the API,
-`PATCH /api/v1/datasources/:id`):
+### Settings of one data source
+
+An administrator sets these in the source's form, under **Admin →
+Data sources**, **Advanced options** (in brackets, the property that
+`PATCH /api/v1/datasources/:id` takes):
 
 | Setting | Default | Means |
 | --- | --- | --- |
-| `statementLimit` | The engine's (16 unless the engine says) | How many queries Novi runs on the source at once, all servers together or on each server for a synced copy. Give a warehouse its number of slots, less any kept for others. A quarter of it (at least one) is kept for people's questions: downloads and profiling never take those places, and profiling runs one query at a time and never on a source limited to one. |
-| `cacheTtlSeconds` | None | How long a result is kept and served again. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. |
+| **Queries at once** (`statementLimit`) | Empty: the engine's, which the field shows (16 unless the engine says) | How many queries Novi runs on the source at once, all servers together or on each server for a synced copy. Give a warehouse its number of slots, less any kept for others. A quarter of it (at least one) is kept for people's questions: downloads and profiling never take those places, and profiling runs one query at a time and never on a source limited to one. |
+| **Keep results** (`cacheTtlSeconds`) | Off | How long a result is kept and served again, to anyone the access rules give the same rows. A change removes the results already kept. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. |
+
+The API takes them too, from an administrator who signed in, not a token.
+This signs one in who has a password, and signs them out at the end. Put your site's
+address in it, and save it as `source-settings.sh`:
+
+```sh
+#!/bin/sh
+# Shows a data source's settings, or changes them:
+#   sh source-settings.sh <id> ['{"revision": 1, "statementLimit": 5}']
+set -eu
+site=https://bi.example.com
+source=${1:?give the id of a data source}
+change=${2:-}
+
+umask 077
+work=
+api() {
+  curl --silent --show-error --fail-with-body \
+    --cookie "$work/session" --cookie-jar "$work/session" \
+    -H "Origin: $site" -H "X-Novi-Request: 1" -H "Content-Type: application/json" "$@"
+}
+finish() {
+  trap '' HUP INT QUIT PIPE TERM # from here to the end nothing stops it
+  if [ -t 0 ]; then stty echo; fi
+  [ -n "$work" ] || return 0
+  if [ -s "$work/session" ]; then
+    api --max-time 5 -X POST "$site/api/v1/auth/sign-out" >/dev/null 2>&1 ||
+      echo "Not signed out: Novi did not answer. Choose Sign out everywhere on your account." >&2
+  fi
+  rm -rf "$work"
+}
+trap finish EXIT
+trap 'exit 130' HUP INT QUIT PIPE TERM
+work=$(mktemp -d "${TMPDIR:-/tmp}/novi.XXXXXX")
+: >"$work/session"
+
+printf 'Email: ' >&2
+IFS= read -r email
+printf 'Password: ' >&2
+if [ -t 0 ]; then stty -echo; fi
+IFS= read -r password
+if [ -t 0 ]; then stty echo; fi
+echo >&2
+
+json() { printf '%s' "$1" | sed 's/[\\"]/\\&/g'; }
+printf '{"email": "%s", "password": "%s"}' "$(json "$email")" "$(json "$password")" |
+  api -d @- "$site/api/v1/auth/sign-in" >/dev/null
+
+if [ -n "$change" ]; then
+  api -X PATCH -d "$change" "$site/api/v1/datasources/$source"
+else
+  api "$site/api/v1/datasources/$source"
+fi
+echo
+```
+
+The id is the end of the data source's address under **Admin → Data
+sources**. Look first, then change:
+
+```sh
+sh source-settings.sh 0198c0de-0000-7000-8000-000000000000
+sh source-settings.sh 0198c0de-0000-7000-8000-000000000000 \
+  '{"revision": 1, "statementLimit": 5, "cacheTtlSeconds": 3600}'
+```
+
+`revision` is the one the first command shows; it grows with every change,
+and a change based on an earlier one is refused. `null` puts a setting back
+to its default.
+
+The password is asked for, not shown, and never written to a file or seen in
+the list of processes. The session is in a folder only you can read, which
+goes when the script ends, however you stop it: once it is signing out, it
+finishes, within five seconds. If the machine itself stops, or the script is
+killed with `kill -9`, end the session with **Sign out everywhere** on your
+account, and remove the folder, `novi.` and six letters in `$TMPDIR` or
+`/tmp`.
 
 A server's own `NOVI_QUERY_CACHE_MB` is memory for the small cached
 results it serves most; "Connections at most" in a source's connection
@@ -166,7 +270,7 @@ own allowances.
 ## Statements at once and memory
 
 How many statements a server runs at once is bounded by each data
-source's `statementLimit` and each person's runs
+source's [queries at once](#with-postgresql) and each person's runs
 (4 at once on each server), not by memory: a result holds what it has
 grown to, not what it might grow to.
 
@@ -175,7 +279,7 @@ grown to, not what it might grow to.
 | Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and a download of a question over several data sources until its file is read. In memory a value takes up to about twice its text, and a large one is held again while it is read and while it is written: up to three times the count in all (measured below) | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half, except that a person's only result may grow to its own limit: set below twice `NOVI_QUERY_MAX_RESULT_MB`, one large result can hold more than half, and all of it when set no higher than that limit. |
 | Beyond that, for each statement running: what its driver holds uncounted (below) | The engine |
 | For each answer or file being written: what waits for its client to read, 256 kB and a piece of 64 kB, and the response's piece the socket has not taken yet | Fixed |
-| For each download of one data source's rows: the batch read for it and not yet written, which ends with the row that takes it past 4 MB (a row is 64 MB at most), and as much again where the driver reads the next batch ahead (PostgreSQL's family); not counted with the results above | 4 MB and a row, or twice that; a data source's `statementLimit` bounds how many are open |
+| For each download of one data source's rows: the batch read for it and not yet written, which ends with the row that takes it past 4 MB (a row is 64 MB at most), and as much again where the driver reads the next batch ahead (PostgreSQL's family); from Snowflake, the rows of the partition being read; not counted with the results above | 4 MB and a row, or twice that; 128 MB from Snowflake, past which the download is refused; a data source's `statementLimit` bounds how many are open |
 | Cached results in its own memory | `NOVI_QUERY_CACHE_MB` (128 MB) |
 
 Give Node's heap at least three times `NOVI_QUERY_HELD_RESULTS_MB`, plus
@@ -226,8 +330,9 @@ What each engine's driver holds uncounted, for each statement running:
 | --- | --- | --- |
 | PostgreSQL, Redshift | Waits at the server: the driver reads a row's header and stops reading until it has room | A socket's read, 64 kB |
 | MySQL, MariaDB | Waits at the server, the same way, by its packet's header | A socket's read, 64 kB; a row whose size once parsed passes its packet's (text with many characters to escape) is given room at once or dropped |
+| SQL Server | Handed over whole by the client's library: given room at once, or dropped. The server cuts each long value at what the run may read, and a statement is stopped once one row has brought 1 MB more than that | The row that is arriving, and 1 MB |
 | SQLite, DuckDB, synced sources, the combining step | Stays in the engine's own process while its room is asked for | The message a batch arrives in, while it is read: a batch (4 MB), or one row larger than that, held about twice more beside its rows for that moment (a row of 32 MB took 100 MB of the server's resident memory as it arrived, measured on macOS). What the engine itself holds is in [its own process](#engine-hosts) |
-| ClickHouse, InfluxDB 3, BigQuery | Waits at the server: the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
+| ClickHouse, InfluxDB 3, BigQuery, Databricks, Snowflake, Trino, Amazon Athena | Waits at the server (Databricks' at its storage): the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
 
 Of a message that is not a row (an error, a notice), every engine's
 driver keeps the first 16 kB, however long the engine made it.
@@ -240,7 +345,7 @@ in the app cannot widen it.
 | Setting | Effect |
 | --- | --- |
 | The `files` folder of the data directory (`/data/files` in the image) | SQLite and DuckDB files put here can be added as data sources. |
-| `NOVI_FILE_ROOTS` | More folders whose files may be opened, separated by commas. Mount them into the container read-only. |
+| `NOVI_FILE_ROOTS` | More folders whose files may be opened, separated by commas. Mount them into the container read-only. None opens the folders Novi keeps copies and uploads in (`NOVI_SYNC_DIR`, `NOVI_SYNC_WORK_DIR`), even one that names them or reaches them by another path or mount. |
 | `NOVI_ALLOWED_HOSTS` | When set, data sources may connect only to these: host names, `.example.com` for a domain and its subdomains, addresses, and blocks such as `10.0.0.0/8`. When empty, any host. |
 
 Cloud metadata addresses (Azure's platform address 168.63.129.16 among
@@ -250,7 +355,7 @@ addresses carry the IPv4 address they are delivered to).
 
 ### Who may reach what
 
-The server reaches three kinds of place for people, each held to the
+The server reaches these places for people, each held to the
 same host rules, checked on the address a name resolves to, and sent to
 that address only:
 
@@ -258,8 +363,9 @@ that address only:
 | --- | --- | --- | --- | --- |
 | An email relay | Any host | Yes | Yes | SMTP can be unprotected only on this machine |
 | A database data source | Any host | Yes | Yes | (not HTTP) |
+| The storage a data source's service leaves results in (Databricks) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only where `NOVI_ALLOWED_HOSTS` names it | Never |
 | A synced source's service (Azure DevOps, DynamoDB) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only the places named in `NOVI_SYNC_LOOPBACK_HTTP`, or in `NOVI_ALLOWED_HOSTS` | Only to the places named in `NOVI_SYNC_LOOPBACK_HTTP` |
-| A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true` |
+| A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true`. A directory (LDAP) can be unencrypted anywhere, where an administrator chooses so. |
 
 A public address is one IANA's special-purpose registries do not mark
 "not globally reachable": private networks, this machine, documentation,
@@ -273,7 +379,7 @@ as it was given, never the address a name resolved to.
 
 | Setting | Effect |
 | --- | --- |
-| `NOVI_BASE_MAP_LOOPBACK_HTTP` | For a local tile stand-in only, list loopback hosts and ports such as `127.0.0.1:3186`, separated by commas. Each server checks the list on save and when serving a page, and warns at startup if set. Unset, only HTTPS tiles are accepted. This opens HTTP on each **viewer's** machine. It grants a synced source nothing. |
+| `NOVI_BASE_MAP_LOOPBACK_HTTP` | For a local tile stand-in only, list loopback hosts and ports such as `127.0.0.1:3186`, separated by commas. Each server checks the list on save and when serving a page, and warns at startup if set. Unset, only HTTPS tiles are accepted. This opens HTTP on each viewer's machine. It grants a synced source nothing. |
 | `NOVI_SYNC_LOOPBACK_HTTP` | Places on this machine a synced source's service may be at, reached there over plain `http` too: `127.0.0.1:3241`, `localhost:8080`, `[::1]:9000`, separated by commas. A place is read as a URL reads its address, and opens that address however a request writes it (`[0:0:0:0:0:0:0:1]` is `[::1]`, `[::ffff:127.0.0.1]` is `127.0.0.1`); an entry that is not a loopback address or `localhost` with a port stops the server at start, naming it. It is for trying Novi against a stand-in for the service, never for use: the server warns at every start that it is set, and a synced source's form says which places it opens. Unset, it opens none. |
 | `NOVI_SYNC_SERVER_CREDENTIALS` | `true` lets a synced source sign in as the server itself: with the cloud role it runs under (an EC2 instance profile, an ECS task role, a web identity) or the credentials in its environment, chosen in the source's form ("This server's AWS role"). Anyone who may add a data source can then read whatever those credentials can, so the server warns at every start that it is set. The AWS SDK finds those credentials its own way, outside the host rules above: it reaches the instance metadata service, the container credentials address, or STS for a web identity, as the server's environment says ([Amazon DynamoDB](#amazon-dynamodb)); nothing a form holds reaches them. Unset, a form that chooses it is refused. |
 
@@ -284,7 +390,7 @@ as it was given, never the address a name resolved to.
 
 ### Street map services
 
-Use a separate host name for the [tile service](guide-notes.md#street-maps).
+Use a separate host name for the [tile service](guide/admin/settings.md#street-maps).
 Give a DNS name for a service on IPv6. Browsers reject IPv6 literals in
 the page's image policy.
 
@@ -309,16 +415,30 @@ see the database's own query error.
 
 ### Temporary storage for downloads
 
-A download ends at its row limit or before a row larger than 64 MB.
-Direct streams also end at their byte limit. A download built on a SQL
-question that needs a final column check waits in a private file in the
-server's system temporary directory (Node's `os.tmpdir()`, usually
-`$TMPDIR` or `/tmp` on Unix). This includes emailed CSVs. Novi removes
-the directory entry before writing encrypted batches. The space stays
-in use until the file closes, even though no name is visible. It closes
-on completion, a failed check, cancellation or server shutdown.
+A download ends at its row limit (`NOVI_DOWNLOAD_MAX_ROWS`) or before a
+row larger than 64 MB. Direct streams also end at their byte limit,
+1 GB. The last two are not settings. The file is then a valid file of
+the first rows, and Novi tells whoever downloaded it that there are more.
+Its run is recorded with what cut it in `query_executions.cut` (`rows`,
+`bytes` or `value`) and no `error_code`, for it did not fail.
 
-Allow **1 GiB per concurrent checked download**, including serialization
+A download that cannot go on breaks its connection instead, so its file is
+never taken for whole: at its time limit
+(`NOVI_DOWNLOAD_TIMEOUT_SECONDS`, 30 minutes unless set), when its
+database stops, or when Novi restarts. Its run is recorded with the
+`error_code` (`query-timeout`, `datasource-unavailable`,
+`query-cancelled`), which the page puts in words; one whose server was
+killed is not recorded.
+
+A download built on a SQL question that needs a final column check waits in a
+private file in the server's system temporary directory (Node's
+`os.tmpdir()`, usually `$TMPDIR` or `/tmp` on Unix). This includes
+emailed CSVs. Novi removes the directory entry before writing encrypted
+batches. The space stays in use until the file closes, even though no
+name is visible. It closes on completion, a failed check, cancellation
+or server shutdown.
+
+Allow 1 GiB per concurrent checked download, including serialization
 and encryption overhead, plus filesystem overhead. A source allows
 downloads and maintenance together up to its statement limit less a
 quarter rounded down (reserve at least one place when the limit is two
@@ -335,12 +455,12 @@ administrator check temporary storage.
 ### Engine hosts
 
 Novi starts child processes as its own user, with the Node executable
-that runs the server. Allow for these on **each server** in addition
+that runs the server. Allow for these on each server in addition
 to the application's own process and memory.
 
 | Work | Processes | Resident memory threshold per process |
 | --- | --- | --- |
-| SQLite file | Up to “Queries at once” per open pool, 2 by default, at most 16 | 1 GiB |
+| SQLite file | Up to “Connections at most” per open pool, 2 by default, at most 16 | 1 GiB |
 | DuckDB file or data files | One per open source pool | 1 GiB plus the source's memory setting, 2,048 MiB by default |
 | Reading a synced copy | One per open copy pool | 2 GiB |
 | Running apart on either of the two above | Up to two extra per data source, including pools finishing work | The same as the ordinary host, 3 GiB each at DuckDB's default or 2 GiB each for a synced copy |
@@ -349,8 +469,8 @@ to the application's own process and memory.
 | Creating sample data or checking the combining engine's version | One per operation, only while it runs | 1 GiB |
 
 For one open DuckDB pool at the defaults, the ordinary process and
-two running apart have resident thresholds of **9 GiB** together.
-For a synced copy the three add up to **6 GiB**. While another pool
+two running apart have resident thresholds of 9 GiB together.
+For a synced copy the three add up to 6 GiB. While another pool
 finishes its work, add its ordinary process (3 GiB or 2 GiB at those
 settings). Count a connection test separately too, at the settings
 being tested. The two extra processes are shared across all pools of
@@ -376,8 +496,8 @@ reduce concurrency or narrow the question. A failed download must be
 started again.
 
 A DuckDB source or synced copy normally shares one process. Between
-server restarts, one account can end **at most one shared process per
-source per server** in ten minutes. All statements already in that
+server restarts, one account can end at most one shared process per
+source per server in ten minutes. All statements already in that
 process can fail together.
 Setting their owners apart never stops a statement in another process.
 A SQLite statement has a process of its own.
@@ -414,7 +534,7 @@ A SQLite statement has a process of its own.
 - Each server remembers its own exits in memory. Across three servers
   the same account could end three shared hosts, one on each server.
   Restarting a server clears its record.
-- “Queries at once” applies to each pool, across its ordinary
+- “Connections at most” applies to each pool, across its ordinary
   process and any running apart. A settings change or a new copy
   opens another pool. While the old one finishes, different people
   can use both pools' connections. The source's statement limit
@@ -440,7 +560,7 @@ host, a pool turn, room and a source place never come free together,
 other readers can pass them until their time runs out. If this keeps
 happening, check which runs occupy the pool, narrow long questions
 or stagger reports. Where the source and server have capacity, raise
-“Queries at once” for a full pool, the statement limit for a full
+“Connections at most” for a full pool, “Queries at once” for a full
 source or `NOVI_QUERY_HELD_RESULTS_MB` for a shortage of result memory.
 
 When a data source's host ends without the server ending it, or the
@@ -457,9 +577,10 @@ that work alone, from a quarter second up to five seconds.
 
 ### Encryption
 
-PostgreSQL, MySQL, MariaDB, ClickHouse, Redshift, and InfluxDB offer the same choices, and
-a new data source starts at "Encrypted and verified". A data source keeps
-the choice it was saved with.
+PostgreSQL, MySQL, MariaDB, ClickHouse, Redshift, InfluxDB, Trino, and SQL Server offer the same choices
+(SQL Server all but the last), and a new data source starts at "Encrypted and verified". A data source keeps
+the choice it was saved with. Amazon Athena is always reached so, and offers
+no other.
 
 | Choice | Means |
 | --- | --- |
@@ -480,8 +601,8 @@ or choose "Encrypted, certificate not checked". When the server accepts
 no encryption at all, the ways on are to turn TLS on at the server, or
 to choose "Off".
 
-BigQuery has no such setting: its connections are always encrypted, and
-Google's certificate is always verified.
+Databricks and BigQuery offer no choice: they are always encrypted and
+verified.
 
 ### Stopping queries
 
@@ -494,13 +615,19 @@ database says the statement has ended.
 | --- | --- |
 | PostgreSQL, Redshift | The protocol's cancel request, on a short connection of its own. |
 | MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". Meanwhile what the statement still sends is read and dropped, then its connection is closed: MariaDB 10.6 can stop with signal 11 when a client closes a connection the server is writing a row to. |
+| SQL Server | The protocol's attention signal, on the statement's own connection, which the server answers once the statement has ended. Without an answer in 15 seconds the connection is closed. SQL Server has no time limit of its own: a question whose stop was not confirmed, or whose connection was lost, keeps its place until its own time limit has passed. |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
 | BigQuery | `jobs.cancel` with the job's name, then the job until it says it is done, on connections kept for stopping, besides "Connections at most". Where the answer to the request that started it was lost, BigQuery may start it later all the same: Novi goes on asking to stop it until it is there and done, or until the question's own time limit has passed. |
+| Databricks | The API's cancel request, then the statement's state until it has ended, on two connections kept for stopping, besides "Connections at most". One whose ID never reached Novi is looked for in the query history, where the credentials may read it. The API takes no time limit with a statement: one whose stop is not confirmed keeps its place until the question's own time limit has passed. |
 | InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
+| Snowflake | Its SQL API is asked to cancel the statement, on connections kept for stopping, besides "Connections at most". The stop is confirmed once the API says that this statement was cancelled or has ended. A statement it accepted and does not find may start yet: it is asked again until the statement's time limit. A statement whose request was lost or refused on the way is not sent again once it was stopped, since that could start it: its place is held until its time limit. An answer of a proxy's, a code in it or not, confirms nothing. |
+| Trino | `DELETE` of the statement's next page, then its pages until one says it ended, on two connections kept for stopping, besides "Connections at most". That Trino no longer knows the page (404, 410) does not say so: the question then keeps its place until the statement's own time limit has passed. |
+| Amazon Athena | `StopQueryExecution`, then how the query is doing until Athena says it ended, on connections kept for starting and stopping. Where it does not say so, the question keeps its place until its own time limit has passed. |
 | SQLite | Ends the host running that one statement and waits for it to exit. |
 | DuckDB | Interrupts the connection. If the stop is still unconfirmed after two seconds, ends the host and every statement in it. |
 
-A stop the database does not confirm within 5 seconds is logged as "A
+A stop the database does not confirm within 5 seconds (10 for Trino and
+Amazon Athena) is logged as "A
 stopped statement was not confirmed to have ended in its data source.",
 with the run, the data source, why, and how many such stops there have
 been. The question then keeps its place until the statement's own time
@@ -512,15 +639,22 @@ PostgreSQL 14 and later (on Linux, macOS, the BSDs, and illumos) end
 them within a second or two: each run asks its statement to check every
 second that its client is still connected (`client_connection_check_interval`).
 On other engines, and older PostgreSQL, a dead server's statements run to
-their own time limit.
+their own time limit; on SQL Server, which has none, until it finds the
+connection gone; on Databricks, which takes none with a statement, to
+the warehouse's ([Databricks](#databricks)).
 
 ### Type changes and indexes for links
 
 Pause questions and scheduled runs that use a column before changing
 its type or collation at the source. Have an administrator sync the data
 model, check the links and run the questions again before relying on
-their answers. **Run fresh** alone uses the types from the last sync.
+their answers. **Refresh** alone uses the types from the last sync.
 A changed type can make a lookup miss, fail or return another row.
+After a change to a folding collation, a question can attribute a
+combined count to one label until the next sync. SQLite refuses a fresh
+match that depends on the grouped column's order when the file's schema
+version changes, even for an unrelated change. Replacing the file can
+leave that version unchanged.
 
 For an indexed lookup by text, index the target column in the order
 used for matching.
@@ -530,17 +664,20 @@ used for matching.
 | PostgreSQL | A B-tree under the database default. For a column with another collation, index `(code COLLATE "default")`. |
 | DuckDB | An ordinary index on the VARCHAR key with binary ordering. |
 | MariaDB and MySQL | Index the VARCHAR key. Give both columns the same utf8mb4 character set and collation. With different orders, conversion can require a scan. |
+| SQL Server | An ordinary index on the text key serves the lookup where both columns have the same collation. With two collations every row is compared. |
 | SQLite | A BINARY index, for example `CREATE INDEX accounts_code ON accounts(code COLLATE BINARY)`. |
-| ClickHouse and InfluxDB | These joins have no equivalent single-row B-tree lookup. Limit the input where possible. |
+| ClickHouse, InfluxDB, Trino, and Amazon Athena | These joins have no equivalent single-row B-tree lookup. Limit the input where possible. |
 | Redshift | Text links are unavailable. Use an exact whole-number key. |
 | BigQuery | There are no indexes for this. Cluster the target table by the key, so that a lookup reads, and is billed for, less of it. |
+| Snowflake | Standard tables have no indexes. Cluster a large table by the key, or limit the input. |
+| Databricks | It keeps no index: a lookup reads the files whose ranges may hold the key. Cluster the target table by it. |
 
 ### SQLite
 
 | Setting | Default | Means |
 | --- | --- | --- |
 | File on the server that runs Novi | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach), which the form lists under it; a file on someone's own computer must be copied there, or mounted into Novi's container. |
-| Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each uses a process of its own. |
+| Connections at most (advanced) | 2 | How many queries may read the file at the same time on each server. Each uses a process of its own. |
 
 Novi opens the file read-only, with extensions off. Text in a query
 result keeps embedded NUL characters. Tables show them as ␀ and escape
@@ -554,6 +691,54 @@ text. A NOCASE or RTRIM index cannot serve that comparison. Integer and
 real values match only when numerically equal. Text and numbers are
 distinct.
 
+SQLite keeps a value of another kind than its column's declared type, such
+as text or a fraction in an `INTEGER` column. In a SQL question, and in a
+question built on one, such a value in a number's column refuses the run,
+because the rows, a file and SQLite's own sums can each read it
+differently, and the SQL can convert it. In a question on tables and views
+alone, and for a flag, a date or a time anywhere, a value that cannot be
+read as its column's type is shown as missing, and the result says so.
+
+A blank cell in a table's column of numbers is no such value: it is
+missing. It counts in no average, sum, count or largest value, passes no
+comparison, and sorts last. A column of the table's primary key is read as
+it is stored.
+
+Numbers are read value by value for this, so a grouping or a sort by a
+column of numbers, or its largest value, reads every row where an index
+could have answered. A comparison with a constant on an indexed column
+still uses the index.
+
+A type name that says nothing of its values, such as `STRING`, `UUID` or
+`EURO`, is no declaration. A sync types such a column of a table or a view
+by what its first 10,000 rows hold:
+
+| The rows hold | The column is |
+| --- | --- |
+| Any text that is not blank | Text |
+| Numbers, blank cells | A number |
+| Nothing but binary values | Binary |
+| Nothing | What the last sync made of it; a number at first |
+
+- A column's kind is read from every row's values, those a row policy
+  hides from someone included.
+- A table's rows are read in the order SQLite keeps them, so an index
+  changes nothing. A view is read as it gives its rows.
+- Each table is read by one statement for every 50 such columns, one after
+  another, within 30 seconds in all. They are upkeep: they take one of the
+  data source's statements, never the last. A source limited to one
+  statement at a time is not read.
+- A sync that stops while it reads a table has not recorded it. Taken up
+  again, it reads that table from the start, and goes on after it.
+- A column that cannot be read keeps the type it had, or its
+  declaration's, and the sync's status names the table.
+- Text that comes only after those rows is shown as missing, and the result
+  says that some values could not be read.
+- When a column turns from a number to text, a question or a filter that
+  reads it as a number is refused, and says what the column holds now and
+  what to do. A row policy that does refuses every read of the table by the
+  people it limits.
+
 ### DuckDB
 
 A DuckDB database file, data files, or both. Novi opens everything
@@ -563,7 +748,7 @@ read-only, and queries cannot read any other file.
 | --- | --- | --- |
 | File on the server that runs Novi | | The full path of a DuckDB file on Novi's server, such as `/data/files/analytics.duckdb`. Leave it empty to query only data files. |
 | Data files on the server that runs Novi | | CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: `/data/files/sales.csv` becomes `sales`. |
-| Queries at once (advanced) | 2 | How many queries may run at the same time. |
+| Connections at most (advanced) | 2 | How many queries may run at the same time on each server. |
 | Memory limit (MB) (advanced) | 2048 | DuckDB's memory limit for all queries together in each [engine host](#engine-hosts). A query that needs more fails instead of slowing the server. |
 | Use disk when memory runs out (advanced) | Off | Lets a query that needs more memory than the limit (a top 10 by a column with many values, an exact distinct count over a very large table) finish by writing its work to a folder Novi makes for this source in its data directory. The source's data is then on the server's disk while the query runs. Each host empties its own folder when it opens and closes. |
 | Disk at most (GB) (advanced) | 10 | With the disk on, the most disk queries may use together in each host. A query that needs more fails. |
@@ -745,6 +930,281 @@ each was written from its documentation.
 | Case: the letters `upper` and `lower` leave alone under Unicode 9.0, written from the tables rather than a server | `text.test.ts`, from `MYSQL_CASE` in `packages/sql/test/engines/mysql-family.ts`: correct the list to what the server gives |
 | A join of two text columns under `utf8mb4_0900_bin` checks the bytes as well as using the common order | `mysql-family.test.ts` |
 
+### SQL Server and Azure SQL Database
+
+Experimental: this connection has not yet been tested against a server.
+SQL Server 2017, 2019, 2022, and 2025, Azure SQL Database, and Azure SQL
+Managed Instance connect the same way, over TDS, SQL Server's own
+protocol. The database must run at compatibility level 110 or higher.
+Azure Synapse Analytics and Microsoft Fabric's warehouses speak the
+protocol with another SQL, and testing the connection refuses them.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Host | | The server's name or address, as Novi's server reaches it: `sql.example.com`, `myserver.database.windows.net`, or an availability group's listener. The host alone: no port, and no instance name (below). |
+| Port | 1433 | |
+| Database name | | Each data source reads one database. |
+| User name, Password | | A SQL Server sign-in that can only read (below). Windows and Microsoft Entra sign-ins are not supported yet. |
+| Encryption (TLS) | Encrypted and verified | [Encryption](#encryption), without the choice "Off": every SQL Server can encrypt. One that was given no certificate makes its own, which nothing can verify: give it one, or choose "Encrypted, certificate not checked", and anyone in the path could pose as the server. |
+| CA certificate (PEM) (advanced) | | [Encryption](#encryption). Azure's certificates need none. |
+| Hosts this server may send the connection on to (advanced) | None | One a line, without a port, written as in [`NOVI_ALLOWED_HOSTS`](#what-data-sources-may-reach). Only for a server that answers a sign-in with a host of another domain than its own (below). |
+| Connections at most (advanced) | 5 | How many statements each Novi server runs on it at once. |
+
+- **A named instance** (`sql.example.com\SALES`) listens on a port of its
+  own, which SQL Server's configuration manager shows. Enter that port.
+  Novi does not ask the server's browser service for it.
+- **TLS** is version 1.2. A server set to accept strict encryption only
+  (TDS 8.0, "Force Strict Encryption") refuses Novi.
+
+**An account that can only read.** For the tables of the schema `sales`,
+in the database `analytics`. On SQL Server and Azure SQL Managed Instance
+the password belongs to a login of the server:
+
+```sql
+USE master;
+CREATE LOGIN novi_reader WITH PASSWORD = 'A long random passw0rd';
+USE analytics;
+CREATE USER novi_reader FOR LOGIN novi_reader;
+GRANT SELECT ON SCHEMA::sales TO novi_reader;
+```
+
+On Azure SQL Database, connected to the database itself as an
+administrator, it belongs to a user of the database:
+
+```sql
+CREATE USER novi_reader WITH PASSWORD = 'A long random passw0rd';
+GRANT SELECT ON SCHEMA::sales TO novi_reader;
+```
+
+- Repeat the last line for each schema to read, or grant every table of
+  the database with `ALTER ROLE db_datareader ADD MEMBER novi_reader;`.
+- Grant nothing else. SQL Server has no session or transaction that only
+  reads, so the account's rights are the firm limit on what a question
+  can do. Beside it, Novi refuses a hand-written statement that holds
+  anything but a `SELECT`, and rolls back every statement it runs.
+- Novi lists the tables and views the account may read. A synonym, and a
+  table of another database, are not listed; a view over one is.
+- A hand-written question reads whatever the account may read, tables of
+  another database (`archive.dbo.orders`) and of a linked server
+  (`server.archive.dbo.orders`) too: the account's rights are the limit
+  there as well. Give Novi a login of its own, with a user in this database
+  alone, and map it to no login of a linked server whose data it should not
+  show. An administrator reads what a login is mapped to in
+  `sys.linked_logins`.
+- A column encrypted with Always Encrypted is shown as binary: Novi holds
+  no keys.
+
+**Reaching the server.** Novi's server must reach the host and port.
+Where the operator limits hosts, add the host to `NOVI_ALLOWED_HOSTS`
+([What data sources may reach](#what-data-sources-may-reach)).
+
+- Azure SQL Database refuses every address its firewall does not name:
+  add that of Novi's server to the server's firewall rules, or connect
+  through a private endpoint.
+- **Where the password may go.** A server can answer a sign-in with
+  another host to sign in at: an availability group's listener names a
+  replica, and Azure SQL Database the machine that holds the database.
+  Novi gives the name and password to the source's own host on any port,
+  to a host under the same parent domain (`sql.example.com` may send it on
+  to `replica.example.com`), and to a host named under "Hosts this server
+  may send the connection on to". It refuses any other, and a second
+  sending-on, and names the host it was sent to. The operator's rules for
+  hosts hold for that host too, and with "Encrypted and verified" its
+  certificate must be for its own name.
+- A parent domain has two labels at least: a source at `example.com` is
+  sent on only to itself or to a host named in the setting, never to
+  another under `com`. Novi keeps no list of the endings names are sold
+  under, so a source at `example.co.uk` may be sent on to any host under
+  `co.uk`: give the server a name under a domain of your own.
+- In the setting, name the one host (`replica.example.net`) where its name
+  stays the same. A domain (`.example.net`, the domain and every host under
+  it) trusts them all with the password: name one only where the server
+  chooses among hosts, or their names change. An address or a network
+  (`10.0.0.0/8`) holds for a host the server gives by its address.
+- Azure sends Novi on where the server's connection policy is "Redirect",
+  and with the policy "Default" when Novi's server runs in Azure. The
+  machine of an Azure SQL Database is under `.database.windows.net`, as
+  its server is, so the source needs no more than its own host. Where the
+  operator limits hosts, allow `.database.windows.net` rather than the one
+  host.
+- A Managed Instance is under a domain of its own
+  (`….<zone>.database.windows.net`). Whether Azure sends a client on from
+  there to a machine elsewhere under `.database.windows.net` is
+  unconfirmed. If it does, Novi refuses and names the machine; the setting
+  then needs the domain `.database.windows.net`, since machines change,
+  and that trusts every server in it.
+- The ports to open from Novi's server to Azure:
+
+  | Connection | Policy | Ports |
+  | --- | --- | --- |
+  | Public or service endpoint | Proxy | 1433 |
+  | Public or service endpoint | Redirect | 1433, and 11000 to 11999 to every Azure SQL address of the region (the service tag `Sql.<region>`) |
+  | Private endpoint | Proxy, which "Default" is there | 1433 |
+  | Private endpoint | Redirect | 1433 to 65535, to the endpoint |
+
+- Novi says that it only reads (`ApplicationIntent=ReadOnly`). Where the
+  database has replicas for reading (an availability group's read-only
+  routing, or read scale-out, which Azure turns on for new Premium,
+  Business Critical, and Hyperscale databases), questions run there: they
+  leave the primary alone, and may be some seconds behind it.
+- An Azure SQL database that pauses itself refuses the first connection
+  while it starts. Testing the connection, and a question, say to try
+  again in a minute. They say the same where a server has no worker or
+  session free for one more statement.
+- Signing in ends after 15 seconds, a sending-on included.
+
+**Times.**
+
+| Type | Holds |
+| --- | --- |
+| `datetimeoffset` | An instant. |
+| `datetime2`, `datetime`, `smalldatetime` | A wall-clock time, read in the data source's zone. Where the columns hold UTC, as `SYSUTCDATETIME()` gives, set the data source's zone to UTC, or mark the field as an instant in the data model. |
+| `date` | A day. |
+
+- `datetime` holds three-hundredths of a second (.000, .003, .007): a time
+  is shown to its nearest millisecond, and a filter for it finds it.
+- Zones follow the zone database of the Node that runs Novi, not
+  Windows'.
+- A row with no end, marked `9999-12-31` or as a temporal table's current
+  rows are (`9999-12-31 23:59:59.9999999`), is grouped under December
+  9999 in every zone. In a zone ahead of UTC that last moment is already
+  in year 10000, which SQL Server cannot hold: it is read as on UTC.
+- A time a question moves past year 9999, or before year 1, is missing.
+
+**Text.**
+
+- Text is compared, grouped, and sorted by its characters, with case and
+  accents, whatever the column's collation. Trailing blanks do not count:
+  `a` and `a ` are one group.
+- A filter for one value still uses the column's index. In a hand-written
+  question the database's own collation decides, as it does elsewhere;
+  most ignore case.
+- "Contains", "starts with", and "ends with" look for at most 3,998
+  characters, each `%`, `_`, `[`, and `!` counted twice. Longer text is
+  refused before it is sent.
+- `xml` is read, filtered, and grouped as its text.
+
+**What Novi reads differently from the server.**
+
+- Quotients and averages of whole numbers are not cut to whole numbers.
+- A product or a sum of decimals that SQL Server would round to fit 38
+  digits is refused, saying so.
+- `float` and `real` are rounded, and written as text, by their 15
+  significant digits. As text, one below 0.0001 or from 10^15 on is in the
+  server's own scientific notation, of 16.
+- An `sql_variant` is shown as text, each value as a column of its own type
+  shows it.
+- `geography`, `geometry`, `hierarchyid`, `varbinary`, and types made from
+  an assembly are shown as binary, by their size.
+- Variance, standard deviation, median, percentile, and the approximate
+  distinct count are not offered. Nor are chains of more than two moves of
+  a time in a zone other than UTC, which could make a statement larger
+  than the server can plan.
+
+**A hand-written question** is one `SELECT`, which may start with `WITH`.
+Refused: any word that starts a statement which writes or changes the
+session, `SELECT … INTO`, and the hints that lock rows against others
+(`UPDLOCK`, `XLOCK`, `TABLOCKX`). Also what reads through text of its own,
+which Novi can neither check nor undo: `OPENQUERY` and `OPENDATASOURCE`,
+which reach another server so, and `OPENROWSET`, which reads a file or
+another server.
+A column with one of those words for a name is written in brackets
+(`[close]`). Where another question is built on it, each of its columns
+needs a name of its own.
+
+**What a question costs, and how to bound it.** Neither SQL Server nor
+Azure SQL Database bills by the data a statement reads; an Azure SQL
+database that is serverless bills by the second it computes, so a
+dashboard that refreshes by itself keeps it from pausing.
+
+- Reading what tables there are is a query too. Testing the connection,
+  and each reading of its tables, wakes a serverless database, which is
+  billed until it has been idle for its auto-pause delay (an hour, unless
+  set).
+- The server has no time limit for a statement. Novi stops one at the
+  question's own limit.
+- On SQL Server and Managed Instance, an administrator can give Novi's
+  login a workload group of the resource governor, with
+  `REQUEST_MAX_CPU_TIME_SEC` and a share of memory. SQL Server stops a
+  statement past that time only under trace flag 2422; Managed Instance
+  always does.
+- By default a SQL Server makes readers wait for writers, and writers for
+  readers. A question waits for changed rows as long as it may run, then
+  says so; meanwhile it holds shared locks on what it is reading. Where
+  that disturbs an application, turn on row versions for the database, as
+  Azure SQL Database has by default:
+  `ALTER DATABASE analytics SET READ_COMMITTED_SNAPSHOT ON;`.
+- Where statements wait for each other, SQL Server ends one of them.
+  Novi's ask to be the one (`DEADLOCK_PRIORITY LOW`). That spares a
+  statement of a higher priority, as an application's are unless it asks
+  for less; among equals the server ends the one that is cheapest to undo.
+
+**Finding Novi's statements.** Every connection is named `Novi`, and each
+question's statement carries the question's run in its context:
+
+```sql
+SELECT r.session_id, r.status, r.start_time,
+       CONVERT(varchar(128), r.context_info) AS run
+FROM sys.dm_exec_requests AS r
+JOIN sys.dm_exec_sessions AS s ON s.session_id = r.session_id
+WHERE s.program_name = N'Novi';
+```
+
+A stop is sent on the statement's own connection
+([Stopping queries](#stopping-queries)), so the account needs no right to
+stop others.
+
+**Checking Novi against a server.** With a user that may create schemas,
+tables, logins, and users in a database made for the purpose (not
+`novi_reader`). The server's certificate is checked, unless the address
+ends in exactly `?trust=1`:
+
+```sh
+export NOVI_TEST_SQLSERVER_URL='mssql://novi_test:Passw0rd@sql.example.com:1433/novi_test'
+pnpm --filter @novi/sql exec vitest run test/sqlserver.test.ts        # the dialect's own cases
+pnpm --filter @novi/sql test                                          # the compiler's suites
+pnpm --filter @novi/connectors exec vitest run test/conformance.test.ts test/sqlserver.test.ts
+pnpm --filter @novi/server exec vitest run test/sqlserver.live.test.ts  # questions, through the driver
+```
+
+A name or a password with a character a URL reads (`@`, `/`, `#`) is
+percent-encoded. The compiler's suites work in a schema named
+`novi_test_<process id>`, and the conformance suite in
+`novi_conformance_<random>`, read by a login and a user
+`novi_reader_<random>` with a random password. Each thing made is removed
+at the end, also where the run failed, and one that could not be is named
+in the output: remove it by hand. A run that is killed removes nothing.
+The questions' suite makes nothing. Run it on SQL Server first: Azure SQL
+Database lets nobody see another connection's statements, so the cases
+that watch a statement stop cannot observe it there.
+
+Without the address, the compiler's suites run on PostgreSQL with
+stand-ins for T-SQL's functions, and the driver's on a server of the
+tests' own that speaks the protocol. Only a run on a server shows:
+
+- whether the planner computes a value a `CROSS APPLY` names once, or in
+  each place that reads it, which decides how many moves of a time a
+  question may chain (`Dialect.mergesSubqueries`), and what a time read in
+  a zone costs over millions of rows;
+- whether filters written as ranges of a stored column seek its index, for
+  each type of time, `varchar` and `nvarchar` under each collation, and
+  `money`;
+- whether a result is sent as `sp_describe_first_result_set` described
+  it: Novi refuses one whose names, order, or types differ, and a
+  difference nobody made would refuse a good answer;
+- whether each text a statement compares has one collation, as Microsoft's
+  rules of precedence are read here;
+- totals, products, and sums at the ends of each decimal type, against
+  the documented rules of precision and scale;
+- rounding of doubles at halves, and their text;
+- `TRANSLATE` with Novi's tables of letters, and `LIKE` under a binary
+  collation with characters past U+FFFF;
+- a stop confirmed while the server sorts, waits for a lock, and sends
+  rows, and what remains of a statement whose Novi server was killed;
+- signing in to a contained user, to a listener that routes readers to a
+  replica, and to Azure through a redirect;
+- the errors of a paused, moving, or throttled Azure SQL database.
+
 ### ClickHouse
 
 ClickHouse 24.3 or later, over its HTTP interface: port 8443 with TLS,
@@ -838,7 +1298,7 @@ Redshift's PostgreSQL protocol.
 | CA certificate (PEM) (advanced) | | Only for a connection through a proxy that presents its own certificate. |
 | Connections at most (advanced) | 4 | How many statements Novi runs on Redshift at once. Each takes a slot in a WLM queue. With manual workload management the default queue has five slots, so four leave one to others; automatic workload management decides how many run at once itself. |
 
-Signing in with AWS IAM instead of a password is planned.
+Novi signs in with a password, not with AWS IAM.
 
 **A user that can only read.** For a schema named `sales` (Redshift wants
 a password of 8 to 64 characters with an uppercase letter, a lowercase
@@ -872,8 +1332,8 @@ A paused cluster refuses connections until it is resumed; testing the
 connection says so.
 
 **Times.** `TIMESTAMPTZ` columns hold instants. `TIMESTAMP` columns hold
-wall-clock times, read in the data source's zone; where they hold UTC, as
-in many warehouses, set the data source's zone to UTC.
+wall-clock times, read in the data source's zone, and as UTC, which many
+warehouses hold, while it has none.
 
 **Text.** Redshift compares text without regard to trailing spaces, and
 in a database or column created `CASE_INSENSITIVE`, without regard to
@@ -939,6 +1399,587 @@ a cluster shows:
 - a median refused beside an approximate distinct count, as beside an
   exact one;
 - external tables of the current database only.
+
+### Snowflake
+
+Written from Snowflake's documentation: this connection has not yet run
+against an account. Novi speaks Snowflake's SQL API over HTTPS and signs
+in as a user with a key pair; passwords and OAuth are not supported.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Account identifier | | The organization's and the account's names, joined by a hyphen: `myorg-myaccount`. In Snowsight, it is under the account's details. An account locator with its region works too (`xy12345.us-east-2.aws`). |
+| User | | The user's login name. |
+| Private key (PEM) | | The whole file that holds the key (`rsa_key.p8` below), its `BEGIN` and `END` lines included. An RSA key of 2048 bits or more. |
+| Private key passphrase | | Only for an encrypted key. |
+| Warehouse | | The warehouse questions run on. |
+| Database | | The database whose tables a data source lists, and where a statement looks for a name that says none. It is not a limit: a question written in SQL may name any other database the role may read ([below](#what-the-role-may-read)). |
+| Role | The user's default role | The role statements run with. It does not keep two data sources apart: give each a user of its own ([below](#one-user-for-each-reach)). |
+| Host, for a private connection (advanced) | The account's own | Where Novi connects instead of the account's own host; the account identifier still says whose account it is. Leave it empty unless the account is reached through AWS PrivateLink, Azure Private Link, or Google Cloud Private Service Connect, or is in China: then the host alone, such as `myorg-myaccount.privatelink.snowflakecomputing.com`. Only names under `snowflakecomputing.com` and `snowflakecomputing.cn` are taken, since each request there carries a token that signs in as the user. |
+| CA certificate (PEM) (advanced) | | Only behind a proxy that presents its own certificate. Connections are always encrypted and verified. |
+| Connections at most (advanced) | 8 | How many statements each Novi server runs on Snowflake at once. How many a warehouse runs at once depends on their size: its `MAX_CONCURRENCY_LEVEL`, 8 unless set, is what it aims at, small statements count for less, and large ones let fewer run beside them. The rest wait in its queue, within the question's time limit. |
+
+Write the names of the warehouse, the database, and the role as Snowflake
+shows them. A name made without quotes is kept in capitals, so what the
+statements below call `novi_wh` is entered in capitals. The form lists the
+warehouses and databases the user may use, once the key is in.
+
+**A user that can only read.** The SQL API has no read-only mode. Novi
+runs one statement at a time and refuses those that do not start by
+reading, but a `SELECT` can call a function or a procedure that writes:
+what the role may do is the lock. Give Novi a key pair, a user, and a
+role of its own. As someone who may make warehouses, roles, and users
+(`ACCOUNTADMIN` may):
+
+```sh
+openssl genrsa 2048 | openssl pkcs8 -topk8 -v2 aes-256-cbc -inform PEM -out rsa_key.p8
+openssl rsa -in rsa_key.p8 -pubout -out rsa_key.pub
+```
+
+```sql
+CREATE WAREHOUSE novi_wh
+  WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = 60 AUTO_RESUME = TRUE INITIALLY_SUSPENDED = TRUE;
+CREATE ROLE novi_reader;
+GRANT USAGE ON WAREHOUSE novi_wh TO ROLE novi_reader;
+GRANT USAGE ON DATABASE shop TO ROLE novi_reader;
+GRANT USAGE ON ALL SCHEMAS IN DATABASE shop TO ROLE novi_reader;
+GRANT SELECT ON ALL TABLES IN DATABASE shop TO ROLE novi_reader;
+GRANT SELECT ON ALL VIEWS IN DATABASE shop TO ROLE novi_reader;
+-- Those made later:
+GRANT USAGE ON FUTURE SCHEMAS IN DATABASE shop TO ROLE novi_reader;
+GRANT SELECT ON FUTURE TABLES IN DATABASE shop TO ROLE novi_reader;
+GRANT SELECT ON FUTURE VIEWS IN DATABASE shop TO ROLE novi_reader;
+
+CREATE USER novi TYPE = SERVICE DEFAULT_ROLE = novi_reader DEFAULT_SECONDARY_ROLES = ();
+GRANT ROLE novi_reader TO USER novi;
+-- The lines of rsa_key.pub between BEGIN and END, joined:
+ALTER USER novi ADD KEY PAIR novi_key PUBLIC_KEY = 'MIIBIjANBgkqh...';
+```
+
+- Look at [what the role may read](#what-the-role-may-read) before you
+  connect, and give each data source that may read other things
+  [a user of its own](#one-user-for-each-reach).
+- `DEFAULT_SECONDARY_ROLES = ()` keeps the user to the one role: with
+  `ALL`, Snowflake's default, a statement may also use what the user's
+  other roles may, and what is granted to the user directly.
+- Give the role no `MONITOR` or `OPERATE` on a warehouse: with either, the
+  query history shows it every user's statements there.
+- External tables, materialized views, and dynamic tables are granted by
+  statements of their own (`GRANT SELECT ON ALL DYNAMIC TABLES IN
+  DATABASE …`).
+- The private key is kept as a secret and never leaves Novi's server:
+  each request carries a token signed with it, made anew every half
+  minute. Snowflake refuses a token more than a minute from its own time,
+  so keep the server's clock right.
+- Give the key a passphrase nothing in Snowflake is named by. An answer
+  that calls a table, a column, or the version by it, by the key, or by a
+  token is refused, and the sync or question with it. A value in a row is
+  data, and is shown.
+- To change the key, add the new one to the user, paste it into the form,
+  then remove the old one.
+- The user must not have `QUOTED_IDENTIFIERS_IGNORE_CASE` on: `"id"` and
+  `"ID"` would be one column. Novi asks Snowflake which role, warehouse,
+  and database a statement runs with, and how it reads quoted names,
+  before it uses a connection and every ten minutes after, and runs
+  nothing where the answer is not what the settings say.
+
+**Reaching Snowflake.** Novi's server connects to
+`<account identifier>.snowflakecomputing.com` on port 443, with
+underscores written as hyphens, and to no other host: rows come from the
+same one. Add it to `NOVI_ALLOWED_HOSTS` where the operator limits hosts
+([What data sources may reach](#what-data-sources-may-reach)), and Novi's
+address to the user's network policy where Snowflake limits those. No
+redirect is followed.
+
+**What it costs.** Snowflake bills a warehouse for the time it runs, by
+the second and for at least a minute each time it starts, whatever a
+statement reads.
+
+| What | Costs |
+| --- | --- |
+| A question, a dashboard, a refresh | The warehouse starts where it was suspended, and runs until it has been idle for `AUTO_SUSPEND` seconds. |
+| A sync of the data model | The same: Snowflake answers its `INFORMATION_SCHEMA` only with a warehouse running. Two statements for each hundred tables and one for the schemas. |
+| Profiling | Reads every table it may. Turn it off for the data source to avoid it. |
+| A table's keys, the names a form offers | No warehouse: they are `SHOW` commands, which run without one. |
+| Testing the connection, the check of its session | A `SELECT` that reads no table. Snowflake does not say that it never starts the warehouse. |
+
+Bound it with a small warehouse of Novi's own, a short `AUTO_SUSPEND`, and
+a resource monitor that stops it:
+
+```sql
+CREATE RESOURCE MONITOR novi_monitor WITH CREDIT_QUOTA = 50 FREQUENCY = MONTHLY
+  START_TIMESTAMP = IMMEDIATELY TRIGGERS ON 100 PERCENT DO SUSPEND;
+ALTER WAREHOUSE novi_wh SET RESOURCE_MONITOR = novi_monitor;
+```
+
+Questions then fail saying the warehouse has used its credits. One that is
+suspended starts for a question only with `AUTO_RESUME = TRUE`; without it
+questions fail saying that it is suspended.
+
+Snowflake may answer a statement from a result it kept, without a
+warehouse: where the text is the same to the letter, nothing it reads has
+changed, and more besides. It does not promise to, even then
+([Using persisted query results](https://docs.snowflake.com/en/user-guide/querying-persisted-results)),
+so count on the warehouse for every question Novi has no result of its own
+for.
+
+**Times.** `TIMESTAMP_LTZ` and `TIMESTAMP_TZ` columns hold instants; the
+offset a `TIMESTAMP_TZ` keeps is not shown. `TIMESTAMP_NTZ` columns, what
+`TIMESTAMP` means unless `TIMESTAMP_TYPE_MAPPING` says otherwise, hold
+wall-clock times, read in the data source's zone; where they hold UTC, as
+in many warehouses, set the data source's zone to UTC.
+
+**Text.** Text compares and sorts by its bytes, with case, on every
+column: `Acme` and `ACME` are two values to a filter and to a row policy,
+also in a column whose collation takes them for one. Snowflake's catalog
+does not say which columns have a collation, so each is read without. In
+a column that has one, a filter skips less of the table, or none of it.
+
+**Values.** A `VARIANT`, `OBJECT`, `ARRAY`, `GEOGRAPHY`, or `GEOMETRY` is
+shown as its JSON. A missing value inside an array is written
+`undefined`, as Snowflake writes it. A `BINARY` value is shown as its
+length.
+
+**Keys.** Snowflake enforces the primary and foreign keys of hybrid
+tables only. Those of other tables are shown as declared. A foreign key
+of several columns is not offered as a link: matched by one of its
+columns, a row would meet every row that differs in the others. A schema
+with 10,000 columns or more in its keys is listed without them, since
+Snowflake shows no more and does not say which it left out.
+
+**A sync uses no answer it knows to be partial.** One that holds only part
+of what was asked, or whose pages do not follow one another, ends the sync
+as failed. What it had listed by then is kept all the same: a table that
+is gone from a schema it had finished is gone from Novi, and in the other
+schemas no table is taken to be gone. A limit on the rows of a result
+(`ROWS_PER_RESULTSET`) that the account or the user has does not hold for
+Novi's statements: each is sent with its own. A single table whose columns
+Snowflake gives without a name or a type, twice, or not at all is listed
+as not read: what Novi knew of it stays, and the sync goes on.
+
+**Finding Novi's statements.** Each runs with its query tag set to
+`novi-run-<run id>`: `QUERY_TAG` in the query history. Novi's own
+statements have the tag `novi`. The values of a question are bound, not
+written into its text; people who may see the query history may see them
+too, unless the account sets `ALLOW_BIND_VALUES_ACCESS` to `FALSE`.
+
+**Limits and stopping.** Each statement is sent with a time limit of its
+own, a little above the question's. A stopped question's statement is
+cancelled at Snowflake ([Stopping queries](#stopping-queries)). A server
+of Novi's that dies cannot cancel what it had running: those statements
+run on, and the warehouse with them, until that limit; their query tag
+finds them in the query history, where an administrator may end them.
+Rows past the question's limit are not made. Snowflake sends a result in
+partitions, and says after the rows of each whose they are: Novi reads a
+partition to its end before it shows a row of it, holding at most what
+the question may, and asks for none after the one a result is cut in.
+The time a statement waits for a suspended warehouse to start, or in its
+queue, counts against the question's limit.
+
+**Checking Novi against an account.** With a user whose role may create
+schemas in the database (not the one made above), and its key in a file
+without a passphrase:
+
+```sh
+export NOVI_TEST_SNOWFLAKE_URL='snowflake://TESTER@myorg-myaccount/SCRATCH?warehouse=SMALL&role=TESTER&key=/path/to/rsa_key.p8'
+pnpm --filter @novi/sql test          # the compiler's suites on the account
+pnpm --filter @novi/connectors test   # the driver's conformance suite
+```
+
+Each run makes schemas of its own (`"novi_test_<process id>_<random>"`,
+`"novi_conformance_<process id>_<random>"`) and drops those at the end; it
+replaces and drops no schema that was there. A run that is killed leaves
+its schemas behind. The suites run some thousands of statements: expect the
+warehouse to run for as long as they do.
+
+Only a run on an account shows:
+
+- whether the API writes times in the form each statement asks for: Novi
+  reads no other, and refuses a result that has one;
+- whether the check of a session needs no warehouse;
+- how many digits of a double the API sends;
+- whether arithmetic on doubles past their range gives an infinity or
+  fails;
+- wall-clock times at clock changes, against Node's zone data;
+- whether `//` begins a comment, which Novi refuses;
+- whether filters on `TIMESTAMP_TZ` columns skip micro-partitions;
+- the columns of `SHOW IMPORTED KEYS`, which have no page of their own:
+  without the ones Novi reads, no foreign keys are listed;
+- the codes of a warehouse that is suspended or cannot start, and of a role
+  that may not read a table, which Novi also tells by their words;
+- how soon a cancelled statement ends.
+
+#### What the role may read
+
+More than what the statements above grant, in this database and in
+others: every role has what is granted to `PUBLIC` and to the roles
+granted to it. Look before you connect, and take back what questions
+should not reach:
+
+```sql
+SHOW GRANTS TO ROLE PUBLIC;
+SHOW GRANTS TO ROLE novi_reader;   -- the roles granted to it too, one by one
+```
+
+#### One user for each reach
+
+A data source that may read other things than another gets a Snowflake
+user of its own, not only a role of its own. The role bounds what a
+statement reads from tables. It does not bound what the user's earlier
+statements gave: Snowflake keeps each result for 24 hours and hands it to
+the user who ran the statement, whatever role they have by then
+([`RESULT_SCAN`](https://docs.snowflake.com/en/sql-reference/functions/result_scan)),
+and its query history shows a user the text of all of their own
+statements. So with one user for two data sources, someone who may write
+SQL on one can read what the other was asked. Novi refuses a statement
+that names `RESULT_SCAN`, which does not stop a view or a function that
+calls it.
+
+### Databricks
+
+Not yet run against Databricks: this connection is written from its
+documentation, and tested against a stand-in for its API. A SQL warehouse
+(serverless, pro, or classic), through the SQL Statement Execution API
+(`/api/2.0/sql/statements`), over the tables of Unity Catalog.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Workspace | | The workspace's address, as its browser shows it: `dbc-a1b2c3d4-e5f6.cloud.databricks.com`, `adb-1234567890123456.7.azuredatabricks.net`. `https://` and what follows the host may stay. |
+| SQL warehouse ID | | The last part of the HTTP path on the warehouse's "Connection details" (`/sql/1.0/warehouses/abcdef0123456789`), or the whole path. |
+| Sign in with | A service principal | Or an access token: a personal access token of an account of its own. |
+| Client ID, Client secret | | The service principal's, with the first choice. Novi exchanges them for a token of an hour, kept in memory only, and renews it. A secret of fewer than 4 characters is refused, as is such a token: Novi could not keep it out of what Databricks says of a failure. |
+| Access token | | With the second. |
+| Catalogs, one a line (advanced) | Every catalog the account may see, but `system` and `samples` | The catalogs whose tables are listed. Name `samples` here to try Databricks' example data. |
+| Read results from (advanced) | Cloud storage | Where a question's result is fetched from (below): the cloud storage Databricks leaves it in, or the workspace, which hands over at most 25 MB of one. |
+| CA certificate (PEM) (advanced) | | Only where a proxy inspects encrypted traffic: its authority's certificate, for the workspace and the storage. It is trusted besides the public ones and those the server was started with (`NODE_EXTRA_CA_CERTS`, `--use-system-ca`), so where one of these has it, leave this empty. Certificates only: text that holds a private key, or anything else, is refused and not stored. |
+| Connections at most (advanced) | 10 | How many statements each of Novi's servers runs on the warehouse at once. |
+
+The connection is always encrypted and verified: it carries a credential.
+
+**An account that can only read.** Nothing of the API keeps a statement
+from writing. Novi refuses text that is not a query, and the account's
+grants are what holds: those given to it, and those it has as a member of
+a group. As a workspace administrator:
+
+1. Under "Settings → Identity and access → Service principals → Manage",
+   add a service principal, with the entitlement "Databricks SQL access"
+   and no other.
+2. On its "Secrets" tab, generate a secret with a lifetime (below). Under
+   "Scopes", choose `sql` with "Full access", and `query-history` with
+   "Read", by which Novi stops a statement whose ID was lost on its way
+   (below). "Restricted query" lets a token start a statement; Databricks'
+   list of what it covers does not have the requests that read its state
+   and its result.
+3. On the warehouse's "Permissions", give the service principal "Can
+   use".
+4. In the SQL editor, grant it what people may read, by its application ID
+   (the client ID), in backticks:
+
+```sql
+GRANT USE CATALOG ON CATALOG main TO `fab9e00e-ca35-11ec-9d64-0242ac120002`;
+GRANT USE SCHEMA ON SCHEMA main.sales TO `fab9e00e-ca35-11ec-9d64-0242ac120002`;
+GRANT SELECT ON SCHEMA main.sales TO `fab9e00e-ca35-11ec-9d64-0242ac120002`;
+```
+
+5. Check what it may do in the end (below). Until then it is not known to
+   be read-only.
+
+`SELECT` on a schema covers the tables and views made in it later. Row
+filters and column masks of Unity Catalog hold for Novi as for any
+account: everyone who asks through Novi sees what this one may.
+
+**What it may do in the end.** A new service principal is not without
+grants. It is in the group `account users` and among the workspace's
+users, and has what they have. Where Databricks enabled Unity Catalog by
+itself, that is `CREATE TABLE`, `CREATE VOLUME`, `CREATE FUNCTION`, and
+more on the schema `default` of the workspace's own catalog. So write down
+every group it is in first, and every group those are in, whose rights it
+has too. An administrator lists them with
+
+```sql
+SHOW GROUPS WITH USER `fab9e00e-ca35-11ec-9d64-0242ac120002`;
+```
+
+Databricks describes that for users. Hold the list against each group's
+members in the workspace's settings, whose "Parent group" tab says which
+groups it is in itself, and add `account users` and `users` where it does
+not have them.
+
+Then run these two as an administrator of the metastore: anyone else is
+shown only a part. The first lists every right that is more than reading
+tables, on whatever it was granted and whatever that was inherited from:
+
+```sql
+SELECT grantee, privilege, kind, place, inherited_from
+FROM (
+  SELECT grantee, REPLACE(privilege_type, '_', ' ') AS privilege, 'metastore' AS kind, metastore_id AS place, inherited_from
+  FROM system.information_schema.metastore_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'catalog', catalog_name, inherited_from
+  FROM system.information_schema.catalog_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'schema', CONCAT(catalog_name, '.', schema_name), inherited_from
+  FROM system.information_schema.schema_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'table', CONCAT(table_catalog, '.', table_schema, '.', table_name), inherited_from
+  FROM system.information_schema.table_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'volume', CONCAT(volume_catalog, '.', volume_schema, '.', volume_name), inherited_from
+  FROM system.information_schema.volume_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'routine', CONCAT(specific_catalog, '.', specific_schema, '.', specific_name), inherited_from
+  FROM system.information_schema.routine_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'external location', external_location_name, inherited_from
+  FROM system.information_schema.external_location_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'storage credential', storage_credential_name, inherited_from
+  FROM system.information_schema.storage_credential_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'connection', connection_name, inherited_from
+  FROM system.information_schema.connection_privileges
+) AS granted
+WHERE privilege NOT IN ('USE CATALOG', 'USE SCHEMA', 'SELECT', 'BROWSE')
+ORDER BY grantee, kind, place, privilege;
+```
+
+The second lists who owns anything, how many of each kind, and one of
+them: an owner may do everything with what it owns.
+
+```sql
+SELECT owner, kind, COUNT(*) AS owned, MIN(place) AS one
+FROM (
+  SELECT metastore_owner AS owner, 'metastore' AS kind, metastore_name AS place
+  FROM system.information_schema.metastores
+  UNION ALL
+  SELECT catalog_owner, 'catalog', catalog_name
+  FROM system.information_schema.catalogs
+  UNION ALL
+  SELECT schema_owner, 'schema', CONCAT(catalog_name, '.', schema_name)
+  FROM system.information_schema.schemata
+  UNION ALL
+  SELECT table_owner, 'table', CONCAT(table_catalog, '.', table_schema, '.', table_name)
+  FROM system.information_schema.tables
+  UNION ALL
+  SELECT volume_owner, 'volume', CONCAT(volume_catalog, '.', volume_schema, '.', volume_name)
+  FROM system.information_schema.volumes
+  UNION ALL
+  SELECT external_location_owner, 'external location', external_location_name
+  FROM system.information_schema.external_locations
+  UNION ALL
+  SELECT storage_credential_owner, 'storage credential', storage_credential_name
+  FROM system.information_schema.storage_credentials
+  UNION ALL
+  SELECT connection_owner, 'connection', connection_name
+  FROM system.information_schema.connections
+) AS owners
+GROUP BY owner, kind
+ORDER BY owner, kind;
+```
+
+- A row is the service principal's where its `grantee` or `owner` is the
+  application ID, or any group on your list. A group's name may look like
+  a person's address.
+- `ALL PRIVILEGES`, `MANAGE`, `MODIFY`, `INSERT`, `UPDATE`, `DELETE`,
+  `REFRESH`, `WRITE VOLUME`, `WRITE FILES`, and each `CREATE …` change
+  data or files, or make some. `EXECUTE` runs a function, which may do
+  more than read; `USE CONNECTION` reaches outside the warehouse; `READ
+  VOLUME` and `READ FILES` let a hand-written question read files.
+- Revoke each, or take the service principal out of the group. What a
+  group of everyone has, revoke from the group and grant to those who need
+  it. What the service principal or a group of its owns, give to another
+  owner.
+- ``SHOW GRANTS `fab9e00e-ca35-11ec-9d64-0242ac120002` ON SCHEMA main.sales``
+  shows what it holds on one object.
+
+These are in neither list. Look at each before calling the service
+principal read-only:
+
+| What | Where it is seen |
+| --- | --- |
+| A role as administrator of the account, or of the workspace (the group `admins`); the metastore's administrator is its owner, in the second list | "User management" in the account console. A service principal's own page does not show the roles its groups give it |
+| Who owns a function or a model | "Catalog Explorer", or `DESCRIBE FUNCTION EXTENDED main.sales.margin` for one |
+| What a function it may run does | Its definition, in "Catalog Explorer" |
+| Rights granted on one secret, service credential, model, feature, flow, service, share, or clean room itself, not on the schema or catalog it is in | "Permissions" on each, in "Catalog Explorer" |
+| What is outside Unity Catalog: tables of `hive_metastore`, files and jobs of the workspace | The workspace's own permissions |
+
+**The secret's lifetime.** A year is the most from March 15, 2027, and two
+years (730 days) until then. One made without a lifetime lasts 14 days in
+an account made on or after December 17, 2026, and in every account from
+March 15, 2027; until then, in an older account, the most there is.
+An account may have a shorter maximum of its own, which then bounds both.
+Databricks deletes a secret nobody used for 90 days. A service principal
+may have five at once: make the next one and save it in Novi before the
+first runs out.
+
+**Where results come from.** Databricks leaves a question's result in the
+workspace's own cloud storage and answers with links to it, each good for
+15 minutes at most. Novi's server fetches them itself. So it must reach
+two hosts, over HTTPS on port 443:
+
+| Host | For |
+| --- | --- |
+| The workspace's | Signing in, statements, and the links |
+| The storage's: an Amazon S3, Azure Storage, or Google Cloud Storage address | Results |
+
+- The connection test fetches a small result and names the storage's host
+  where it cannot. Where the operator limits hosts, add both to
+  `NOVI_ALLOWED_HOSTS` ([What data sources may reach](#what-data-sources-may-reach)).
+- Storage at a private address (a private endpoint) is reached only where
+  `NOVI_ALLOWED_HOSTS` names it or its network, as the addresses of any
+  [service](#who-may-reach-what) are: Databricks names the host, not an
+  administrator of Novi.
+- A storage firewall must let Novi's server in.
+- A link is a credential: Novi sends it to its host alone, without the
+  workspace's token, and keeps it out of logs and errors.
+
+Choose "The workspace" where the storage cannot be reached, or where
+Databricks turned links off for it. A result is then cut at 24 MB as
+Databricks counts it, and says that it was.
+
+Either way Databricks is told how many rows to stop at, and how many
+bytes: somewhat over four times what the question may read, since it
+counts them its own way. Novi counts what it reads itself, and cuts there.
+Neither bounds how long the warehouse runs.
+
+**Tables.** Sync reads `system.information_schema`, which shows the
+account the tables it may use, of every kind (tables, views, materialized
+views, streaming and foreign tables). A schema is named by its catalog
+and itself (`main.sales`). `hive_metastore` is not in it and is not
+listed. Primary and foreign keys are declared, never enforced, and shown
+so; a table's partition columns are recorded, and the columns it is
+clustered by are not there to read, nor is a count of rows. A schema
+whose name and catalog's name are longer than 254 characters together is
+left out: Novi holds the two as one name. Where catalogs are named, a
+schema of another cannot be chosen. Sync asks for the schemas, for their
+tables' names forty schemas at a time, both 5,000 names at a time, and for
+the columns and keys of 500 tables at a time: about 420 statements for
+100,000 tables. One that stopped goes on from where it was.
+
+**What it costs.** A warehouse bills for the time it runs, whatever a
+statement reads: a question, a sync, and a connection test each start a
+stopped one, and it then runs until it has been idle for its "Auto
+stop" (10 minutes on serverless, 45 on the others, unless changed). To
+bound it:
+
+- Lower "Auto stop", and have Novi's syncs, profiling, and
+  subscriptions run near each other rather than spread over the day.
+- Give Novi a warehouse of its own, small, with one cluster at most.
+  Databricks advises a cluster for each ten queries at once, so Novi runs
+  ten at a time unless the data source's limit says otherwise; more wait
+  in the warehouse's queue.
+- Set the warehouse's own time limit for a statement (below).
+- Name the catalogs to read.
+
+A stopped serverless warehouse starts in seconds; the others take
+minutes. A question asked meanwhile waits, and where its time runs out
+says that it was waiting for the warehouse.
+
+**Times.** `TIMESTAMP` columns hold instants, and `TIMESTAMP_NTZ` columns
+wall-clock times, read in the data source's zone. What Novi writes does
+not depend on the warehouse's `TIMEZONE` or `ANSI_MODE`. A `TIMESTAMP`
+selected in a hand-written question is read where Databricks writes its
+offset. One written without is the clock of the session's zone, which the
+result does not name: Novi refuses it. Select it as text instead,
+`date_format(ordered_at, "yyyy-MM-dd'T'HH:mm:ssXXX")`.
+
+**Numbers.** A decimal holds 38 digits, so columns declared with that many
+leave a sum or a product no room. Novi then keeps every digit after the
+point, and limits what stands before it:
+
+| Question | Each value may be up to |
+| --- | --- |
+| `DECIMAL(38, 18)` + or − `DECIMAL(38, 18)` | 19 digits before the point |
+| `DECIMAL(38, 18)` × `DECIMAL(10, 2)` | 9 digits before the point in the first, 8 in the second |
+| `DECIMAL(38, 18)` × `DECIMAL(38, 18)` | Refused: 36 digits after the point leave no room |
+
+A question that meets a larger value fails, and says that a number is past
+the largest; no value is ever rounded or left out. A product is refused
+where it would leave a column fewer than 8 digits before the point: use
+"Round" on the column with the most digits after the point, in a custom
+column, and multiply that. Columns whose digits do not fit one decimal
+together cannot be compared or chosen between either. Declare columns with
+the digits they need (`DECIMAL(18, 2)`), or use "As a number" to compute
+approximately.
+
+"Text" compares by its bytes. A column of another collation (`STRING
+COLLATE UTF8_LCASE`) is read the same way, so `a` and `A` differ there
+too in Novi's questions.
+
+**Hand-written questions.** `SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW`,
+`DESCRIBE`, and `EXPLAIN`, one statement at a time. Name tables by their
+catalog and schema: without a catalog, the workspace's default one is read
+(`SELECT current_catalog()` says which), and an administrator may change
+it. A `{{tag}}` becomes a
+typed named parameter, and so does Databricks' own `:name` when it is
+written as a tag. A function that reaches outside the warehouse
+(`http_request`, through a connection of Unity Catalog) is not kept from
+running: the account must have no such connection.
+
+**The warehouse's time limit.** Set it, a little above the longest a
+question may run in Novi. The Statement Execution API takes no limit with
+a statement, so the warehouse's is what ends one Novi could not stop: a
+Novi server that dies, or loses its network, cannot cancel what it
+started. Unless it is set, it is two days, and the warehouse bills for
+all of them. It is `STATEMENT_TIMEOUT`, in seconds: for every warehouse
+under "Compute → SQL warehouses → Manage → SQL Configuration Parameters"
+in the workspace's admin settings, or for one through the SQL warehouses
+API.
+
+**Finding Novi's statements.** Each begins with a comment, as "Query
+history" and `system.query.history` show it:
+
+| Statement | Begins with |
+| --- | --- |
+| A question's | `/* novi-run-<run id> <16 letters and digits> */`, the run being the one Novi's log names |
+| A sync's, or a connection test's | `/* novi <16 letters and digits> */` |
+
+To stop what a server left running, open "Query history", filter by the
+warehouse, the service principal, and the status "Running" or
+"Queued", and cancel those that begin so. Another Novi server on the
+same data source labels its statements the same way.
+
+Cancelling a question sends Databricks a cancel request, then asks for the
+statement's state until it has ended ([Stopping queries](#stopping-queries)).
+Where the answer to the request that started a statement was lost, or was
+no refusal Databricks documents (a plain 403, say, or any 503), Novi looks
+for the statement in the query history by its comment. That takes one more
+scope, `query-history` with "Read" access; without it the statement runs
+on, its question keeps its place until its own time limit has passed, and
+the log says so.
+
+**Checking Novi against a warehouse.** With an access token of an account
+that may create schemas in the catalog (not the one above):
+
+```sh
+export NOVI_TEST_DATABRICKS_URL='https://token:dapi0123456789@dbc-a1b2c3d4-e5f6.cloud.databricks.com/abcdef0123456789?catalog=main'
+pnpm --filter @novi/sql test          # the compiler's suites on the warehouse
+pnpm --filter @novi/connectors test   # the driver's conformance suite
+```
+
+Each file of tests makes a schema of its own in that catalog, under a
+name no other run has (`novi_test_` and sixteen random digits), drops it
+at the end, and drops nothing else: a schema that could not be made is
+not dropped. One left by a run that was killed says in its comment that
+Novi's tests made it. The address must begin with `https://`. Databricks'
+documentation says what the API takes and answers, what each function
+gives, and which limits hold. Only a run on a warehouse shows:
+
+- how a `TIMESTAMP`, a `BINARY`, and a nested value are written in a
+  result, which is not documented: Novi reads a time with its offset,
+  base64, and JSON, and refuses a time without one;
+- the order of an answer's fields: Novi needs a result's columns before
+  its first row;
+- the storage's host names, and that a small result comes by a link;
+- wall-clock times read as instants at clock changes, against Node's zone
+  data, and months added to a `TIMESTAMP_NTZ`;
+- whether filters written as ranges of a stored column skip files;
+- how custom columns are planned without a fence, and how many parts of a
+  formula may build on each other;
+- whether a token of the scope `sql:restricted-query` may read a state and
+  a result after all;
+- how long the information schema takes in a large metastore;
+- which texts and codes its refusals carry.
 
 ### Google BigQuery
 
@@ -1135,13 +2176,14 @@ errors each refusal names. Only a run on an account shows:
   rounding a double and reading one as a time rest on;
 - how a `GEOGRAPHY`, an `INTERVAL`, and a `RANGE` are written.
 
+
 ### InfluxDB
 
 InfluxDB 3 Core and Enterprise, over their HTTP query API
 (`/api/v3/query_sql`, and `/api/v3/query_influxql` for InfluxQL), on port
 8181 unless the server was started with another. Tested against InfluxDB 3 Core 3.12.3. InfluxDB 1 and 2, and
 InfluxDB Cloud (Serverless, Dedicated, Clustered), which answer SQL over
-Arrow Flight only, are not supported yet.
+Arrow Flight only, are not supported.
 
 | Setting | Default | Means |
 | --- | --- | --- |
@@ -1172,7 +2214,8 @@ be given the server.
 (text, which charts group by), its fields (what is measured, by their
 types), and its `time`. Sync finds new tables and columns. A table's files
 are partitioned by time and sorted by its tags and then time, which Novi
-records as the table's partition and sort keys. A table's row count is
+records as the table's partition and sort keys, and `time` as its main
+time column. A table's row count is
 what InfluxDB has written to files (`system.parquet_files`), which leaves
 out rows still in its write buffer; Novi never counts rows itself. A
 table InfluxDB has deleted but not yet removed is listed by the server
@@ -1276,6 +2319,388 @@ Without it, those tests are skipped and say so, and so are the
 walkthroughs that use it: adding an InfluxDB source (`admin-influxdb`),
 and writing InfluxQL in the SQL editor on one (`influxdb-sql`).
 
+### Trino
+
+Trino 418 and later, over its client protocol (`/v1/statement`), and what
+speaks it. Experimental: written from Trino's documentation and source,
+and not yet run against a Trino server.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Host | | The coordinator's name or address, or that of the load balancer in front of it. |
+| Port | 443 | Trino serves plain HTTP on 8080 and HTTPS on the port its `http-server.https.port` names. |
+| Sign in with | User name and password | A password or a token (JWT) goes over an encrypted connection only. "User name alone" is for a server without authentication, which takes any name. |
+| User name | | Whom statements run as. With a token, the user it names. |
+| Password, Token | | Sent with every request, and to no other host, as you enter it: a password with the spaces it has; a token is refused with any around it. |
+| Catalog | | The catalog Novi reads. Each data source reads one; the list offers those the user may see. |
+| Default schema | | Where a table is that a hand-written question names without its schema. |
+| Encryption (TLS), CA certificate (PEM) (advanced) | Encrypted and verified | [Encryption](#encryption). |
+| A query reads at most (GB) | No limit | The most data one statement may read from storage, in gigabytes (10⁹ bytes); below. |
+| Connections at most (advanced) | 5 | How many statements Novi runs on Trino at once. |
+
+Signing in with a client certificate, Kerberos, or a browser (OAuth 2.0)
+is not supported.
+
+**A user that can only read.** Give Novi an account nothing else uses:
+a user may always see and stop its own statements, and whoever writes SQL
+in Novi may ask for whatever the account may read, whichever catalog the
+data source names. Trino has no read-only mode for a session. Novi refuses
+a statement that does not read before it sends it, and the user's own
+rights are what holds beyond that. With
+[file-based access control](https://trino.io/docs/current/security/file-system-access-control.html),
+these rules let `novi_reader` read the catalog `lake` and, of `system`,
+the descriptions of tables alone, write nothing, run statements without
+seeing or stopping anyone else's, and set the two session properties Novi
+bounds a statement with:
+
+```json
+{
+  "catalogs": [
+    { "user": "novi_reader", "catalog": "lake|system", "allow": "read-only" },
+    { "user": "novi_reader", "allow": "none" }
+  ],
+  "tables": [
+    { "user": "novi_reader", "catalog": "lake", "privileges": ["SELECT"] },
+    {
+      "user": "novi_reader",
+      "catalog": "system",
+      "schema": "metadata",
+      "table": "table_comments",
+      "privileges": ["SELECT"]
+    },
+    { "user": "novi_reader", "privileges": [] }
+  ],
+  "queries": [{ "user": "novi_reader", "allow": ["execute"] }],
+  "system_session_properties": [
+    {
+      "user": "novi_reader",
+      "property": "query_max_run_time|query_max_scan_physical_bytes",
+      "allow": true
+    }
+  ]
+}
+```
+
+- Rules are read from the top and the first that matches decides, so put
+  these before broader ones. Once the file has a list of rules, what none
+  of the list allows is refused for everyone: keep the rules for others
+  below these.
+- To give less of `lake`, name its schemas or tables in its rule under
+  `tables`.
+- Leave both rules on `system` out to give none of it: tables are then
+  listed without their descriptions, and nothing else is lost.
+- Give this user no function under `functions`. A catalog's `query`
+  function hands a text to the database behind the catalog, which Novi
+  cannot tell from a read.
+- `access-control.name=read-only` keeps a whole server from writing and
+  nothing from being read: `system.runtime.queries` then shows this user
+  what everyone asked.
+
+These rules are written from Trino's documentation and have not been tried
+on a server. Sign in as the user once, and see that
+`SELECT * FROM system.runtime.queries` is refused.
+
+**Reaching the server.** Novi asks the host the form names and no other:
+of the addresses Trino answers with, it uses the path alone. Where the
+operator limits hosts, add that one to `NOVI_ALLOWED_HOSTS`
+([What data sources may reach](#what-data-sources-may-reach)). A redirect
+is not followed, so enter the address Trino itself answers at.
+
+**Tables.** Sync reads the catalog's `information_schema`: each schema's
+tables, five thousand names at a time, and the columns of a hundred tables
+in one statement, which is as many as Trino looks up by name. A sync that
+stopped goes on after the last table it listed. Descriptions of tables
+come from `system.metadata.table_comments`; without the right to read it,
+tables are listed without them. A table Trino gives no columns of, as it
+does where a connector cannot read the table's metadata, keeps the fields
+Novi has of it, and the data source's page names it. An Iceberg catalog
+also names its metastore's other tables, which it cannot read: Novi says
+so there and does not add them. Read those through a data source of a
+Hive catalog. A Hive table's partition columns are
+recorded as its partition key, and the first that holds dates or times as
+its main time column; Trino does not say an Iceberg or Delta
+table's that way, and tells of no primary or foreign keys. None of these
+statements reads a table's data.
+
+**Times.** `timestamp with time zone` columns hold instants; `timestamp`
+columns hold wall-clock times, read in the data source's zone. Where they
+hold UTC, as in many lakes, set the data source's zone to UTC. Every
+statement runs with its session in UTC, so nothing depends on the
+server's own zone. A time is kept to the millisecond, cut rather than
+rounded; filters compare the column as it is stored. An instant a
+hand-written question gives in a named zone is read by that zone's clock,
+and where the clock shows a reading twice (an hour each autumn), as the
+first: write `… AT TIME ZONE 'UTC'` to tell them apart.
+
+**What a question costs.** Trino runs on a cluster of its own, and a
+question over a large table reads it from storage. "A query reads at
+most" is given to Trino as the statement's
+`query_max_scan_physical_bytes`: Trino fails a statement that reads more,
+and Novi says to filter it. What each statement read is kept with its run.
+A filter on a column the table is partitioned by reads the matching
+partitions alone. A Hive or Delta catalog may refuse a statement without
+one (`query-partition-filter-required`); Novi then says which kind of
+filter to add, and profiling, which reads a sample without one, is
+refused there too.
+
+**Limits and stopping.** Each statement carries a time limit
+(`query_max_run_time`) a little above the question's, waiting in Trino's
+queue included. A stop cancels the statement and counts as done once Trino
+says that it ended ([Stopping queries](#stopping-queries)). A statement whose
+result is not read for five minutes is ended by Trino itself
+(`query.client.timeout`). In `system.runtime.queries` Novi's statements
+have the source `novi`; each run keeps Trino's id for its statement.
+
+**Not offered.** Median and percentile: Trino has only an approximation
+of them (`approx_percentile`), which gives another number than the other
+engines. Variance and standard deviation: Trino's lose digits far from
+zero. A distinct count that says it is approximate uses `approx_distinct`.
+
+**Values.** Trino takes no typed parameters: a statement with values is
+sent as `EXECUTE IMMEDIATE '…' USING …`, each value a constant beside the
+statement and never part of its text ([Security](architecture.md#security)).
+A server older than 418 has no such statement. Trino takes statements of
+up to 1,000,000 characters (`query.max-length`); one that would be sent
+longer, its values included, is refused before it is sent.
+
+**Checking Novi against a server.** The drivers' tests run on a stand-in
+of Novi's own for the coordinator, and the compiler's on DuckDB with
+stand-ins for Trino's functions. With a server whose catalog takes new
+tables (`memory`), named by its address:
+
+```sh
+export NOVI_TEST_TRINO_URL='http://novi@localhost:8080/memory'
+pnpm --filter @novi/sql test          # the compiler's suites, in a schema of their own
+pnpm --filter @novi/connectors exec vitest run test/trino.live.test.ts
+```
+
+The second reads only, and takes `https://user:password@host:port/catalog`
+too, with the text of a private authority's certificate in
+`NOVI_TEST_TRINO_CA`.
+
+### Amazon Athena
+
+Amazon Athena with engine version 3, whose SQL is Trino's, through its API
+with an access key. Experimental: written from AWS's documentation and its
+published model of the API, and not yet run against Athena.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Region | | The region of the workgroup and the catalog: `eu-west-1`. Novi knows Athena's address in AWS's commercial, GovCloud, and China regions; in another partition, set the endpoint. |
+| Access key ID, Secret access key | | The key of an IAM user made for Novi (below). Each is used as you enter it, and refused with a space or line break around it, as is a session token. |
+| Session token (advanced) | | For a session's key (`ASIA…`), which works for some hours only. |
+| Workgroup | | Where Novi's queries run: its engine, limits, and place for results apply. The list offers the account's. A name has letters, digits, periods, hyphens, and underscores. |
+| Data catalog | | What Novi reads. Each data source reads one: `AwsDataCatalog`, the AWS Glue Data Catalog of the account and region, or one registered in Athena. Iceberg tables are read like any other. |
+| Default database | | Where a table is that a hand-written question names without its database. |
+| Where results are written | As the workgroup says | An address in Amazon S3 (`s3://my-bucket/novi/`), for a workgroup that names none. A workgroup that enforces its own settings uses its own. |
+| A query reads at most (GB) | No limit | Novi stops a query once Athena says it scanned more, in gigabytes (10⁹ bytes); below. |
+| Connections at most (advanced) | 10 | How many queries each of Novi's servers has at Athena at once. A new data source runs 10 in all: an account may run 20 at once in most regions, shared by all its users. |
+| Endpoint (advanced) | The region's | An address of Athena's API other than `https://athena.<region>.amazonaws.com`: a VPC endpoint's or a FIPS one. It must be `https`. |
+
+Signing in with a role (this server's, or one assumed) and with IAM
+Identity Center is not supported.
+
+**S3 Tables.** Each table bucket that AWS Glue knows is a catalog named
+`s3tablescatalog/<bucket>`. Athena does not list those: type the name
+under "Data catalog", or register the bucket as a data source in Athena
+and choose it by the name you gave it.
+
+**A key that can only read.** Give Novi an IAM user nothing else uses, a
+workgroup of its own, and a bucket of its own for results, or a prefix of
+one: the key can read every query of its workgroup and every result kept
+where its own are, whoever asked. Whoever writes SQL in Novi may ask for
+whatever the key may read, whichever catalog the data source names. Athena
+has no read-only mode. Novi refuses a statement that does not read before
+it sends it, and the key's permissions are what holds beyond that. Give
+the user this policy and no other access, with your region, account,
+workgroup, databases, and buckets:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListCatalogs",
+      "Effect": "Allow",
+      "Action": [
+        "athena:ListWorkGroups",
+        "athena:ListDataCatalogs",
+        "athena:ListDatabases",
+        "athena:ListTableMetadata"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "RunQueries",
+      "Effect": "Allow",
+      "Action": [
+        "athena:GetWorkGroup",
+        "athena:StartQueryExecution",
+        "athena:GetQueryExecution",
+        "athena:GetQueryResults",
+        "athena:StopQueryExecution"
+      ],
+      "Resource": "arn:aws:athena:eu-west-1:123456789012:workgroup/novi"
+    },
+    {
+      "Sid": "ReadCatalog",
+      "Effect": "Allow",
+      "Action": [
+        "glue:GetCatalog",
+        "glue:GetDatabase",
+        "glue:GetDatabases",
+        "glue:GetTable",
+        "glue:GetTables",
+        "glue:GetPartition",
+        "glue:GetPartitions",
+        "glue:BatchGetPartition"
+      ],
+      "Resource": [
+        "arn:aws:glue:eu-west-1:123456789012:catalog",
+        "arn:aws:glue:eu-west-1:123456789012:database/sales",
+        "arn:aws:glue:eu-west-1:123456789012:table/sales/*"
+      ]
+    },
+    {
+      "Sid": "ReadFiles",
+      "Effect": "Allow",
+      "Action": ["s3:GetBucketLocation", "s3:ListBucket", "s3:GetObject"],
+      "Resource": ["arn:aws:s3:::my-lake", "arn:aws:s3:::my-lake/*"]
+    },
+    {
+      "Sid": "WriteResults",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetBucketLocation",
+        "s3:ListBucket",
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:AbortMultipartUpload",
+        "s3:ListBucketMultipartUploads",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": ["arn:aws:s3:::my-novi-results", "arn:aws:s3:::my-novi-results/*"]
+    }
+  ]
+}
+```
+
+For a prefix of a bucket others use, end the second of those with it
+(`arn:aws:s3:::my-results/novi/*`), and set the workgroup's result location
+to `s3://my-results/novi/`.
+
+| Where | Also needs |
+| --- | --- |
+| The workgroup keeps its own results ("Athena managed") | Nothing of `WriteResults`. |
+| S3 Tables | `s3tables:GetTableBucket`, `ListNamespaces`, `GetNamespace`, `ListTables`, `GetTable`, and `GetTableData` on the bucket and its tables, and `glue:GetCatalog` and the other actions of `ReadCatalog` on the bucket's catalog. |
+| Data governed by AWS Lake Formation | `lakeformation:GetDataAccess`, and in Lake Formation `DESCRIBE` on the databases and `SELECT` on the tables. |
+| Files or results encrypted with a key of AWS KMS | `kms:Decrypt` on the files' key, and `kms:GenerateDataKey` too on the results'. |
+| A catalog other than `AwsDataCatalog` that is registered in Athena | `athena:GetDataCatalog` on that catalog alone: `arn:aws:athena:eu-west-1:123456789012:datacatalog/<name>`. |
+| Such a catalog behind a function (a federated one) | Also `lambda:InvokeFunction` on its connector's function, and what the function reads. |
+
+The policy and this table are written from AWS's documentation and have
+not been tried on an account.
+
+**Reaching Athena.** Novi asks one host, `athena.<region>.amazonaws.com`
+(`.amazonaws.com.cn` in China) or the endpoint you set, over `https` on
+its own port. Where the operator limits hosts, add it to
+`NOVI_ALLOWED_HOSTS`
+([What data sources may reach](#what-data-sources-may-reach)). Novi reads
+results through Athena's API and never asks Amazon S3 or AWS Glue itself.
+No redirect is followed. The clock of Novi's server must be right to
+within five minutes, or AWS refuses what it signs.
+
+**Tables.** Sync reads the catalog through Athena's own listing, fifty
+tables at a time, which starts no query. An Iceberg table's columns are
+then asked of Athena itself, with one query on `information_schema` for a
+page of them: what AWS Glue keeps of such a table can still name columns
+that were dropped, and calls an instant `timestamp`. A table whose own
+columns Athena cannot read (its metadata file is gone, or the key may not
+read its files), or one the catalog does not describe as AWS says it does,
+keeps the fields Novi has of it, the sync goes on with the others, and the
+data source's page names it and says why. A table's
+partition columns are recorded as its partition key, and the first that
+holds dates or times as its main time column; an Iceberg table's
+partitions are not told that way. A database the key may not read is left
+out.
+Athena tells of no primary or foreign keys. A sync that stopped lists from
+the start again.
+
+**Times.** `timestamp` columns hold wall-clock times to the millisecond,
+read in the data source's zone. Where they hold UTC, as in most lakes, set
+the data source's zone to UTC. `timestamp with time zone` columns, which
+Iceberg tables may have, hold instants. Athena runs every query in UTC.
+
+**What a question costs.** Athena bills by what a query scans, rounded up
+to the megabyte and ten megabytes at least; a failed query is free and a
+stopped one is billed for what it had scanned
+([pricing](https://aws.amazon.com/athena/pricing/)). So:
+
+- Set the workgroup's own limit (its per-query data usage control).
+  It is the only one Athena enforces: Athena itself stops a query past it,
+  and it holds for everyone who uses the workgroup. It can be no lower
+  than 10 MB.
+- "A query reads at most" is Novi's limit on top, and a best effort.
+  Athena takes no limit with a query, so Novi asks how much it has scanned
+  each time it asks how the query is doing, once a second or more often,
+  and stops it once it is past. A query can scan any amount between two
+  such questions, and that is billed. One found past the limit only as it
+  ends gives no rows, and is billed too.
+- Partition large tables, and filter by the partition column: a query then
+  scans the matching partitions alone. A table with `injected` partition
+  projection is refused without a filter on each such column, and Novi
+  then says which kind of filter to add.
+- Profiling reads data, so it starts turned off. Testing the connection
+  runs one query that reads no table, and a sync one for each page with an
+  Iceberg table in it, and a few more where one of them cannot be read.
+- What each run scanned is kept with it, and what Novi works out from it
+  that AWS bills, by the published rule: an estimate, the bill is AWS's.
+  On capacity you reserved, which is billed by the hour, the second is
+  empty, and both are where Athena does not say what a query scanned.
+
+Athena keeps every result in the results' bucket, and Novi deletes none:
+give the bucket a lifecycle rule that deletes them after some days, or let
+the workgroup keep its results itself, which Athena deletes after a day.
+
+**Limits and stopping.** Athena takes no time limit with a query: Novi
+stops one at the question's own ([Stopping queries](#stopping-queries)),
+and the account's "DML query timeout" (30 minutes unless raised) ends one
+that Novi lost track of. Queries wait in Athena's queue when the account
+has as many as it may; that wait counts. A stop counts as done once Athena
+says that the query ended, which it does not do at once. Athena gives a result
+a thousand rows at a time, each page after the one before, so a download
+of a great many rows is slow whatever the query took.
+
+**Not offered.** Median, percentile, variance, and standard deviation, as
+with [Trino](#trino). A distinct count that says it is approximate uses
+`approx_distinct`.
+
+**Values.** Values travel beside the statement as Athena's execution
+parameters, each a constant and never part of its text
+([Security](architecture.md#security)). One holds up to 1,024
+characters: a question that filters by a longer text is refused. A
+statement holds up to 262,144 bytes, and a longer one is refused before it
+is sent. In a hand-written question, Athena
+writes an array, a map, or a row as text that is not JSON; `CAST(… AS
+json)` gives JSON, which is what Novi's own questions ask for.
+
+**Checking Novi against an account.** The drivers' tests run on a stand-in
+of Novi's own for the API. With an account, the key and workgroup above:
+
+```sh
+export NOVI_TEST_ATHENA_REGION='eu-west-1'
+export NOVI_TEST_ATHENA_ACCESS_KEY_ID='AKIA…'
+export NOVI_TEST_ATHENA_SECRET_ACCESS_KEY='…'
+export NOVI_TEST_ATHENA_WORKGROUP='novi'
+pnpm --filter @novi/connectors exec vitest run test/athena.live.test.ts
+```
+
+`NOVI_TEST_ATHENA_SESSION_TOKEN` goes with a session's key,
+`NOVI_TEST_ATHENA_CATALOG` names another catalog to list, and
+`NOVI_TEST_ATHENA_OUTPUT` where results are written if the workgroup does
+not say. It runs about twenty queries that read no table, each billed as
+the least Athena bills.
+
 ### Uploaded files
 
 To let a group send UTF-8 CSV, tab, pipe or semicolon delimited files,
@@ -1284,8 +2709,13 @@ build questions separately on **Uploaded files**. See
 [how a file becomes a table](architecture.md#uploaded-files).
 
 Check who can see the rows before replacing or appending. Anyone with
-a listed public link may see new rows. Check the names before replacing
-a file. Approval follows the name.
+a listed public link may see results from the file. Check the names before replacing
+a file. Approval follows the name. Reordering the file alone keeps the
+table's column order, including for SQL that reads columns by position.
+Changing only the case of a heading, `qty` to `QTY`, renames the column.
+Builder questions and their links go on. Check SQL that names its outputs
+by the column. SQL must spell an accented name as the file now does: `coût`
+does not find `COÛT`.
 
 - A returning name can show its values immediately. If you rename
   `branch` to the approved name `city`, visitors can see the branches
@@ -1293,17 +2723,22 @@ a file. Approval follows the name.
   use them under a different name, and a filter can offer them as choices
   even on a page that shows only IDs. If the question still needs
   another missing column, the values can appear when it returns.
-- A minimum, maximum, branch or fallback can show a field’s values.
+- A calculation can reveal part or all of a field. A sum over one row
+  can show the original number. A text change can keep a name readable.
   A count, condition, match or sort can use a field without showing it.
   For example, counting trips by city can show the city and use the
   trip number only for the count.
 - Check possible SQL uses too. A file preview can only promise privacy
   when no approved output or filter can show those values.
-- Removing columns can leave a link with fewer columns or prevent a
-  question from answering at all. Check the affected questions and
+- Removing an input can stop a question even if that field never appeared
+  in its output. For example, a count of cities needs the city column.
+  A link can also lose columns from its results. Check the affected questions and
   filters before removing a table, too.
 
-Link managers see address references and output names. Other senders
+Link managers can expand every output a changed column reaches, by
+address, with what a calculation does: a sum and a count both called
+`units` are two lines, and so are a sum of every row and a sum of one
+city's. A self-join can show a field under both names. Other senders
 see counts and the file’s column names. The audience notice tells them
 an administrator can identify the links.
 
@@ -1314,7 +2749,8 @@ the file, its audience is a possibility. Any column change can stop SQL
 from answering. Even an added column can make a name ambiguous in a
 join, change one side of a union, or repeat an approved name when
 `SELECT *` expands alongside an alias. File previews flag matching and
-removed names without running SQL. Use **Show all** to check the names you
+removed names without running SQL. A list shows up to six names or a
+count. Use **Show all** to check the names you
 can see. For long lists, use **Next** and **Previous** to read 20 at a
 time. Check the SQL in **Share**. If a reader changes, preview the file
 again before confirming.
@@ -1377,7 +2813,7 @@ its last sync, and every answer says so ("Data as of 14:05").
 | Organization | | The name in `dev.azure.com/fabrikam`. |
 | Projects | Every project the account can read | Or choose projects from Analytics or type their names. An account that cannot read every project must choose. |
 | Sign in with | Personal access token | Or a Microsoft Entra service principal. |
-| Token | | A personal access token with the **Analytics (Read)** scope (`vso.analytics`), and no other. |
+| Token | | A personal access token with the "Analytics (Read)" scope (`vso.analytics`), and no other. |
 | Tenant ID, Client ID, Client secret | | A service principal's (below). |
 | Service (advanced) | Azure DevOps Services | Or Azure DevOps Server 2020 or later, with its collection address (`https://devops.example.com/tfs/DefaultCollection`). Server takes a personal access token only. |
 | Days of board history (advanced) | 365 | How far back `board_days` goes. Changing it reads `board_days` again. |
@@ -1385,7 +2821,7 @@ its last sync, and every answer says so ("Data as of 14:05").
 | Largest copy (GB) (advanced) | 20 | A sync whose copy would grow past it stops, saying so; the copy before is kept. |
 
 **The account.** A personal access token acts as the person who made it,
-who needs Basic access or higher and the **View analytics** permission in
+who needs Basic access or higher and the "View analytics" permission in
 each project read (members of a project's Contributors have it). Tokens
 expire; make one for as long as your organization allows and put a
 reminder where you keep such things. A service principal:
@@ -1499,6 +2935,24 @@ source's next sync. A sync that stopped the server running it twice in a
 row (the server ran out of memory, or was killed) is not run again until
 an administrator chooses "Sync now" or starts the copy over: its last
 sync says so, and questions read the copy before.
+
+#### Synced copies over a network
+
+Where `NOVI_SYNC_DIR` is on a network file system (NFS, EFS), set
+`NOVI_SYNC_WORK_DIR` on each server to a folder on that server's own disk.
+DuckDB, which writes the copies, advises against writing a database over a
+network; reading one there is fine. A sync then makes its next copy on its
+own disk and puts the finished file in `NOVI_SYNC_DIR`.
+
+- Give that disk room for the largest copy a source may have, and more for
+  the copies of syncs that are waiting to go on.
+- A long sync goes on only on the server that has the copy it is making.
+  When that server has been gone for 2 minutes, or is up but has not come
+  to it for 15, the sync begins again on another from the copy questions
+  read; the log and the source's last sync say so. Until then the source's
+  page says **Waiting to sync**.
+- Leave it unset for one server, or a shared folder that is a local disk.
+  The folder needs no backup.
 
 #### Trying it against an organization
 
@@ -1733,21 +3187,37 @@ a sync of a large table spends read units: choose a small one first.
 
 ## Single sign-on
 
-People can sign in through an OpenID Connect provider (Okta, Microsoft
-Entra ID, Google, Keycloak, Auth0, and any other that follows the
-standard). [Architecture: Sign-in](architecture.md#sign-in) says what Novi
-checks and who gets in.
+People can sign in with an account they have elsewhere:
+
+| Through | For |
+| --- | --- |
+| [OpenID Connect](#setting-up-a-provider) | Okta, Microsoft Entra ID, Google, Keycloak, Auth0, and any other that follows the standard |
+| [SAML 2.0](#saml) | AD FS, and any provider an organization has that speaks it and not OpenID Connect |
+| [A directory (LDAP)](#a-directory-ldap) | Active Directory, OpenLDAP, FreeIPA, 389 Directory Server: people type their name and password on Novi's own page |
+| [A proxy header](#behind-a-proxy-that-signs-people-in) | A proxy in front of Novi that has already signed people in |
+
+Where OpenID Connect is to be had, choose it. People's passwords then
+never pass through Novi, and the provider's own second step protects them,
+as with SAML; and it needs less setting up than SAML, and its keys change
+without anyone doing anything here.
+[Architecture: Sign-in](architecture.md#sign-in) says what Novi checks and
+who gets in.
 
 ### Setting up a provider
 
-1. In Novi: **Admin → Sign-in → Add a provider**. Copy the **callback
-   address** at the top (`<NOVI_SITE_URL>/auth/oidc/callback`; later
+These are the steps for OpenID Connect; [SAML](#saml) differs in the
+first three.
+
+1. In Novi: **Admin → Sign-in → Add a provider → OpenID Connect**. Copy the
+   **Callback address** at the top (`<NOVI_SITE_URL>/auth/oidc/callback`; later
    providers get `oidc-2` and on).
 2. At the provider: register a web application (a confidential client,
    with a secret) whose redirect address is exactly that callback address.
+   [Common providers](#common-providers) says what each calls these, and how
+   it sends groups.
 3. In Novi: a name people will recognize ("Continue with Acme ID"), the
-   **issuer**, the **client ID**, and the **client secret**. The scopes,
-   under Advanced options, are `openid email profile` unless the provider
+   **Issuer**, the **Client ID**, and the **Client secret**. The **Scopes**,
+   under **Advanced options**, are `openid email profile` unless the provider
    needs another (Okta's `groups`). **Check** reads what the provider
    publishes and says what is wrong. **Add provider**.
 4. **Who gets an account**: no one new, people with a verified address at
@@ -1761,23 +3231,264 @@ checks and who gets in.
 5. **Try it**: sign in at the provider; Novi shows who it said you are,
    every claim it sent, and what it would do, and changes nothing. Map a
    claim's value to a group, or a claim to an attribute, from there, and
-   **Save changes**.
-6. **Turn on**. The sign-in page now offers "Continue with" the provider.
+   **Save changes**. What it shows is gone when you leave the page.
+6. **Turn on**. Until then a provider is off, and nobody can use it. The
+   sign-in page now offers "Continue with" the provider.
+
+Someone whose address has an account here already is refused until **People
+who have an account here sign in to it** is on: an address alone never opens
+an account. The address must also be at a domain you name, and
+[verified](#common-providers).
 
 Signing out of Novi does not sign anyone out of the provider.
 
+The client secret is not shown again once saved. Leave it alone to keep
+it, or choose **Replace** to enter another. If the form asks for it again,
+Novi's own secret key was replaced and the saved one cannot be read.
+
+What the provider says of a person can decide more, at each sign-in
+through it:
+
+| Setting | Does |
+| --- | --- |
+| **Require a claim** | Lets in only people whose token holds a value: `hd` with your domain, at Google. |
+| **Groups from claims** | Puts people in a group while a claim holds a value (`groups` holding `sales`), and takes them out when it does not. They cannot be removed from it in Novi. Groups an administrator gave are kept. The last administrator is not taken out of Administrators. |
+| **Attributes from claims** | Sets a person's attribute from a claim, and removes it when the claim is gone. [Row policies](guide/admin/permissions.md#limit-the-rows) read attributes, so this decides which rows they see. |
+
+### A directory (LDAP)
+
+1. In the directory: make an account for Novi that can only read people
+   (the attributes below) and groups, with a password that does not
+   expire unnoticed. Novi finds people as this account; it needs no right
+   to anyone's password.
+2. In Novi: **Admin → Sign-in → Add a provider → LDAP**, with a name
+   people will recognize and the settings below. **Check** connects,
+   signs in as Novi's account, and looks for someone who could sign in.
+3. **Who gets an account** is as for
+   [every provider](#setting-up-a-provider). A directory does not say
+   whether an address is verified, so for "people with a verified address
+   at these domains", and to join the accounts people have here, turn on
+   **Addresses at these domains are the provider's own**. That trusts
+   whoever can change the address of an entry in the directory: where
+   people can change their own, leave it off.
+4. **Try it** with a name and a password: Novi shows the claims, the
+   groups among them, and what it would do. Map groups from there: a
+   group is its whole distinguished name
+   (`cn=analysts,ou=groups,dc=example,dc=com`).
+5. **Turn on**. The sign-in page asks for a name and a password under the
+   provider's name.
+
+| Setting | Holds |
+| --- | --- |
+| Server | The host's name, as its certificate has it. One server; for several, a name that leads to whichever is up, and that each one's certificate holds. |
+| Connection security | **TLS from the start** (port 636), or **Require STARTTLS** (port 389, encrypted before anything is sent). **Not encrypted** lets anyone on the network between read everyone's password. |
+| CA certificate | Under Advanced options: the certificate of the authority that signed the server's, when it is your own. Empty trusts the usual public ones. |
+| Find people as | Novi's account and its password. **No one (anonymous)** only where the directory lets anyone search. |
+| Search base | Where people are. Only entries under it can sign in. |
+| People sign in with | The attributes a typed name may be the value of, up to five. Each name must be one person's: a name two entries have signs neither in. |
+| Identified by | The id that stays a person's when their name or address changes. It does not change while anyone signs in through the provider. |
+| Only entries matching | Under Advanced options: a filter that narrows who can sign in, such as `(objectClass=person)`. |
+| Name attribute, Email attribute | Under Advanced options: `cn` and `mail` unless yours are others. |
+| Wrong passwords in a row | Under Advanced options: 4. See [below](#wrong-passwords). |
+| Read groups from | **The person's entry** (`memberOf`), or **Groups that list the person**, found under a search base of their own. **Include the groups those groups are in** follows them up. A person in more than 1,000 is refused: narrow the search base. |
+
+| Directory | People sign in with | Identified by | Groups |
+| --- | --- | --- | --- |
+| Active Directory | `sAMAccountName, userPrincipalName` | `objectGUID` | `memberOf`, which holds neither a person's primary group (Domain Users) nor the groups their groups are in: turn on the nested ones if you map those. Another domain of the forest is another provider. |
+| OpenLDAP | `uid` | `entryUUID` | `memberOf` where the server keeps it (its memberof overlay); otherwise the groups that list the person, by `member`, `uniqueMember`, or `memberUid`. |
+| FreeIPA | `uid` | `ipaUniqueID` | `memberOf`, which holds nested groups already. |
+| 389 Directory Server | `uid` | `nsUniqueId` | `memberOf` where its MemberOf plug-in is on; otherwise the groups that list the person. |
+
+These are the directories' documented attributes; **Check** and **Try it**
+say what yours gives.
+
+#### Wrong passwords
+
+A directory usually locks an account after some wrong passwords in a row,
+everywhere the account is used. So that nobody can lock people out of it
+from Novi's sign-in page, Novi stops first: after **Wrong passwords in a
+row** for one person, however their name was typed, it sends none of
+theirs on until 30 minutes have gone by without one. Until then their right
+password is answered as a wrong one. The activity log notes it, for
+someone who has an account here.
+
+- Set it below the directory's own number, by one or two, since people
+  also mistype elsewhere.
+- Have the directory forget wrong passwords within 30 minutes (Active
+  Directory's "Reset account lockout counter after"). One that keeps them
+  longer, or until a right one, can still be filled a few at a time by
+  someone who comes back every half hour.
+- The number is each provider's own. The 30 minutes are the same for all.
+
+Someone the directory itself has locked reads the same answer as after a
+wrong password, for as long as it keeps them locked: it asks them to wait
+half an hour, and then to ask an administrator. Look at their account in
+the directory, and unlock it there. What follows depends on how the
+directory answers for a locked account:
+
+| Its answer | **Try it** says | Once unlocked, the right password |
+| --- | --- | --- |
+| Says that the account is locked, or refuses it by a rule (389 Directory Server; OpenLDAP's ppolicy overlay with `ppolicy_use_lockout`) | The directory refused them without judging the password | Signs them in at once: Novi counted nothing meanwhile. |
+| The same as for a wrong password (Active Directory; OpenLDAP without that setting) | The directory did not take the password | Signs them in at once, unless their tries used up **Wrong passwords in a row**. Then it does 30 minutes after the last one Novi sent on. |
+
+#### Passwords to change
+
+Novi signs no one in with a password the directory says must be changed
+first, one an administrator has just reset or one that has expired, and
+tells them to change it in the directory. It hears so from directories
+that answer the password policy control (OpenLDAP's ppolicy overlay, 389
+Directory Server). Active Directory refuses such a password as it does a
+wrong one, so there the sign-in page says that the name or the password is
+not right.
+
+The same goes for the account Novi finds people as: give it a password
+that does not expire, or renew it in both places in time.
+
+#### When it does not work
+
+The sign-in page says only that the name or the password is not right.
+**Check** and **Try it** say why:
+
+| What it says is about | Look at |
+| --- | --- |
+| The certificate | The server's name, which must be one the certificate has; your own authority's certificate under Advanced options. |
+| No answer with TLS | The port, and which of the two kinds of encryption the directory takes there. |
+| Passwords over an encrypted connection only | Connection security. |
+| A host Novi may not connect to | `NOVI_ALLOWED_HOSTS`, which must hold the directory's host too. |
+| Another server it sends Novi to | A referral, which Novi does not follow: enter that server. |
+| An id Novi's account cannot read | "Identified by", and what Novi's account may read. |
+
+A directory that is down stops sign-in through it and nothing else.
+People already signed in go on; keep an administrator with a password, or
+the [recovery command](#locked-out).
+
+### Behind a proxy that signs people in
+
+A proxy that signs people in itself, and names each one in a header of the
+requests it passes on, can sign them in to Novi.
+
+**All of this must be true of your network first.** Otherwise anyone can
+sign in as anyone.
+
+1. **The proxy removes each header you name in Novi from every request it
+   receives.** That is the person's, and those with their email, name, and
+   groups, on every path, before it adds its own. Novi cannot see whether
+   it does.
+   (nginx's
+   [`proxy_set_header`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)
+   replaces what a visitor sent, where it applies: a `location` with
+   directives of its own does not inherit them.) Where anything on the way
+   takes a dash and an underscore in a header's name for the same, both
+   spellings must go: Novi takes them for two headers, and reads the one
+   named.
+2. **`NOVI_SIGN_IN_PROXIES` lists that proxy's own addresses and nothing
+   else.** Separate them with commas. Novi believes the header from every one of
+   them: another program on that machine, another container on that
+   network, or a load balancer that passes on what it is sent could name
+   anyone. A small network can be listed where the proxies have it to
+   themselves (`10.0.4.0/28`); one wider than a `/24`, or a `/64` for
+   IPv6, stops the server at start. In Docker, give the proxy's container
+   an address of its own.
+3. **The address Novi sees is the proxy's.** Something in between that
+   makes connections from the proxy's address, such as a gateway every
+   container's traffic comes through, makes everyone the proxy.
+4. **The connection from the proxy to Novi is one nobody else can read or
+   write to.**
+5. **Novi's port is open to the proxy alone.** A request that comes
+   another way is not believed, but it does reach Novi.
+
+`NOVI_SIGN_IN_PROXIES` and [`NOVI_TRUSTED_PROXIES`](#behind-a-proxy) say
+different things, and neither stands in for the other:
+
+| Setting | Novi takes the word of an address on it for |
+| --- | --- |
+| `NOVI_SIGN_IN_PROXIES` | Who a person is |
+| `NOVI_TRUSTED_PROXIES` | Which address a person comes from (`X-Forwarded-For`), and nothing more |
+
+A proxy that signs people in usually belongs on both: on the first alone,
+everyone behind it shares its address in the sign-in limits and the
+activity log.
+
+**Emptying `NOVI_SIGN_IN_PROXIES` shuts out everyone who comes in only
+through the proxy, administrators among them.** Once the server has
+started with it empty, their sessions end and their
+[tokens](#when-a-token-stops) are refused, until it lists the proxy again.
+Novi refuses a change made on its own pages that would leave no
+administrator who can sign in; this one it cannot refuse.
+
+- Before you empty it, see that an administrator can sign in another
+  way: through another provider, or with a password while
+  [single sign-on is not required](#requiring-single-sign-on).
+- If no administrator can, list the proxy again and restart, or make a
+  link with the [recovery command](#locked-out). It signs its person in as
+  an administrator, to turn on another provider or stop requiring single
+  sign-on.
+
+With addresses on the list, but not the proxy's, no one comes in through
+it either, and their sessions end too. Novi cannot tell: it goes on
+counting the provider as their way in, so their tokens work, and the
+recovery command makes no one an administrator. Run it for someone who is
+one.
+
+Then set it up:
+
+1. Have the proxy send the person's name or address in a header of its
+   own (`X-Acme-User`, say): once, as one name without blanks or commas,
+   on every request of theirs, those under `/api/` included. The name
+   must stay the person's, and never become someone else's.
+2. In Novi: **Admin → Sign-in → Add a provider → Proxy header**, with the
+   header's name; and, where the proxy sends them, the headers with the
+   person's email, full name, and groups (one header, separated by commas
+   unless you choose otherwise). Nothing is filled in for you.
+3. **Who gets an account** is as for
+   [every provider](#setting-up-a-provider). The proxy does not say
+   whether an address is verified: **Addresses at these domains are the
+   provider's own** takes them as so.
+4. Open Novi through the proxy and **Try it**: it reads the request you
+   make and shows who the proxy says you are. Then **Turn on**.
+
+| | |
+| --- | --- |
+| Signing in | By opening Novi. There is nothing to press. |
+| Without `NOVI_SIGN_IN_PROXIES` | It cannot be turned on. One that is on signs no one in, and Novi does not count it as anyone's way in. |
+| How long | While each request names the same person, and at most "Sign in again after". A request that names someone else, or no one, ends the session: someone the proxy no longer lets in is out at once. |
+| Signing out | Of Novi, in that browser, until they press "Continue with" the provider. It does not sign them out of the proxy: on a shared computer, sign out there. |
+| Other ways in | Go on beside it: passwords, other providers. Leave them reachable for an administrator, or keep to the [recovery command](#locked-out). |
+| Agents | Use [their tokens](#agents) as ever; the header stands in for none. A proxy that asks everyone to sign in must let requests to `/mcp` with a bearer token through. |
+| Public links, and unsubscribing | Are for people who may not sign in: the proxy must let `/public`, `/assets/`, `/api/v1/public/`, and `/unsubscribe` through for them to work. |
+
+### When someone leaves
+
+Removing someone at the provider, or in the directory, stops their next
+sign-in through it, and nothing more: Novi hears of it only then. A
+[proxy](#behind-a-proxy-that-signs-people-in) that no longer names them ends
+their open session too, and nothing else of theirs. So also open their page
+under **Admin → People** and choose **Deactivate**.
+
+| Theirs in Novi | Removed at the provider alone | Deactivated in Novi |
+| --- | --- | --- |
+| Open sessions | Go on until "Sign in again after" has passed: a week, unless you set another. One through a proxy ends at the next request that does not name them. | End at once. |
+| A password, or a connection to another provider | Still signs them in. | Signs them in no more. |
+| [Tokens for agents](#when-a-token-stops) | Go on until they expire, reading what the person may see. | Revoked, for good. |
+| Groups and attributes the provider gave | Stay as they were at their last sign-in, and decide what a session or a token sees. | Kept, and used by nothing. |
+| [Emails on a schedule](#email-and-subscriptions) | Go on. | Stop, and those they made for others pause. |
+| [Public links](#public-links) they published | Stay open. | Close, but not for good: they open again if the person is reactivated as an administrator, or once another chooses **Make it mine**. |
+
+**Reactivating someone brings back more than their sign-in.** Their groups
+count again, and so do the public addresses they published, for whoever kept
+one. To end an address for good, choose **Stop sharing** beside it under
+**Admin → Public links**, whether they come back or not.
+
+Then look at what they knew: a data source's password, or an address of a
+public link, is not theirs alone, and is changed where it was made.
+
 ### What an administrator relies on
 
-- **Removing someone at the provider takes effect at their next sign-in
-  through it, at most "Sign in again after" later.** Until then their
-  session goes on with the groups and attributes it gave them at their
-  last sign-in. To end it at once, **Sign out everywhere** or
-  **Disconnect from** the provider on their page, or deactivate them.
-- **Turning a provider off** signs out everyone who signed in through it.
-  **Deleting** it does too, and removes their identities there and the
+- **Turning a provider off signs out everyone who signed in through it.**
+  Deleting it does too, and removes their identities there and the
   groups and attributes it gave. Each says first how many people that
   touches and which groups, and whether it signs you out too.
-- **Disconnect from** a provider, on a person's page, undoes a wrong
+- **Disconnect from Okta**, say, on a person's page, undoes a wrong
   join: their identity there goes, with what it gave them, their tokens are
   revoked (whoever it was may have made them), and their next sign-in
   through it is treated as their first: the provider's rules of who gets in
@@ -1785,12 +3496,17 @@ Signing out of Novi does not sign anyone out of the provider.
 - Novi refuses any of these that would leave no administrator who can
   sign in, and says what to do first; so do deactivating someone, taking
   them out of Administrators, and requiring single sign-on.
-- A provider's **issuer and client ID** do not change while anyone signs
-  in through it: the same subject at another issuer is someone else. For
-  another issuer, or another app registration, add a new provider and
-  connect people there (joining by verified address does it at their
-  first sign-in).
-- An address the provider gave **unverified** is shown so on the People
+- A provider's issuer and client ID (for SAML, its issuer and identifier
+  attribute) do not change while anyone signs in through it: the same
+  subject at another issuer is someone else. Nor do a directory's
+  **Identified by** and a proxy's header with the person's name. For
+  another one, add a new provider and connect people there (joining by
+  verified address does it at their first sign-in).
+- **Changing where a stored secret goes asks for it again.** For the client
+  secret, that is a change of the issuer; for the password of Novi's
+  account at a directory, one of its server, port, security, or CA
+  certificate.
+- An address the provider gave unverified is shown so on the People
   screen. It is a label, not the account's: an invitation for that
   address, or someone signing in with it verified, gets an account of
   their own, and Novi makes no invitation or reset link for it. Setting
@@ -1798,18 +3514,23 @@ Signing out of Novi does not sign anyone out of the provider.
 
 ### What the server must reach
 
-Novi's server, not the browser, reads the provider's discovery document,
-its keys, and its token and user information endpoints.
+With OpenID Connect Novi's server, not the browser, reads the provider's
+discovery document, its keys, and its token and user information
+endpoints; it connects to a directory itself. With SAML it reads only a
+metadata address, when an administrator checks or saves it; signing in
+goes through the browser alone.
 
 | Setting | Effect |
 | --- | --- |
-| `NOVI_ALLOWED_HOSTS` | When set, list the provider's hosts too (the issuer's, and its token endpoint's when it is elsewhere). **Check** names a host the rules refuse. |
-| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at `localhost` or a loopback address over plain `http`, for trying a provider on the same machine; a name that resolves to a loopback address is refused. Anywhere else the issuer is `https`. |
+| `NOVI_ALLOWED_HOSTS` | When set, list the provider's hosts too (the issuer's, and its token endpoint's when it is elsewhere; a directory's). **Check** names a host the rules refuse. |
+| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at `localhost` or a loopback address over plain `http`, for trying a provider on the same machine; a name that resolves to a loopback address is refused. Anywhere else a provider's addresses are `https`. |
 
 A provider that redirects its discovery document elsewhere is refused:
 enter the issuer it names in that document.
 
 ### Common providers
+
+For OpenID Connect; [SAML's](#common-saml-providers) are apart.
 
 | Provider | Issuer | Register the callback as | Groups |
 | --- | --- | --- | --- |
@@ -1819,7 +3540,7 @@ enter the issuer it names in that document.
 | Keycloak | `https://<host>/realms/<realm>` | A client with client authentication on; valid redirect URI | Add a "Group Membership" mapper to the client's dedicated scope with the claim name `groups` and "Full group path" off; realm roles are under `realm_access`, so map them with a "User Realm Role" mapper to a top-level claim such as `roles`. |
 | Auth0 | `https://<your Auth0 domain>/`, with its trailing slash, as its discovery document names it | A "Regular Web Application"'s allowed callback URL | Add them in an Action as a namespaced claim (`https://example.com/roles`); Novi takes any claim name. |
 
-- Novi reads **top-level claims** only. A value nested in an object (as
+- Novi reads top-level claims only. A value nested in an object (as
   Keycloak's `realm_access.roles`) is shown by **Try it** but cannot be
   mapped: have the provider put it in a claim of its own.
 - **Verified addresses.** Joining existing accounts and "people with a
@@ -1836,15 +3557,95 @@ enter the issuer it names in that document.
 - Group mappings name a value exactly as the claim holds it: Entra ID's
   group object IDs, Keycloak's names without a leading `/`.
 
+### SAML
+
+`NOVI_SITE_URL` must be `https`: the provider's page posts the answer to
+Novi from another site, and browsers send Novi's cookie with that only
+over HTTPS. Until it is, a SAML provider can be saved but not turned on or
+tried. (Trying it on one machine works over `http` with
+`NOVI_SIGN_IN_LOOPBACK_HTTP=true` where Novi and the provider are both at
+`localhost`, or both at `127.0.0.1`.) One already on signs nobody in while
+Novi's address or that setting does not allow it, and is offered to nobody.
+
+1. In Novi: **Admin → Sign-in → Add a provider → SAML**. At the top are the
+   two values to register: the **Assertion consumer service address**
+   (`<NOVI_SITE_URL>/auth/saml/callback`; later providers get `saml-2` and
+   on) and the **Entity ID, and metadata address**, where Novi's own
+   metadata is, for a provider that reads it.
+2. At the provider: register an application with both, exactly. Have it
+   sign the assertion itself, with RSA and SHA-256; signing the
+   response as well does no harm, and signing the response alone signs
+   nobody in. Have it not encrypt the assertion, nor the name ID or an
+   attribute in it, and not ask for signed requests, which Novi does not
+   send. Have it send the person's name, one email address, and a name ID
+   that never changes for a person.
+3. In Novi: a name, and the provider's settings: **Read its metadata at an
+   address**, **Read its metadata, pasted**, or **As entered here** with its
+   sign-on address, issuer, and signing certificates. **Check**, then **Add
+   provider**: what the metadata said is now in the form. Where **Check**
+   says that the metadata asks for signed requests, have the provider take
+   unsigned ones from Novi; the provider can be added meanwhile, and **Try
+   it** shows whether it does.
+4. Who gets an account, trying it, and turning it on are as in
+   [Setting up a provider](#setting-up-a-provider), from step 4. SAML has
+   no way to say an address is verified, so joining existing accounts and
+   "people with a verified address at these domains" need **Addresses at
+   these domains are the provider's own** (see
+   [Verified addresses](#common-providers)). The attributes it sends are
+   the claims to map.
+
+| Under Advanced options | Is |
+| --- | --- |
+| Email attribute, Name attribute | The attributes that hold them, by their exact names, where Novi does not find them itself. It knows `email`, `mail`, `displayName`, `givenName` with `surname`, and the names Entra ID and AD FS give theirs. |
+| Identifier attribute | An attribute that identifies a person instead of the name ID, for a provider whose name ID is an address or changes. It does not change while anyone signs in through the provider. |
+| People can start at the provider | Off by default: someone who opens Novi from a tile at the provider is told to choose the provider on Novi's sign-in page. On, they are signed in at once. Then anyone who can sign in at the provider can have another person's browser sign in to Novi as them, and what that person does is done in the wrong account; turn it on only if people need the tile. Without it, have the tile open Novi's address. |
+
+**A new certificate.** Novi keeps the certificates it read and does not
+look again. When the provider announces a new one, add it beside the old
+one in **Signing certificate** (up to ten, each whole, and nothing else in
+the field), or read the metadata again once it names both; take the old
+one out after the change. If the provider changed first, sign-ins stop,
+and **Try it** says so.
+
+**Signing out of Novi ends Novi's session alone.** There is no single
+logout: signing out at the provider leaves Novi's session until **Sign in
+again after**, or until the instant the provider's answer said its own
+session ends (`SessionNotOnOrAfter`), whichever comes first.
+
+**Why an answer is refused is told to administrators.** The person is told
+only that Novi could not trust it. **Try it** says which check it did not pass and what to
+change, and the server's log names it (`problem`).
+
+### Common SAML providers
+
+These steps follow each provider's documentation as of December 2026 and
+have not been followed against the real services. The names of screens
+may differ.
+
+| Provider | Register Novi | Metadata for Novi | Name ID and attributes |
+| --- | --- | --- | --- |
+| Okta | Applications → Create App Integration → SAML 2.0. "Single sign-on URL": the assertion consumer service address, with "Use this for Recipient URL and Destination URL" on. "Audience URI (SP Entity ID)": the entity ID. Under Advanced Settings have "Assertion Signature" signed, and leave "Assertion Encryption" off. | The application's "Sign On" tab: "Metadata URL", or under SAML Signing Certificates the SHA-2 one's "View IdP metadata". | The name ID is the application username. Attribute statements such as `email` = `user.email` and `displayName` = `user.displayName`; a group attribute statement named `groups` with a filter. |
+| Microsoft Entra ID | An enterprise application → "Single sign-on" → "SAML" → Basic SAML Configuration. "Identifier (Entity ID)" and "Reply URL (ACS URL)" as shown in Novi. Under the SAML signing certificate's advanced settings, "Signing Option" is *Sign SAML assertion* or *Sign SAML response and assertion*, with SHA-256. Leave token encryption unset. | "App Federation Metadata Url". | The name ID is the user principal name, which can change: under Attributes & Claims set "Unique User Identifier" to `user.objectid`, with the format "Persistent". A group claim arrives as `http://schemas.microsoft.com/ws/2008/06/identity/claims/groups`, with group object IDs. |
+| Google Workspace | Admin console → Apps → Web and mobile apps → Add app → "Add custom SAML app". "ACS URL" and "Entity ID" as shown in Novi. Leave "Signed response" off, as it is at first: the assertion is what is signed then. Then turn the app on for the people who may use it. | "Download the IdP metadata" and paste it: there is no address. | The name ID is the primary email by default; choose an attribute that stays the same if you keep one. Add mappings to `email`, `givenName`, and `surname`; under Group membership name the app attribute `groups`. |
+| Keycloak | A client of type SAML whose "client ID" is the entity ID, with the assertion consumer service address under "Valid redirect URIs". Turn "Client signature required" off (it is on for a new client), "Sign assertions" on ("Sign documents" alone is not enough), and "Encrypt assertions" off. | `https://<host>/realms/<realm>/protocol/saml/descriptor`. | "Name ID format" persistent, with "Force name ID format" on. Mappers for `email` and the name; a group list mapper named `groups` with "Full group path" off. |
+| AD FS | Add a relying party trust, importing its data from Novi's metadata address, or entering the entity ID and the assertion consumer service address (SAML 2.0 WebSSO). The trust's `SamlResponseSignature` (`Set-AdfsRelyingPartyTrust`) is `AssertionOnly` or `MessageAndAssertion`, not `MessageOnly`. Set no encryption certificate. | `https://<host>/FederationMetadata/2007-06/FederationMetadata.xml`. | It sends no name ID until a claim issuance rule does: send an LDAP attribute that never changes for a person (or the primary SID) as "Name ID", and the email address, name, and groups as claims. |
+
+An address as the name ID works, with two things to know: someone whose
+address changes is someone new to Novi, and an address given to another
+person signs them in as the one before.
+
 ### Requiring single sign-on
 
 **Admin → Sign-in → Require single sign-on** turns off password sign-in,
 invitation links, and reset links for everyone. It is offered to an
 administrator who signed in through a provider that is on, in that
-session, so they know it works; before it turns on, it names the people
-who could not sign in. Sessions already open go on until they end. If the
-provider breaks while it is required, the recovery command still works:
-see [Locked out](#locked-out).
+session, so they know it works. Before it turns on, it names the people
+who could not sign in: they have not signed in through a provider that is
+on, and none would open their account by its address. For a provider that
+does not say an address is verified (no SAML provider does), that takes
+**Addresses at these domains are the provider's own**. Sessions already
+open go on until they end. If the provider breaks while it is required,
+the recovery command still works: see [Locked out](#locked-out).
 
 ## Email and subscriptions
 
@@ -1858,8 +3659,8 @@ see [Locked out](#locked-out).
    this means the container's own network namespace.
 2. In **Admin → Subscriptions**, enter the host and port. Choose **TLS
    from the start** (often port 465) or **Require STARTTLS** (often
-   587). Novi verifies the certificate and host. **Unprotected** is
-   available only on this machine. It sends even credentials in clear
+   587). Novi verifies the certificate and host. **Unprotected (this machine only)**
+   is for a relay on the same machine. It sends even credentials in clear
    text.
 3. Enter the user name and password together if required, the From
    address, and optionally a name and Reply to address. Use **Send a
@@ -1895,7 +3696,8 @@ choose any active person or group. Membership is read at sending time,
 once per active person even if groups overlap. Remove unavailable
 recipients when editing. If a tab is gone, choose another tab or the
 whole dashboard when no tabs remain. Review each unavailable filter
-before removing it. The report can include more rows without it.
+before removing it. The report can include more rows without it. Saving
+asks once when a filter that had a value is left without one.
 
 An address entered by an administrator reserves it for account sign-in
 and recovery. Reports and test messages also require use of that address
@@ -1905,8 +3707,9 @@ establishes account use. It does not prove who controls the mailbox.
 A provider's unverified address alone is insufficient. A replacement address waits
 for fresh evidence. Saving a changed address ends an outstanding
 invitation. Choose **New invitation link** on that person's page to
-issue one for the new address. A password reset or recovery link alone
-does not confirm a replacement address.
+issue one for the new address. Someone who has a password signs in again.
+The page keeps the one that applies in view after saving. A password
+reset or recovery link alone does not confirm a replacement address.
 
 When upgrading, have people with existing accounts sign in again.
 Invitation records do not store the address at issuance. If an address
@@ -1918,8 +3721,10 @@ them. Edits between recipients can appear in later copies. The relay
 and mailbox receive the recipient's address, item name and filter values, the
 owner's name, card text, inline chart pictures, table excerpts, links
 and any requested CSV. The CSV can contain all the rows they may
-download. A file over a limit is omitted with a note. Charts with labels
-outside the packaged fonts travel as text tables. Wide tables show an
+download. A file over a limit is omitted with a note. A chart whose text
+is outside the packaged fonts travels as a table that says so, with the
+chart's title, description and columns. A card and its chart both keep
+their names, and a name they share is said once. Wide tables show an
 excerpt. Pivots repeat the row label beside each set of measures and
 keep the totals. Open the item in Novi to see omitted rows or values.
 No remote image or tracking request is needed to open the message. A forwarded copy
@@ -1927,6 +3732,7 @@ includes the data and the link to stop receiving. Losing access later
 cannot recall a copy. Opening the item in Novi requires sign-in.
 
 Use **Account → Subscriptions** for results, changes and **Send now**.
+A row names the dashboard's tab as its report does.
 Administrators can manage everyone's schedules under **Admin →
 Subscriptions**. **Stop** ends the subscription for everyone.
 **Stop receiving** affects just that person's copy, including through a
@@ -1945,21 +3751,54 @@ never in a gap. For daily, weekly and monthly schedules a skipped clock
 time moves to the first real minute after the gap. A repeated time runs
 once. A day beyond the end of the month falls on its last day.
 
+Every time promised is sent once or recorded in Activity as not sent.
+After an outage, one report or one record stands for all the times missed
+together. When the item or its owner pauses delivery, Activity names the
+first time passed over. Times that pass while a subscription is paused are
+promised to nobody. A pause or a stop records a time that was already due
+as skipped.
+
+An edit that keeps the schedule keeps the time promised, even one that
+came due a moment before: it goes at the next 30-second check, as last
+saved. A new schedule first sends what was already due under the old one.
+The editor says when a report is due and goes with the saved changes. If
+that or the next time changes before you save, nothing is saved: the editor
+shows what is so now, and you save again. A second edit before that report
+starts gives it up, and Activity says so.
+
 Saving a different report time zone settles any time already due in the
 old zone. The next time is the first in the new zone after the save.
 A time crossed before the next 30-second check still counts, including
 when another zone change or a sending in progress crosses it.
 
+The save moves every schedule before it answers. With 50,000
+subscriptions on PostgreSQL it took from four to fifteen seconds,
+measured on a busy machine, whether or not a thousand of them were due.
+Until it ends:
+
+| What | Meanwhile |
+| --- | --- |
+| Creating a subscription | Waits for the save. |
+| Changing one, **Send now**, handing over its next copy and recording the end of its sending | Waits once the save has reached it. The save goes through them 500 at a time. |
+| Times that come due | The save queues them, or the first check after it does. |
+| Lists, questions and dashboards | Go on. |
+
+The embedded database does one thing at a time, so there the whole server
+waits. If any part of the save fails, nothing is changed. The settings
+page keeps what was entered and shows the error, and reports keep the old
+zone and their times. Save again.
+
 | Limit | What to do |
 | --- | --- |
 | 25 subscriptions per owner | Stop an unused schedule first. |
+| 10 reports an hour sent by hand per person | Wait as long as **Send now** says. Schedules go on. |
 | 100 distinct recipients per subscription | Choose fewer people or smaller groups. |
 | 20 cards per dashboard tab sent | Split the dashboard into tabs. |
-| 120 outgoing attempts per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
+| 120 places per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
 | 15 minutes per sending from its first start | Reduce the number of recipients or questions. |
 | 5 seconds per drawing | A slow drawing ends its worker. The other parts can still go with a notice. |
 | 10 displayed rows per table or pivot | Follow the link to see more. |
-| 10 MiB per encoded message | The first part that will not fit ends collection. A note replaces the rest. Check the relay’s own message limit. |
+| 10 MiB per encoded message | The first part that will not fit ends collection. A note replaces it and says when the rest is left out too. Check the relay’s own message limit. |
 | 5 MiB per question CSV before transfer encoding | Narrow the filters. The installation's download limits also apply. |
 
 If no server runs at a due time, Novi catches up once when the most
@@ -1970,6 +3809,11 @@ server polled while the sending ran. Waiting for a worker uses the
 six-hour grace period. Two sendings can run on each server beside other
 background work. A sending rotates the starting recipient and waits
 for room in the next minute, within its 15 minutes.
+
+The minute counts places, not messages. A copy takes its place before
+its report is read, so a long reading holds one, and a relay sees at most
+as many messages as places were taken. A copy that is not handed to the
+relay gives its place back.
 
 Allow for up to two drawing workers per server, each with a 192 MiB
 JavaScript old-generation limit, beside the server heap. Native drawing
@@ -1983,30 +3827,50 @@ turn, Novi asks the person to try again. Preparation and other waits
 share that allowance. Use more slots where the source can support them,
 or stagger reports.
 
-An inactive owner or an item in the trash or gone pauses delivery until
-the cause ends. Five consecutive sendings that reach nobody because of
-a broken definition, a failed query or chart, a delivery fault or a
-timeout pause the subscription. Follow the advice beside the result and
-choose **Resume**. An unanswered handoff can count even if it arrived.
+An inactive owner or an item in the trash pauses delivery until the
+cause ends. Deleting the item for good, or removing its owner for good,
+ends the subscription. Five consecutive sendings that reach nobody because of
+a broken definition, a failed query or chart, an audience over the
+limit, a delivery fault or a timeout pause the subscription. Follow the
+advice beside the result and choose **Resume**. An unanswered handoff can
+count even if it arrived.
 
-A stop, an unconfirmed destination or lack of access never counts as a
-failure. Owners see the same totals for all three. Totals count active
+Account shows an owner the totals and what they can mend. Admin and
+Activity give administrators the whole result. A report that reached
+everyone is "Sent", with its counts in Activity:
+
+| Result in Admin | What happened | What to do | Counts toward the pause |
+| --- | --- | --- | --- |
+| Could not open the item | The person may not see it, or none of its questions. | Nothing, or give them access. | No |
+| Stopped receiving | They used their link or Account. | Nothing. Only they can undo it. | No |
+| No confirmed destination | Their address has not been used to sign in. | [Confirm it](#choose-what-leaves-novi). | No |
+| The item or access to it changed while being prepared | Three readings each met a change before they were handed over. What was read is discarded. | Send again once the edits are done. | No |
+| Novi’s database was busy | The handoff met other changes to the same rows in each of three tries. Nothing went to the relay. | Send again. If it repeats, look at the load on Novi’s own database. | No |
+| More than 100 recipients | Its groups grew. Whoever got a copy before that is counted first. Nobody else is read for, and no total is given. | The owner chooses a smaller group before the next one. | Only when nobody got a copy |
+| No longer matches the item, a question could not run, a chart could not be drawn | Every fault met is named, whichever card had it. | Follow the advice beside the result. | Yes |
+| Not reached | The relay refused the message. | Check the relay and the address. | Yes |
+| Not confirmed | The relay never answered, or the server was lost with the message on its way. It may have arrived. | Ask the reader before sending again. | Yes |
+| Sending stopped before it finished | Three tries were cut short, by a lost server or by Novi’s own database. | Send again only if the result says to. Otherwise some have their copy, and would get another. | Only when nobody got a copy |
+
+Owners see the same totals for a stop, an unconfirmed destination and lack
+of access, and nothing that tells them apart. Totals count active
 people once, so they can reveal a group's size or how much two groups
-overlap. Only Admin separates items people could not open, people who
-stopped, unconfirmed destinations, refusals, unconfirmed handoffs
-and deliveries that ran out of time. Activity records counts for the
+overlap. Activity records counts for the
 original item and requester even if the subscription changed or ended.
 
-**Sent** means the relay accepted the message. If its final reply never
-arrives, Novi retries once with the same Message-ID. An unconfirmed
+A result of "Sent" means the relay accepted the message. If its final reply never
+arrives, Novi retries once with the same Message-ID, which allows one
+possible duplicate to reduce the chance of missing a report. An unconfirmed
 message may have arrived. Sending again manually may produce duplicates.
 Novi reuses one connection for the sending while the relay keeps it open.
 
-A server that takes over a job skips completed deliveries. If the first
-server stopped after the relay accepted a message but before it recorded
-that fact, the successor uses the same Message-ID for the retry. If the
-retry is interrupted too, the result stays unconfirmed. Novi allows one
-possible duplicate to reduce the chance of missing a report.
+Once the relay answers, Novi records it before it goes on to the next
+reader, and keeps trying while its own database cannot take the write.
+
+A server that takes over a job goes on with the readers who have no copy,
+and with a copy the first server recorded as not taken or not answered. A
+copy that was on its way when the first server was lost may have arrived.
+It is not sent again, and the result says it was not confirmed.
 
 ## Public links
 
@@ -2026,10 +3890,12 @@ and messages.
    Open **What this link shows** to check every destination, column and
    question, including the SQL and questions used as sources. Check this
    even when taking over a link without changes. Check each filter’s kind,
-   comparison, defaults and affected cards. Check whether a value is
+   comparison, defaults and where it applies on each card. A SQL field
+   filter needs the same comparison as the dashboard filter. Check whether a value is
    required or several are allowed, and read the fixed choices or the
-   fields that supply them. Matching field names include the source and,
-   if needed, the card. For SQL, check the text and each variable’s field, type,
+   fields that supply them. Look for the calculation or join path beside a
+   field and the source or card when names match. A card that could be
+   taken for another is marked with its place on the dashboard. For SQL, check the text and each variable’s field, type,
    comparison and default. Check every value used for the review before
    confirming. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change
@@ -2038,7 +3904,7 @@ and messages.
    Public maps use country outlines. Visitors receive no street map
    settings and their browsers make no requests to the tile service.
 2. Label each audience separately. Optionally choose an end day. The
-   link stops at the **start** of that day in UTC. Enter a complete future
+   link stops at the start of that day in UTC. Enter a complete future
    day or clear the field for no end. Copy the address when
    shown. If it is lost, revoke it and make another.
 3. Edits stay private until **Publish changes**. Share marks a link as
@@ -2100,12 +3966,14 @@ An address means one IPv4 address or an IPv6 /64.
 A refusal gives the number of seconds to wait in `Retry-After`.
 All visitors at one link share one person's query limits and share of
 result memory, separate from the publisher. If a card cannot get a turn
-or enough room for its answer, the visitor sees **Busy** and can retry.
+or enough room for its answer, the visitor sees "Busy. Try again in a
+moment." and can retry.
 
 An idle page does not check for changes. If a visitor requests a card or
 filter list after the copy changes, the page loads the current copy once
-and keeps choices that still fit. If it cannot load or changes again,
-choose **Reload**. A closed address replaces the page with a message.
+and keeps choices that still fit. The copy on screen stays meanwhile,
+dimmed, and takes no clicks. If the current copy cannot load or changes
+again, choose **Reload**. A closed address replaces the page with a message.
 
 ## Agents
 
@@ -2140,12 +4008,12 @@ last used, and revokes any of them.
 | Run queries and see rows | `data:read` (offered where agents may read rows) |
 | Write SQL | `data:sql`, with the one before; only where the person may write SQL |
 | Save drafts for me to open | `drafts:write` |
-| Publish its drafts | `content:publish`, with the one before: into your own collection, or into the collection the token is limited to |
+| Publish its drafts | `content:publish`, with the one before: into your own collection and those inside it, or into the collection the token is limited to and those inside that, where you may edit |
 
-Under **Advanced options**: one data source, one collection (and what it
-holds), and how long it lasts. Making it asks for the person's password;
+Under **Advanced options**: one data source, one collection (and those
+inside it), and how long it lasts. Making it asks for the person's password;
 someone who signs in only through a provider must have signed in within
-the last 10 minutes, and is sent through the provider and back if not. The
+the last 10 minutes, and signs in through it again if not. The
 token is shown once, with the server's address; copy it then. **Revoke**
 ends it at the agent's next request.
 
@@ -2157,8 +4025,9 @@ sign in at all.
 | What happens to its person | Their tokens |
 | --- | --- |
 | Deactivated | Revoked, and stay so if they are reactivated. |
-| No way left to sign in: no password, and no identity at a provider that is on (turned off, deleted, or **Disconnect**) | Refused while that lasts. |
-| **Disconnect from** a provider, on their page | Revoked, and stay so when they sign in again. |
+| [Removed for good](#removing-a-person) | Deleted. |
+| No way left to sign in: no password, and no identity at a provider that works (turned off, deleted, **Disconnect**, or a proxy while [`NOVI_SIGN_IN_PROXIES` is empty](#behind-a-proxy-that-signs-people-in)) | Refused while that lasts. |
+| "Disconnect from" a provider, on their page | Revoked, and stay so when they sign in again. |
 | An administrator ends their sessions: **Sign out everywhere** on their page, or turning off or deleting the provider a session began through | Refused until they sign in again. |
 | They sign out everywhere themselves, change their password, or set one from a reset or invitation link | Revoked, unless they uncheck **Revoke your tokens for agents too**. The audit event says how many were revoked and how many were left live. |
 | Single sign-on becomes required | Go on, even for someone whose only way in was a password. To stop those, revoke them under **Admin → Agents**. |
@@ -2169,20 +4038,82 @@ Any client that speaks the protocol over Streamable HTTP and can send a
 header works: the address, and the token as a bearer token.
 
 ```sh
-# Claude Code
+# Claude Code. Paste the token when asked, so that it is not in your shell's history.
+printf 'Token: '; read -rs token; echo
 claude mcp add --transport http novi https://novi.example.com/mcp \
-  --header "Authorization: Bearer novi_pat_..."
+  --header "Authorization: Bearer $token"
+unset token
 ```
+
+The client keeps the token in its own settings, for whoever can read them.
+**Revoke** it in Novi when you stop using the client.
 
 | Need | Detail |
 | --- | --- |
 | Protocol revisions | 2026-07-28, 2025-11-25, 2025-06-18. |
 | Sessions | None: every request stands alone, so no proxy stickiness is needed. |
 | Origin | A request from a web page must come from the site's own origin; other clients send none. |
-| Drafts | An agent with **Save drafts** answers with a link; opening it shows the question or dashboard as unsaved changes, for the person to look over and save. A person may have 100 drafts they have not opened; a draft nobody opens for 30 days is removed. |
+| Drafts | An agent with **Save drafts for me to open** answers with a link; opening it shows the question or dashboard as unsaved changes, for the person to look over and save. A person may have 100 drafts they have not opened; a draft nobody opens for 30 days is removed. |
 
 Clients that only sign in with OAuth, and cannot send a header, cannot
-connect yet.
+connect.
+
+## Deleting for good
+
+Nothing below can be taken back from inside Novi. A [backup](#backups)
+taken before still holds what was deleted.
+
+### The trash
+
+Questions, dashboards, and collections that people delete go to the trash,
+where they stay until someone restores them or deletes them for good. To
+have the trash empty itself, set **Trash kept (days)** under **Admin →
+Settings**. A new installation keeps everything.
+
+| | |
+| --- | --- |
+| What goes | What was put in the trash longer ago than the days set, with everything that goes with it: cards that show it, subscriptions, public links, history, kept results. |
+| When | Checked every hour, by one server at a time. A check looks at up to 5,000 things whose days are over, those that stay among them, and the next goes on where it stopped, so a full trash can take several. |
+| What stays | What something outside it still needs: a question another question is built on, or one that a public link to something else shows. It goes at the first check to come by once nothing does. |
+| What is recorded | One event for each thing on **Admin → Activity**, by its name, done by Novi. The server's log has the counts: "The trash was emptied." with `deleted` and `held`. |
+
+Turning it on, or setting fewer days, asks first. A change holds from the
+moment it is saved, also for an emptying under way: nothing more goes by
+the days before it. What was deleted stays deleted.
+
+### Removing a person
+
+Deactivating someone keeps everything about them, so they can be
+reactivated. To erase them:
+
+1. If they sign in through a provider, take them out of the application
+   there first. Someone the provider still lets in gets a new account at
+   their next sign-in.
+2. **Admin → People**, their page, **More → Deactivate**.
+3. **More → Remove for good**. The dialog says which subscriptions and
+   public links end with them, how many tokens other people limited to
+   their personal collection alone, and how much is in that collection.
+   Choose the collection its contents move to, or delete them.
+
+| Erased | Stays |
+| --- | --- |
+| Name, address, password, attributes, groups, sign-in identities, sessions, tokens, drafts | What they made in shared collections, shown in its history as made by a former member |
+| Their name and network addresses in Activity | The events themselves, by "Someone no longer here" |
+| Their name on the queries they ran | The records of those queries, for as long as runs are kept |
+
+You cannot remove yourself, someone who can still sign in, or, since they
+cannot be deactivated, the last administrator.
+
+Novi does not reach everything that may hold a person's name:
+
+- **Backups** taken before hold everything. Let them expire by your own
+  rule, and after restoring one, remove the person again.
+- **The server's logs** can hold people's ids and network addresses. They
+  are kept wherever you send them.
+- **What people typed**: a question named after someone, a description, a
+  text card. Search for the name and change it.
+- **Row policies and data sources** may hold their address as data.
+- **Mail already sent**, and what the mail relay kept of it.
 
 ## Behind a proxy
 
@@ -2200,7 +4131,9 @@ terminates TLS in front of it.
   have no prefix.
 - Set `NOVI_TRUSTED_PROXIES` to the proxy's address, so sign-in limits
   count each person's own address and not the proxy's. Keep it narrow:
-  anything at a trusted address can claim to be any address.
+  anything at a trusted address can claim to be any address. It signs no
+  one in: a proxy that does is listed
+  [by itself](#behind-a-proxy-that-signs-people-in).
 - Publish Novi's own port only where the proxy can reach it, so nothing
   goes around the proxy.
 - Limit open connections per client address at the proxy. Novi sets no
@@ -2209,9 +4142,17 @@ terminates TLS in front of it.
   [Node's header limit](https://nodejs.org/docs/latest-v22.x/api/http.html#httpmaxheadersize)
   unchanged (16 KiB by default). At Novi, headers must arrive within
   15 seconds and the entire request within 30 seconds, checked each second.
+- The app's scripts and styles leave Novi compressed, in the form the
+  browser asks for. The API's answers do not; leave them so at the proxy:
+  the length of a compressed answer that holds something secret beside
+  text the request sent in can give the secret away.
+- Pass each line of a run's answer (`application/x-ndjson`) on as it
+  comes. A proxy that gathers lines, to compress them or not, holds back
+  what is ready to show.
 - Allow 4 MiB (4,194,304 bytes) per signed-in API request, including each
   upload part. Novi limits public API requests to 64 KiB, `/unsubscribe`
-  to 4 KiB and `/mcp` to 1 MiB. Each limit applies to one body and gives
+  to 4 KiB, a SAML provider's answer at `/auth/<slug>/callback` to
+  512 KiB and `/mcp` to 1 MiB. Each limit applies to one body and gives
   no memory budget per session. On each server up to three upload
   receivers per person and twelve in all can run at once. Up to eight
   request bodies per agent token can be read at once.
@@ -2255,14 +4196,22 @@ includes neither the job's contents nor a statement or its values.
 
 ## New versions
 
+**Which version runs.** The first line a server logs names it (`Novi 0.0.0
+is starting.`), whatever `NOVI_LOG_LEVEL` is, and **Admin → Settings**
+shows it to administrators.
+
+After upgrading, sync each data source to restore links through grouped
+text fields that need evidence of the column’s collation.
+
 **Check links after upgrading.** The stored links and questions stay as
-saved. Novi checks each link when it is read. In **Administration → Data
+saved. Novi checks each link when it is read. In **Admin → Data
 model**, open each source, clear the search and schema filter, and go
 through the whole table list, including further pages. Open each table
-marked **Links to fix** and expand every field marked **Check link**.
+marked **Links to fix (2)**, say, and expand every field marked
+**Check link**.
 The field names its target and says whether a table or column is missing
 or the stored values cannot be matched exactly. Repoint it or clear it,
-including a link declared by the database. See [Points to](guide-notes.md).
+including a link declared by the database. See [Links between tables](guide/admin/data-model.md#links-between-tables).
 
 A question that follows an unusable link stops with a message. Run it
 again after correcting the link. For a join added in the builder, choose
@@ -2277,10 +4226,23 @@ until they are replaced.
 | From the moment the new version's migration… | A server of the old version… |
 | --- | --- |
 | begins | finishes the changes it had begun; one it begins waits for the migration. |
-| commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
+| commits | refuses every change it begins, and within 5 seconds answers every request to its API, `/mcp`, and sign-in callbacks but `/api/v1/health/live` (the pages themselves still load) with 503: *This Novi server is waiting to be replaced and serves nothing until then. Try again in a few minutes. If it still says this, tell whoever runs Novi: the server's log says what it needs.* Readiness says the same. Anyone can read these words, so they name neither version nor schema; the log's line does (*A newer release of Novi upgraded the database; this server refuses requests.*, with both under `reason`). A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
 
-1. Back up ([Backups](#backups)).
-2. Start the new image in place of the old one. It brings its database up
+Results Novi keeps do not outlast an upgrade that changes how they are
+kept: a question reads its data source again when it is next opened, and a
+run that was waiting for a result another server was handing over runs its
+statement itself.
+
+1. [Back up](#backups).
+2. Drain running requests and stop every server of the older version before starting a migration
+   or a server of the new version. This includes upgrades that change
+   only a saved document, such as the output names reserved by a question.
+   The column reservation migration rewrites what each question remembers
+   of its columns, including an empty array and the names alone kept for
+   SQL awaiting its first run, so a run still holding the older form
+   cannot replace it. Allow room for the updated rows and database log.
+   Results kept under different value checking rules are cache misses.
+3. Start the new image in place of the old one. It brings its database up
    to date at startup; when several servers start together, one does it
    and the others wait.
 
@@ -2297,32 +4259,208 @@ docker compose -f deploy/compose.yaml run --rm novi migrate
 ```
 
 **Going back.** An older version does not serve a newer database: it
-refuses to start, and its log names the version the database needs. To
+refuses to start, and its log names the version the database needs (or,
+for two images of one version, the database schema of each). To
 return to it, restore the backup taken in step 1 and start the old image.
 
 ## Backups
 
-| Mode | Back up | Restore |
-| --- | --- | --- |
-| Embedded | Stop Novi, then copy the whole data directory: the database, `secret.key`, and `files`. | Put the copy back and start Novi. |
-| PostgreSQL | The database, with PostgreSQL's own tools (`pg_dump`, snapshots), and `NOVI_SECRET_KEY`, kept apart from the dump. | Restore the database and start Novi with the same key. |
+Three things make an installation, and a backup has all three, taken while
+no server runs so that they agree:
 
-In both modes, also keep:
+| | Holds | Embedded | PostgreSQL |
+| --- | --- | --- | --- |
+| The database | People with their password hashes, groups, questions, dashboards, permissions, public links, subscriptions, and settings; everyone's sessions, tokens for agents, and links to set a password; the passwords and tokens of data sources, sign-in providers, and the email relay, encrypted with the secret key | In the data directory | The `db` service, or your own |
+| The files | [Uploaded files](#uploaded-files) and the tables made of them, the copies of synced sources, and SQLite and DuckDB files put in the `files` folder | In the data directory | The `files` volume |
+| The secret key | What opens those passwords | `secret.key` in the data directory | `NOVI_SECRET_KEY` in `deploy/.env` |
 
-- **The key, wherever it is.** An embedded installation started with
-  `NOVI_SECRET_KEY` set has no `secret.key` file: the key is only in that
-  setting. The database without its key is not enough, because data source
-  passwords and sign-in provider secrets are encrypted with it.
-- **Files used as data sources.** SQLite and DuckDB files in the `files`
-  folder (the `files` volume of the compose file) and in `NOVI_FILE_ROOTS`
-  are not in the database. Restore them at the same paths.
+- A database dump alone is not a backup: it has no uploaded file, and
+  without its key no password.
+- Folders of your own are separate: `NOVI_SYNC_DIR`, when it is outside the
+  data directory (keep all of it, with its `.novi-installation.json` and its
+  `uploads` folder), and those in `NOVI_FILE_ROOTS`. Give a container's
+  `NOVI_SYNC_DIR` a volume or a folder of the host mounted at that path:
+  what a container writes anywhere else is gone when it is replaced.
+- An embedded installation started with `NOVI_SECRET_KEY` set has no
+  `secret.key`: the key is only in that setting. Keep it with your other
+  settings.
+- Keep both archives, the database's and the files', as carefully as the
+  data itself: the first has what lets people in, the second the uploads
+  and copies in the clear. Encrypt them, or keep them where only you can
+  read them. In embedded mode one archive has both and the key too. In
+  PostgreSQL mode, keep `deploy/.env` apart from the rest.
+- Restore with the version that made the backup, or a later one.
 
-- **Synced sources and uploads.** Stop all servers together and take a
-  consistent copy of the database and all of `NOVI_SYNC_DIR`, including
-  its identity file, the `uploads` folder and the published copies. If the
-  folder is outside the data directory, include it separately. Restore
-  them together before starting any server. A database dump alone cannot
-  recover an uploaded file.
+### Backing up one server
+
+Embedded mode, in a container:
+
+```sh
+docker stop -t 30 novi
+docker run --rm --user root --entrypoint tar -v novi:/data -v "$PWD":/backup \
+  novi -C /data -czf /backup/novi-data.tgz .
+docker start novi
+```
+
+From a checkout, stop Novi and keep the whole of `apps/server/.novi`.
+
+### Restoring one server
+
+On the machine it was made on or another, into an empty volume. Keep people
+out until you have gone through [what came back](#after-restoring). The
+first two lines remove what is there; the last starts the server closed, so
+that it sends no report meanwhile:
+
+```sh
+docker rm -f novi
+docker volume rm -f novi
+docker run --rm --user root --entrypoint tar -v novi:/data -v "$PWD":/backup \
+  novi -C /data -xzf /backup/novi-data.tgz
+docker run --name novi -p 127.0.0.1:3000:3000 -v novi:/data -e NOVI_ALLOWED_HOSTS=closed.invalid novi
+```
+
+From a checkout, put the folder back where it was and start Novi with
+`NOVI_ALLOWED_HOSTS=closed.invalid`.
+
+### Backing up with PostgreSQL
+
+With the compose file. Stop every server first, where there are several.
+
+```sh
+docker compose -f deploy/compose.yaml stop novi
+docker compose -f deploy/compose.yaml exec -T db pg_dump -U novi -Fc novi > novi.dump
+docker compose -f deploy/compose.yaml run --rm -T --no-deps --user root --entrypoint tar -v "$PWD":/backup \
+  novi -C /data -czf /backup/novi-files.tgz .
+docker compose -f deploy/compose.yaml start novi
+```
+
+Keep `deploy/.env` too. With your own PostgreSQL, dump the database with
+its own tools (`pg_dump` of its version or a later one) or snapshots.
+
+### Restoring with PostgreSQL
+
+Keep people out until you have gone through
+[what came back](#after-restoring): stop the proxy in front of Novi, and
+leave `NOVI_PUBLISH` at this machine only. Put `deploy/.env` back first:
+the servers need the same `NOVI_SECRET_KEY`. The database is made anew, so
+nothing of what was in it is left. The last line starts one server, closed,
+so that it sends no report meanwhile:
+
+```sh
+docker compose -f deploy/compose.yaml stop novi
+docker compose -f deploy/compose.yaml up -d --wait db
+docker compose -f deploy/compose.yaml exec -T db dropdb -U novi --if-exists --force novi
+docker compose -f deploy/compose.yaml exec -T db createdb -U novi novi
+docker compose -f deploy/compose.yaml exec -T db pg_restore -U novi --no-owner --exit-on-error -d novi < novi.dump
+docker compose -f deploy/compose.yaml run --rm -T --no-deps --user root --entrypoint tar -v "$PWD":/backup \
+  novi -C /data -xzf /backup/novi-files.tgz
+NOVI_ALLOWED_HOSTS=closed.invalid docker compose -f deploy/compose.yaml up -d
+```
+
+### After restoring
+
+The restore starts the server closed, by
+`NOVI_ALLOWED_HOSTS=closed.invalid`, a name no host can have: it reaches no
+mail relay, database, service, or sign-in provider. That is what keeps its
+reports in, since keeping people out does not, and the reports of the
+backup go to those who received them then. A report whose time comes
+meanwhile, or came in the 6 hours before the start, is marked as not
+delivered and is not sent later.
+
+**Before people come back.** A restored installation is as it was when the
+backup was made, so what was ended or taken away since is back. Sign in
+with your password (or by a [`recovery-link`](#locked-out)) and go through
+it while only you can reach the server:
+
+| Is back | What to do |
+| --- | --- |
+| Accounts as they were: people deactivated since, administrators | Under **Admin → People**, deactivate them again. |
+| Passwords changed since | A reset link does not end the restored password: that signs in until the person opens the link and chooses another. Where someone else may know it, deactivate the person, and reactivate them when they are there to open the link you then make. |
+| Links to set a password that have not run out: a reset's for 24 hours | They stop working when the person is deactivated or is given another. |
+| Sessions, for as long as they last | **Sign out everywhere** on the page of each person who may have one. Turning a sign-in provider off ends every session begun through it. |
+| Tokens for agents, revoked ones too | Turn **Agents may connect** off under **Admin → Agents**: no token works until it is on again. Revoke those that should be gone in its list. |
+| Public links, stopped ones too | Turn sharing off under **Admin → Public links**, and choose **Stop sharing** for those that should be gone. |
+| Groups, permissions, and row policies | Compare them with what you know was changed. **Admin → Activity** ends at the backup. |
+| Reports, with everyone who received them | Last, since they go to the people and groups above: under **Admin → Subscriptions**, pause or stop those that should not go out. |
+
+Novi has no one action that ends every session at once.
+
+**Single sign-on alone, and the key lost.** Where everyone must sign in
+through a provider and its secret is lost, no one can. Run
+[`recovery-link`](#locked-out) for an administrator: the link signs them in
+once with a password, without the provider. Under **Admin → Sign-in**,
+they enter the provider's secret again.
+
+### Opening a restored server
+
+Once that is done, start it with the hosts it has otherwise. In a
+container of its own, with the settings you run it with:
+
+```sh
+docker rm -f novi
+docker run --name novi -p 127.0.0.1:3000:3000 -v novi:/data novi
+```
+
+With the compose file, which reads them from `deploy/.env`:
+
+```sh
+docker compose -f deploy/compose.yaml up -d
+```
+
+Open a dashboard and an uploaded table, and test a data source under
+**Admin → Data sources**, before you let people in. As it starts, a server
+names at `warn` each kind of stored secret it has no key for, and what it
+belongs to (*Password of the data source Shop; Client secret of the
+sign-in provider Acme*).
+
+| Restored without | What happens |
+| --- | --- |
+| `secret.key`, in embedded mode | The server does not start, and says so. Put the file back, or set `NOVI_SECRET_KEY` to the key. If the key is lost, set it to a new one (`openssl rand -base64 32`): what is lost then is in the next line. |
+| The key it was saved with (another `NOVI_SECRET_KEY`) | Novi starts, and people sign in with their passwords; questions, dashboards, and uploaded tables are there and answer. Lost are the passwords and tokens of data sources, the secrets of sign-in providers, and the password of the email relay: whatever needs one, a synced source's questions and signing in through a provider too, is refused until the key is added to `NOVI_SECRET_KEY`, after the new one, or an administrator enters the secret again. Its form says which cannot be read; until then, email is not offered for reports, and those that come due are marked as not delivered. |
+| The files | Questions on uploaded tables and synced sources are refused, saying that the copy is not there. **Start the copy over** makes a synced source's again. Nothing makes an uploaded file's again, and new ones are refused while the installation looks for the old. |
+| The same folder | A data source on a file keeps the file's whole path, the sample's too. Restore to the same folder (`/data` in the image), or give each its new path under **Admin → Data sources**. |
+
+### Backups on AWS
+
+RDS backs up the database daily and keeps 7 days; AWS Backup does the same
+for the [shared files](#on-aws) and keeps 35. The two are not of one
+moment: restored together, a file uploaded between them is missing, and a
+synced source may need **Start the copy over**. The secret key is in
+neither: it is the secret you made, in Secrets Manager.
+
+Before an upgrade, or for one that agrees:
+
+1. Stop the servers:
+
+   ```sh
+   aws ecs update-service --cluster <Cluster> --service <Service> --desired-count 0
+   aws ecs wait services-stable --cluster <Cluster> --services <Service>
+   ```
+
+2. Take a snapshot of the database, under a name of its own: one the
+   account has already is refused. `$stack` is the name you gave the
+   installation.
+
+   ```sh
+   snapshot="$stack-$(date -u +%Y%m%d-%H%M%S)"
+   aws rds create-db-snapshot --db-instance-identifier <Database> --db-snapshot-identifier "$snapshot"
+   aws rds wait db-snapshot-available --db-snapshot-identifier "$snapshot"
+   ```
+
+3. In the AWS Backup console, choose "Create on-demand backup" for the
+   file system (`<SharedFiles>`), and wait until its job is completed.
+4. Update the stack to the new version, or start the servers again, with
+   `--desired-count 2` in the first command.
+
+Restore while people cannot reach the site: allow only your own address
+in the load balancer's security group. Start the servers on what was
+restored with `AllowedHosts=closed.invalid` in the stack's parameters,
+so that they send no report, until you have gone through [what came
+back](#after-restoring); then give it your own list, or nothing. A
+snapshot of RDS is restored as a new instance, and AWS Backup restores
+files into a folder of their own (`aws-backup-restore_…`) on the file
+system. Moving the stack onto them is by hand and has not been tried:
+practice it before you need it.
 
 ## Locked out
 
@@ -2332,13 +4470,14 @@ any person, not only an administrator's, and makes a deactivated account
 active again: whoever can run commands on the server can sign in as
 anyone. It works while single sign-on is required, which stops every
 other link and password sign-in: it signs the person in once, to fix the
-provider or stop requiring single sign-on.
+provider (to enter its secret again, where the server's key was lost) or
+stop requiring single sign-on. The link itself needs no key.
 
 When no active administrator can sign in (none has a password they may
-use, nor an identity at a provider that is on), the command also makes
-its person an administrator, says so, and records it in the audit log.
-Run it for the person who should fix things, whoever they are; their
-password is set when they open the link.
+use, nor an identity at a provider that is on and that this server can
+use), the command also makes its person an administrator, says so, and
+records it in the audit log. Run it for the person who should fix things,
+whoever they are; their password is set when they open the link.
 
 ```sh
 # PostgreSQL mode: beside the running server
@@ -2347,7 +4486,16 @@ docker compose -f deploy/compose.yaml exec novi node apps/server/src/main.ts rec
 # Embedded mode: only one process may use the data directory, so stop Novi first
 docker stop -t 30 novi
 docker run --rm -v novi:/data novi recovery-link you@example.com
-docker start novi
+docker start novi     # also when the line before it failed, or you stopped it
+```
+
+On AWS, the stack's [migration task](#a-new-version-on-aws) runs it: add
+this to `aws ecs run-task`. The link is in the log group, in the stream
+that begins with `migrate`, where it works for an hour for anyone who can
+read the log:
+
+```text
+--overrides '{"containerOverrides":[{"name":"migrate","command":["recovery-link","you@example.com"]}]}'
 ```
 
 ## When Novi does not start
@@ -2367,7 +4515,9 @@ is free again). The line never holds a password or the whole
 | … failed: there is no such database. | Create it, or correct its name in `NOVI_DATABASE_URL`. |
 | … failed: the user may not do this. | Give the user ownership of the database, or the rights to create and change tables in it. |
 | Migration *name* failed: … The database was left as it was | Nothing of the upgrade was kept. Fix what the line names and start again, or restore the backup and start the release that made it. |
+| Novi cannot start because of its configuration: … | Correct each setting it lists; it says what each should be. A value that may hold a secret is not repeated: one with an `@` or an `=` in it (a URL or a connection string with a password), or as long as a key. A folder is taken whatever it is called; where its path reads like one of those, the log names its setting instead. |
 | The database was upgraded by Novi *X* … | This server is older than its database. Start Novi *X* or later ([New versions](#new-versions)). |
+| The database was upgraded by a newer build of Novi *X* … this server is an older build of Novi *X* … | Two images of one version, made from different commits. The line names each one's newest database schema. Start the image that upgraded the database, or a later one. |
 | … listening on *host:port* failed: another process is listening on that port. | Stop that process, or set `NOVI_PORT` to a free port. |
 
 The same words name the other causes the line can give: no host by that
@@ -2375,7 +4525,20 @@ name, a name that could not be looked up, no answer in time, a connection
 the database closed, a user not let in from this host (`pg_hba.conf`), no
 connections left, and a database starting up or shutting down. Readiness
 (`/api/v1/health/ready`) answers with the same words while the database
-does not answer, and says the schema is missing only when it is.
+does not answer, and says the schema is missing only when it is. After an
+upgrade by a newer version, it names neither version: the log does
+([New versions](#new-versions)).
+
+**A setting that does nothing.** At every start a server names, in one
+line at `warn` level, each variable beginning with `NOVI_` that is not a
+setting it knows: a mistyped name, or one of another version. A start that
+is refused for its settings says so too. With
+`NOVI_LOG_LEVEL` at `error` the line is not written. It gives names only,
+never values; a name that is not written as a setting's is (capitals,
+digits, and underscores, at most 40 characters) may hold a value pasted
+into it, so it is counted and not shown.
+[Environment variables](guide/reference/settings.md) lists every
+setting.
 
 **The data directory's lock.** An embedded server rewrites its lock file
 in the data directory every second. A server starting on a directory that
@@ -2391,31 +4554,54 @@ anything more.
 
 `deploy/aws/novi.yaml` is a CloudFormation template: Novi on ECS Fargate
 behind an Application Load Balancer, RDS for PostgreSQL as the application
-database, and secrets in Secrets Manager.
+database, EFS for the files its servers share, and secrets in Secrets
+Manager.
+
+It has not been created on an account yet, and no command of this section
+has been run against one. A test reads its shape, the statements of its
+policies included; that AWS refuses what they refuse is not tried. Follow
+[Proving the shared files](#proving-the-shared-files) before you rely on
+it.
 
 | It creates | Notes |
 | --- | --- |
 | A load balancer with HTTPS, redirecting HTTP | Uses a certificate you already have in ACM. |
 | An ECS cluster and service | Servers in private subnets; a new version that does not become ready is rolled back. |
 | An RDS PostgreSQL instance | Encrypted, backed up for 7 days, protected from deletion, reachable only from the servers. |
+| An EFS file system, at `/shared` on every server | [Uploaded files](#uploaded-files) and the copies of synced sources, so any server answers from them and a new one finds them. A sync makes its next copy [on the server's own disk](#synced-copies-over-a-network) and puts it there finished. Encrypted at rest and on the way, reachable only from the servers' security group by their role, any other role and anything without TLS refused by its policy, backed up daily by AWS Backup for 35 days, and kept when the stack is deleted. |
 | Secrets | The database's password and URL. Novi's secret key is yours, made beforehand, so deleting the stack cannot lose it. |
-| A migration task | Runs `migrate` and exits. |
+| A migration task | Runs `migrate` and exits. Its role may do nothing in AWS, the shared files included. |
 
 It expects a VPC with two public subnets, for the load balancer, and two
-private ones, for the servers and the database.
+private ones in different zones, for the servers and the database. Given
+more private subnets, the servers run in the first two, where they reach
+the shared files.
 
+- The public subnets are to be in the same two zones as those two private
+  ones: the load balancer sends no request to a server in a zone it is not
+  enabled in.
+
+- The VPC needs DNS resolution and DNS hostnames on: a server finds the
+  shared files by name. A new file system's name can take a minute or two
+  to be found, so create the stack with no server, as below, and start
+  them after.
 - The private subnets need a way out to pull the image and read secrets: a
   NAT gateway, or VPC endpoints for ECR (`ecr.api` and `ecr.dkr`), S3 (a
-  gateway endpoint; image layers come from it), Secrets Manager, and
+  gateway endpoint; image layers come from it, and the
+  [settings file](#other-settings-on-aws)), Secrets Manager, and
   CloudWatch Logs.
 - Keep other machines out of the public subnets. Novi believes the
   forwarding header of anything in them (`TrustedProxies`).
 
-1. Make the secret key and keep its ARN. With a KMS key of your own, pass
-   that key's ARN to the stack as `SecretKeyKmsKeyArn`.
+1. Choose a name for this installation, one of its own in the account and
+   Region: its stack, its secret, and its snapshots are named by it, as
+   `$stack` in the commands here. Make the secret key and keep its ARN.
+   With a KMS key of your own, pass that key's ARN to the stack as
+   `SecretKeyKmsKeyArn`.
 
    ```sh
-   aws secretsmanager create-secret --name novi/secret-key \
+   stack=novi
+   aws secretsmanager create-secret --name "$stack/secret-key" \
      --secret-string "$(openssl rand -base64 32)"
    ```
 
@@ -2430,29 +4616,164 @@ private ones, for the servers and the database.
    docker push <registry>/novi:<version>
    ```
 
-3. Create the stack. `TrustedProxies` is the public subnets' CIDR blocks.
+3. Create the stack, with no server yet. `TrustedProxies` is the public
+   subnets' CIDR blocks.
 
    ```sh
-   aws cloudformation deploy --stack-name novi \
+   aws cloudformation deploy --stack-name "$stack" \
      --template-file deploy/aws/novi.yaml --capabilities CAPABILITY_IAM \
-     --parameter-overrides \
+     --parameter-overrides DesiredCount=0 \
        VpcId=vpc-... PublicSubnets=subnet-a,subnet-b PrivateSubnets=subnet-c,subnet-d \
        TrustedProxies=10.0.0.0/24,10.0.1.0/24 SiteHost=bi.example.com \
        CertificateArn=arn:aws:acm:... Image=<registry>/novi:<version> \
        SecretKeyArn=arn:aws:secretsmanager:...
    ```
 
-4. Point the site's DNS name at the stack's `LoadBalancerDnsName` output.
-5. Find the setup link in the stack's log group and open it.
-6. Let Novi into the databases it should read: allow the stack's
+4. Two minutes later, start the servers:
+
+   ```sh
+   aws cloudformation deploy --stack-name "$stack" \
+     --template-file deploy/aws/novi.yaml --capabilities CAPABILITY_IAM \
+     --parameter-overrides DesiredCount=2
+   ```
+
+5. Point the site's DNS name at the stack's `LoadBalancerDnsName` output.
+6. Find the setup link in the stack's log group and open it.
+7. [Set an alarm](#things-to-know) on what the shared files hold.
+8. Let Novi into the databases it should read: allow the stack's
    `ServiceSecurityGroup` in their security groups.
 
 `ServerSize` chooses each server's CPU and memory (`medium`, 1 vCPU with
-4 GiB, by default) and `DesiredCount` how many run.
+4 GiB, by default), `ServerDisk` its own disk (50 GiB), and `DesiredCount`
+how many run. A sync makes a source's next copy on that disk: raise it
+with a source's largest copy.
+
+### Other settings on AWS
+
+The template has parameters for the site's address, the trusted proxies,
+the allowed hosts (`AllowedHosts`), and the log level (`LogLevel`). Any
+[other setting](guide/reference/settings.md) goes in a file in S3:
+
+1. Write the settings, one `NAME=value` a line, in a file whose name ends
+   in `.env`. Quotation marks and spaces count as part of a value, and a
+   line that begins with `#` is left out.
+
+   ```text
+   # novi.env
+   NOVI_UPLOAD_FILE_MB=500
+   NOVI_QUERY_TIMEOUT_SECONDS=600
+   ```
+
+2. Put it in a bucket of yours that is not public, and give the stack its
+   ARN:
+
+   ```sh
+   aws s3 cp novi.env s3://acme-config/novi.env
+   aws cloudformation deploy --stack-name "$stack" \
+     --template-file deploy/aws/novi.yaml --capabilities CAPABILITY_IAM \
+     --parameter-overrides SettingsFileArn=arn:aws:s3:::acme-config/novi.env
+   ```
+
+3. A server reads the file as it starts. After changing it, replace the
+   servers, and look in the log for a setting Novi does not know
+   ([its name is there](#when-novi-does-not-start)):
+
+   ```sh
+   aws s3 cp novi.env s3://acme-config/novi.env
+   aws ecs update-service --cluster <Cluster> --service <Service> --force-new-deployment
+   ```
+
+The template itself sets `NOVI_SITE_URL`, `NOVI_HOST`, `NOVI_PORT`,
+`NOVI_TRUSTED_PROXIES`, `NOVI_SYNC_DIR`, `NOVI_SYNC_WORK_DIR`,
+`NOVI_DATABASE_URL`, and `NOVI_SECRET_KEY`. The file cannot change those,
+nor the allowed hosts and the log level while their parameters are given.
+
+**No secrets in the file.** The two of Novi's settings that are secrets,
+the database's address with its password and the secret key, come from
+Secrets Manager. To [replace the secret key](#with-postgresql), put the new
+one before the old, separated by a comma, in the secret `SecretKeyArn`
+names, and replace the servers.
+
+### Proving the shared files
+
+Do this once on a new stack, before anyone depends on it. It shows that a
+file uploaded to one server is answered by another, and by one that did
+not exist when it was uploaded. `<Cluster>`, `<Service>`, `<LogGroup>`, and
+`<SharedFiles>` are the stack's outputs
+(`aws cloudformation describe-stacks --stack-name "$stack" --query "Stacks[0].Outputs"`).
+
+**Which server answered.** Every answer has an id in its `X-Request-Id`
+header, and the server that gave it logs the id in a stream named for its
+task (`novi/novi/<task id>`). In the browser's developer tools, open
+"Network", choose the request whose address ends in `/run`, and copy
+that header. Then ask the log, a few seconds later (the line is written at
+the level `info`, which is the usual one):
+
+```sh
+since=$(date +%s | awk '{ print $1 - 900 }')
+aws logs filter-log-events --log-group-name <LogGroup> \
+  --start-time "${since}000" \
+  --filter-pattern '{ $.requestId = "<the id>" }' --query "events[].logStreamName" --output text
+```
+
+1. In Novi, choose **New**, then **Upload a file**, and give it this one
+   (`cities.csv`). Name the table Cities and choose **Create table**:
+
+   ```csv
+   city,fare
+   Oslo,46
+   Porto,24
+   ```
+
+2. The table opens with both rows. **Save** it as a question, and keep its
+   page open. Reloading that page asks again: no result is kept of a data
+   source unless you set it.
+3. List the two servers' tasks. The last part of each ARN is the task's
+   id:
+
+   ```sh
+   aws ecs list-tasks --cluster <Cluster> --service-name <Service> --query taskArns --output text
+   ```
+
+4. Reload the question, and ask the log who answered. Repeat until each of
+   the two tasks has: both rows are there each time. One reload says
+   nothing of the other server.
+5. Stop the first task, wait for the one that takes its place, and list
+   the tasks again to learn its id:
+
+   ```sh
+   aws ecs stop-task --cluster <Cluster> --task <the first ARN>
+   aws ecs wait services-stable --cluster <Cluster> --services <Service>
+   ```
+
+6. Reload the question until the log says that the new task answered. It
+   shows both rows, of a file uploaded before it existed.
+7. Upload the file a second time, as Cities 2, and see in the same way that
+   both tasks answer a question on it.
+8. See that the files are encrypted, that backups are on, and that one has
+   been completed. The first is taken within a day; to see one sooner,
+   choose "Create on-demand backup" in the AWS Backup console.
+
+   ```sh
+   aws efs describe-file-systems --file-system-id <SharedFiles> \
+     --query "FileSystems[0].[Encrypted,FileSystemArn]" --output text
+   aws efs describe-backup-policy --file-system-id <SharedFiles>
+   aws backup list-recovery-points-by-resource --resource-arn <the FileSystemArn> \
+     --query "RecoveryPoints[?Status=='COMPLETED'].[CreationDate,RecoveryPointArn]" --output text
+   ```
+
+If a server says "This data source's copy is not in this server's folder
+of copies", the two do not share the folder: look at the task's mounts in
+the ECS console. If a task does not start, its stopped reason names a mount
+that failed: check the VPC's DNS settings, and that the first two private
+subnets are in different zones. A question on an uploaded table that takes
+much longer than elsewhere is worth reporting: reading DuckDB files over
+this network is what the template has not shown.
 
 ### A new version on AWS
 
-Take a snapshot of the database, push the new image, and update the stack
+Back up the database and the shared files together
+([Backups on AWS](#backups-on-aws)), push the new image, and update the stack
 with the new `Image`. The first new server brings the database up to date;
 from then until the new servers are ready, the old ones report not ready
 ([New versions](#new-versions)).
@@ -2481,8 +4802,105 @@ aws ecs describe-tasks --cluster <Cluster> --tasks "$task" \
   settings make CloudFormation create a new, empty instance. Review the
   change set before applying one that touches it, and restore from a
   snapshot rather than letting it be replaced.
-- **Files.** Servers on Fargate have no shared disk: file data sources
-  other than the sample need a shared file system mounted at the same path
-  on every server.
+- **Files.** What a server writes outside `/shared` goes when it is
+  replaced. Uploaded files and synced sources are there. The template offers
+  no way to put a SQLite or DuckDB file where every server finds it: upload
+  the data, or load it into a database.
+- **The shared files stay.** Deleting the stack leaves the file system and
+  its backups, and you go on paying for them until you delete them
+  (`aws efs delete-file-system`). A stack created again makes a new, empty
+  one.
+- **What the shared files cost.** It is what they hold and what is read and
+  written: a source that syncs every hour writes its whole copy every hour,
+  and each copy is kept for a while after the next replaces it. Free space
+  bounds nothing here, since the file system grows with what is written:
+  the disk check that stops a sync elsewhere never does. Each source's
+  largest copy (in its advanced options) and the [upload
+  limits](#uploaded-files) bound one source each, not their sum. So set an
+  alarm on what is held, and a budget for Amazon EFS in AWS Budgets, which
+  also counts what is read and written:
+
+  ```sh
+  aws cloudwatch put-metric-alarm --alarm-name "$stack-shared-files" \
+    --namespace AWS/EFS --metric-name StorageBytes \
+    --dimensions Name=FileSystemId,Value=<SharedFiles> Name=StorageClass,Value=Total \
+    --statistic Maximum --period 3600 --evaluation-periods 1 \
+    --threshold 100000000000 --comparison-operator GreaterThanThreshold \
+    --alarm-actions <the ARN of an SNS topic that reaches you>
+  ```
+
+- **Replacing a private subnet.** A file system has one mount target in
+  each zone, so an update that gives one of the first two private subnets a
+  successor in the same zone fails: the new mount target is made before the
+  old one is removed. Move it in two updates: first to a subnet of a third
+  zone (with a public subnet there too), then to the new one.
 - Treat the template as a starting point and review it against your
   account's own rules before relying on it.
+
+## Measuring
+
+`pnpm measure` says what each screen costs on a large installation. It
+builds the web app, serves it on an empty data directory, fills it, walks
+each scene in Chrome, and prints one table, a row for each scene. It takes
+about half an hour, needs Chrome and [PostgreSQL's programs](#postgresql),
+and writes under 1 GB.
+
+It reads and writes only what it made: databases on a PostgreSQL server it
+starts for itself, and an installation in a new folder of its own, whatever
+`NOVI_DATABASE_URL`, `NOVI_TEST_POSTGRES_URL`, or other settings it finds
+around it. When it ends, by itself, by an error, or by Ctrl-C, the server
+is stopped and the data is removed; the folder keeps the table
+(`table.txt`), the logs, and each scene's details.
+
+| Option | Does |
+| --- | --- |
+| `--only <scenes>`, `--list` | Some scenes; `--list` prints them all |
+| `--postgres` | Keeps the application database on PostgreSQL, as production does; embedded otherwise |
+| `--times <n>` | Timed passes of each scene, 5 unless given and never fewer; `0` for the counts alone |
+| `--out <folder>` | Where the run's own folder is made, `tmp/perf` unless given; nothing there already is touched |
+| `--no-build` | Uses `apps/web/dist` as it is |
+| `--hold` | Fills the installation, says whom to sign in as, and serves it until Ctrl-C, for looking around |
+
+What the installation holds:
+
+| Thing | Size | Made |
+| --- | --- | --- |
+| A data source on PostgreSQL | 2,000 tables, 40,000 fields | By its sync |
+| Orders, in a DuckDB file and on PostgreSQL | 1,000,000 rows of 12 columns in each | |
+| People | 2,000 in 100 groups | In the application database, but for three |
+| Questions | 5,000 in 300 collections, 2,000 of them in one | 52 through the API, all in that one; the rest in the application database, as copies of 49 of those |
+| Grants | 402 on collections, 203 on data, 101 of them with a row policy | Through the API |
+| Dashboards | One on each engine: 24 cards, 4 filters | Through the API |
+
+Three people walk it: an administrator, an analyst who may query
+everything, and a member whose row policy keeps 12 of 20 countries.
+
+**What a row says.** Counts come from one pass that notes everything, and
+hold at any load. Times come from passes of their own, each in a new
+browser context with an empty cache, and are the median with the least and
+the most in parentheses. All passes share one server, whose caches hold
+what the passes before them asked for: a time is that of a server in use,
+not of one just started. The lines above the table say what the
+installation holds and give the machine's load: on a busy machine compare
+counts.
+
+| Column | Is |
+| --- | --- |
+| `requests`, `API` | Requests the network carried, and those to `/api/` |
+| `wire KB`, `whole KB` | Bytes as sent, and once decompressed |
+| `app SQL` | Statements the server's queries sent to the application database, without those that begin and end a transaction, nor what jobs sent (but in the sync's scenes and the start's) |
+| `source runs` | Statements given to data sources' drivers to run, and readings of a whole catalog, each as one: a sync's reading counts once, however many statements its driver sends |
+| `rows read` | Rows data sources returned; of a catalog, its tables |
+| `rows sent` | Rows in the answers the browser took to runs and to windows of a table, and in a downloaded file; not the items of lists |
+| `heap MB`, `grew MB` | The largest of the samples of the server's heap, one every 10 ms and after each statement, garbage included, and how far that is above its heap at the start; a shorter peak can be missed |
+| `CPU ms` | Processor time of the server's process |
+| `script KB`, `run KB`, `used KB` | Script fetched, script of the files that ran, and the part of it inside functions that ran, each as bytes once decompressed |
+| `renders` | Components React rendered, read from React's own record of each commit, which another version may keep differently |
+| `of its parts` | Of those, renders of the component that draws the scene's parts (a dashboard's cards, a list's rows), and how many parts there are |
+| `long tasks` | Times the page did not answer for more than 50 ms |
+| `content ms` | Until the first sign of what was asked for: the browser's first contentful paint where the scene opens an address |
+| `usable ms` | Until the next thing can be done |
+| `answer ms` | Until what was asked for is shown |
+
+Beside the table, a file for each scene lists its requests, the scripts
+that ran, and every statement by the route that sent it.

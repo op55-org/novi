@@ -101,7 +101,7 @@ describe("a card not asked for yet", () => {
     for (const card of [orders, byStatus]) {
       expect(drawingOf(card)?.getAttribute("data-state")).toBe("waiting");
       expect(card.querySelector("[aria-busy=true]")).toBeNull();
-      expect(card.querySelector("[role=status]")).toBeNull();
+      expect(card.querySelector("[role=status]:not(:empty)")).toBeNull();
       expect(card.querySelector(".viz-skeleton")).not.toBeNull();
     }
 

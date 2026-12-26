@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { supportedFunctions } from "../src/index.ts";
 import { DESCRIPTORS, EXAMPLES, REGISTERED } from "./engines/index.ts";
 import registered from "./engines/registered.json" with { type: "json" };
-import { forEachDialect } from "./engines.ts";
+import { type Engine, forEachDialect, openAll } from "./engines.ts";
 
 /**
  * The engines the compiler's tests run on are the server's: one descriptor
@@ -46,6 +46,38 @@ describe("the engines the tests run on", () => {
       });
       expect(descriptor.languages[0]).toBe(descriptor.dialect);
     }
+  });
+
+  it("are closed where their tables cannot be made, with those opened beside them", async () => {
+    const [descriptor] = DESCRIPTORS;
+    if (descriptor === undefined) throw new Error("No engine is registered.");
+    const closed: string[] = [];
+    /** An engine that only makes tables: the first it is asked for, or none. */
+    const instance = (name: string, makes: boolean, closes = true) => ({
+      name,
+      open: async () =>
+        ({
+          name,
+          descriptor,
+          create: async () => {
+            if (!makes) throw new Error(`${name} makes no table.`);
+          },
+          close: async () => {
+            closed.push(name);
+            if (!closes) throw new Error(`${name} does not close.`);
+          },
+        }) as unknown as Engine,
+    });
+    const well = await openAll([instance("a", true), instance("b", true)]);
+    expect(well.engines.map(({ name }) => name)).toEqual(["a", "b"]);
+    expect(closed).toEqual([]);
+    await expect(openAll([instance("a", true), instance("b", false)])).rejects.toThrow(
+      "b makes no table.",
+    );
+    expect(closed.sort()).toEqual(["a", "b"]);
+    await expect(openAll([instance("c", false, false)])).rejects.toMatchObject({
+      errors: [{ message: "c makes no table." }, { message: "c does not close." }],
+    });
   });
 
   it("each describe the dialect of their id, and name each engine they run on once", () => {

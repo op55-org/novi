@@ -3,13 +3,13 @@ import { NoviError, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import mysql from "mysql2";
 import { ByteMeter } from "../../batch-bytes.ts";
 import {
-  databaseDetails,
   errorField,
   invalidSetting,
   messageOf,
   multipleStatements,
   networkMessage,
   notReadOnly,
+  numberOverflow,
   queryFailed,
   resourcesExhausted,
   tlsMessage,
@@ -84,6 +84,8 @@ export interface MysqlFamilyServer {
   id: string;
   /** Its name in the list of engines. */
   displayName: string;
+  /** Whether it has never run against a server of the product (`Driver.experimental`). */
+  experimental: boolean;
   /** The product, as messages name it and as the connection test tells it (`PROBES`). */
   product: Product;
   /**
@@ -327,6 +329,7 @@ export function mysqlFamilyDriver(server: MysqlFamilyServer): Driver {
   return {
     id: server.id,
     displayName: server.displayName,
+    experimental: server.experimental,
     form: serverForm(FORM_OPTIONS),
     // A server, which every server of an installation shares.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
@@ -353,10 +356,6 @@ export function mysqlFamilyDriver(server: MysqlFamilyServer): Driver {
 type PoolConnection = mysql.PoolConnection;
 
 const ignore = () => undefined;
-
-/** The message for a number past what the server holds, as the dialect words it. */
-const NUMBER_OVERFLOW =
-  "A number this question computes is past the largest the database holds. Leave out the largest values, or compute with smaller ones.";
 
 class MysqlFamilyConnection implements Connection {
   readonly #server: MysqlFamilyServer;
@@ -462,10 +461,8 @@ class MysqlFamilyConnection implements Connection {
     }
     switch (errno) {
       // ER_DATA_OUT_OF_RANGE: a whole number or a double past its range.
-      case 1690: {
-        const details = databaseDetails(message, { secrets, code: code ?? errno });
-        return new NoviError("query-failed", NUMBER_OVERFLOW, { details });
-      }
+      case 1690:
+        return numberOverflow(message, { secrets, code: code ?? errno });
       // ER_QUERY_INTERRUPTED: KILL QUERY.
       case 1317:
         return new NoviError("query-cancelled", "The query was cancelled.");

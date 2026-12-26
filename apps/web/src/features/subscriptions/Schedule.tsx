@@ -29,7 +29,7 @@ export function When({
 }: {
   schedule: Schedule;
   zone: string;
-  preview?: { nextAt: string; zone: string };
+  preview?: { nextAt: string; zone: string; due: boolean };
   change: (s: Schedule) => void;
 }) {
   const hour = "hour" in s ? s.hour : 9;
@@ -115,6 +115,7 @@ export function When({
         </div>
       ) : null}
       <span className="reports__detail">
+        {preview?.due ? `${t("A report is due now and goes with the saved changes.")} ` : null}
         {next ? t("Next delivery {next}", { next }) : t("Checking next delivery…")}
         {t(" · Schedule time zone · {zone}", { zone: preview?.zone ?? zone })}
       </span>

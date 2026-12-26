@@ -7,9 +7,16 @@ import {
   type RouteInput,
   type RouteResponse,
 } from "@novi/core";
-import { QueryClient, queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  QueryCache,
+  QueryClient,
+  queryOptions,
+  useQuery,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { apiKey, call } from "./api.ts";
 import type { CallArgs } from "./client.ts";
+import { whyLost } from "./kept-read.ts";
 import { watchTableAccess } from "./tables.ts";
 
 /**
@@ -38,7 +45,7 @@ export function apiQuery<R extends RouteContract>(contract: R, ...args: CallArgs
 export const RUN_KEY = "run";
 
 /** Whether an error is the server's refusal, which asking again will not change. */
-function isRefusal(error: unknown): boolean {
+export function isRefusal(error: unknown): boolean {
   return isNoviError(error) && error.status >= 400 && error.status < 500;
 }
 
@@ -47,9 +54,19 @@ function isRefusal(error: unknown): boolean {
  * (keys starting with `RUN_KEY`) are large and costly: they are not
  * refetched when the window regains focus, not compared for structural
  * sharing, and dropped soon after nothing shows them.
+ *
+ * A read that is refused, or whose thing is not there, ends what was read
+ * before (`whyLost`): nothing of it can be shown again, whatever the next
+ * read comes to, until one succeeds.
  */
 export function createQueryClient(): QueryClient {
   const client = new QueryClient({
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        if (query.queryKey[0] === RUN_KEY || query.state.data === undefined) return;
+        if (whyLost(error)) query.setState({ data: undefined });
+      },
+    }),
     defaultOptions: {
       queries: {
         staleTime: 30_000,

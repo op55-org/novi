@@ -10,5 +10,11 @@ import { type SQL, sql } from "drizzle-orm";
  */
 export const DB_NOW: SQL<Date> = sql<Date>`date_trunc('milliseconds', now())`;
 
+/**
+ * The same clock as it runs, also within a transaction, which may have
+ * waited for a lock since it began: for an end that nothing may outlast.
+ */
+export const DB_CLOCK: SQL<Date> = sql<Date>`date_trunc('milliseconds', clock_timestamp())`;
+
 /** `ms` as an interval, for times reckoned on the database's clock. */
 export const interval = (ms: number): SQL => sql`${`${ms} milliseconds`}::interval`;

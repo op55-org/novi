@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import type { TestAccount } from "../../../connectors/test/support/bigquery-account.ts";
+import type { TestAccount } from "../../../../scripts/bigquery-test-account.ts";
 import { bigquery, type SqlParam } from "../../src/index.ts";
 import {
   decimal,
@@ -65,7 +65,7 @@ async function open(): Promise<Engine | Lacking> {
     };
   }
   // The drivers' own client, so a value is sent and read here as people's questions send and read it.
-  const { openAccount } = await import("../../../connectors/test/support/bigquery-account.ts");
+  const { openAccount } = await import("../../../../scripts/bigquery-test-account.ts");
   const account = openAccount({
     key: await readFile(path, "utf8"),
     location: process.env.NOVI_TEST_BIGQUERY_LOCATION || "US",

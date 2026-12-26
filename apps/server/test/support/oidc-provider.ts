@@ -102,6 +102,8 @@ export interface TestProvider {
   requests: string[];
   /** Every code, access token, and ID token it gave out, for tests that look for them where they must not be. */
   issued: string[];
+  /** Every client secret it was sent, right or wrong. */
+  secrets: string[];
   close(): Promise<void>;
 }
 
@@ -171,6 +173,7 @@ export async function startTestProvider(options: {
     exchanges: { ok: 0, refused: 0 },
     requests: [],
     issued: [],
+    secrets: [],
     close: () =>
       new Promise((resolve) => {
         for (const socket of sockets) socket.destroy();
@@ -281,6 +284,7 @@ export async function startTestProvider(options: {
       clientId = formDecoded(id ?? "");
       secret = formDecoded(given ?? "");
     }
+    if (secret !== null) provider.secrets.push(secret);
     const client = provider.clients.find((each) => each.clientId === clientId);
     if (!client) return refuse(401, "invalid_client");
     if (

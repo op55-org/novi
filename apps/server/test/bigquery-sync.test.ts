@@ -9,7 +9,7 @@ import {
   refusalBody,
   type Seen,
   type WireField,
-} from "../../../packages/connectors/test/support/bigquery-standin.ts";
+} from "../../../scripts/bigquery-test-service.ts";
 import { syncDatasource } from "../src/datasources/sync.ts";
 import { dataSources, jobs, tables } from "../src/db/schema.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
@@ -85,50 +85,54 @@ describe("a sync of BigQuery", () => {
     expect(await shown(source)).toMatchObject({ status: "ok", lastError: null });
     const secrets = { "the key's name": key.private_key_id, "a line of the key": line };
     for (const [what, secret] of Object.entries(secrets)) {
-      // One table is named by it, and of one that is known it is the reason.
       const { sales } = service.projects["novi-test"] ?? {};
       if (sales === undefined) throw new Error("There is no dataset.");
-      sales.tables = { ...sales.tables, [`t_${secret}`]: { schema: [id] } };
       const refused = (status: number, reason: string) => ({
         status,
         body: JSON.stringify(refusalBody(status, reason, `The key ${secret} may not read it.`)),
       });
-      service.next(isTable(`t_${secret}`), refused(403, "accessDenied"));
-      service.next(isTable("orders"), refused(400, "invalid"));
       server.logs.lines.length = 0;
-      // A page at a time, so that how far it got is told on the way.
-      let passes = 0;
-      do {
-        await syncDatasource(server.services, source, { limits: { budgetMs: 0 } });
-        const told = JSON.stringify([
+      /** All that people and administrators are told, what is kept, and what is logged. */
+      const everything = async () =>
+        JSON.stringify([
           await shown(source),
           await admin.ok(datasourceRoutes.list, {}),
           await tablesWithFields(admin, source),
+          await stored(source),
+          server.logs.lines,
         ]);
-        expect(told, what).not.toContain(secret);
-        expect(await stored(source), what).not.toContain(secret);
-        passes += 1;
-      } while ((await shown(source)).status !== "ok" && passes < 10);
-      const { status: outcome, lastError } = await shown(source);
-      expect({ what, outcome, lastError }).toEqual({
-        what,
-        outcome: "ok",
-        lastError: expect.stringMatching(/^2 tables could not be read\./),
+      // Of one table it is the reason, and of another a field's description.
+      service.next(isTable("orders"), refused(400, "invalid"));
+      const asBefore = service.alters((body, seen) => {
+        if (isTable("returns")(seen)) body.description = `Kept for ${secret}`;
       });
-      expect(lastError).toContain('"sales.t_[hidden]": The service account may not read this.');
+      await syncDatasource(server.services, source);
+      asBefore();
+      const { status: outcome, lastError } = await shown(source);
+      expect({ what, outcome }).toEqual({ what, outcome: "ok" });
+      expect(lastError).toMatch(/^2 tables could not be read\./);
       expect(lastError).toContain(
         '"sales.orders": BigQuery refused this: The key [hidden] may not read it.',
       );
+      expect(lastError).toContain('"sales.returns": BigQuery describes this table in a way');
+      expect(await everything(), what).not.toContain(secret);
+      // A list that names a table by it is not read, and what Novi has stays as it is.
+      sales.tables = { ...sales.tables, [`t_${secret}`]: { schema: [id] } };
+      await expect(syncDatasource(server.services, source)).rejects.toThrow(/cannot read/);
+      expect(await everything(), what).not.toContain(secret);
+      delete sales.tables[`t_${secret}`];
+      const active = await server.services.db
+        .select({ active: tables.active })
+        .from(tables)
+        .where(eq(tables.datasourceId, source));
+      expect(active.map((each) => each.active)).toEqual([true, true, true]);
       // A listing that fails tells no more of it.
       service.next((seen) => seen.path.endsWith("/datasets"), refused(400, "invalid"));
       await expect(syncDatasource(server.services, source)).rejects.toThrow(/\[hidden\]/);
-      const failed = await shown(source);
-      expect(failed.lastError).toContain("The key [hidden] may not read it.");
-      expect(JSON.stringify(failed), what).not.toContain(secret);
-      expect(await stored(source), what).not.toContain(secret);
-      expect(JSON.stringify(server.logs.lines), what).not.toContain(secret);
-      delete sales.tables[`t_${secret}`];
+      expect((await shown(source)).lastError).toContain("The key [hidden] may not read it.");
+      expect(await everything(), what).not.toContain(secret);
       await syncDatasource(server.services, source);
+      expect(await shown(source)).toMatchObject({ status: "ok", lastError: null });
     }
   });
 

@@ -15,7 +15,10 @@ export function publishedFields(
     if (!resolved) return [];
     const outputs = outputFields(resolved, question);
     publishedNames(outputs, where.outputs);
-    return [...outputs, { name: null, fields: rowFields(resolved, question) }];
+    return [
+      ...outputs,
+      { name: null, fields: rowFields(resolved, question), calculation: undefined },
+    ];
   }
   const source = choiceSource(query, where.target);
   if (!source) return [];
@@ -25,5 +28,5 @@ export function publishedFields(
       : resolved
         ? choiceFields(resolved, source.target, question)
         : [];
-  return [{ name: null, fields }];
+  return [{ name: null, fields, calculation: undefined }];
 }

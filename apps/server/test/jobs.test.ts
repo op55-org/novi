@@ -211,6 +211,35 @@ describe("job leases", () => {
     });
   });
 
+  it("tells a run in a transaction whether the job is still its own, and holds it so", async () => {
+    const name = kind();
+    const [first, second] = [queue({ leaseMs: SHORT_LEASE_MS }), queue()];
+    const { db } = server.services;
+    const held: boolean[] = [];
+    const lapsed = blocking();
+    first.register(name, async (payload, run) => {
+      held.push(await db.transaction((tx) => run.holds(tx)));
+      await lapsed.handler(payload, run);
+      held.push(await db.transaction((tx) => run.holds(tx)));
+    });
+    second.register(name, async (_payload, run) => {
+      held.push(await db.transaction((tx) => run.holds(tx)));
+    });
+    const id = await server.services.jobs.enqueue(db, { kind: name });
+    const run = first.runNext();
+    leftRunning.push(run);
+    await lapsed.started;
+    await db
+      .update(jobs)
+      .set({ leaseExpiresAt: sql`now() - interval '1 second'` })
+      .where(eq(jobs.id, id ?? ""));
+    expect(await second.runNext()).toBe(true);
+    lapsed.release();
+    await run;
+    // Its own, then the second's, then no longer its own.
+    expect(held).toEqual([true, true, false]);
+  });
+
   it("stops a run whose database a newer release upgraded, and renews its lease no more", async () => {
     const name = kind();
     let schema: Readiness = { ok: true };
@@ -384,6 +413,35 @@ describe("deadlines", () => {
       lastError: "A value does not fit its column.",
     });
     expect(await runner.runNext()).toBe(false);
+  });
+
+  it("leaves a job to the server that may take it, however often another looks first", async () => {
+    const name = kind();
+    const [without, having] = [queue(), queue()];
+    const ran: string[] = [];
+    let may = sql`false`;
+    without.register(name, async () => void ran.push("without"), { mayTake: () => may });
+    having.register(name, async () => void ran.push("having"), { mayTake: () => undefined });
+    // Judged on the job's own row, and for its kind alone.
+    const other = kind();
+    without.register(other, async () => void ran.push("other"));
+    const id = await server.services.jobs.enqueue(server.services.db, { kind: name });
+    await server.services.jobs.enqueue(server.services.db, { kind: other });
+    expect(await without.runNext()).toBe(true);
+    for (let turn = 0; turn < 5; turn++) expect(await without.runNext()).toBe(false);
+    expect(await row(id)).toMatchObject({ status: "queued", attempts: 0, lastError: null });
+    expect(await having.runNext()).toBe(true);
+    expect(await row(id)).toMatchObject({ status: "done", attempts: 1 });
+
+    const next = await server.services.jobs.enqueue(server.services.db, { kind: name });
+    may = sql`${jobs.createdAt} < now() - interval '1 minute'`;
+    expect(await without.runNext()).toBe(false);
+    await server.services.db
+      .update(jobs)
+      .set({ createdAt: sql`now() - interval '2 minutes'` })
+      .where(eq(jobs.id, next ?? ""));
+    expect(await without.runNext()).toBe(true);
+    expect(ran).toEqual(["other", "having", "without"]);
   });
 
   it("stops a handler at its deadline, and the job fails saying so", async () => {

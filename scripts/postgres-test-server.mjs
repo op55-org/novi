@@ -55,14 +55,14 @@ function candidates() {
   ];
 }
 
-/** The programs of the first folder that holds them all, or null. */
+/** The programs of the first folder that holds them all, and that folder, or null. */
 function programs() {
   for (const folder of candidates()) {
     const found = {
       initdb: join(folder, "initdb"),
       server: join(folder, "postgres"),
     };
-    if (Object.values(found).every((path) => existsSync(path))) return found;
+    if (Object.values(found).every((path) => existsSync(path))) return { ...found, folder };
   }
   return null;
 }
@@ -409,12 +409,34 @@ async function watch({ dir, server, port, settings }) {
 
 let running;
 
+const NO_PROGRAMS =
+  "no initdb and postgres found. Install PostgreSQL 16 or 17 (brew install postgresql@17; apt install postgresql)";
+
+/**
+ * Starts a server of the caller's own, never the one
+ * NOVI_TEST_POSTGRES_URL names, for a script that makes databases by names
+ * of its own and leaves nothing: its address, and what stops it and
+ * deletes it whole. Rejects, saying why, without PostgreSQL's programs.
+ */
+export async function ownServer() {
+  const found = programs();
+  if (found === null) {
+    throw new Error(
+      `There is ${NO_PROGRAMS}, or set NOVI_TEST_POSTGRES to its installation; docs/running.md says how.`,
+    );
+  }
+  const { server, stop } = await start(found);
+  return { url: server.url, stop };
+}
+
 /** Vitest's global setup: provides `postgres` to the tests. */
 export async function setup(project) {
   const named = process.env.NOVI_TEST_POSTGRES_URL;
+  const found = programs();
   if (named) {
     project.provide("postgres", {
       url: named,
+      programs: found?.folder ?? null,
       ca: null,
       version: null,
       locale: null,
@@ -422,21 +444,27 @@ export async function setup(project) {
     });
     return;
   }
-  const found = programs();
   if (found === null) {
     project.provide("postgres", {
       url: null,
+      programs: null,
       ca: null,
       version: null,
       locale: null,
-      reason:
-        "PostgreSQL server tests skipped: no initdb and postgres found. Install PostgreSQL 16 or 17 (brew install postgresql@17; apt install postgresql), set NOVI_TEST_POSTGRES to its installation, or set NOVI_TEST_POSTGRES_URL to a server the tests may create databases on; docs/running.md says how.",
+      reason: `PostgreSQL server tests skipped: ${NO_PROGRAMS}, set NOVI_TEST_POSTGRES to its installation, or set NOVI_TEST_POSTGRES_URL to a server the tests may create databases on; docs/running.md says how.`,
     });
     return;
   }
   running = await start(found);
   const { url, ca, version, locale } = running.server;
-  project.provide("postgres", { url, ca, version, locale, reason: null });
+  project.provide("postgres", {
+    url,
+    programs: found.folder,
+    ca,
+    version,
+    locale,
+    reason: null,
+  });
 }
 
 export async function teardown() {

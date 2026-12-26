@@ -4,11 +4,16 @@ import { draw, registry, staticContext } from "./helpers.ts";
 
 /**
  * A chart written as SVG (an export, a picture) carries each item's
- * tooltip as a title, which viewers show under the pointer: Herceg titles
- * the marks of every chart there is.
+ * tooltip as a title, which viewers show under the pointer. The built-in
+ * visualizations Herceg writes none for, and why.
  */
+const UNTITLED: Readonly<Record<string, string>> = {
+  timeline:
+    "It draws its bars itself (Herceg's `custom`), and Herceg refuses titles for a chart that holds such a mark.",
+};
+
 describe("a chart written as SVG", () => {
-  it("carries its tooltips as titles, whatever the chart", async () => {
+  it("carries its tooltips as titles, but for the charts named", async () => {
     const titled: Record<string, boolean> = {};
     for (const definition of registry.list()) {
       const example = await definition.example?.();
@@ -19,6 +24,6 @@ describe("a chart written as SVG", () => {
       titled[definition.id] = svg.includes("<title>");
     }
     const untitled = Object.entries(titled).flatMap(([id, has]) => (has ? [] : [id]));
-    expect(untitled).toEqual([]);
+    expect(untitled).toEqual(Object.keys(UNTITLED));
   });
 });

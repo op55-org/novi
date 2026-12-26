@@ -1,4 +1,4 @@
-import type { BaseMap, ClickedValue, Json, ResultSet } from "@novi/core";
+import type { BaseMap, ClickedValue, Json, ResultSet, TimeUnit } from "@novi/core";
 import type { ChartConfig, ItemTarget } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import type { VizColumn } from "./columns.ts";
@@ -158,7 +158,7 @@ export interface SettingIssue {
    * the results” is shown."
    */
   message: string;
-  /** Values of the message's placeholders, other than `{column}`. */
+  /** Values of the message's placeholders; `{column}` is `column`'s name where it is not among them. */
   values?: MessageValues | undefined;
   /**
    * Where `unfit` because a picker apart from this one holds the column
@@ -206,9 +206,11 @@ export interface BuildInput<S> {
  * | --- | --- |
  * | `missing` | Have no value where the drawing must place one: a time on a time axis, a number on a number axis, coordinates, a size, a part's amount. |
  * | `infinite` | Have an infinite number there. |
+ * | `too-large` | Have a number there past what a double, or the drawing, can place. |
  * | `negative` | Have a negative amount where only zero or more can be drawn (a slice, a rectangle of a treemap). |
  * | `not-positive` | Have zero or less where only more than zero can be drawn (a flow's width). |
  * | `no-place` | Have a latitude or a longitude that no place has: beyond 90° or 180° either way. |
+ * | `unpaired` | Hold one of the two values a chart compares, with no row of the other to go with them. |
  * | `repeated` | Share their place with a later row, which is the one drawn (a radar's spoke, a heatmap's cell). |
  * | `cycle` | Flow back to where they came from (a Sankey diagram). |
  * | `outside-range` | Have an open or a close outside their low and high: a candle cannot be drawn of them. |
@@ -217,28 +219,48 @@ export interface BuildInput<S> {
  * | `cut-off` | Are drawn past an end a person set for the value axis, and cut off there. |
  * | `shared` | Share a pivot's cell with another row, where their measure does not add up: the cell says it holds several values, and theirs are not shown. |
  * | `gathered` | Are drawn as one part with others: a pie's smaller slices, as "Other". |
+ * | `small-group` | Are of a group past the most a drawing has room for: the groups with the most rows are drawn. |
+ * | `folded` | Are of a tree's smaller groups, past those there is room for: they are drawn as part of the group around theirs, which adds them up, and not apart. |
+ * | `thin-link` | Are of a link past the most a drawing has room for: the widest are drawn. |
+ * | `loop` | Link something to itself, where only links between two things can be drawn. |
+ * | `no-link` | Name one thing and nothing it is linked to: the thing is drawn, with no link. |
+ * | `goal-outside` | Are drawn without the goal set for them, which their axis cannot show. |
  */
 export type DrawingIssueReason =
   | "missing"
   | "infinite"
+  | "too-large"
   | "negative"
   | "not-positive"
   | "no-place"
+  | "not-on-map"
+  | "unpaired"
   | "repeated"
   | "cycle"
   | "outside-range"
   | "beyond-first"
   | "earlier"
+  | "ends-early"
+  | "no-room"
+  | "open"
   | "cut-off"
   | "shared"
   | "gathered"
+  | "small-group"
+  | "folded"
+  | "thin-link"
+  | "loop"
+  | "no-link"
   | "approximate"
   | "rounded-shares"
   | "lossy"
+  | "unread"
   | "not-finite"
   | "size-key"
+  | "color-key"
   | "unnamed"
-  | "unbalanced";
+  | "unbalanced"
+  | "goal-outside";
 
 /**
  * Rows of the result a drawing does not show as they are, and why: the
@@ -295,13 +317,27 @@ export interface SeriesInfo {
 
 /** What a chart's mark draws, so a click on one of its items can be read. */
 export interface MarkInfo {
-  /** The table the mark draws: the result's, or one reshaped from it with the same column names. */
+  /**
+   * The table the mark draws: the result's, or one reshaped from it with the
+   * same column names. A click opens the rows of the result its item is
+   * drawn from, so a table says which those are: one of the result's rows
+   * (`rowsOf`, `keptRows`, `tableOf`) does so by itself, and one whose rows
+   * combine several does by `members`. Where neither says, a click on a
+   * number of several rows opens none.
+   */
   table: HercegTable;
-  /** Original result positions for each row of a precomputed sum. */
+  /** The rows of the result each row of `table` combines: a sum's, a day's, the two an arrow goes between. */
   members?: readonly (readonly number[])[] | undefined;
   /** The result columns its items stand for: groupings first, then measures. */
   dimensions: readonly string[];
   measures: readonly string[];
+  /**
+   * The unit a time among `dimensions` is drawn by, where its column's own
+   * is finer or it has none: an item stands for the whole period its rows
+   * are in (a calendar's day, of orders by the hour or of plain dates), not
+   * for their own times.
+   */
+  drawnBy?: Readonly<Record<string, TimeUnit>> | undefined;
   /**
    * For marks that reshaped the data in a way Herceg's click cannot
    * describe: the values an item stands for, or undefined to read it as
@@ -323,7 +359,11 @@ export interface ChartDrawing {
   options: ChartConfig;
   /** What the chart shows in place of a layer that failed, in English. */
   layerNotice?: string;
-  /** Explanations by setting key when a choice cannot apply to this answer. */
+  /**
+   * Explanations by setting key, of a choice that cannot apply to this
+   * answer, or of what it means for it. Read for a control that needs a
+   * resource, or is declared to have its help from here (`helpFromDrawing`).
+   */
   settingHelp?: Readonly<Record<string, string>>;
   /** How to replace an interactive layer when an existing drawing is exported directly. */
   imageOptions?: (options: ChartConfig) => ChartConfig;
@@ -340,6 +380,23 @@ export interface ChartDrawing {
    */
   annotations?: readonly string[] | undefined;
   /**
+   * The lines among them that say something of the whole chart (a goal),
+   * in words: for its description, the keyboard's reading, a picture, and a
+   * report, which say what is drawn and nothing else.
+   */
+  lines?: readonly DrawnLine[] | undefined;
+  /**
+   * A sentence its description adds: the amounts that the sentences Herceg
+   * writes read off the places drawn, in their digits (`nearPlaces`).
+   */
+  said?: string | undefined;
+  /**
+   * What became of settings that only drawing decides (a goal's measure
+   * the chart does not draw), in English as `resolve` gives its issues:
+   * the page, the panel, and exports say them as they say those.
+   */
+  settingIssues?: readonly SettingIssue[] | undefined;
+  /**
    * The time column along the x axis, where brushing across the plot
    * selects a range of it (read with a `BrushClick`); absent where a brush
    * would mean nothing.
@@ -348,6 +405,16 @@ export interface ChartDrawing {
   truncated: boolean;
   /** Rows not drawn as they are, and why. */
   issues?: DrawingIssue[] | undefined;
+}
+
+/** A line drawn across a chart, and what is said of it. */
+export interface DrawnLine {
+  /** Its mark's `id`, one of the drawing's `annotations`. */
+  id: string;
+  /** What is written on it, empty for nothing. */
+  label: string;
+  /** What it is, whole: "Goal for Conversion: 15.0%". Its mark says as much, once, in the chart's description. */
+  words: string;
 }
 
 /** A table of the result's rows: what the web app makes a Herceg grid model of (see `gridModelOptions`). */
@@ -388,6 +455,8 @@ export interface GridDrawing {
   truncated: boolean;
   /** Rows not drawn as they are, and why. */
   issues?: DrawingIssue[] | undefined;
+  /** Why the rows are shown as a table instead of the drawing chosen, and what to do: said first. */
+  instead?: Pick<Notice, "text" | "source"> | undefined;
 }
 
 /** How a drawing reads past the row limit, and what changes where it does. */
@@ -421,6 +490,12 @@ export interface PivotDrawing {
   apart?: { column: string; several: string }[] | undefined;
   /** A totals row and column; only for measures that add up. */
   totals: boolean;
+  /**
+   * The rows of the answer as a table, where they make more columns than
+   * the grid takes (`pivotTooWide`): what is drawn of them. The pivot
+   * itself is drawn only while it reads on, which bounds its headings.
+   */
+  held?: GridDrawing | undefined;
   fields: FieldRule[];
   timeZone: string;
   locale: string;

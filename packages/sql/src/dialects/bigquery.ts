@@ -734,7 +734,7 @@ export const bigquery: Dialect = {
     // An output with no name is reported as f0_, and the second of two alike
     // as a_1 (query-syntax, "Duplicate aliases"): the first keeps its name,
     // which then stands for both in the query around them.
-    invented: (name, names) => {
+    unnamed: (name, names) => {
       if (/^f\d+_$/.test(name)) return true;
       const own = name.toLowerCase();
       return names.some((each) => {

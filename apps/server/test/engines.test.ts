@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   type Connection,
@@ -19,6 +20,7 @@ import {
   runRoutes,
   SQLITE_FUNCTIONS,
   type StructuredQuery,
+  searchRoutes,
   valueAt,
 } from "@novi/core";
 import { type Dialect, type NativeLanguage, sqlite, sqlLanguage } from "@novi/sql";
@@ -94,6 +96,7 @@ function toyDriver(id: string, options: ToyOptions): Driver {
   return {
     id,
     displayName: `Toy (${id})`,
+    experimental: true,
     form: {
       sections: [{ controls: [{ key: "region", kind: "text", label: "Only this region" }] }],
     },
@@ -159,6 +162,7 @@ function toyDriver(id: string, options: ToyOptions): Driver {
             foreignKeys: [],
             partitionKey: [],
             sortKey: ["sold_at", "id"],
+            mainTime: "sold_at",
           };
           yield [table];
         },
@@ -292,17 +296,22 @@ describe("an engine registered from outside", () => {
     const toy = engines.find((engine) => engine.id === "toy");
     expect(toy?.form.sections[0]?.controls[0]?.key).toBe("region");
     expect(toy?.capabilities).toMatchObject({ billsByRead: true, cancellation: "abandon" });
+    // Its own word that it has not run against the real thing, for the form to say.
+    expect(toy?.experimental).toBe(true);
+    // How many statements its sources run at once unless an administrator says, as its driver has it.
+    expect(toy?.defaultStatementLimit).toBe(DEFAULT_STATEMENT_LIMIT);
 
     // It bills by data read, so it is not profiled unless asked.
     expect(source.profiling).toBe(false);
     // What its dialect needs of every session reached its driver.
     expect(sessions.at(-1)).toEqual(toyDialect.session?.functions);
 
-    // Synced, with its sort key, and its declared key shown as declared only.
+    // Synced, with its sort key, its main time, and its declared key shown as declared only.
     const tables = await tablesWithFields(admin, source.id);
     const sales = tables.find((table) => table.name === "sales");
     expect(sales?.sortKey).toEqual(["sold_at", "id"]);
     expect(sales?.partitionKey).toEqual([]);
+    expect(sales?.mainTime).toBe("sold_at");
     const id = sales?.fields.find((field) => field.name === "id");
     expect(id).toMatchObject({ primaryKey: false, declaredPrimaryKey: true, semanticType: "key" });
 
@@ -798,6 +807,12 @@ describe("an engine's languages", () => {
     expect(datasources.find((item) => item.id === source.id)?.languages).toEqual([
       { id: "toyplain", displayName: "ToyPlain", syntax: plainLanguage.syntax, sql: false },
     ]);
+    // No question can be built on its table, so searching for one to start on does not find it.
+    expect(
+      (await admin.ok(searchRoutes.tables, { query: { q: "sales" } })).tables.filter(
+        (table) => table.datasourceId === source.id,
+      ),
+    ).toEqual([]);
     const counted = await runResult(admin, runRoutes.adHoc, {
       body: {
         query: { ...native(source.id, "SELECT count(*) AS n FROM sales", "toyplain"), tags: [] },
@@ -901,11 +916,12 @@ describe("an engine's languages", () => {
     expect(valueAt(counted.data[0] ?? [], 0)).toBe(4);
   });
 
-  it("keeps a statement's results apart from the same text in another language", () => {
+  it("keeps results apart across languages and from answers made before value checks", () => {
     const parts = {
       datasourceId: "source",
       settingsVersion: 1,
       metadataGeneration: 1,
+      reading: 1,
       text: "SELECT 1",
       params: [],
       kinds: [],
@@ -918,5 +934,9 @@ describe("an engine's languages", () => {
       decodings: null,
     };
     expect(cacheKey({ ...parts, kind: "sql" })).not.toBe(cacheKey({ ...parts, kind: "toyql" }));
+    const sql = { ...parts, kind: "sql" };
+    expect(cacheKey(sql)).not.toBe(cacheKey({ ...sql, reading: 2 }));
+    const prior = createHash("sha256").update(JSON.stringify(sql)).digest("hex");
+    expect(cacheKey(sql)).not.toBe(prior);
   });
 });

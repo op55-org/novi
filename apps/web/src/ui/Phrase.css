@@ -11,7 +11,7 @@
   color: var(--ink-2);
   font: var(--text-display);
   font-weight: 400;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   text-wrap: pretty;
 }
 

@@ -6,7 +6,7 @@ import {
   type VisualizationImplementation,
 } from "../../contracts.ts";
 import { shopExample } from "../../examples.ts";
-import type { ResultStats } from "../../stats.ts";
+import { DISTINCT_CAP, type ResultStats, statsOf } from "../../stats.ts";
 import {
   fit,
   misfit,
@@ -22,6 +22,11 @@ import {
  * and the one before it, and never adds its steps up, so any measure fits:
  * unique people at each step as well as a count. Herceg adds up the rows
  * of one step, which only a measure that adds up may be.
+ *
+ * Its steps share the chart's height, so past a few it ranks below a table,
+ * and nothing chooses it but a person. One they chose is drawn however long
+ * where its number adds up, and to as many steps as are counted where not:
+ * a misfit takes a saved chart off the page.
  */
 function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const shape = shapeOf(columns, stats);
@@ -30,7 +35,11 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const steps = shape.names[0];
   if (!steps) return misfit("Needs a grouping of steps, such as the stages of a checkout.");
   if (shape.dimensions.length > 1) return misfit("Needs one grouping: a step per value.");
-  if (!isAdditive(measure) && !onePerPlace(stats, steps)) return misfit(ONE_ROW_PER_STEP);
+  if (!isAdditive(measure)) {
+    if (!onePerPlace(stats, steps)) return misfit(ONE_ROW_PER_STEP);
+    if (statsOf(stats, steps.name).distinctCapped)
+      return misfit(`Needs ${DISTINCT_CAP.toLocaleString("en-US")} steps at most.`);
+  }
   if (!zeroOrMore(stats, measure)) return misfit("Needs numbers that are zero or more.");
   return fit(shape.rows <= 8 ? 0.35 : 0.1);
 }

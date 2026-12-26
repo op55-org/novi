@@ -3,6 +3,9 @@ import {
   type BaseType,
   type ColumnDecoding,
   NoviError,
+  plainDecimal,
+  RESULT_READERS,
+  type TransferCheck,
   zonedParts,
   zonedToEpoch,
 } from "@novi/core";
@@ -59,6 +62,12 @@ export interface KeptColumn {
   finer: boolean;
   /** Whether some value could not be read as the column's type, and is missing. */
   lossy: boolean;
+  /** Only present if all values passed this check before their conversion. */
+  transferCheck?: string;
+  /** The stored form all present values share, when the check names one. */
+  spelling?: string;
+  /** No row had a value, readable or not: the column shows nothing of the form its values take. */
+  empty?: true;
 }
 
 /**
@@ -111,10 +120,15 @@ export interface KeepOptions {
    * this, so the engine stops there.
    */
   maxRows: number;
-  /** The most bytes to keep; past them reading stops, as at `maxRows`. */
+  /**
+   * The most bytes to keep; past them reading stops, as at `maxRows`. Run
+   * the statement with `transportBytes` of these options, so its driver
+   * does not end the rows short of them.
+   */
   maxBytes: number;
   /** What the compiler promises of each column, in order. */
   decodings: readonly ColumnDecoding[];
+  transferChecks?: Readonly<Record<string, TransferCheck>> | undefined;
   /** Each column as a person reads it, in order, for a refusal; the engine's name where absent. */
   labels?: readonly string[] | undefined;
   /** The zones the statement ran in: readings on a clock are on these. */
@@ -129,6 +143,34 @@ export interface KeepOptions {
   deadline?: number | undefined;
   /** As `HoldOptions.room`. */
   room?: RunRoom | undefined;
+}
+
+/** The check a decoding names, where the source's dialect has it. */
+function checkOf(
+  checks: KeepOptions["transferChecks"],
+  name: string | undefined,
+): TransferCheck | undefined {
+  return name && checks && Object.hasOwn(checks, name) ? checks[name] : undefined;
+}
+
+/**
+ * The most a driver may read for an input kept under `options`
+ * (`RunOptions.maxBytes`): the person's limit, and apart from it what the
+ * checks' own markers can add (`TransferCheck.marker`) in the rows the
+ * statement may return. A driver counts what arrives, markers and all, so
+ * it is the bound on memory; `keep` charges each text without its marker,
+ * so it is what holds the input to the person's limit. Rows a driver cuts
+ * at this bound are past the person's limit without their markers too.
+ */
+export function transportBytes(
+  options: Pick<KeepOptions, "maxRows" | "maxBytes" | "decodings" | "transferChecks">,
+): number {
+  let marked = 0;
+  for (const { transferCheck } of options.decodings) {
+    marked += checkOf(options.transferChecks, transferCheck)?.marker?.bytes ?? 0;
+  }
+  // The statement is asked for one row more than is kept.
+  return options.maxBytes + marked * (options.maxRows + 1);
 }
 
 /** Reads a run's rows into kept columns, and always releases the handle. */
@@ -151,6 +193,7 @@ export async function keep(handle: RunHandle, options: KeepOptions): Promise<Kep
         options.decodings[index],
         options.zones,
         options.labels?.[index] ?? column.name,
+        options.transferChecks,
       ),
   );
   return readColumns(handle, keepers, options);
@@ -189,6 +232,8 @@ export async function holdRows(handle: RunHandle, options: HoldOptions): Promise
 
 /** One column's reader for `readColumns`. */
 interface ColumnReader {
+  /** Its texts arrive with a marker of Novi's (`TransferCheck.marker`), and are kept without it. */
+  readonly marked?: boolean;
   /** A value as it is kept; undefined where it cannot be read as the column's type. */
   read(value: DriverValue): KeptValue | undefined;
   add(kept: KeptValue | undefined): void;
@@ -265,9 +310,11 @@ async function readColumns(
             ended = "bytes";
             break batch;
           }
-          const kept = (keepers[c] as ColumnReader).read(value);
+          const reader = keepers[c] as ColumnReader;
+          const kept = reader.read(value);
           values.push(kept);
-          rowBytes += Math.max(valueBytes(value), heldBytes(kept ?? null));
+          const charged = reader.marked && typeof kept === "string" ? kept : value;
+          rowBytes += Math.max(valueBytes(charged), heldBytes(kept ?? null));
         }
         if (bytes + batchBytes + rowBytes > options.maxBytes) {
           ended = "bytes";
@@ -303,15 +350,12 @@ async function readColumns(
 /** Text longer than this is not read as a time or a number. */
 const MAX_VALUE_TEXT = 1000;
 /** Epoch milliseconds a `Date` holds; anything further is an engine's infinity. */
-const EPOCH_LIMIT = 8.64e15;
+const { EPOCH_LIMIT } = RESULT_READERS;
 const WITH_OFFSET =
   /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*(z|[+-]\d{2}(?::?\d{2}(?::?\d{2})?)?)$/i;
 const LOCAL = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?$/;
 const TIME_OF_DAY = /^(\d{2}):(\d{2}):(\d{2})(?:[.,](\d{1,9}))?$/;
 const INTEGER = /^[+-]?\d+$/;
-const DECIMAL = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i;
-const TRUE_TEXT = new Set(["true", "t", "1", "yes", "y", "on"]);
-const FALSE_TEXT = new Set(["false", "f", "0", "no", "n", "off"]);
 
 /** A reading of a clock, to the microsecond. */
 interface Reading {
@@ -395,25 +439,6 @@ function fraction(digits: string | undefined): { micros: number; finer: boolean 
   };
 }
 
-/** A number's digits in plain decimal notation, without an exponent; undefined where it is none. */
-export function plainDecimal(text: string): string | undefined {
-  const match = DECIMAL.exec(text.trim());
-  if (match === null) return undefined;
-  const [, sign = "", whole = "", part = "", power = "0"] = match;
-  if (whole === "" && part === "") return undefined;
-  const shift = Number(power);
-  if (!Number.isSafeInteger(shift) || Math.abs(shift) > 400) return undefined;
-  const all = `${whole}${part}`;
-  // Where the point falls in `all`, its digits padded with zeros to reach it.
-  const at = whole.length + shift;
-  const padded = at <= 0 ? `${"0".repeat(1 - at)}${all}` : all.padEnd(at, "0");
-  const cut = Math.max(at, 1);
-  const head = padded.slice(0, cut).replace(/^0+(?=\d)/, "") || "0";
-  const tail = padded.slice(cut).replace(/0+$/, "");
-  const body = tail === "" ? head : `${head}.${tail}`;
-  return sign === "-" && /[1-9]/.test(body) ? `-${body}` : body;
-}
-
 /** One column's values, read as its type and kept. */
 class Keeper implements ColumnReader {
   readonly #name: string;
@@ -425,6 +450,11 @@ class Keeper implements ColumnReader {
   readonly #values: KeptValue[] = [];
   #finer = false;
   #lossy = false;
+  #empty = true;
+  #spelling: string | undefined;
+  readonly marked: boolean;
+  readonly #check: TransferCheck | undefined;
+  readonly #checkName: string | undefined;
 
   constructor(
     name: string,
@@ -432,7 +462,11 @@ class Keeper implements ColumnReader {
     decoding: ColumnDecoding | undefined,
     zones: { report: string; source: string },
     label: string,
+    checks: Readonly<Record<string, TransferCheck>> | undefined,
   ) {
+    this.#checkName = decoding?.transferCheck;
+    this.#check = checkOf(checks, this.#checkName);
+    this.marked = this.#check?.marker !== undefined;
     this.#name = name;
     this.#label = label;
     this.#databaseType = databaseType;
@@ -445,7 +479,24 @@ class Keeper implements ColumnReader {
 
   /** A value as it is kept; undefined where it cannot be read as the column's type. */
   read(value: DriverValue): KeptValue | undefined {
-    return value === null ? null : this.#read(value);
+    if (value === null) return null;
+    this.#empty = false;
+    if (this.#check) {
+      const checked = this.#check.accepts(value, this.#zones.source);
+      if (!checked) return;
+      if (checked !== true) {
+        if (this.#spelling !== undefined && this.#spelling !== checked.spelling) return;
+        this.#spelling = checked.spelling;
+        value = checked.value;
+      }
+      if (typeof value === "string" && this.#check.marker) {
+        value = this.#check.marker.remove(value);
+      }
+    }
+    const kept = this.#read(value);
+    // A non-null key can still be lost in conversion, for instance a
+    // reading outside the calendar supported by the combining engine.
+    return kept === null && this.#check ? undefined : kept;
   }
 
   /** Adds a value `read` gave; one it could not read is missing, and the column says so. */
@@ -494,15 +545,8 @@ class Keeper implements ColumnReader {
         const number = Number(text);
         return text !== "" && Number.isFinite(number) ? number : undefined;
       }
-      case "boolean": {
-        if (typeof value === "boolean") return value;
-        if (typeof value === "number" || typeof value === "bigint")
-          return value !== 0 && value !== 0n;
-        const text = value.trim().toLowerCase();
-        if (TRUE_TEXT.has(text)) return true;
-        if (FALSE_TEXT.has(text)) return false;
-        return undefined;
-      }
+      case "boolean":
+        return RESULT_READERS.flag(value);
       case "date":
       case "datetime":
         return this.#readTime(value);
@@ -586,7 +630,7 @@ class Keeper implements ColumnReader {
 
   /** A reading as the kept text for the column; missing outside years 1 to 9999. */
   #written(reading: Reading, as: "utc" | "clock" | "date"): KeptValue | undefined {
-    if (reading.year < 1 || reading.year > 9999) return null;
+    if (reading.year < 1 || reading.year > 9999) return undefined;
     if (as === "date") return readingText(reading).slice(0, 10);
     const text = readingText(reading);
     return as === "utc" ? `${text}+00` : text;
@@ -601,6 +645,9 @@ class Keeper implements ColumnReader {
       values: this.#values,
       finer: this.#finer,
       lossy: this.#lossy,
+      ...(this.#spelling !== undefined && !this.#lossy ? { spelling: this.#spelling } : {}),
+      ...(this.#empty ? { empty: true as const } : {}),
+      ...(this.#check && this.#checkName && !this.#lossy ? { transferCheck: this.#checkName } : {}),
     };
   }
 }

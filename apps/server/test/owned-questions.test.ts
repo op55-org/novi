@@ -334,6 +334,7 @@ describe("a question of a dashboard, apart from it", () => {
         move: false,
         trash: false,
         restore: false,
+        delete: false,
       });
       const found = await client.ok(searchRoutes.search, { query: { q: "zebra" } });
       expect(found.items).toEqual([]);

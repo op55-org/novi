@@ -228,7 +228,7 @@ forEachDialect(({ id, dialect }) => {
           reportTimeZone: "UTC",
           weekStart: 1,
         }),
-      ).toThrow(/invalid option/);
+      ).toThrow(/^Choose the unit of Truncate: [a-z, ]+\.$/);
     });
   });
 

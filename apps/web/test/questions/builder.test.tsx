@@ -393,7 +393,7 @@ describe("a saved question as the data", () => {
 
   it("retries a failed input alone and follows its revision when its name changes", async () => {
     const api = shop();
-    const restore = api.wire.failWhile("GET", new RegExp(`/questions/${BIG}$`), () =>
+    const restore = api.wire.failWhile("POST", /\/questions\/read$/, () =>
       refuse(503, "unavailable", "The input could not load."),
     );
     const { queryClient } = openQuestion(

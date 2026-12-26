@@ -3,6 +3,7 @@ import {
   call,
   col,
   dashboardRoutes,
+  datasourceRoutes,
   formatDay,
   lit,
   metadataRoutes,
@@ -13,6 +14,9 @@ import {
   resultRows,
   runRoutes,
   type StructuredQuery,
+  settingsRoutes,
+  type WeekStart,
+  zonedParts,
 } from "@novi/core";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -330,10 +334,11 @@ describe("with the server's own limits", () => {
   });
 
   describe("time zones", () => {
-    it("buckets and filters on the report zone's calendar, in SQLite too", async () => {
+    /** The first week of February's orders by day, and the zone the days were counted in. */
+    const byDay = async (options?: StructuredQuery["options"]) => {
       const query: StructuredQuery = {
         ...world.table("orders"),
-        options: { timeZone: "Asia/Tokyo" },
+        ...(options ? { options } : {}),
         stages: [
           {
             filters: [
@@ -354,18 +359,89 @@ describe("with the server's own limits", () => {
         ],
       };
       const result = await runResult(world.clients.builder, runRoutes.adHoc, { body: { query } });
-      expect(result.timeZone).toBe("Asia/Tokyo");
-      const got = resultRows(result).map((row) => ({
-        day: formatDay(Number(row.day), "Asia/Tokyo"),
+      const days = resultRows(result).map((row) => ({
+        day: formatDay(Number(row.day), result.timeZone),
         count: row.count,
       }));
-      // Tokyo is nine hours ahead of UTC all year.
-      expect(got).toEqual(
-        sql(
-          "SELECT date(created_at, '+9 hours') AS day, count(*) AS count FROM orders WHERE created_at >= '2026-01-31 15:00:00' AND created_at < '2026-02-07 15:00:00' GROUP BY 1 ORDER BY 1",
-        ),
+      return { zone: result.timeZone, days };
+    };
+    // Tokyo is nine hours ahead of UTC all year.
+    const inTokyo = () =>
+      sql(
+        "SELECT date(created_at, '+9 hours') AS day, count(*) AS count FROM orders WHERE created_at >= '2026-01-31 15:00:00' AND created_at < '2026-02-07 15:00:00' GROUP BY 1 ORDER BY 1",
       );
-      expect(got).toHaveLength(7);
+    const inUtc = () =>
+      sql(
+        "SELECT date(created_at) AS day, count(*) AS count FROM orders WHERE created_at >= '2026-02-01' AND created_at < '2026-02-08' GROUP BY 1 ORDER BY 1",
+      );
+
+    it("buckets and filters on the report zone's calendar, in SQLite too", async () => {
+      const got = await byDay({ timeZone: "Asia/Tokyo" });
+      expect(got).toEqual({ zone: "Asia/Tokyo", days: inTokyo() });
+      expect(got.days).toHaveLength(7);
+    });
+
+    it("counts a source with no zone in the site's, and one whose zone is UTC in UTC", async () => {
+      const { admin } = world.clients;
+      const site = async (reportTimeZone: string) => {
+        const { revision } = await admin.ok(settingsRoutes.get, {});
+        await admin.ok(settingsRoutes.update, { body: { revision, reportTimeZone } });
+      };
+      const source = async (timeZone: string | null) => {
+        const { settingsVersion } = await admin.ok(datasourceRoutes.get, {
+          params: { id: world.ids.source },
+        });
+        await changeSource(admin, world.ids.source, { settingsVersion, timeZone });
+      };
+      expect(inUtc()).not.toEqual(inTokyo());
+      await site("Asia/Tokyo");
+      try {
+        // Both read the times, which carry no zone, as UTC: only the days they are counted in differ.
+        expect(await byDay()).toEqual({ zone: "Asia/Tokyo", days: inTokyo() });
+        await source("UTC");
+        expect(await byDay()).toEqual({ zone: "UTC", days: inUtc() });
+      } finally {
+        await source(null);
+        await site("UTC");
+      }
+    });
+
+    it("say the day their weeks start on: the installation's, or the query's own", async () => {
+      const weeks = async (weekStart?: WeekStart) => {
+        const query: StructuredQuery = {
+          ...world.table("orders"),
+          options: weekStart === undefined ? {} : { weekStart },
+          stages: [
+            {
+              breakouts: [
+                {
+                  name: "week",
+                  expr: call("time-bucket", [col("created_at")], { unit: "week" }),
+                },
+              ],
+              aggregations: [{ name: "count", expr: call("count", []) }],
+            },
+          ],
+        };
+        const result = await runResult(world.clients.builder, runRoutes.adHoc, { body: { query } });
+        const starts = resultRows(result).flatMap((row) =>
+          row.week === null ? [] : [zonedParts(Number(row.week), result.timeZone).weekday],
+        );
+        return { said: result.weekStart, starts: [...new Set(starts)] };
+      };
+      expect(await weeks()).toEqual({ said: 1, starts: [1] });
+      expect(await weeks(6)).toEqual({ said: 6, starts: [6] });
+      const change = async (weekStart: WeekStart) => {
+        const { revision } = await world.clients.admin.ok(settingsRoutes.get, {});
+        await world.clients.admin.ok(settingsRoutes.update, { body: { revision, weekStart } });
+      };
+      await change(0);
+      try {
+        // Asked again, it is not answered by the weeks kept from before.
+        expect(await weeks()).toEqual({ said: 0, starts: [0] });
+      } finally {
+        await change(1);
+      }
     });
 
     it("compare times with a day as that whole day in the report zone", async () => {
@@ -579,6 +655,8 @@ describe("with the server's own limits", () => {
       // A run of the whole answer, not a window of a table's reading.
       expect(row?.readingId).toBeNull();
       expect(row).toMatchObject({ publicLinkId: null, publicationId: null });
+      // Only a download's file is cut.
+      expect(row?.cut).toBeNull();
       expect(Object.keys(row ?? {}).sort()).toEqual(
         [
           "publicLinkId",
@@ -592,6 +670,7 @@ describe("with the server's own limits", () => {
           "rowsRead",
           "cacheHit",
           "context",
+          "cut",
           "dashboardId",
           "datasourceId",
           "durationMs",

@@ -1,4 +1,4 @@
-import type { Config } from "./config.ts";
+import { type Config, mayHoldSecret } from "./config.ts";
 import { type DatabaseHandle, openEmbeddedDatabase, openPostgresDatabase } from "./db/database.ts";
 import { openDataDirectory } from "./platform/data-dir.ts";
 import type { Logger } from "./platform/logger.ts";
@@ -21,11 +21,17 @@ export interface Runtime {
   close(step?: StopStep): Promise<void>;
 }
 
-/** Where a PostgreSQL URL points, without its credentials. */
+/**
+ * Where a PostgreSQL URL points, without its credentials: a password with a
+ * `/` in it that is not escaped is read as part of the database's name.
+ */
 function describePostgres(url: string): string {
   try {
     const parsed = new URL(url);
-    return `${parsed.hostname}${parsed.port ? `:${parsed.port}` : ""}${parsed.pathname}`;
+    const name = mayHoldSecret(parsed.pathname)
+      ? "/(a name not shown here, as it may hold a secret)"
+      : parsed.pathname;
+    return `${parsed.hostname}${parsed.port ? `:${parsed.port}` : ""}${name}`;
   } catch {
     return "the configured server";
   }

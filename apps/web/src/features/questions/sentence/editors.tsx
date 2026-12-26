@@ -1,4 +1,4 @@
-import type { Expr, NamedExpr, OrderBy, Source, StructuredQuery } from "@novi/core";
+import type { Expr, NamedExpr, OrderBy, Source, SourceQuestion, StructuredQuery } from "@novi/core";
 import {
   addAggregation,
   addBreakout,
@@ -6,6 +6,7 @@ import {
   type Diagnostic,
   type FunctionSupport,
   groupingsFor,
+  isAutomatic,
   type MeasureChoice,
   measureExpr,
   measuresFor,
@@ -19,7 +20,11 @@ import {
   setLimit,
   setSource,
   underlyingColumn,
+  unitNow,
+  unitsTaken,
+  unitWord,
 } from "@novi/query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight } from "lucide-react";
 import {
@@ -34,7 +39,10 @@ import { useAttempts } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, IconButton, Link, NumberField, SegmentedControl } from "../../../ui/index.ts";
 import { DataList, type DataOption } from "../DataList.tsx";
-import { sourceFailure, useReadQuestion } from "../sources.ts";
+import { withTables } from "../metadata.ts";
+import { readOpening } from "../opening.ts";
+import { isWithheld, sourceFailure, useReadQuestion } from "../sources.ts";
+import { builtFor } from "../start.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
 import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
 import { MeasureFormula } from "./formulas.tsx";
@@ -95,6 +103,35 @@ export function StepHeader({ title, onBack }: { title: string; onBack: () => voi
       />
       <span className="question-step__title">{title}</span>
     </div>
+  );
+}
+
+/** In place of a saved question chosen as data whose columns cannot be read: why, and the way to it. */
+export function ColumnsUnknown({
+  question: { id, name, native },
+  onBack,
+}: {
+  question: SourceQuestion;
+  onBack: () => void;
+}) {
+  return (
+    <>
+      <StepHeader title={name} onBack={onBack} />
+      <p className="question-editor__note">
+        {native
+          ? t(
+              "“{name}” is written in SQL and has not been run since its SQL changed. Run it, then choose it here.",
+              { name },
+            )
+          : t(
+              "“{name}” has used up its column names. Save it as a new question, then choose that one here.",
+              { name },
+            )}
+      </p>
+      <Link to="/question/$id" params={{ id }}>
+        {t("Open “{name}”", { name })}
+      </Link>
+    </>
   );
 }
 
@@ -252,20 +289,31 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
   const choicesFor = (entry: ScopeEntry) => {
     const ref = asExpr(entry.ref);
     if (!ref) return [];
-    const field = entry.field ? env.metadata.field(entry.field) : undefined;
     return groupingsFor(
-      {
-        ref,
-        baseType: entry.baseType,
-        semanticType: entry.semanticType,
-        fingerprint: field?.fingerprint,
-      },
+      { ref, baseType: entry.baseType, semanticType: entry.semanticType },
       { supports: env.metadata.supports },
     );
   };
   const [column, setColumn] = useState<ScopeEntry | null>(() =>
     currentColumn && choicesFor(currentColumn).length > 1 ? currentColumn : null,
   );
+
+  /**
+   * The unit leaving it to Novi comes to: the one the answer on screen
+   * took, for the very grouping it was asked, else the one a run would
+   * take, where the page holds all that decides it, else none. Shown beside
+   * the choice, not in the words a search reads: typing "Month" finds the
+   * month.
+   */
+  const automaticUnitOf = (expr: Expr) => {
+    if (!isAutomatic(expr)) return undefined;
+    const { provider } = env.metadata;
+    const answered =
+      at && current && sameExpr(current.expr, expr)
+        ? unitsTaken(resolve(env.query, provider, env.context), env.answer)(at)
+        : undefined;
+    return answered ?? unitNow(env.query, { stage, index: at?.index }, expr, provider, env.context);
+  };
 
   const commit = (expr: Expr) => {
     env.apply((query) =>
@@ -283,7 +331,7 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
       end: (entry) => {
         const options = choicesFor(entry);
         if (options.length < 2) return undefined;
-        // A time says the unit it will take; a number only that more choices follow.
+        // A time says how its unit is chosen; a number only that more choices follow.
         const preferred = options.find((option) => option.preferred);
         return (
           <>
@@ -311,12 +359,16 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
 
   const options = choicesFor(column);
   const preferred = options.findIndex((option) => option.preferred);
-  const choices: Choice[] = options.map((option, index) => ({
-    id: String(index),
-    label: option.label,
-    description: option.preferred ? t("Suggested") : undefined,
-    selected: current !== undefined && sameExpr(current.expr, option.expr),
-  }));
+  const choices: Choice[] = options.map((option, index) => {
+    const unit = automaticUnitOf(option.expr);
+    return {
+      id: String(index),
+      label: option.label,
+      description: option.preferred ? t("Suggested") : undefined,
+      selected: current !== undefined && sameExpr(current.expr, option.expr),
+      end: unit && unitWord(unit),
+    };
+  });
   return (
     <>
       <StepHeader title={column.label} onBack={() => setColumn(null)} />
@@ -399,14 +451,14 @@ const LIMITS = [10, 100, 1000];
 export function LimitEditor({ stage, close }: EditorProps) {
   const env = useSentenceEnvironment();
   const current = env.query.stages[stage]?.limit;
-  const [value, setValue] = useState<number | null>(current ?? 10);
+  const [value, setValue] = useState(current ?? 10);
   const commit = (limit: number) => {
     env.apply((query) => setLimit(query, stage, limit));
     close();
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (value !== null && value >= 1) commit(value);
+    if (value >= 1) commit(value);
   };
   return (
     <form className="question-limit" onSubmit={submit}>
@@ -432,14 +484,10 @@ export function LimitEditor({ stage, close }: EditorProps) {
           min={1}
           max={1_000_000}
           integer
+          needed
           autoFocus
         />
-        <Button
-          type="submit"
-          variant="primary"
-          size="compact"
-          disabled={value === null || value < 1}
-        >
+        <Button type="submit" variant="primary" size="compact" disabled={value < 1}>
           {current === undefined ? t("Add limit") : t("Update limit")}
         </Button>
       </div>
@@ -457,16 +505,18 @@ export function SourceEditor({ close }: { close: () => void }) {
   const env = useSentenceEnvironment();
   const navigate = useNavigate();
   const readQuestion = useReadQuestion();
+  const queryClient = useQueryClient();
   const attempts = useAttempts();
   const source = env.query.source;
-  const [runFirst, setRunFirst] = useState<{ id: string; name: string } | null>(null);
-  const [problem, setProblem] = useState<string | undefined>();
+  const [unknown, setUnknown] = useState<SourceQuestion | null>(null);
+  // Why a choice was not made, and the choice, where making it again may work.
+  const [problem, setProblem] = useState<{ text: string; retry?: DataOption } | undefined>();
   // The choice being opened: its tables are read before the question changes.
   const [working, setWorking] = useState<DataOption | undefined>();
 
   const choose = async (option: DataOption) => {
     if (option.kind === "question" && !option.question.columnsKnown) {
-      setRunFirst({ id: option.question.id, name: option.question.name });
+      setUnknown(option.question);
       return;
     }
     const attempt = attempts.start();
@@ -482,41 +532,44 @@ export function SourceEditor({ close }: { close: () => void }) {
         await readQuestion(option.question.id);
         next = { type: "question", questionId: option.question.id };
       }
+      // A question untouched since it opened opens on the new table as a new one does, by the
+      // table and the settings as they are now. Any other keeps what it holds, and needs neither.
+      const known =
+        next.type === "table" && env.context.asOpened
+          ? await readOpening(queryClient, env.query.datasourceId, next, attempt.signal)
+          : undefined;
       if (!attempt.current()) return;
       const result = await env.apply(
-        (query, context) => setSource(query, next, context),
+        (query, context) =>
+          setSource(
+            query,
+            next,
+            // By the two answers this choice asked for, whatever the page has read since.
+            known
+              ? {
+                  ...withTables(context, known.tables, query.datasourceId),
+                  opening: known.opening,
+                }
+              : context,
+          ),
         attempt.signal,
       );
       if (!attempt.current() || result === undefined) return;
       setWorking(undefined);
       if (result.refused !== undefined) {
-        setProblem(result.refused);
+        setProblem({ text: result.refused });
         return;
       }
       close();
     } catch (error) {
       if (!attempt.current()) return;
       setWorking(undefined);
-      setProblem(sourceFailure(error, name));
+      const text = sourceFailure(error, name);
+      setProblem(isWithheld(error) ? { text } : { text, retry: option });
     }
   };
 
-  if (runFirst) {
-    return (
-      <>
-        <StepHeader title={runFirst.name} onBack={() => setRunFirst(null)} />
-        <p className="question-editor__note">
-          {t(
-            "“{name}” is written in SQL and has not been run since its SQL changed. Run it, then choose it here.",
-            { name: runFirst.name },
-          )}
-        </p>
-        <Link to="/question/$id" params={{ id: runFirst.id }}>
-          {t("Open “{name}”", { name: runFirst.name })}
-        </Link>
-      </>
-    );
-  }
+  if (unknown) return <ColumnsUnknown question={unknown} onBack={() => setUnknown(null)} />;
   return (
     <>
       <DataList
@@ -534,16 +587,27 @@ export function SourceEditor({ close }: { close: () => void }) {
       />
       {problem ? (
         <p className="question-filter__error" role="alert">
-          {problem}
+          {problem.text}
         </p>
       ) : null}
       <div className="question-editor__aside">
+        {problem?.retry ? (
+          <Button
+            size="compact"
+            variant="secondary"
+            onClick={() => {
+              if (problem.retry) void choose(problem.retry);
+            }}
+          >
+            {t("Retry")}
+          </Button>
+        ) : null}
         <Button
           size="compact"
           variant="quiet"
           onClick={() => {
             close();
-            void navigate({ to: "/question/new", search: {} });
+            void navigate({ to: "/question/new", search: builtFor });
           }}
         >
           {t("Start over with other data")}

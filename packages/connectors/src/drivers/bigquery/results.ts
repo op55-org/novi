@@ -1,8 +1,8 @@
 import { NoviError } from "@novi/core";
 import type { RunRoom } from "../../room.ts";
 import type { JobRun, Opened } from "./job.ts";
-import { answerOf, countOf, type JsonObject, listOf, textOf, UnreadableAnswer } from "./json.ts";
-import type { PageReader } from "./rows.ts";
+import { countOf, type JsonObject, listOf, textOf, UnreadableAnswer } from "./json.ts";
+import type { Page } from "./rows.ts";
 import { PageTokens } from "./tokens.ts";
 import { type Field, readFields } from "./types.ts";
 
@@ -30,7 +30,7 @@ export class ResultPages {
   #total: number | undefined;
   readonly #tokens = new PageTokens();
   /** The page whose rows are being read. */
-  #page: PageReader | null = null;
+  #page: Page | null = null;
   /** The token of the next page; null past the last. */
   #next: string | null = null;
   #read = 0;
@@ -97,15 +97,15 @@ export class ResultPages {
     if (page === null) this.#passed(around);
   }
 
-  /** The next row of the page at hand (`PageReader.row`); null once it was read whole. */
-  async row(limit: number): ReturnType<PageReader["row"]> {
+  /** The next row of the page at hand (`Page.row`); null once it was read whole. */
+  async row(limit: number): ReturnType<Page["row"]> {
     const page = this.#page;
     if (page === null) return null;
     const text = await page.row(limit);
     if (text === null) {
+      const around = await page.rest();
       this.#page = null;
       this.#job.passed();
-      const around = answerOf(page.envelope());
       this.#check(around, true);
       this.#passed(around);
     } else if (typeof text === "string") {

@@ -7,26 +7,32 @@ import { describe, expect, it } from "vitest";
  * Every transaction the server writes in is made by `transaction`
  * (`db/transactions.ts`), which runs it again when the database gave it up
  * for another and answers "try again" past its tries. A transaction made
- * any other way is one of these, one each, for its reason; a new one is
- * added here with its own, or made through `transaction`.
+ * any other way is one of these, each for its reason; a new one is added
+ * here with its own, or made through `transaction`.
  */
-const MADE_ELSEWHERE: Record<string, string> = {
-  // The one place, and the database's own: migrations, and the release check of every one.
-  "src/db/transactions.ts": "it is the place",
-  "src/db/database.ts": "migrations run once, under the migration lock; the fence wraps every one",
+const MADE_ELSEWHERE: Record<string, readonly string[]> = {
+  // The one place, and the database's own: migrations, and a pool's transaction itself.
+  "src/db/transactions.ts": ["it is the place"],
+  "src/db/database.ts": [
+    "migrations run once, under the migration lock; the fence wraps every one",
+    "a pool's transaction itself, on a connection it gives back: what `transaction` calls",
+  ],
   // Reads at repeatable read, read only: of one moment, and never given up for another.
-  "src/access/grants.ts": "a read-only snapshot of grants",
-  "src/agents/settings.ts": "a read-only snapshot of agents' settings",
-  "src/sharing/manage.ts":
+  "src/access/grants.ts": ["a read-only snapshot of grants"],
+  "src/agents/settings.ts": ["a read-only snapshot of agents' settings"],
+  "src/content/deletion.ts": ["a read-only account of what a deletion would take"],
+  "src/identity/removal.ts": ["a read-only account of what removing a person would end"],
+  "src/sharing/manage.ts": [
     "a read-only preview of a publication and the changes since its last version",
-  "src/services/settings.ts": "a read-only snapshot of instance settings",
-  "src/identity/requirement.ts": "a read-only snapshot of sign-in settings",
-  "src/identity/sign-in-providers.ts": "a read-only snapshot of what a provider's removal takes",
+  ],
+  "src/services/settings.ts": ["a read-only snapshot of instance settings"],
+  "src/identity/requirement.ts": ["a read-only snapshot of sign-in settings"],
+  "src/identity/sign-in-providers.ts": ["a read-only snapshot of what a provider's removal takes"],
   // Within the caller's transaction (a savepoint when the executor is one), reading only.
-  "src/identity/admission.ts": "reads within the executor it is given",
+  "src/identity/admission.ts": ["reads within the executor it is given"],
   // What it writes, it also holds in this server's memory: given up, its catch decides what
   // is held, and the next balance writes it again.
-  "src/pipeline/shares.ts": "a balance changes what this server holds as it writes",
+  "src/pipeline/shares.ts": ["a balance changes what this server holds as it writes"],
 };
 
 const SRC = fileURLToPath(new URL("../src", import.meta.url));
@@ -51,8 +57,8 @@ describe("write transactions", () => {
     }
     expect(Object.fromEntries([...direct].sort())).toEqual(
       Object.fromEntries(
-        Object.keys(MADE_ELSEWHERE)
-          .map((path) => [path, 1])
+        Object.entries(MADE_ELSEWHERE)
+          .map(([path, reasons]) => [path, reasons.length])
           .sort(),
       ),
     );

@@ -1066,9 +1066,21 @@ export const influxdb: Dialect = {
   limit: limitClause,
   offset: offsetClause,
   keyTypes: [
-    { baseType: "integer", pattern: "U?Int64", group: "same", identical: true },
-    { baseType: "string", pattern: "Utf8|Dictionary\\(Int32, Utf8\\)", group: "text", text: true },
-    { baseType: "boolean", pattern: "Boolean", group: "flag" },
+    {
+      baseType: "integer",
+      keepsKeyOnTransfer: true,
+      pattern: "U?Int64",
+      group: "same",
+      identical: true,
+    },
+    {
+      baseType: "string",
+      keepsKeyOnTransfer: true,
+      pattern: "Utf8|Dictionary\\(Int32, Utf8\\)",
+      group: "text",
+      text: true,
+    },
+    { baseType: "boolean", keepsKeyOnTransfer: true, pattern: "Boolean", group: "flag" },
     { baseType: "date", pattern: "Utf8", group: "day" },
     {
       baseType: "datetime",

@@ -80,9 +80,11 @@
   background: var(--danger-wash);
 }
 
+/* A choice's name, and what is said of it under it: text to be read, however long a run it holds. */
 .ui-item__label {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ui-item__description {

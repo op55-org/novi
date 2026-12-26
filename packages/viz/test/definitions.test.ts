@@ -256,6 +256,8 @@ describe("a picker", () => {
     const pickers: Record<string, readonly string[] | undefined> = {
       scatter: undefined,
       boxplot: undefined,
+      violin: undefined,
+      density: undefined,
       table: ["bars"],
     };
     for (const [type, only] of Object.entries(pickers)) {

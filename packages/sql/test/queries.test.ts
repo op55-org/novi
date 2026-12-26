@@ -148,6 +148,19 @@ forEachEngine(({ engines, it }) => {
   });
 
   describe("stages", () => {
+    it("counts the rows under custom columns no output reads", async () => {
+      const rows = await everywhere(engines, (engine) =>
+        tableQuery(engine, "orders", {
+          custom: [
+            { name: "twice", expr: call("*", [col("quantity"), lit(2)]) },
+            { name: "again", expr: call("+", [custom("twice"), lit(1)]) },
+          ],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        }),
+      );
+      expect(rows).toEqual([[8]]);
+    });
+
     it("filters and sorts a summary in a later stage", async () => {
       const rows = await everywhere(engines, (engine) =>
         tableQuery(

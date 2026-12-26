@@ -17,19 +17,14 @@ const ALLOWED = {
   "packages/viz": ["@novi/core"],
   "apps/server": ["@novi/core", "@novi/query", "@novi/sql", "@novi/connectors", "@novi/viz"],
   "apps/web": ["@novi/core", "@novi/query", "@novi/viz"],
+  "apps/docs": [],
 };
 
 /**
- * What a package's tests may read, by path, of another's tests: the
- * drivers' client for an engine only an account can run, so that the
- * compiler's tests send and read values as people's questions do, and the
- * stand-ins for such an engine's service, so that the server's tests read
- * what a service says as it is kept and told.
+ * What the tests of every package may share: the servers and warehouses they
+ * run on, which their Vitest configurations name too.
  */
-const TESTS_READ = {
-  "packages/sql": ["packages/connectors/test/support"],
-  "apps/server": ["packages/connectors/test/support"],
-};
+const TEST_SERVERS = /^scripts\/[\w-]+-test-[\w-]+\.(?:mjs|ts)$/;
 
 /** Packages that must run in a browser: no Node built-ins. */
 const ISOMORPHIC = ["packages/core", "packages/query", "packages/viz"];
@@ -70,10 +65,8 @@ for (const [pkg, allowed] of Object.entries(ALLOWED)) {
         }
       } else if (specifier.startsWith(".")) {
         const target = resolve(dirname(file), specifier);
-        const inTests = relative(dir, file).startsWith("test/");
-        const shared = inTests ? (TESTS_READ[pkg] ?? []) : [];
-        if (shared.some((path) => target.startsWith(`${join(root, path)}/`))) continue;
-        if (!target.startsWith(`${dir}/`) && target !== dir) {
+        const shared = !inSource && TEST_SERVERS.test(relative(root, target));
+        if (!target.startsWith(`${dir}/`) && target !== dir && !shared) {
           problems.push(`${where}, a file outside ${pkg}; import the package by name.`);
         }
       } else if (inSource && ISOMORPHIC.includes(pkg) && specifier.startsWith("node:")) {

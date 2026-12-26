@@ -1,4 +1,4 @@
-import { type ClickedValue, isNoviError, newId } from "@novi/core";
+import { type ClickedValue, isNoviError, newId, type ResultSet } from "@novi/core";
 import type { VisualizationRegistry } from "@novi/viz";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -28,7 +28,7 @@ import {
   NoAccess,
   useToast,
 } from "../../../ui/index.ts";
-import { RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
+import { DownloadNotices, RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
 import {
   pictureEntries,
   useVisualizationRegistry,
@@ -37,7 +37,7 @@ import {
   type VisualizationPicture,
   type VisualizationRun,
 } from "../../visualization/index.ts";
-import { useDashboard } from "../context.ts";
+import { type MayEdit, useDashboard } from "../context.ts";
 import { cardTitle, type QuestionCard as QuestionCardData, takesClicks } from "../document.ts";
 import { type Box, MIN_SIZES } from "../layout.ts";
 import type { CardRunState } from "../runs.ts";
@@ -62,6 +62,27 @@ export interface QuestionCardProps {
   onPlace: (id: string, box: Box) => void;
 }
 
+/**
+ * The menu's way to change the card's question: the entry on a yes, a line
+ * saying why not on a no, and until it is known a line saying that, or, of
+ * a check that failed, one that asks again.
+ */
+function editEntries(may: MayEdit, edit: () => void): MenuEntry[] {
+  switch (may.answer) {
+    case "yes":
+      return [{ label: t("Edit question"), icon: <SquarePen aria-hidden />, onSelect: edit }];
+    case "no":
+      return [{ kind: "label", label: may.why }];
+    case "asking":
+      return [{ kind: "label", label: t("Checking whether you can edit this question…") }];
+    case "failed":
+      return [
+        { kind: "label", label: t("Novi could not check whether you can edit this question.") },
+        { label: t("Check again"), icon: <RotateCw aria-hidden />, onSelect: may.askAgain },
+      ];
+  }
+}
+
 /** A card not asked for yet: its skeleton, and nothing busy. */
 const WAITING: VisualizationRun = { status: "waiting" };
 
@@ -75,6 +96,8 @@ export interface CardAnswer {
   title: string;
   visualization: CardQuestionVisualization;
   run: VisualizationRun;
+  /** The result on screen, by which what is said of its downloads knows it; null while there is none. */
+  result: ResultSet | null;
   /** The type to draw: the question's, or what an automatic one will be before its answer. */
   type: string;
   /**
@@ -124,6 +147,7 @@ export function cardAnswer(
     title: cardTitle(card) ?? question.name,
     visualization,
     run,
+    result: result ?? null,
     type,
     outOfDate,
     // A wire the person may not make names its filter, in the save's words: the card says them.
@@ -151,7 +175,7 @@ export const QuestionCard = memo(function QuestionCard({
   planned,
   onPlace,
 }: QuestionCardProps) {
-  const { runner, dispatch, actions, phone } = useDashboard();
+  const { runner, dispatch, actions, phone, downloads, mayEdit } = useDashboard();
   const registry = useVisualizationRegistry();
   const limitLabel = useDownloadLimitLabel();
   const navigate = useNavigate();
@@ -288,6 +312,7 @@ export const QuestionCard = memo(function QuestionCard({
       ),
     );
   } else {
+    const own = question.ownedByDashboard && question.canEdit;
     menu.push(
       { label: t("Change title"), icon: <Pencil aria-hidden />, onSelect: () => setRenaming(true) },
       {
@@ -295,18 +320,7 @@ export const QuestionCard = memo(function QuestionCard({
         icon: <Paintbrush aria-hidden />,
         onSelect: () => actions.openVisualization(card.id),
       },
-      ...(card.question.available &&
-      card.question.ownedByDashboard &&
-      card.question.canEdit &&
-      card.question.queryType === "structured"
-        ? [
-            {
-              label: t("Edit question"),
-              icon: <SquarePen aria-hidden />,
-              onSelect: () => actions.editQuestion(card.id),
-            },
-          ]
-        : []),
+      ...(own ? editEntries(mayEdit(question), () => actions.editQuestion(card.id)) : []),
       {
         label: t("Replace question"),
         icon: <Replace aria-hidden />,
@@ -421,6 +435,7 @@ export const QuestionCard = memo(function QuestionCard({
         stale={outOfDate}
       >
         {body}
+        <DownloadNotices downloads={downloads} answer={answer.result} />
       </CardShell>
       {renaming ? (
         <TitleDialog

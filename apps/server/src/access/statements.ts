@@ -157,16 +157,29 @@ export interface QuestionColumns {
  * What a question reads itself, at the level of `reach`: the tables it
  * reads, each at its own data source (the question's, unless the row
  * names another), or its whole source for SQL.
+ *
+ * A table without a schema is looked for apart from one with a schema, so
+ * that each is a comparison by `=` the database can hash or look up in the
+ * unique index on (source, schema, name). As one comparison that takes
+ * null for equal to null it can do neither, and a list then reads every
+ * table Novi knows again for each question it passes.
  */
 function readsAllowed(reach: DataReach, q: QuestionColumns): SQL {
+  const table = {
+    id: sql`t.id`,
+    datasourceId: sql`t.datasource_id`,
+    schema: sql`t.schema`,
+  };
+  const allowed = (inSchema: SQL) => sql`exists (
+      select 1 from tables t
+      where t.datasource_id = coalesce(r."datasourceId", ${q.datasourceId}) and ${inSchema}
+        and t.name = r."table" and t.active and ${tableAllows(reach, table)})`;
   const read = sql`not exists (
     select 1 from jsonb_to_recordset(${q.readTables})
       as r("datasourceId" uuid, "schema" text, "table" text)
-    where not exists (
-      select 1 from tables t
-      where t.datasource_id = coalesce(r."datasourceId", ${q.datasourceId}) and t.active
-        and t.schema is not distinct from r."schema" and t.name = r."table"
-        and ${tableAllows(reach, { id: sql`t.id`, datasourceId: sql`t.datasource_id`, schema: sql`t.schema` })}))`;
+    where not (case when r."schema" is null
+      then ${allowed(sql`t.schema is null`)}
+      else ${allowed(sql`t.schema = r."schema"`)} end))`;
   return sql`(case when ${q.queryType} = 'native' then ${nativeAllows(reach, q.datasourceId)} else ${read} end)`;
 }
 

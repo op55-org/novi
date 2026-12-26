@@ -1,3 +1,4 @@
+import { typeRefusal } from "../type-words.ts";
 import { familyOf } from "../types.ts";
 import { argAt, define, param } from "./define.ts";
 import type { CallInfo, FunctionDef } from "./registry.ts";
@@ -9,14 +10,12 @@ const ALL_FAMILIES = ["number", "string", "temporal", "boolean"] as const;
 const ORDERED_FAMILIES = ["number", "temporal"] as const;
 
 /** Equality needs values the database can compare: not JSON or bytes. */
-function comparable(call: CallInfo): string | undefined {
-  const family = familyOf(call.args[0]?.type ?? "unknown");
-  const type = call.args[0]?.type;
-  if (family === "other" && type !== "time") {
-    return "Values of this kind cannot be compared: compare numbers, text, times, or conditions.";
-  }
-  return undefined;
-}
+const comparable =
+  (displayName: string) =>
+  ({ args: [value] }: CallInfo): string | undefined =>
+    value && familyOf(value.type) === "other" && value.type !== "time"
+      ? typeRefusal(displayName, "a number, text, a time, or a condition", value)
+      : undefined;
 
 function comparison(
   name: string,
@@ -32,6 +31,7 @@ function comparison(
     description: `Whether the first value ${label} the second; false when either is missing.`,
     params: [param("value", "ordered"), param("other", "same")],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
     operator: { families: ORDERED_FAMILIES, label, temporalLabel, values: "one" },
     format: ([a, b]) => `${a} ${symbol} ${b}`,
@@ -47,8 +47,9 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
       "Whether two values are equal; false when either is missing. Equal to the missing value means is missing.",
     params: [param("value", "any"), param("other", "same")],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
-    check: comparable,
+    check: comparable("Is"),
     operator: { families: ALL_FAMILIES, label: "is", temporalLabel: "is on", values: "one" },
     format: ([a, b]) => `${a} = ${b}`,
   }),
@@ -60,8 +61,9 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
       "Whether two values differ; true when either is missing. Not equal to the missing value means is not missing.",
     params: [param("value", "any"), param("other", "same")],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
-    check: comparable,
+    check: comparable("Is not"),
     operator: {
       families: ALL_FAMILIES,
       label: "is not",
@@ -82,6 +84,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
       "Whether a value lies between two others, both included; false when any is missing.",
     params: [param("value", "ordered"), param("low", "same"), param("high", "same")],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
     operator: { families: ORDERED_FAMILIES, label: "is between", values: "two" },
     expand: (call, build) => {
@@ -99,8 +102,9 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
       "Whether a value equals one of a list; a missing value matches only the missing value in the list. With an empty list, no row matches.",
     params: [param("value", "any"), param("values", "same", { variadic: true })],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
-    check: comparable,
+    check: comparable("Is one of"),
     operator: { families: ALL_FAMILIES, label: "is one of", values: "list" },
     format: ([a, ...values]) => `${a} in (${values.join(", ")})`,
   }),
@@ -112,8 +116,9 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
       "Whether a value equals none of a list; a missing value does, unless the list holds the missing value. With an empty list, every row matches.",
     params: [param("value", "any"), param("values", "same", { variadic: true })],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
-    check: comparable,
+    check: comparable("Is none of"),
     operator: { families: ALL_FAMILIES, label: "is none of", values: "list" },
     expand: (call, build) => build.call("not", [build.call("in", call.args)]),
     expandsTo: ["not", "in"],
@@ -121,22 +126,26 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
   }),
   define({
     name: "is-null",
+    presence: true,
     category: "comparison",
     displayName: "Is missing",
     description: "Whether a value is missing.",
     params: [param("value", "any")],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
     operator: { families: ALL_FAMILIES, label: "is missing", values: "none" },
     format: ([a]) => `${a} is missing`,
   }),
   define({
     name: "not-null",
+    presence: true,
     category: "comparison",
     displayName: "Is not missing",
     description: "Whether a value is present.",
     params: [param("value", "any")],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
     operator: { families: ALL_FAMILIES, label: "is not missing", values: "none" },
     format: ([a]) => `${a} is not missing`,
@@ -148,6 +157,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     description: "Whether text is missing or has no characters.",
     params: [param("value", "string")],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
     operator: { families: ["string"], label: "is empty", values: "none" },
     expand: (call, build) => {
@@ -167,6 +177,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     description: "Whether text is present and has at least one character.",
     params: [param("value", "string")],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
     operator: { families: ["string"], label: "is not empty", values: "none" },
     expand: (call, build) => {
@@ -189,6 +200,7 @@ export const LOGIC_FUNCTIONS: FunctionDef[] = [
     description: "Whether every condition holds.",
     params: [param("conditions", "boolean", { variadic: true, minRepeat: 1 })],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
     format: (args) => args.join(" and "),
   }),
@@ -199,6 +211,7 @@ export const LOGIC_FUNCTIONS: FunctionDef[] = [
     description: "Whether any condition holds.",
     params: [param("conditions", "boolean", { variadic: true, minRepeat: 1 })],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
     format: (args) => args.join(" or "),
   }),
@@ -209,6 +222,7 @@ export const LOGIC_FUNCTIONS: FunctionDef[] = [
     description: "Whether a condition does not hold: true where it is false or missing.",
     params: [param("condition", "boolean")],
     returns: "boolean",
+    valueArguments: "none",
     missing: "never",
     format: ([a]) => `not ${a}`,
   }),

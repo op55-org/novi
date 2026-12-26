@@ -4,12 +4,12 @@ import {
   openAccount,
   type TestAccount,
   type TestAccountOptions,
-} from "./support/bigquery-account.ts";
-import { BigqueryStandIn } from "./support/bigquery-standin.ts";
+} from "../../../scripts/bigquery-test-account.ts";
+import { BigqueryStandIn } from "../../../scripts/bigquery-test-service.ts";
 
 /**
  * The client the live tests of BigQuery work through
- * (`support/bigquery-account.ts`), on the stand-in: it makes and drops
+ * (`scripts/bigquery-test-account.ts`), on the stand-in: it makes and drops
  * datasets in somebody's project, so what it may drop is tested before it
  * has one.
  */

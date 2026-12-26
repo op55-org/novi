@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineRoute } from "../route.ts";
-import { jsonSchema, timeZoneSchema, weekStartSchema } from "../types.ts";
+import { jsonSchema, timeUnitSchema, timeZoneSchema, weekStartSchema } from "../types.ts";
 import { baseMapSchema } from "./base-map.ts";
 import { entityNameSchema } from "./common.ts";
 
@@ -21,6 +21,51 @@ export const auditKeptDaysSchema = z
   .max(MAX_KEPT_DAYS)
   .nullable();
 
+/** What the trash is offered to keep things for when an administrator has it empty itself. */
+export const SUGGESTED_TRASH_KEPT_DAYS = 30;
+/**
+ * How many days something stays in the trash before Novi deletes it for
+ * good; null, as a new installation starts, for as long as nobody deletes it.
+ */
+export const trashKeptDaysSchema = z.number().int().min(1).max(MAX_KEPT_DAYS).nullable();
+
+/** The units of the period a large table opens on: the builder's own, of a day or longer. */
+const largeTableUnitSchema = timeUnitSchema.exclude(["minute", "hour"]);
+
+/**
+ * The most of each unit a large table opens on: about a hundred years, and
+ * of days as many as a relative period may hold. A period of any of them
+ * starts after 1900, the first year every engine holds a date and time of
+ * (ClickHouse's begin there), so a question that opens on it runs.
+ */
+export const LARGE_TABLE_PERIOD_LIMITS: {
+  readonly [U in z.infer<typeof largeTableUnitSchema>]: number;
+} = { day: 10_000, week: 5_200, month: 1_200, quarter: 400, year: 100 };
+
+/**
+ * How many rows a table has, by its engine's estimate, before Novi counts
+ * it as large; null counts none.
+ */
+export const largeTableRowsSchema = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).nullable();
+
+/**
+ * The period a question started on a large table opens on: this many whole
+ * units before the current one, and the current one, so it stays recent.
+ * Each unit has its own limit (`LARGE_TABLE_PERIOD_LIMITS`).
+ */
+export const largeTablePeriodSchema = z
+  .strictObject({ amount: z.number().int().min(1), unit: largeTableUnitSchema })
+  .superRefine(({ amount, unit }, context) => {
+    const limit = LARGE_TABLE_PERIOD_LIMITS[unit];
+    if (amount <= limit) return;
+    context.addIssue({
+      code: "custom",
+      path: ["amount"],
+      message: `At most ${limit} ${unit}s.`,
+    });
+  });
+export type LargeTablePeriod = z.infer<typeof largeTablePeriodSchema>;
+
 export const instanceSettingsSchema = z.strictObject({
   /** The base map offered to every viewer, off when null. */
   baseMap: baseMapSchema.nullable(),
@@ -34,6 +79,15 @@ export const instanceSettingsSchema = z.strictObject({
   runsKeptDays: runsKeptDaysSchema,
   /** Days an event of the audit trail is kept; null keeps all of it. */
   auditKeptDays: auditKeptDaysSchema,
+  /** Days something stays in the trash before it is deleted for good; null keeps everything. */
+  trashKeptDays: trashKeptDaysSchema,
+  /**
+   * The rows from which a table is large; null when none is (see `newQuery`
+   * in `@novi/query`). Only administrators read it (`settingsReadSchema`).
+   */
+  largeTableRows: largeTableRowsSchema,
+  /** The period a question started on a large table opens on. */
+  largeTablePeriod: largeTablePeriodSchema,
 });
 export type InstanceSettings = z.infer<typeof instanceSettingsSchema>;
 
@@ -50,6 +104,9 @@ export const INSTANCE_SETTING_SECRETS: { readonly [K in keyof InstanceSettings]:
   weekStart: false,
   runsKeptDays: false,
   auditKeptDays: false,
+  trashKeptDays: false,
+  largeTableRows: false,
+  largeTablePeriod: false,
 };
 
 /**
@@ -81,6 +138,13 @@ export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
   weekStart: 1,
   runsKeptDays: 90,
   auditKeptDays: 730,
+  trashKeptDays: null,
+  // Reading ten million rows whole takes the slowest engine measured a second or two
+  // (docs/architecture.md, "Proving it"); past that, opening a table is worth a period.
+  largeTableRows: 10_000_000,
+  // Long enough to show weeks and a month-end. Its 31 days are in one to three of the partitions
+  // of a table kept by month: all in July on the 31st, and from 30 January on 1 March.
+  largeTablePeriod: { amount: 30, unit: "day" },
 };
 
 /**
@@ -90,6 +154,12 @@ export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
 export const instanceLimitsSchema = z.strictObject({
   /** The most rows a download writes. */
   downloadRows: z.number().int().min(1),
+  /** About the most bytes a download reads of its answer. */
+  downloadBytes: z.number().int().min(1),
+  /** About the most bytes one row of a download holds: its file ends before a larger one. */
+  downloadRowBytes: z.number().int().min(1),
+  /** How long a download may take, in milliseconds: past it, its file breaks. */
+  downloadMs: z.number().int().min(1),
   /**
    * The most values (rows times columns) the inputs of one question over
    * several data sources hand, together, to the step that combines them.
@@ -102,14 +172,31 @@ export type InstanceLimits = z.infer<typeof instanceLimitsSchema>;
  * The settings with the revision an update must name, and the server's
  * limits. Every update raises the revision; an update naming an older one
  * is refused with `conflict`, so two administrators cannot silently undo
- * each other's changes.
+ * each other's changes. An administrator's to read: anyone else reads
+ * `settingsReadSchema`.
  */
-export const settingsReadSchema = z.strictObject({
+export const settingsAdministeredSchema = z.strictObject({
   ...instanceSettingsSchema.shape,
   revision: z.number().int().min(0),
   limits: instanceLimitsSchema,
 });
+export type SettingsAdministered = z.infer<typeof settingsAdministeredSchema>;
+
+/**
+ * The settings as everyone who is signed in reads them: without the rows
+ * from which a table is large, which would say how many rows a table has
+ * to people who are told only that it is large (`TableMetadata.large`).
+ */
+export const settingsReadSchema = settingsAdministeredSchema.omit({ largeTableRows: true });
 export type SettingsRead = z.infer<typeof settingsReadSchema>;
+
+/** What everyone reads of the settings an administrator reads. */
+export function settingsForEveryone({
+  largeTableRows: _administrators,
+  ...read
+}: SettingsAdministered): SettingsRead {
+  return read;
+}
 
 export const settingsRoutes = {
   baseMap: defineRoute({
@@ -124,7 +211,22 @@ export const settingsRoutes = {
     path: "/api/v1/settings",
     response: settingsReadSchema,
     summary:
-      "The instance's settings, with the revision they are at, and the limits the server holds work to.",
+      "The instance's settings, but those only administrators read, with the revision they are at, and the limits the server holds work to.",
+  }),
+  administer: defineRoute({
+    method: "GET",
+    path: "/api/v1/settings/all",
+    access: "admin",
+    response: settingsAdministeredSchema,
+    summary:
+      "Every setting of the instance, for changing them, with the revision they are at, and the limits the server holds work to.",
+  }),
+  release: defineRoute({
+    method: "GET",
+    path: "/api/v1/settings/release",
+    access: "admin",
+    response: z.strictObject({ release: z.string() }),
+    summary: "Which release of Novi the server that answers is.",
   }),
   update: defineRoute({
     method: "PATCH",
@@ -139,8 +241,11 @@ export const settingsRoutes = {
       weekStart: weekStartSchema.optional(),
       runsKeptDays: runsKeptDaysSchema.optional(),
       auditKeptDays: auditKeptDaysSchema.optional(),
+      trashKeptDays: trashKeptDaysSchema.optional(),
+      largeTableRows: largeTableRowsSchema.optional(),
+      largeTablePeriod: largeTablePeriodSchema.optional(),
     }),
-    response: settingsReadSchema,
+    response: settingsAdministeredSchema,
     summary:
       "Changes the settings given, leaving the others. Refused with `conflict` when someone changed them since `revision`.",
   }),

@@ -1,24 +1,27 @@
 import { readQuestionInput, readQuestionOutput } from "@novi/core";
+import { querySentence } from "../../content/query-sentence.ts";
 import { getQuestion } from "../../content/questions.ts";
 import { authorizeOnly } from "../../pipeline/run.ts";
 import { scopeFor } from "../../pipeline/scope.ts";
-import { appLink, resolvedSentence, toolColumn } from "../answers.ts";
+import { appLink, toolColumn } from "../answers.ts";
 import { defineTool, type ToolContext } from "../registry.ts";
 
 /** What a saved question asks, in the product's words; null when it does not resolve. */
 async function sentenceOf(context: ToolContext, questionId: string): Promise<string | null> {
   try {
+    const scope = scopeFor(context.services, context.checker);
     const graph = await authorizeOnly(
       {
         services: context.services,
         subject: context.subject,
-        scope: scopeFor(context.services, context.checker),
+        scope,
         signal: context.signal,
         now: context.now,
       },
       { kind: "question", origin: "saved", source: { type: "question", questionId } },
     );
-    return graph.root.resolved ? resolvedSentence(graph.root.resolved) : null;
+    const { query, resolved } = graph.root;
+    return querySentence(context.services, graph, query, resolved, await scope.settings());
   } catch {
     return null;
   }

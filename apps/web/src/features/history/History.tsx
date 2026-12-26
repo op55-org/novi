@@ -36,11 +36,11 @@ interface Props {
   preview: (version: PastVersion, check: () => void) => ReactNode;
 }
 
-function Made({ entry }: { entry: Pick<HistoryEntry, "by" | "at"> }) {
+function Made({ entry }: { entry: Pick<HistoryEntry, "by" | "at" | "automatic"> }) {
   const exact = formatDateTime(entry.at);
   return (
     <span className="history-made">
-      {entry.by?.name ?? t("Former member")} ·{" "}
+      {entry.by?.name ?? (entry.automatic ? t("Novi") : t("Former member"))} ·{" "}
       <time dateTime={entry.at} title={exact}>
         <span aria-hidden>{formatRelative(entry.at)}</span>
         <span className="visually-hidden">{exact}</span>

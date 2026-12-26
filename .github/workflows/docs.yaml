@@ -1,0 +1,78 @@
+# Checks and builds the documentation site and, once it is switched on,
+# publishes it to this repository's GitHub Pages: apps/docs/README.md,
+# "Publishing", says what to set first. It names no account: the site's path
+# comes from the repository's Pages settings and links into the repository
+# from the run's own context, so a fork publishes its own.
+#
+# Each action is a commit, its tag beside it: a tag can be moved to other
+# code, and this job may write to Pages. To take a new version, look its
+# commit up (`git ls-remote <repository> refs/tags/<tag>`) and change both.
+name: Documentation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/**
+      - apps/docs/**
+      - scripts/docs-reference.mjs
+      - scripts/docs/**
+      - .github/workflows/docs.yaml
+      - pnpm-lock.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, and the last one wins: a site half replaced is never published.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # configure-pages reads the site's settings, and turns nothing on.
+      pages: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+      # The version is package.json's packageManager.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile
+      # Dead links, commands and settings that are gone, and a reference that is out of date.
+      - run: pnpm --filter @novi/docs test
+      # A site built for one path after another must not keep the first one's addresses.
+      - run: pnpm docs:bases
+      # Its base_path is the path the site is served under: empty at the root of a host.
+      - id: pages
+        if: vars.DOCS_PUBLISH == 'true'
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+      - run: pnpm docs:build
+        env:
+          NOVI_DOCS_BASE: ${{ steps.pages.outputs.base_path }}
+          NOVI_DOCS_REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+          NOVI_DOCS_BRANCH: ${{ github.ref_name }}
+      - if: vars.DOCS_PUBLISH == 'true'
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
+        with:
+          path: apps/docs/dist/site
+
+  publish:
+    needs: build
+    # A run started by hand can be of any branch: only main is published.
+    if: vars.DOCS_PUBLISH == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.published.outputs.page_url }}
+    steps:
+      - id: published
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

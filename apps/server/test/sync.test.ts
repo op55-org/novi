@@ -604,7 +604,7 @@ describe("a table the listing cannot read", () => {
     if (!status) throw new Error("a.t2 has a status.");
     await admin.ok(metadataRoutes.updateTable, {
       params: { id: table.id },
-      body: { displayName: "Second", visible: false },
+      body: { expected: table, displayName: "Second", visible: false },
     });
     await admin.ok(metadataRoutes.updateField, {
       params: { id: status.id },
@@ -855,13 +855,15 @@ describe("a table the listing cannot read", () => {
     expect(said).toMatch(/^13 tables could not be read\. /);
     expect(said.match(/"c\.t\d\d": /g)).toHaveLength(10);
     expect(said).toMatch(/ · and 3 more\.$/);
-    expect(said).toContain(`"c.t10": Unlike any other: ${"é".repeat(182)}… · "c.t11"`);
+    expect(said).toContain(`"c.t10": Unlike any\uFFFD other: ${"é".repeat(181)}… · "c.t11"`);
     // The table's own page has all of it.
-    expect((await described(admin, id, "c", "t22")).unreadReason).toBe(long.replace("\0", ""));
+    expect((await described(admin, id, "c", "t22")).unreadReason).toBe(
+      long.replace("\0", "\uFFFD"),
+    );
     expect(server.logs.lines).toContainEqual(
       expect.objectContaining({ msg: "Synced a data source.", tables: 6, unread: 13 }),
     );
-    expect(JSON.stringify(server.logs.lines)).not.toContain("any other");
+    expect(JSON.stringify(server.logs.lines)).not.toContain("Unlike any");
     expect(JSON.stringify(server.logs.lines)).not.toContain("ééé");
   });
 

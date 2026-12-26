@@ -55,7 +55,9 @@ function describeClick(event: VisualizationClickEvent): string {
     .map((value) =>
       "value" in value
         ? `${value.column} = ${JSON.stringify(value.value)}`
-        : `${value.column} in [${String(value.from)}, ${String(value.to)})`,
+        : "from" in value
+          ? `${value.column} in [${String(value.from)}, ${String(value.to)})`
+          : `${value.column} of ${value.of.length} groups`,
     )
     .join(", ");
   const { x, y, width, height } = event.anchor;

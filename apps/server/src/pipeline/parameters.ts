@@ -3,7 +3,6 @@ import {
   type NativeQuery,
   NoviError,
   type Parameter,
-  type ParameterTarget,
   type ParameterValues,
   type Query,
 } from "@novi/core";
@@ -13,6 +12,7 @@ import {
   hasValue,
   type ParameterWiring,
   parameterFilter,
+  parameterValue,
 } from "@novi/query";
 
 /**
@@ -24,8 +24,10 @@ import {
  * - A required filter (or tag) with no value and no default refuses the run
  *   (`missing`), after it is authorized.
  * - A filter with a value whose wire no longer fits the question (a tag it
- *   no longer has, a column of a query that is now SQL, a step or column it
- *   no longer has) refuses the run: it never runs unfiltered. A wire whose
+ *   no longer has or that compares otherwise, a column of a query that is
+ *   now SQL, a step or column it no longer has, a column of another type
+ *   now) refuses the run: it never runs unfiltered, nor as another
+ *   comparison. A wire whose
  *   filter has no value filters nothing, so it does not stop the card.
  */
 
@@ -47,10 +49,6 @@ export interface Bound {
    */
   missing: NoviError | null;
 }
-
-/** The value a wired filter applies: the one given, else its default. */
-const appliedValue = (parameter: Parameter, values: ParameterValues) =>
-  values[parameter.id] ?? parameter.default ?? null;
 
 /** A refusal about one dashboard filter. */
 function aboutFilter(
@@ -75,16 +73,15 @@ export const staleWire = (parameter: Parameter): NoviError =>
     parameter,
   );
 
-/** A target as one string: the same for the same tag, or the same column at the same step. */
-export function targetKey(target: ParameterTarget): string {
-  if (target.type === "tag") return JSON.stringify(["tag", target.name]);
-  const column = target.column;
-  return JSON.stringify(
-    column.type === "custom"
-      ? ["custom", target.stage, column.name]
-      : ["column", target.stage, column.name, column.join ?? null, column.via ?? null],
+/** The refusal of a run whose filter is wired to a field that is there and is of another type than its value. */
+export const mismatchedWire = (parameter: Parameter, why: string): NoviError =>
+  aboutFilter(
+    "invalid-query",
+    `The filter “${parameter.name}” does not fit this question. ${why}`,
+    parameter,
   );
-}
+
+export { targetKey } from "@novi/core";
 
 /** Binds a run's values: through `wiring` when it has one, else as a SQL question's tag values. */
 export function bindValues(
@@ -118,7 +115,7 @@ function bindWiring(
 ): Bound {
   let missing: NoviError | null = null;
   for (const { parameter, target } of wiring) {
-    if (!hasValue(appliedValue(parameter, values))) {
+    if (!hasValue(parameterValue(parameter, values))) {
       if (parameter.required && missing === null) {
         missing = aboutFilter("invalid-request", `${parameter.name} needs a value.`, parameter);
       }
@@ -155,7 +152,7 @@ function bindWiring(
       if (target.type !== "column") continue;
       const count = counts[target.stage];
       if (count === undefined) continue;
-      const filter = parameterFilter(parameter, target.column, appliedValue(parameter, values));
+      const filter = parameterFilter(parameter, target.column, parameterValue(parameter, values));
       if (filter === null || "error" in filter) continue;
       filters.set(`stages[${target.stage}].filters[${count}]`, parameter);
       counts[target.stage] = count + 1;

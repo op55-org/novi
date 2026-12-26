@@ -22,7 +22,7 @@ import {
   secretKeys,
 } from "@novi/core";
 import { accessFor } from "../access/checker.ts";
-import { createOutbound } from "../identity/outbound.ts";
+import { outboundFor } from "../identity/outbound.ts";
 import { takeAttempt } from "../identity/rate-limit.ts";
 import { configOf, findProvider } from "../identity/sign-in-providers.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -67,7 +67,7 @@ const unknownList = () => new NoviError("invalid-request", "This form does not o
 
 /** Only a list the form actually offers can send a request, with the rest of the form still unfinished. */
 function checkList(form: FormSpec, config: FormValue, list: string, schemas?: FormList): void {
-  checkFormValue(form, config, new Set(), true);
+  checkFormValue(form, config, {}, true);
   const offered = offeredFormList(form, list, config, schemas);
   if (!offered) throw unknownList();
   if (!canListChoices(form, offered, config)) {
@@ -92,7 +92,7 @@ function forList(service: SyncedContext, request: Request): SyncedContext {
 async function prepare(services: Services, { owner, settings, list }: Input) {
   const saved = owner.saved;
   if (owner.kind === "provider") {
-    const kind = services.signIn.redirect(owner.type);
+    const kind = services.signIn.kind(owner.type);
     const read = kind?.listChoices;
     if (!kind || !read) throw unknownList();
     const config = { ...settings };
@@ -109,12 +109,7 @@ async function prepare(services: Services, { owner, settings, list }: Input) {
       }
     }
     checkList(kind.form, config, list);
-    const outbound = createOutbound({
-      allowedHosts: services.config.allowedHosts,
-      loopbackHttp: services.config.signInLoopbackHttp,
-      timeoutMs: TIMEOUT_MS,
-      maxBytes: ANSWER_BYTES,
-    });
+    const outbound = outboundFor(services, { timeoutMs: TIMEOUT_MS, maxBytes: ANSWER_BYTES });
     return {
       secrets: secretsOf(kind.form, config),
       ask: (request: Request) =>

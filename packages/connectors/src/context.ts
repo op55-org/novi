@@ -1,17 +1,23 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, resolve, sep } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { type NativeSyntax, NoviError, type SessionNeeds } from "@novi/core";
 import {
-  type AddressBlock,
   formatAddress,
-  inBlock,
   isPrivate,
   parseAddress,
-  parseBlock,
   refusedReason,
   unwrapAddress,
 } from "./addresses.ts";
+import {
+  liesIn,
+  liesInPartOf,
+  type Place,
+  pathInside,
+  placeOfFile,
+  placeOfFolder,
+} from "./folders.ts";
+import { addressAllowed, type HostRule, nameAllowed, parseRule } from "./host-rules.ts";
 import type { ConnectContext } from "./types.ts";
 
 /** Resolves a host name to its addresses, as `dns.promises.lookup` with `all: true` does. */
@@ -20,14 +26,16 @@ export type HostLookup = (host: string) => Promise<{ address: string; family: nu
 /** The operator's limits on what data sources may reach, and the source's own zone. */
 export interface ConnectContextOptions {
   /**
-   * Hosts and networks sources may connect to (`NOVI_ALLOWED_HOSTS`): host
-   * names (`db.internal`), domains (`.example.com` for the domain and its
-   * subdomains, `*.example.com` for subdomains only), addresses, and CIDR
-   * blocks (`10.0.0.0/8`, `fd00::/8`). Absent or empty, any host is allowed
-   * except the addresses that are always refused.
+   * Hosts and networks sources may connect to (`NOVI_ALLOWED_HOSTS`), as
+   * `host-rules.ts` reads them. Absent or empty, any host is allowed except
+   * the addresses that are always refused.
    */
   allowedHosts?: readonly string[] | undefined;
-  /** Directories file sources may open files under (`NOVI_FILE_ROOTS`). None means no files. */
+  /**
+   * Directories file sources may open files under (`NOVI_FILE_ROOTS`), as
+   * their real paths spell them. None means no files. What is refused below
+   * is refused by every path that reaches it (`folders.ts`).
+   */
   fileRoots?: readonly string[] | undefined;
   /**
    * Directories never opened even under a root: Novi's own data directory.
@@ -35,6 +43,15 @@ export interface ConnectContextOptions {
    * files under it (the data directory's `files` folder).
    */
   deniedDirectories?: readonly string[] | undefined;
+  /**
+   * Directories never opened, whatever root names them or a folder inside
+   * them: where Novi keeps copies of other data sources and people's
+   * uploads, which a data source on a file there would read past their
+   * access rules.
+   */
+  privateDirectories?: readonly string[] | undefined;
+  /** The one folder that is opened though it lies inside one of those: the data directory's `files`. */
+  ownFiles?: string | undefined;
   /** The data source's zone for dates and times stored without one. `UTC` when absent. */
   sourceTimeZone?: string | undefined;
   /** What the engine's dialect needs on every connection or statement. None when absent. */
@@ -63,51 +80,16 @@ export function splitList(value: string | undefined): string[] {
     .filter((entry) => entry.length > 0);
 }
 
-type HostRule =
-  | { kind: "name"; name: string }
-  | { kind: "domain"; suffix: string; includeSelf: boolean }
-  | { kind: "block"; block: AddressBlock };
-
-function parseRule(entry: string): HostRule {
-  const text = entry.trim().toLowerCase();
-  const block = parseBlock(text);
-  if (block !== null)
-    return { kind: "block", block: { ...block, bytes: unwrapAddress(block.bytes) } };
-  if (text.startsWith("*.")) return { kind: "domain", suffix: text.slice(1), includeSelf: false };
-  if (text.startsWith(".")) return { kind: "domain", suffix: text, includeSelf: true };
-  if (!/^[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?$/.test(text)) {
+/** An entry of `NOVI_ALLOWED_HOSTS` as the hosts it names. */
+function parseAllowed(entry: string): HostRule {
+  const rule = parseRule(entry);
+  if (rule === null) {
     throw new NoviError(
       "invalid-request",
       `NOVI_ALLOWED_HOSTS has an entry Novi cannot read: "${entry}". Use host names, .domains, addresses, or CIDR blocks such as 10.0.0.0/8.`,
     );
   }
-  return { kind: "name", name: text.replace(/\.$/, "") };
-}
-
-function nameAllowed(name: string, rules: readonly HostRule[]): boolean {
-  return rules.some((rule) => {
-    if (rule.kind === "name") return rule.name === name;
-    if (rule.kind === "domain") {
-      return name.endsWith(rule.suffix) || (rule.includeSelf && name === rule.suffix.slice(1));
-    }
-    return false;
-  });
-}
-
-function addressAllowed(address: Uint8Array, rules: readonly HostRule[]): boolean {
-  return rules.some((rule) => rule.kind === "block" && inBlock(address, rule.block));
-}
-
-const isInside = (path: string, directory: string): boolean =>
-  path === directory || path.startsWith(directory.endsWith(sep) ? directory : directory + sep);
-
-/** The real path of `path`, or its absolute path if it does not exist. */
-async function realOrResolved(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch {
-    return resolve(path);
-  }
+  return rule;
 }
 
 /**
@@ -116,11 +98,12 @@ async function realOrResolved(path: string): Promise<string> {
  * time zone.
  */
 export function createConnectContext(options: ConnectContextOptions = {}): ConnectContext {
-  const rules = (options.allowedHosts ?? []).filter((entry) => entry.trim() !== "").map(parseRule);
+  const rules = (options.allowedHosts ?? [])
+    .filter((entry) => entry.trim() !== "")
+    .map(parseAllowed);
   const lookup: HostLookup =
     options.lookup ?? ((host) => dnsLookup(host, { all: true, verbatim: true }));
   const fileRoots = (options.fileRoots ?? []).filter((root) => root.trim() !== "");
-  const denied = options.deniedDirectories ?? [];
 
   async function resolveHost(
     host: string,
@@ -223,23 +206,59 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
           : `Novi looked for "${given}" on the server that runs it, and there is no file there. The file must be on that server, or mounted into its container, in one of these folders: ${fileRoots.join(", ")}.`,
       );
     }
-    const roots = await Promise.all(fileRoots.map(realOrResolved));
-    if (!roots.some((root) => isInside(real, root))) {
+    /** Refused where what decides cannot be read: a folder the file is in, or one that is kept back. */
+    const untold = () =>
+      new NoviError(
+        "forbidden",
+        `Novi cannot tell whether "${given}" is in a folder data sources may not read, so it does not open it. Check that Novi's server may read the folders it is in.`,
+      );
+    let file: Place;
+    let roots: Place[];
+    try {
+      file = await placeOfFile(real);
+      // A root that cannot be read opens nothing by itself, and takes nothing from the others.
+      roots = await Promise.all(
+        fileRoots.map((root) =>
+          placeOfFolder(root).catch(() => ({ path: resolve(root), folders: [] })),
+        ),
+      );
+    } catch {
+      throw untold();
+    }
+    if (!roots.some((root) => pathInside(real, root.path))) {
       throw new NoviError(
         "forbidden",
         `"${given}" is outside the folders this server may open files from: ${fileRoots.join(", ")}. Its operator lists more in NOVI_FILE_ROOTS.`,
       );
     }
-    // A root the operator placed inside a denied directory is the more
-    // specific rule, so files under that root may be opened.
-    const deniedReal = await Promise.all(denied.map(realOrResolved));
-    const refused = deniedReal.some(
-      (directory) =>
-        isInside(real, directory) &&
-        !roots.some(
-          (root) => root !== directory && isInside(root, directory) && isInside(real, root),
-        ),
-    );
+    /** Whether the file is in one of `opened` that lies further inside `directory`. */
+    const openedIn = (directory: Place, opened: readonly Place[]) =>
+      opened.some(
+        (each) => liesIn(each, directory) && !liesIn(directory, each) && liesIn(file, each),
+      );
+    /** Whether the file is one Novi keeps back. */
+    const keptBack = async () => {
+      // A root the operator placed inside a denied directory is the more
+      // specific rule, so files under that root may be opened. No root opens
+      // a private directory.
+      for (const path of options.deniedDirectories ?? []) {
+        const directory = await placeOfFolder(path);
+        if (liesIn(file, directory) && !openedIn(directory, roots)) return true;
+      }
+      const own = options.ownFiles === undefined ? [] : [await placeOfFolder(options.ownFiles)];
+      for (const path of options.privateDirectories ?? []) {
+        const directory = await placeOfFolder(path);
+        if (openedIn(directory, own)) continue;
+        if (liesIn(file, directory) || (await liesInPartOf(file, directory))) return true;
+      }
+      return false;
+    };
+    let refused: boolean;
+    try {
+      refused = await keptBack();
+    } catch {
+      throw untold();
+    }
     if (refused) {
       throw new NoviError(
         "forbidden",

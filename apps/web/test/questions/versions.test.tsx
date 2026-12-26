@@ -89,6 +89,30 @@ describe("a past version over the question", () => {
     expect(api.questions.get(id)?.revision).toBe(2);
     expect(screen.getByRole("dialog", { name: "Count" })).toBeDefined();
   });
+  it("runs a version's SQL as a draft of its question, whose names its chart holds", async () => {
+    const api = new FakeQuestionApi();
+    const sql = {
+      type: "native" as const,
+      version: 1 as const,
+      datasourceId: ordersQuery().datasourceId,
+      language: "sql",
+      text: "SELECT 20 AS amount, 300 AS amount",
+      tags: [],
+    };
+    api.questions.set(id, savedQuestion(id, "Count", sql));
+    api.saveAsSomeoneElse(id, { name: "Counted" });
+    openQuestion(api, `/question/${id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "History" }));
+    await user.click(await screen.findByRole("button", { name: /Created/ }));
+    await screen.findByRole("dialog", { name: "Count" });
+    await waitFor(() =>
+      expect(api.runs).toContainEqual(
+        expect.objectContaining({ questionId: null, sql, draftOf: id }),
+      ),
+    );
+  });
   it("says when the oldest revision left is later than creation", async () => {
     const api = new FakeQuestionApi();
     const current = { ...savedQuestion(id, "Last", ordersQuery()), revision: 103 };

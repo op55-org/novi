@@ -1,14 +1,25 @@
+import { constants } from "node:fs";
+import { access, mkdir } from "node:fs/promises";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { createConnectContext } from "@novi/connectors";
 import { isNoviError, NoviError } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { createApp, type NoviApp } from "./app.ts";
-import { type Config, ConfigError, loadConfig } from "./config.ts";
+import {
+  askedLogLevel,
+  type Config,
+  ConfigError,
+  hideFolders,
+  loadConfig,
+  mayHoldSecret,
+  type UnknownSettings,
+  unknownSettings,
+} from "./config.ts";
 import type { ConnectContextFactory } from "./datasources/connections.ts";
 import { ensureSampleDatasource } from "./datasources/sample.ts";
 import { claimSyncFolder } from "./datasources/sync-folder.ts";
-import { databaseFailure, SchemaError } from "./db/database.ts";
+import { databaseFailure, RELEASE, SchemaError } from "./db/database.ts";
 import type { Signals } from "./db/signals.ts";
 import type { EngineDefinition } from "./engines.ts";
 import { createRemainderHandler } from "./http/remainder.ts";
@@ -18,6 +29,7 @@ import { createLogger, type Logger } from "./platform/logger.ts";
 import { createSecretBox } from "./platform/secret-box.ts";
 import { reportingStop } from "./platform/stopping.ts";
 import { openRuntime, type Runtime } from "./runtime.ts";
+import { unreadableSecrets } from "./services/stored-secrets.ts";
 import { fileFailure, listenFailure, StartError, saysEnough, startStep } from "./starting.ts";
 
 /**
@@ -47,15 +59,23 @@ export interface StartOptions {
 /**
  * What drivers may reach: the hosts in `NOVI_ALLOWED_HOSTS`, and files under
  * the data directory's `files` folder and the folders in `NOVI_FILE_ROOTS`,
- * never the rest of the data directory.
+ * never the rest of the data directory unless a root names a folder in it,
+ * nor, wherever they are and whatever root names them, the folders of
+ * copies and uploads: a data source on a file there would read past the
+ * access rules of the source it belongs to.
  */
-const connectContextOf =
+export const connectContextOf =
   (config: Config): ConnectContextFactory =>
   ({ sourceTimeZone, session, languages }) =>
     createConnectContext({
       allowedHosts: config.allowedHosts,
       fileRoots: [config.filesDir, ...config.fileRoots],
       deniedDirectories: [config.dataDir],
+      privateDirectories: [
+        config.syncDir,
+        ...(config.syncWorkDir === null ? [] : [config.syncWorkDir]),
+      ],
+      ownFiles: config.filesDir,
       sourceTimeZone,
       session,
       languages,
@@ -142,13 +162,49 @@ function listen(novi: NoviApp, config: Config): Promise<ServerType> {
   });
 }
 
+/**
+ * What whoever runs Novi reads of the settings it does not know, or null
+ * where there are none. One not written as a setting is counted, not named:
+ * its name may hold what was meant as a value.
+ */
+export function unknownWords({ names, unnamed }: UnknownSettings): string | null {
+  const count = names.length + unnamed;
+  if (count === 0) return null;
+  const listed = [
+    ...names,
+    ...(unnamed > 0
+      ? [
+          `${unnamed}${names.length > 0 ? " more" : ""} whose name${unnamed === 1 ? " is" : "s are"} not written as a setting's (capitals, digits, and underscores) and may hold a value, so ${unnamed === 1 ? "it is" : "they are"} not shown`,
+        ]
+      : []),
+  ];
+  return `Novi ${RELEASE} does not know ${count === 1 ? "this setting, so it does" : "these settings, so they do"} nothing: ${listed.join(", ")}. Check the spelling against the settings in the guide to running Novi.`;
+}
+
+/**
+ * What every start says first: which Novi it is, whatever the log level, so
+ * that whatever goes wrong after it, the log says that; then, as a warning
+ * at the level asked for, the settings it does not know, a mistyped name
+ * being often why one that is needed seems to be missing.
+ */
+function sayStart(logger: Logger, mode?: Config["mode"]): void {
+  createLogger({ level: "info" }).info(`Novi ${RELEASE} is starting.`, {
+    release: RELEASE,
+    ...(mode === undefined ? {} : { mode }),
+  });
+  const unknown = unknownSettings(process.env);
+  const words = unknownWords(unknown);
+  if (words !== null) logger.warn(words, { settings: unknown.names });
+}
+
 async function runServer(
   config: Config,
   logger: Logger,
   engines: readonly EngineDefinition[],
 ): Promise<void> {
+  sayStart(logger, config.mode);
   const runtime = await openRuntime(config, logger);
-  logger.info(`Novi is starting. ${runtime.description}`, { mode: config.mode });
+  logger.info(runtime.description, { mode: config.mode });
   if (config.baseMapLoopbackHttp.length > 0) {
     logger.warn(
       "NOVI_BASE_MAP_LOOPBACK_HTTP lets viewers request map tiles over plain HTTP from their own machine. Leave it unset except when trying a stand-in.",
@@ -168,6 +224,10 @@ async function runServer(
       "NOVI_SYNC_SERVER_CREDENTIALS lets synced sources sign in as this server: anyone who may add a data source can read whatever the server's cloud role or environment's credentials can, and the AWS SDK finds those credentials its own way, outside Novi's host rules.",
     );
   }
+  /** Where it listens, as its log may say it. */
+  const address = mayHoldSecret(config.host)
+    ? `the address NOVI_HOST gives (not shown here, as it may hold a secret) and port ${config.port}`
+    : `${config.host}:${config.port}`;
   let signals: Signals | null = null;
   let begun: NoviApp | null = null;
   let novi: NoviApp;
@@ -184,6 +244,20 @@ async function runServer(
       },
       () => claimSyncFolder(runtime.database.db, config.syncDir),
     );
+    const { syncWorkDir } = config;
+    if (syncWorkDir !== null) {
+      await startStep(
+        {
+          doing: `opening the folder syncs write their next copies in (${syncWorkDir}, NOVI_SYNC_WORK_DIR)`,
+          cause: fileFailure,
+          left: "Nothing in it was changed.",
+        },
+        async () => {
+          await mkdir(syncWorkDir, { recursive: true, mode: 0o700 });
+          await access(syncWorkDir, constants.R_OK | constants.W_OK);
+        },
+      );
+    }
     // Servers on one PostgreSQL database share query work; one in embedded mode is alone.
     signals = runtime.database.mode === "postgres" ? runtime.database.signals(logger) : null;
     novi = createApp({
@@ -208,6 +282,16 @@ async function runServer(
       },
       () => app.start(),
     );
+    // Said at every start while it is so: until someone needs a password, nothing else shows it.
+    const unreadable = await startStep(
+      {
+        doing: `checking the stored secrets in ${runtime.where}`,
+        cause: databaseFailure,
+        left: nothingServed,
+      },
+      () => unreadableSecrets(app.services),
+    );
+    if (unreadable !== null) logger.warn(unreadable);
     try {
       await ensureSampleDatasource(app.services);
     } catch (error) {
@@ -232,7 +316,7 @@ async function runServer(
     }
     server = await startStep(
       {
-        doing: `listening on ${config.host}:${config.port}`,
+        doing: `listening on ${address}`,
         cause: listenFailure,
         left: nothingServed,
       },
@@ -245,9 +329,7 @@ async function runServer(
     await runtime.close().catch(() => {});
     throw error;
   }
-  logger.info(
-    `Novi is listening on ${config.host}:${config.port}; people open ${config.site.origin}.`,
-  );
+  logger.info(`Novi is listening on ${address}; people open ${config.site.origin}.`);
   novi.services.jobs.start();
 
   let stopping = false;
@@ -335,7 +417,7 @@ async function runMigrations(config: Config, logger: Logger): Promise<void> {
   const runtime = await openRuntime(config, logger);
   try {
     await prepareDatabase(runtime);
-    logger.info("Migrations are applied.", { mode: config.mode });
+    logger.info("Migrations are applied.", { release: RELEASE, mode: config.mode });
   } finally {
     await runtime.close();
   }
@@ -381,10 +463,16 @@ export async function startNovi(options: StartOptions): Promise<void> {
   try {
     config = loadConfig(process.env);
   } catch (error) {
-    process.stderr.write(`${error instanceof ConfigError ? error.message : String(error)}\n`);
+    const logger = createLogger({ level: askedLogLevel(process.env) });
+    sayStart(logger);
+    if (error instanceof ConfigError) logger.error(error.message);
+    else logger.error("Novi could not start.", { error });
     process.exit(1);
   }
-  const logger = createLogger({ level: config.logLevel });
+  const logger = createLogger({
+    level: config.logLevel,
+    hide: (text) => hideFolders(config.hiddenFolders, text),
+  });
   try {
     if (command === "serve") await runServer(config, logger, options.engines);
     else if (command === "migrate") await runMigrations(config, logger);

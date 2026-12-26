@@ -1,3 +1,4 @@
+import { isStorable } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { queryFailed, redact, resourcesExhausted, unavailable } from "../src/errors.ts";
 
@@ -51,5 +52,16 @@ describe("what an engine can put in an error", () => {
     );
     expect(Buffer.byteLength(shown)).toBeLessThanOrEqual(bound);
     expect(shown).toContain("16000 bytes");
+  });
+  it("quotes characters that cannot be saved as U+FFFD, so the failure itself can be", () => {
+    for (const shown of [
+      queryFailed('syntax error at "\0" or \ud83d').details?.databaseMessage,
+      resourcesExhausted("Too big", 'syntax error at "\0" or \ud83d').details?.databaseMessage,
+      unavailable('syntax error at "\0" or \ud83d').message,
+    ]) {
+      expect(isStorable(String(shown))).toBe(true);
+      expect(shown).toContain('syntax error at "\ufffd" or \ufffd');
+    }
+    expect(queryFailed("é 😀\n").details?.databaseMessage).toBe("é 😀\n");
   });
 });

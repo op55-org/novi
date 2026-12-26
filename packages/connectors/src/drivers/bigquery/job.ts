@@ -4,7 +4,6 @@ import { CONFIRMED, unconfirmed, waitedOut } from "../../run-control.ts";
 import type { RunOptions, StopOutcome } from "../../types.ts";
 import { isBusy, ServiceError } from "./failures.ts";
 import {
-  answerOf,
   countOf,
   flagOf,
   type JsonObject,
@@ -24,7 +23,7 @@ import {
   TRIES,
   waitAfter,
 } from "./rest.ts";
-import { PageReader } from "./rows.ts";
+import { Page } from "./rows.ts";
 
 /**
  * One run's job in BigQuery, by the name Novi gives it before it is asked
@@ -92,10 +91,10 @@ export interface JobOptions {
   track<T>(task: Promise<T>): Promise<T>;
 }
 
-/** The start of a page of results: what is around its rows, and its reader where it has rows. */
+/** The start of a page of results: what it says before its rows, and its reader where it has rows. */
 export interface Opened {
   around: JsonObject;
-  page: PageReader | null;
+  page: Page | null;
 }
 
 const NOT_THERE =
@@ -125,7 +124,7 @@ export class JobRun {
   #state: "nothing" | "perhaps" | "there" | "ended" = "nothing";
   /** When the job's own time limit is up, as epoch milliseconds. */
   #deadline: number;
-  #page: PageReader | null = null;
+  #page: Page | null = null;
   #totals: Promise<void> | null = null;
   #reported = false;
   #stopped: Promise<StopOutcome> | null = null;
@@ -263,7 +262,7 @@ export class JobRun {
   /** Opens a page of the job's results; null while it still runs. */
   async page(query: Record<string, string>, room: RunRoom): Promise<Opened | null> {
     const { rest, lane, project } = this.#options;
-    const { stream, token } = await rest.open(lane, {
+    const { stream, secrets } = await rest.open(lane, {
       method: "GET",
       path: pathOf("projects", project, "queries", this.id),
       query: { location: this.location, "formatOptions.useInt64Timestamp": "true", ...query },
@@ -272,11 +271,10 @@ export class JobRun {
       signal: this.signal,
       until: this.#deadline,
     });
-    const page = new PageReader(stream, room, token);
+    const page = new Page(stream, secrets, room);
     this.#page = page;
-    await page.open();
-    const around = answerOf(page.envelope());
-    if (page.inRows) {
+    const around = await page.head();
+    if (page.hasRows) {
       // Whose they are, and what their columns are, is held to the run's before one is given on.
       if (around.jobReference === undefined || around.schema === undefined) {
         throw new UnreadableAnswer("The answer has rows before it says whose they are.");

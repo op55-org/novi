@@ -130,23 +130,17 @@ export const datasourceSecret = (id: string, field: string) => ({
 /**
  * Text a data source had a part in (why a table could not be read, and the
  * names it gives its tables), as a sync's state holds and tells it: without
- * the source's saved secrets, or what of them its engine says is secret by
- * itself (`Driver.secretParts`), which a service may echo in any of it, and
+ * the source's saved secrets, which a service may echo in any of it, and
  * bounded, as a driver's own errors are (`engineText`).
  */
 export function wordsOf(
-  services: { secrets: Pick<SecretBox, "open">; engines: Pick<EngineRegistry, "get"> },
-  source: { id: string; engine: string; secrets: Readonly<Record<string, string>> },
+  secrets: Pick<SecretBox, "open">,
+  source: { id: string; secrets: Readonly<Record<string, string>> },
 ): (text: string) => string {
-  const saved = Object.fromEntries(
-    Object.entries(source.secrets).map(([key, sealed]) => [
-      key,
-      services.secrets.open(sealed, datasourceSecret(source.id, key)),
-    ]),
+  const saved = Object.entries(source.secrets).map(([key, sealed]) =>
+    secrets.open(sealed, datasourceSecret(source.id, key)),
   );
-  const parts = services.engines.get(source.engine)?.driver.secretParts?.(saved) ?? [];
-  const hidden = [...Object.values(saved), ...parts];
-  return (text) => engineText(text, hidden);
+  return (text) => engineText(text, saved);
 }
 
 /** The folder a synced source keeps its copies in, under the sync folder. */

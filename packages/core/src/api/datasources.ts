@@ -6,6 +6,7 @@ import {
   formListSchema,
   formSpecSchema,
   formValueSchema,
+  secretStateSchema,
 } from "../form.ts";
 import { idSchema } from "../ids.ts";
 import { keyTypesSchema } from "../metadata.ts";
@@ -88,11 +89,18 @@ export type SourceLanguage = z.infer<typeof sourceLanguageSchema>;
 export const engineSchema = z.strictObject({
   id: z.string(),
   displayName: z.string(),
+  /** Whether it has never run against the engine or service itself, as its driver declares it. */
+  experimental: z.boolean(),
   form: formSpecSchema,
   /** Schema names for the sync settings, stored apart from the connection form. */
   schemaChoices: formListSchema.optional(),
   capabilities: engineCapabilitiesSchema,
   keyTypes: keyTypesSchema.optional(),
+  /**
+   * How many statements a source of it runs at once unless an administrator
+   * sets another number (`statementLimit`).
+   */
+  defaultStatementLimit: z.number().int().min(1),
   /**
    * The languages its questions may be written in by hand, the first the
    * one a new question starts in; empty where it takes none. A question
@@ -117,10 +125,11 @@ export type Engine = z.infer<typeof engineSchema>;
 /**
  * Where a source's sync stands: waiting, running, finished (`ok`), stopped
  * before reading every table (`incomplete`: it continues on the next pass,
- * and what it has not read yet is kept as it was), ended before reading
- * every table (`unfinished`: a pass made no progress, or it went on too
- * long; what it read is kept, and the next sync reads every table from the
- * start), or `failed` (it could read nothing).
+ * and what it has not read yet is kept as it was), ended without reading
+ * everything (`unfinished`: a pass made no progress, it went on too long,
+ * or tables or columns have names Novi's database cannot hold; what it read
+ * is kept, and the next sync reads every table from the start), or `failed`
+ * (it could read nothing).
  */
 export const SYNC_STATUSES = [
   "pending",
@@ -162,6 +171,26 @@ export const syncProgressSchema = z.strictObject({
       ),
     })
     .optional(),
+  /**
+   * What the round has left out for names Novi's database cannot hold;
+   * absent when it left out nothing. The round then ends `unfinished`.
+   */
+  leftOut: z
+    .strictObject({
+      schemas: z.number().int().min(0),
+      tables: z.number().int().min(0),
+      columns: z.number().int().min(0),
+      /** Whether a table of the schema of `through` was. */
+      inSchema: z.boolean(),
+    })
+    .optional(),
+  /**
+   * Tables read so far with a column whose type is told by its values, and
+   * whose values could not be read: how many, and the names of the first.
+   */
+  untyped: z
+    .strictObject({ count: z.number().int().min(1), first: z.array(z.string()).max(3) })
+    .optional(),
 });
 export type SyncProgress = z.infer<typeof syncProgressSchema>;
 
@@ -173,10 +202,9 @@ export const syncStateSchema = z.strictObject({
   /** When a sync last finished well. */
   lastSyncedAt: instantSchema.nullable(),
   /**
-   * What went wrong the last time, why an incomplete sync stopped, or which
-   * tables one that finished (`ok`) could not read, written for an
-   * administrator; null for anyone else (a driver's words say where the
-   * source is).
+   * What went wrong the last time, why an incomplete sync stopped, or what
+   * one that finished (`ok`) could not read, written for an administrator;
+   * null for anyone else (a driver's words say where the source is).
    */
   lastError: z.string().nullable(),
   /**
@@ -184,6 +212,16 @@ export const syncStateSchema = z.strictObject({
    * and for anyone but an administrator (it names tables).
    */
   progress: syncProgressSchema.nullable(),
+  /**
+   * The source's sync job, until it has ended; absent when there is none,
+   * and for anyone but an administrator. `queued` while it waits for a
+   * server to begin it: seconds, or minutes where it waits for the one
+   * server that has the next copy half made, or for its next attempt.
+   * `running` from when a server takes it until how it ended is recorded:
+   * a moment before `status` says so and a moment after, in which `status`
+   * is the sync's before, or an attempt's that another may follow.
+   */
+  job: z.enum(["queued", "running"]).optional(),
 });
 export type SyncState = z.infer<typeof syncStateSchema>;
 
@@ -259,6 +297,12 @@ export const datasourceSummarySchema = z.strictObject({
   engineName: z.string(),
   /** False when its engine is not available on this server. */
   engineAvailable: z.boolean(),
+  /**
+   * Its own zone: dates and times stored without one are read in it, and
+   * its questions report in it. Null for none, when those are read as UTC
+   * and its questions report in the instance's.
+   */
+  timeZone: z.string().nullable(),
   access: z.strictObject({
     /** What the person may do on every table of the source, with every row. */
     sourceLevel: dataLevelSchema,
@@ -323,10 +367,8 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
    * based on.
    */
   revision: z.number().int().min(1),
-  /** Whether each secret setting of the engine's form has a value. */
-  secrets: z.record(z.string(), z.strictObject({ set: z.boolean() })),
-  /** The zone dates and times without one are read in; null for UTC. */
-  timeZone: z.string().nullable(),
+  /** Whether each secret setting of the engine's form has a value, and can be read. */
+  secrets: z.record(z.string(), secretStateSchema),
   /** Minutes between syncs. */
   syncIntervalMinutes: z.number().int(),
   /**
@@ -374,20 +416,26 @@ const syncIntervalSchema = z
   .min(5, "Sync at most every 5 minutes.")
   .max(7 * 24 * 60, "Sync at least once a week.");
 
+/** The fewest and most statements an administrator may let a source run at once. */
+export const STATEMENT_LIMIT_RANGE = { min: 1, max: 1000 } as const;
+
 /** How many statements a source runs at once, every server together; null for its engine's default. */
 const statementLimitSchema = z
   .number()
   .int()
-  .min(1, "Let it run at least one query at a time.")
-  .max(1000, "At most 1000 queries at a time.")
+  .min(STATEMENT_LIMIT_RANGE.min, "Let it run at least one query at a time.")
+  .max(STATEMENT_LIMIT_RANGE.max, "At most 1000 queries at a time.")
   .nullable();
+
+/** The shortest and longest a source's results may be kept, in seconds, where they are kept at all. */
+export const CACHE_TTL_SECONDS_RANGE = { min: 1, max: 7 * 24 * 60 * 60 } as const;
 
 /** Seconds results are kept; null to keep none. */
 const cacheTtlSchema = z
   .number()
   .int()
-  .min(1, "Keep results at least a second, or not at all.")
-  .max(7 * 24 * 60 * 60, "Keep results at most a week.")
+  .min(CACHE_TTL_SECONDS_RANGE.min, "Keep results at least a second, or not at all.")
+  .max(CACHE_TTL_SECONDS_RANGE.max, "Keep results at most a week.")
   .nullable();
 
 /** The draft's own revision, so its untouched secrets come from the same read. */
@@ -577,7 +625,7 @@ export const datasourceRoutes = {
     params: idParamsSchema,
     response: okSchema,
     summary:
-      "Stops a synced source's sync under way, within a batch: its copy stays as it was, and the next sync goes on from where this one stopped.",
+      "Stops a synced source's sync under way, within a batch: its copy stays as it was, and the next sync goes on from where this one stopped, or begins again where it had read everything.",
   }),
   startCopyOver: defineRoute({
     method: "POST",

@@ -3,12 +3,12 @@ import {
   meRoutes,
   type SignInFailure,
   signInProviderRoutes,
-  type TrialProblem,
   userRoutes,
 } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
+import type { OidcProblem } from "../src/identity/oidc/problems.ts";
 import { Browser } from "./support/browser.ts";
 import type { Misbehaviour, TestPerson } from "./support/oidc-provider.ts";
 import { ORIGIN } from "./support/server.ts";
@@ -89,8 +89,8 @@ describe("signing in", () => {
     expect(me.signIn).toEqual({
       canChangePassword: false,
       password: false,
-      providers: [{ id: world.provider.id, name: "Acme" }],
-      sessionProvider: { id: world.provider.id, name: "Acme" },
+      providers: [{ id: world.provider.id, name: "Acme", shape: "redirect" }],
+      sessionProvider: { id: world.provider.id, name: "Acme", shape: "redirect" },
     });
     // The binding cookie is gone once used.
     expect(result.browser.cookies("novi_sign_in_")).toEqual([]);
@@ -155,7 +155,7 @@ describe("refusing", () => {
     name: string;
     failure: SignInFailure;
     /** What the server's log says was wrong, in Novi's names. */
-    problem?: TrialProblem;
+    problem?: OidcProblem;
     misbehave?: Misbehaviour;
     /** Whether what it does ends the sessions begun through the provider (all but passwords'). */
     endsSessions?: boolean;

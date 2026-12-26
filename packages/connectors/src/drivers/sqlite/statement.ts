@@ -1,6 +1,6 @@
 import type { NativeSyntax } from "@novi/core";
 import { leadingKeyword, type Statement } from "../../sql-lexer.ts";
-import { checkStatement } from "../../statement-gate.ts";
+import { checkStatement, checkWholeText } from "../../statement-gate.ts";
 
 /**
  * Pragmas that only read, in the forms that only read. A pragma that takes a
@@ -34,6 +34,7 @@ const READS = new Set(["SELECT", "VALUES"]);
  * declares it (`ConnectContext.syntax`).
  */
 export function checkSqliteStatement(text: string, syntax: NativeSyntax): string | null {
+  checkWholeText(text);
   const statement = checkStatement(text, { syntax, reads: READS, other: readsOtherwise });
   return READS.has(leadingKeyword(statement) ?? "") ? statement.text : null;
 }

@@ -8,7 +8,15 @@ import {
 } from "@novi/core";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { addressOf, apiQuery, fetchTables, searchWords, useTables } from "../../../api/index.ts";
+import {
+  addressOf,
+  apiQuery,
+  fetchTables,
+  keptRead,
+  type ReadAgain,
+  searchWords,
+  useTables,
+} from "../../../api/index.ts";
 import { useDatasources } from "../metadata.ts";
 import { languagesOf } from "./syntax.ts";
 
@@ -29,10 +37,13 @@ export function useSqlSources(datasourceId: string | null): {
   loaded: boolean;
   error: unknown;
   retry: () => void;
+  /** The list on screen could not be read again. */
+  unread: ReadAgain | undefined;
 } {
   const list = useDatasources();
+  const kept = keptRead(list);
   const sources = list.data?.datasources;
-  return useMemo(
+  const reading = useMemo(
     () => ({
       source: sources?.find((source) => source.id === datasourceId),
       writable: (sources ?? []).filter(
@@ -44,6 +55,7 @@ export function useSqlSources(datasourceId: string | null): {
     }),
     [sources, datasourceId, list.error, list.refetch],
   );
+  return { ...reading, unread: kept.unread };
 }
 
 /** How many tables one search lists. */

@@ -2,25 +2,34 @@ import {
   type AccessToken,
   AUDIENCE_NAMES,
   authRoutes,
+  type ChannelSettings,
   type Collection,
   type CollectionAudience,
   type CollectionNode,
   type ContentActions,
+  canSendPassword,
   compareSortKeys,
   type Dashboard,
   type DataAudience,
+  DEFAULT_INSTANCE_SETTINGS,
+  type DeletionAccount,
   type DraftSummary,
   type Item,
   type Me,
   meRoutes,
   nameSortKey,
+  type ProviderShape,
   type Question,
   ROOT_COLLECTION_ID,
   SIGN_IN_AGAIN,
   safeReturnPath,
+  settingsForEveryone,
   type TokenPolicy,
+  type TrashedItem,
   tokenRoutes,
 } from "@novi/core";
+import { LIMITS } from "../files.ts";
+import { tableSearchAnswer } from "../tables.ts";
 import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
 import { FakeReports } from "./report-fake.ts";
 
@@ -29,10 +38,18 @@ import { FakeReports } from "./report-fake.ts";
  * one session cookie, shared by every tab. It answers as the server does:
  * routes that need a session refuse without one; a collection is seen and
  * changed by the nearest grant on its path; personal collections are their
- * owner's; moving and trashing a collection needs `edit` on it and on the
- * collection it is in; the root and personal collections stay in place.
+ * owner's; moving, trashing, and deleting a collection needs `edit` on it
+ * and on the collection it is in; the root and personal collections stay in
+ * place. Only what was put in the trash is deleted for good, only at the
+ * revision and with the seal its preview gave, and not while something
+ * that stays needs it.
  * Sign-in through a provider starts only at one that is on, keeps where to
  * return only when it is a path of this site, and is limited per address;
+ * one that checks a name and a password answers a wrong name as it does a
+ * wrong password, and refuses an empty one unasked; one that reads who a
+ * request is from signs them in as the page first asks who is signed in,
+ * unless they signed out here since, and is offered only to a request that
+ * says so;
  * while single sign-on is required, the password form is not offered and
  * password sign-in is refused. Making a token asks for the person's
  * password when they may sign in with one, and otherwise for a recent
@@ -74,6 +91,8 @@ interface StoredCollection {
   parentId: string | null;
   ownerId: string | null;
   archived: boolean;
+  /** When it was put in the trash; when it was last changed, where a test does not say. */
+  archivedAt?: string;
   updatedAt: string;
   revision: number;
 }
@@ -86,6 +105,8 @@ interface StoredThing {
   /** Who made it, where a test says; a person may make private only what they made. */
   createdBy: string | null;
   archived: boolean;
+  /** When it was put in the trash; when it was last changed, where a test does not say. */
+  archivedAt?: string;
   updatedAt: string;
   revision: number;
 }
@@ -96,7 +117,14 @@ const NONE: ContentActions = {
   move: false,
   trash: false,
   restore: false,
+  delete: false,
 };
+
+/** The item as the trash lists it. */
+const trashed = (item: Item, row: StoredCollection | StoredThing): TrashedItem => ({
+  ...item,
+  archivedAt: row.archivedAt ?? row.updatedAt,
+});
 
 export class FakeBrowserNovi {
   people = new Map<string, Person>();
@@ -123,17 +151,48 @@ export class FakeBrowserNovi {
    * not keep; absent where everyone who can open it can.
    */
   dataSeen = new Map<string, DataAudience>();
+  /**
+   * What goes with a thing deleted for good and what holds it, by its id,
+   * as the server would find it from what the fake does not keep; what a
+   * collection holds is counted from the fake's own.
+   */
+  dependents = new Map<string, Partial<Omit<DeletionAccount, "inside">> & { changes?: number }>();
+  /** How many days the trash keeps things for, as the settings say it. */
+  trashKeptDays: number | null = null;
+  /** The seals given, by the account each is of. */
+  private seals = new Map<string, string>();
   /** Content grants: a collection's id, then each person's level there. */
   grants = new Map<string, Map<string, Level>>();
   /** Whose the browser's session cookie is; null when no one is signed in. */
-  reports = new FakeReports();
+  reports = new FakeReports(this);
+  /** The channels an administrator sets up, as the server describes them. */
+  channels: ChannelSettings[] = [];
   signedIn: string | null = null;
   /** What each person opened, newest first. */
   recents = new Map<string, string[]>();
-  /** The sign-in providers, by name. */
-  providers: { id: string; name: string; enabled: boolean }[] = [];
+  /** The sign-in providers, by name; one without a shape is redirected to. */
+  providers: { id: string; name: string; enabled: boolean; shape?: ProviderShape }[] = [];
+  /** Who signs in with which name and password at the providers that check them. */
+  directory = new Map<string, { password: string; personId: string; mustChange?: boolean }>();
+  /** How many more wrong names and passwords this address may give before it is refused for a while. */
+  guessesLeft = Number.POSITIVE_INFINITY;
+  /** Who this browser's requests say they are from, as a proxy adds it; null for no one. */
+  carried: string | null = null;
+  /** Why whoever the requests are from is not signed in, in the server's words, when they are not. */
+  carriedRefused: string | null = null;
+  /**
+   * Whether only the requests of signing in say who they are from: the
+   * session they begin ends at any other request, as the server ends one.
+   */
+  carriedAtFirstOnly = false;
+  /** Whether the person signed out in this browser since they last went on. */
+  signedOutHere = false;
   /** Invitation and password reset links not used yet, by token: whom each is for. */
   links = new Map<string, { kind: "invitation" | "password-reset"; personId: string }>();
+  /** The setup link's token, until the first administrator is made with it; null once Novi is set up. */
+  setupToken: string | null = null;
+  /** What the server calls its own email and password among the ways to sign in. */
+  ownMethod = { id: "password", name: "Password" };
   /** Whether single sign-on is required: the sign-in page offers providers only. */
   ssoRequired = false;
   /** Sign-ins begun through a provider, oldest first: whose, and where they return to. */
@@ -377,7 +436,7 @@ export class FakeBrowserNovi {
     const parentEdit = row.parentId !== null && this.level(personId, row.parentId) === "edit";
     const fixed = this.isTop(row);
     const live = !row.archived && !above;
-    // Moving, trashing, or restoring hands over everything inside: it needs edit on all of it.
+    // Moving, trashing, restoring, or deleting takes everything inside: it needs edit on all of it.
     const whole = !this.holdsBelowEdit(personId, row.id);
     const admin = this.people.get(personId)?.isAdmin ?? false;
     return {
@@ -386,6 +445,7 @@ export class FakeBrowserNovi {
       move: live && !fixed && parentEdit && whole,
       trash: live && !fixed && parentEdit && whole,
       restore: row.archived && !above && !fixed && parentEdit && whole,
+      delete: row.archived && !fixed && parentEdit && whole,
     };
   }
 
@@ -413,7 +473,14 @@ export class FakeBrowserNovi {
     if (this.level(personId, row.collectionId) !== "edit") return NONE;
     const above = this.inTrash(row.collectionId);
     const live = !row.archived && !above;
-    return { rename: live, edit: live, move: live, trash: live, restore: row.archived && !above };
+    return {
+      rename: live,
+      edit: live,
+      move: live,
+      trash: live,
+      restore: row.archived && !above,
+      delete: row.archived,
+    };
   }
 
   private refusal(have: Level, what: string): Answer {
@@ -540,9 +607,9 @@ export class FakeBrowserNovi {
       name: row.name,
       description: null,
       collectionId: row.collectionId,
-      parameters: this.reports.parameters.get(row.id) ?? [],
-      tabs: this.reports.tabs.get(row.id) ?? [],
-      cards: [],
+      parameters: this.reports.item(row.id).parameters,
+      tabs: this.reports.item(row.id).tabs,
+      cards: this.reports.item(row.id).cards,
       questions: [],
       revision: row.revision,
       archived: row.archived,
@@ -552,6 +619,7 @@ export class FakeBrowserNovi {
       updatedAt: NOW,
       actions: this.thingActions(personId, row),
       audience: this.audience(row.collectionId),
+      copyLeavesOut: 0,
     };
   }
 
@@ -575,7 +643,7 @@ export class FakeBrowserNovi {
         datasourceId: SOURCE_ID,
         language: "sql",
         text: "select 1",
-        tags: [],
+        tags: this.reports.item(row.id).tags,
       },
       visualization: { type: "table", settings: {} },
       resultColumns: [],
@@ -612,6 +680,72 @@ export class FakeBrowserNovi {
     return start.returnTo;
   }
 
+  /** The provider that reads who a request is from, while this browser's say so. */
+  private reader() {
+    if (this.carried === null) return undefined;
+    return this.providers.find((each) => each.enabled && each.shape === "per-request");
+  }
+
+  private notOffered(): Answer {
+    return refuse(
+      404,
+      "not-found",
+      "This way of signing in is not available. Reload the page to see the ways there are.",
+    );
+  }
+
+  /** Begins a session for whoever the requests are from. */
+  private continues(): void {
+    this.signedIn = this.carried;
+    this.signedInRecently = true;
+    this.signedOutHere = false;
+  }
+
+  /** The page goes on as whoever the request is from: by itself, or because they `asked` to. */
+  private goesOn(asked: boolean): Answer {
+    if (!asked && this.signedOutHere) {
+      return refuse(409, "conflict", "You signed out in this browser. Sign in to go on.");
+    }
+    if (!this.reader()) return this.notOffered();
+    if (this.carriedRefused !== null) return refuse(403, "forbidden", this.carriedRefused);
+    this.continues();
+    const person = this.people.get(this.signedIn ?? "");
+    return person ? ok(this.me(person)) : this.notOffered();
+  }
+
+  /** A provider checks a name and a password, as the server has it do. */
+  private checks(provider: string, body: Record<string, unknown>): Answer {
+    const parsed = authRoutes.signInThrough.body?.safeParse(body);
+    if (!parsed?.success || !canSendPassword(parsed.data.password)) {
+      return refuse(400, "invalid-request", "Enter your password.");
+    }
+    if (this.guessesLeft <= 0) {
+      return refuse(429, "rate-limited", "Too many failed attempts. Try again in 10 minutes.", {
+        retryAfterSeconds: 600,
+      });
+    }
+    const found = this.directory.get(parsed.data.name.toLowerCase());
+    const person = found ? this.people.get(found.personId) : undefined;
+    if (!person || found?.password !== parsed.data.password) {
+      this.guessesLeft--;
+      return refuse(
+        401,
+        "unauthenticated",
+        `${provider} does not take that name and password. Check them and try again. After several wrong passwords, wait half an hour, and if it is still refused then, ask an administrator.`,
+      );
+    }
+    if (found.mustChange) {
+      return refuse(
+        403,
+        "forbidden",
+        `${provider} wants your password changed before you sign in with it. Change it there, then sign in here with the new one.`,
+      );
+    }
+    this.signedIn = person.id;
+    this.signedInRecently = true;
+    return ok(this.me(person));
+  }
+
   private answer({ method, path, query, body = {} }: Call): Answer {
     if (
       path.startsWith("/api/v1/subscriptions") ||
@@ -621,27 +755,50 @@ export class FakeBrowserNovi {
       return this.reports.answer(this, { method, path, query, body });
     if (path === "/api/v1/channels" && method === "GET")
       return this.people.get(this.signedIn ?? "")?.isAdmin
-        ? ok([])
+        ? ok(this.channels)
         : refuse(403, "forbidden", "Admin only.");
     const route = `${method} ${path}`;
+    if (this.carriedAtFirstOnly && !path.startsWith("/api/v1/auth/")) this.signedIn = null;
     if (route === "GET /api/v1/auth/status") {
+      const here = this.people.get(this.signedIn ?? "");
+      // It reads, and signs no one in: the page goes on with the provider it names.
+      const offered = this.signedIn === null ? this.reader() : undefined;
       return ok({
-        setupRequired: false,
+        setupRequired: this.setupToken !== null,
         signedIn: this.signedIn !== null,
+        ...(here ? { me: this.me(here) } : {}),
         siteName: "Novi",
         methods: [
-          ...(this.ssoRequired
-            ? []
-            : [{ id: "password", name: "Password", shape: "credentials" as const }]),
+          ...(offered
+            ? [
+                {
+                  id: offered.id,
+                  name: offered.name,
+                  shape: "per-request" as const,
+                  ...(this.signedOutHere ? {} : { arriving: true as const }),
+                },
+              ]
+            : []),
+          ...(this.ssoRequired ? [] : [{ ...this.ownMethod, shape: "credentials" as const }]),
           ...this.providers
-            .filter((provider) => provider.enabled)
-            .map((provider) => ({
-              id: provider.id,
-              name: provider.name,
-              shape: "redirect" as const,
+            .filter((provider) => provider.enabled && provider.shape !== "per-request")
+            .map(({ id, name, shape = "redirect" }) => ({
+              id,
+              name,
+              shape,
+              ...(shape === "credentials" ? { prompt: { name: "User name" } } : {}),
             })),
         ],
       });
+    }
+    const through = /^\/api\/v1\/auth\/providers\/([^/]+)\/(sign-in|continue)$/.exec(path);
+    if (method === "POST" && through) {
+      const provider = this.providers.find((each) => each.id === through[1] && each.enabled);
+      const shape = through[2] === "sign-in" ? "credentials" : "per-request";
+      if (provider?.shape !== shape) return this.notOffered();
+      return shape === "credentials"
+        ? this.checks(provider.name, body)
+        : this.goesOn(body.asked === true);
     }
     const start = /^\/api\/v1\/auth\/providers\/([^/]+)\/start$/.exec(path);
     if (method === "POST" && start) {
@@ -654,13 +811,7 @@ export class FakeBrowserNovi {
       }
       this.startsLeft--;
       const provider = this.providers.find((each) => each.id === start[1] && each.enabled);
-      if (!provider) {
-        return refuse(
-          404,
-          "not-found",
-          "This way of signing in is not available. Reload the page to see the ways there are.",
-        );
-      }
+      if (!provider || (provider.shape ?? "redirect") !== "redirect") return this.notOffered();
       this.starts.push({
         providerId: provider.id,
         returnTo: safeReturnPath(parsed.data.next) ?? "/",
@@ -681,7 +832,11 @@ export class FakeBrowserNovi {
         (each) => each.email === String(body.email).trim().toLowerCase(),
       );
       if (!person || person.password !== body.password) {
-        return refuse(401, "invalid-credentials", "That email and password do not match.");
+        return refuse(
+          401,
+          "unauthenticated",
+          "That email and password do not match an active account. Check them and try again.",
+        );
       }
       this.signedIn = person.id;
       this.signedInRecently = true;
@@ -689,9 +844,40 @@ export class FakeBrowserNovi {
     }
     if (route === "POST /api/v1/auth/sign-out") {
       this.signedIn = null;
+      this.signedOutHere = this.reader() !== undefined;
       return ok({ ok: true });
     }
+    if (route === "POST /api/v1/setup") {
+      const parsed = authRoutes.setup.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
+      const { token, name, email, password } = parsed.data;
+      const common = this.refuseCommon(password, "password");
+      if (common) return common;
+      if (this.setupToken === null) {
+        return refuse(409, "conflict", "Novi is already set up. Sign in instead.");
+      }
+      if (token !== this.setupToken) {
+        return refuse(
+          404,
+          "not-found",
+          "This setup link is not valid. Use the newest link the server printed.",
+        );
+      }
+      this.setupToken = null;
+      const person = this.addPerson(name, { isAdmin: true, password });
+      person.email = email;
+      this.signedIn = person.id;
+      this.signedInRecently = true;
+      return ok(this.me(person));
+    }
     if (route === "POST /api/v1/auth/link" || route === "POST /api/v1/auth/link/complete") {
+      const parsed = authRoutes.completeLink.body?.safeParse(body);
+      // A password it refuses uses up no link: it is refused before the link is looked at.
+      const common =
+        route.endsWith("/complete") && parsed?.success
+          ? this.refuseCommon(parsed.data.password, "password")
+          : null;
+      if (common) return common;
       const link = this.links.get(String(body.token));
       const person = link ? this.people.get(link.personId) : undefined;
       if (!link || !person) {
@@ -710,12 +896,9 @@ export class FakeBrowserNovi {
           liveTokens: this.liveTokens(person).length,
         });
       }
-      const parsed = authRoutes.completeLink.body?.safeParse(body);
       if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
       // Used once: the person has the password and a session, and the link is gone.
       this.links.delete(parsed.data.token);
-      const common = this.refuseCommon(parsed.data.password, "password");
-      if (common) return common;
       person.password = parsed.data.password;
       // As a change of password does: their tokens go unless they say not to.
       if (parsed.data.revokeTokens) this.revokeTokens(person);
@@ -733,6 +916,7 @@ export class FakeBrowserNovi {
       if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
       if (parsed.data.revokeTokens) this.revokeTokens(person);
       this.signedIn = null;
+      this.signedOutHere = this.reader() !== undefined;
       return ok({ ok: true });
     }
     if (route === "GET /api/v1/me/tokens") {
@@ -765,6 +949,12 @@ export class FakeBrowserNovi {
       }
       const token = this.addToken(person, parsed.data.name);
       token.createdAt = NOW;
+      // A collection is named to someone who may see it.
+      token.collections =
+        parsed.data.collectionIds?.map((id) => {
+          const seen = this.level(person.id, id) !== "none";
+          return { id, name: (seen && this.collections.get(id)?.name) || null };
+        }) ?? null;
       return ok({ token, secret: `novi_pat_${token.id}` });
     }
     const revoke = /^\/api\/v1\/me\/tokens\/([^/]+)\/revoke$/.exec(path);
@@ -822,6 +1012,10 @@ export class FakeBrowserNovi {
       return ok({ items });
     }
     if (route === "GET /api/v1/search") return this.part([], query);
+    // No data source here has a table to find.
+    if (route === "GET /api/v1/search/tables") {
+      return tableSearchAnswer(who, [], { method, path, query, body });
+    }
     if (route === "GET /api/v1/search/collections") {
       const words = query?.get("q")?.trim().toLowerCase() ?? "";
       if (words === "") return refuse(400, "invalid-request", "Say what to search for.");
@@ -837,13 +1031,23 @@ export class FakeBrowserNovi {
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
     if (route === "GET /api/v1/datasources") return ok({ datasources: [] });
+    if (route === "GET /api/v1/settings") {
+      return ok(
+        settingsForEveryone({
+          ...DEFAULT_INSTANCE_SETTINGS,
+          trashKeptDays: this.trashKeptDays,
+          revision: 1,
+          limits: LIMITS,
+        }),
+      );
+    }
     if (route === "GET /api/v1/trash") {
       const collections = [...this.collections.values()]
         .filter((row) => row.archived && this.level(who, row.id) === "edit")
-        .map((row) => this.collectionItem(who, row));
+        .map((row) => trashed(this.collectionItem(who, row), row));
       const things = [...this.things.values()]
         .filter((row) => row.archived && this.level(who, row.collectionId) === "edit")
-        .map((row) => this.thingItem(who, row));
+        .map((row) => trashed(this.thingItem(who, row), row));
       return this.part([...collections, ...things], query);
     }
     if (route === "GET /api/v1/collections") {
@@ -891,15 +1095,31 @@ export class FakeBrowserNovi {
     if (preview?.[1] && preview[2] && method === "GET") {
       return this.previewMove(who, preview[1], preview[2], query?.get("to") ?? "");
     }
+    const deletion =
+      /^\/api\/v1\/(collections|questions|dashboards)\/([^/]+)\/(delete-preview|delete)$/.exec(
+        path,
+      );
+    if (deletion?.[1] && deletion[2]) {
+      return this.onDeletion(who, deletion[1], deletion[2], deletion[3] === "delete" ? body : null);
+    }
     const collection = /^\/api\/v1\/collections\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
     if (collection?.[1])
       return this.onCollection(who, method, collection[1], collection[2], body, query);
     const read = /^\/api\/v1\/(questions|dashboards)\/([^/]+)$/.exec(path);
     if (read?.[2] && method === "GET") {
-      const row = this.things.get(read[2]);
-      if (!row || read[1] !== `${row.type}s` || this.level(who, row.collectionId) === "none")
-        return refuse(404, "not-found", "There is no such item.");
-      return ok(row.type === "dashboard" ? this.dashboard(who, row) : this.question(who, row));
+      const answer = this.readThing(who, read[1] ?? "", read[2]);
+      if (answer.status === 200) this.opened(who, read[2]);
+      return answer;
+    }
+    // As the server: each decided and answered as reading it alone is, and none of them opened.
+    if (route === "POST /api/v1/questions/read") {
+      const questions = (body.ids as string[]).map((id) => {
+        const answer = this.readThing(who, "questions", id);
+        return answer.status === 200
+          ? { question: answer.body }
+          : { id, ...(answer.body as Record<string, unknown>) };
+      });
+      return ok({ questions });
     }
     const thing = /^\/api\/v1\/(questions|dashboards)\/([^/]+)\/([a-z]+)$/.exec(path);
     if (thing?.[2]) return this.onThing(who, thing[2], thing[3], body);
@@ -940,8 +1160,8 @@ export class FakeBrowserNovi {
         403,
         "forbidden",
         row.id === ROOT_COLLECTION_ID
-          ? "The root collection cannot be moved or put in the trash."
-          : "A personal collection cannot be moved or put in the trash.",
+          ? "The root collection cannot be moved, put in the trash, or deleted."
+          : "A personal collection cannot be moved, put in the trash, or deleted.",
       );
     }
     const parentLevel = this.level(who, row.parentId ?? "");
@@ -968,7 +1188,7 @@ export class FakeBrowserNovi {
     if (method === "GET") {
       if (level === "none") return this.refusal(level, "collection");
       if (action === undefined) {
-        this.recents.set(who, [id, ...(this.recents.get(who) ?? []).filter((each) => each !== id)]);
+        this.opened(who, id);
         return ok(this.describe(who, id));
       }
       if (action === "children") {
@@ -1117,6 +1337,116 @@ export class FakeBrowserNovi {
         : null,
       questions: [],
     });
+  }
+
+  /**
+   * Deleting for good, and its account when nothing is `confirmed`: who
+   * may is decided first, then that what was confirmed is what is there
+   * now, in the server's order and words.
+   */
+  private onDeletion(
+    who: string,
+    kind: string,
+    id: string,
+    confirmed: Record<string, unknown> | null,
+  ): Answer {
+    const collection = kind === "collections" ? this.collections.get(id) : undefined;
+    const thing = kind === "collections" ? undefined : this.things.get(id);
+    const row = collection ?? thing;
+    const what = kind.slice(0, -1);
+    if (!row || (thing && thing.type !== what)) return this.refusal("none", what);
+    const level = this.level(who, thing?.collectionId ?? id);
+    if (level !== "edit") return this.refusal(level, what);
+    const changed = refuse(
+      409,
+      "conflict",
+      `This ${what} or what would be deleted with it changed since you looked, so nothing was deleted. Look at it again.`,
+    );
+    if (confirmed && confirmed.revision !== row.revision) return changed;
+    if (collection) {
+      const refused = this.manageable(who, collection);
+      if (refused) return refused;
+      if (this.holdsBelowEdit(who, id)) {
+        return refuse(
+          403,
+          "forbidden",
+          "This collection holds collections you cannot change, so you cannot delete it. Ask an administrator.",
+        );
+      }
+    }
+    if (!row.archived) {
+      const above = this.inTrash(thing?.collectionId ?? collection?.parentId ?? ROOT_COLLECTION_ID);
+      return refuse(
+        409,
+        "conflict",
+        above
+          ? `The collection this ${what} is in is in the trash, not the ${what} itself. Delete that collection, or restore it first.`
+          : `This ${what} is not in the trash. Put it there before deleting it for good.`,
+      );
+    }
+    const within = (place: string) => this.path(place).some((step) => step.id === id);
+    const folders = collection
+      ? [...this.collections.keys()].filter((each) => each !== id && within(each))
+      : [];
+    const things = collection
+      ? [...this.things.values()].filter((each) => within(each.collectionId))
+      : [];
+    const none = { count: 0, named: [] };
+    const { changes = 0, ...dependents } = this.dependents.get(id) ?? {};
+    const account: DeletionAccount = {
+      inside: {
+        collections: folders.length,
+        dashboards: things.filter((each) => each.type === "dashboard").length,
+        questions: things.filter((each) => each.type === "question").length,
+      },
+      leftOff: 0,
+      dashboards: none,
+      cards: 0,
+      subscriptions: none,
+      publicLinks: none,
+      drafts: none,
+      tokens: 0,
+      versions: 1,
+      results: 0,
+      heldBy: { questions: none, publicLinks: none },
+      ...dependents,
+    };
+    // Each thing that goes at its revision, as the server seals it, not only which they are.
+    // How many versions and results are kept is not sealed: both are thinned by themselves.
+    const sealed = JSON.stringify([
+      who,
+      id,
+      row.revision,
+      folders.map((each) => [each, this.collections.get(each)?.revision]),
+      things.map((each) => [each.id, each.revision]),
+      changes,
+      { ...account, versions: 0, results: 0 },
+    ]);
+    const seal = this.seals.get(sealed) ?? `seal-${this.seals.size + 1}`;
+    this.seals.set(sealed, seal);
+    if (!confirmed) return ok({ ...account, revision: row.revision, seal });
+    const { questions, publicLinks } = account.heldBy;
+    if (questions.count > 0 || publicLinks.count > 0) {
+      return refuse(409, "conflict", `This ${what} cannot be deleted: something is built on it.`, {
+        heldBy: { questions: questions.count, publicLinks: publicLinks.count },
+      });
+    }
+    if (confirmed.seal !== seal) return changed;
+    for (const each of [id, ...folders]) this.collections.delete(each);
+    for (const each of [id, ...things.map((inside) => inside.id)]) this.things.delete(each);
+    return ok({ ok: true });
+  }
+
+  private readThing(who: string, kind: string, id: string): Answer {
+    const row = this.things.get(id);
+    if (!row || kind !== `${row.type}s` || this.level(who, row.collectionId) === "none")
+      return refuse(404, "not-found", "There is no such item.");
+    return ok(row.type === "dashboard" ? this.dashboard(who, row) : this.question(who, row));
+  }
+
+  /** Puts what someone opened first among their recent items. */
+  private opened(who: string, id: string): void {
+    this.recents.set(who, [id, ...(this.recents.get(who) ?? []).filter((each) => each !== id)]);
   }
 
   private onThing(

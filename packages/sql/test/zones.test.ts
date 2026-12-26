@@ -260,7 +260,15 @@ forEachEngine(({ engines, it }) => {
     }
   });
 
-  type Table = "walls" | "moments" | "splits" | "skips" | "edgeat" | "edgewest" | "edgeeast";
+  type Table =
+    | "walls"
+    | "moments"
+    | "splits"
+    | "skips"
+    | "edges"
+    | "edgeat"
+    | "edgewest"
+    | "edgeeast";
 
   const metadataOn = (engine: EngineId) =>
     metadataFrom([
@@ -269,6 +277,7 @@ forEachEngine(({ engines, it }) => {
       relation(engine, "moments", "at", "instant"),
       relation(engine, "splits", "at", "instant"),
       relation(engine, "skips", "at", "instant"),
+      relation(engine, "edges", "wall", "local"),
       relation(engine, "edgeat", "at", "wideInstant"),
       relation(engine, "edgewest", "wall", "local"),
       relation(engine, "edgeeast", "wall", "local"),
@@ -296,6 +305,24 @@ forEachEngine(({ engines, it }) => {
     const resolved = resolve(query, metadata);
     expect(resolved.diagnostics).toEqual([]);
     const settings = { reportTimeZone: report, sourceTimeZone: zone, weekStart: 1 as const };
+    // A planner that copies shared parts into their uses is asked for fewer outputs at a time.
+    const [only, ...later] = query.stages;
+    if (engine.dialect.mergesSubqueries === true && only !== undefined && later.length === 0) {
+      const { custom = [], fields = [] } = only;
+      if (custom.length > 1 && !tryCompile(resolved, engine.dialect, settings).ok) {
+        const apart: Value[][][] = [];
+        for (const one of custom) {
+          const own = fields.filter((f) => f.type !== "custom" || f.name === one.name);
+          const part = { ...query, stages: [{ ...only, custom: [one], fields: own }] };
+          apart.push(await rowsOn(engine, table, part, zone, report));
+        }
+        const [first = [], ...rest] = apart;
+        return first.map((row, index) => [
+          ...row,
+          ...rest.map((rows) => rows[index]?.at(-1) ?? null),
+        ]);
+      }
+    }
     const compiled = compile(resolved, engine.dialect, settings);
     return run(engine, compiled.request, compiled.decoding, settings);
   }
@@ -542,8 +569,9 @@ forEachEngine(({ engines, it }) => {
         // A chain a statement, each move computed once in a subquery of its
         // own (`share.ts`) that the dialect's fence keeps apart, so no chain is
         // too large to run. Where the planner merges the subqueries back
-        // (`Dialect.mergesSubqueries`), a chain of three moves answers, and a
-        // longer one answers or is refused before it runs, in the person's words.
+        // (`Dialect.mergesSubqueries`), a chain of three moves (or of
+        // `Differences.longestMove`) answers, and a longer one answers or is
+        // refused before it runs, in the person's words.
         for (const chain of chains) {
           const some = [chain];
           const stage = {
@@ -559,7 +587,9 @@ forEachEngine(({ engines, it }) => {
             expect({ engine: engine.id, steps: chain.steps.length, refused }).toEqual({
               engine: engine.id,
               steps: expect.toSatisfy(
-                (steps: number) => steps > 3 && engine.dialect.mergesSubqueries === true,
+                (steps: number) =>
+                  steps > (engine.descriptor.differences.longestMove?.moves ?? 3) &&
+                  engine.dialect.mergesSubqueries === true,
               ),
               refused: [
                 `This question's formulas build on each other too deeply for ${engine.dialect.displayName} to compute. Use fewer steps in one formula, or compute part of it in a custom column of a step before.`,
@@ -776,51 +806,35 @@ forEachEngine(({ engines, it }) => {
           ],
           rows,
         );
-        const metadata = metadataFrom([relation(engine.id, "edges", "wall", "local")]);
         for (const [pair, [source, report]] of PAIRS.entries()) {
-          const resolved = resolve(
+          const got = await rowsOn(
+            engine,
+            "edges",
             {
-              type: "structured",
-              version: 1,
-              datasourceId: DATASOURCE,
-              source: { type: "table", schema: schemaOf(engine.id), table: "edges" },
-              stages: [
+              ...byId,
+              filters: [call("between", [col("id"), lit(pair * 100 + 1), lit(pair * 100 + 99)])],
+              custom: [
+                // The reading as an instant, read on the report zone's clock, and its day there.
                 {
-                  ...byId,
-                  filters: [
-                    call("between", [col("id"), lit(pair * 100 + 1), lit(pair * 100 + 99)]),
-                  ],
-                  custom: [
-                    // The reading as an instant, read on the report zone's clock, and its day there.
-                    {
-                      name: "instant",
-                      expr: call("time-add", [col("wall"), lit(0)], { unit: "minute" }),
-                    },
-                    {
-                      name: "reading",
-                      expr: call("time-add", [col("wall"), lit(0)], { unit: "day" }),
-                    },
-                    { name: "day", expr: call("time-bucket", [col("wall")], { unit: "day" }) },
-                  ],
-                  fields: [
-                    col("id"),
-                    { type: "custom", name: "instant" },
-                    { type: "custom", name: "reading" },
-                    { type: "custom", name: "day" },
-                  ],
+                  name: "instant",
+                  expr: call("time-add", [col("wall"), lit(0)], { unit: "minute" }),
                 },
+                {
+                  name: "reading",
+                  expr: call("time-add", [col("wall"), lit(0)], { unit: "day" }),
+                },
+                { name: "day", expr: call("time-bucket", [col("wall")], { unit: "day" }) },
+              ],
+              fields: [
+                col("id"),
+                { type: "custom", name: "instant" },
+                { type: "custom", name: "reading" },
+                { type: "custom", name: "day" },
               ],
             },
-            metadata,
+            source,
+            report,
           );
-          expect(resolved.diagnostics).toEqual([]);
-          const settings = {
-            reportTimeZone: report,
-            sourceTimeZone: source,
-            weekStart: 1 as const,
-          };
-          const compiled = compile(resolved, engine.dialect, settings);
-          const got = await run(engine, compiled.request, compiled.decoding, settings);
           const expected = instants.map((at, index) => {
             const inside = converts(engine, at);
             return [

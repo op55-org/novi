@@ -295,7 +295,7 @@ const plainNumber = (digits: string): string =>
     .replace(/^(-?)\./, "$10.")
     .replace(/\.(?=e|$)/i, "");
 
-/** Reads a row's JSON text (`PageReader.row`) as the driver hands rows over. */
+/** Reads a row's JSON text (`Page.row`) as the driver hands rows over. */
 export function readRow(text: string, fields: readonly Field[]): DriverValue[] {
   let row: unknown;
   try {

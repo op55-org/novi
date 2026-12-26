@@ -10,8 +10,10 @@ import type {
   TemporalStorage,
   TextDeparture,
   TimeUnit,
+  TransferCheck,
 } from "@novi/core";
 import {
+  type Comparison,
   type ExpansionBuilder,
   type FunctionRegistry,
   type FunctionSupport,
@@ -74,8 +76,9 @@ export interface StoredText {
  * A column a data source stores read through an expression
  * (`Dialect.storedRead`): a double (or a decimal) that is infinite or not a
  * number read as missing, a number offered as true or false read as "not
- * zero", or a date that names no day or is infinite read as missing, for
- * some: each as its driver hands it over. Every operation reads `sql`;
+ * zero", a date that names no day or is infinite read as missing, or a
+ * blank in a column of numbers read as missing, for some: each as its
+ * driver hands it over. Every operation reads `sql`;
  * a comparison with a constant compares the column as stored where
  * `compare` or `present` says how, so the engine can still use its
  * indexes, sort keys, and zone maps.
@@ -125,13 +128,44 @@ export interface StoredRead {
    */
   presentBetween?: ((from: string | undefined, to: string | undefined) => boolean) | undefined;
   /**
-   * Set where `sql` is the stored column itself and may hold an infinity
-   * or not a number (a double, or a decimal that holds them, as
+   * Set where `sql` may be an infinity or not a number, as the stored
+   * column is (a double, or a decimal that holds them, as
    * PostgreSQL's `numeric` does): the compiler makes it missing
    * (`Dialect.finite`) only where it is used in a way that would tell such
    * a value from missing (`Compiled.nonFinite`).
    */
   nonFinite?: boolean | undefined;
+}
+
+/** What is known of a stored column a dialect says how to read (`Dialect.storedRead`). */
+export interface StoredFacts {
+  baseType: BaseType;
+  /** The type as the database names it, where known. */
+  databaseType: string | undefined;
+  /**
+   * Set where no value of the column stands for a missing one: a column of
+   * the table's enforced primary key, whose every value names a row, or a
+   * SQL question's whose values the statement checks as it reads them
+   * (`NativeColumns.checkValue`).
+   */
+  complete?: boolean | undefined;
+}
+
+/**
+ * How to tell a time that reads as one from one that is there and reads as
+ * blank (`Compiled.present`).
+ */
+export interface Presence {
+  /** The column the time is kept in, as it is stored or as a select passed it on. */
+  column: Sql;
+  /**
+   * The test of a column that holds what `column` does: true exactly where
+   * its value reads, and false or missing where it reads as blank.
+   * Undefined where whatever is there reads.
+   */
+  test: (column: Sql) => Sql | undefined;
+  /** `Dialect.keyAbsent` of a column that holds what `column` does, where the dialect says it. */
+  absent?: ((column: Sql) => Sql | undefined) | undefined;
 }
 
 /** A constant of a list bound as one value (`Dialect.bindList`), and the kind it is bound as. */
@@ -145,6 +179,21 @@ export interface ListSubject {
   type: BaseType;
   /** The type as the database names it, where it is a stored column of a known type. */
   databaseType?: string | undefined;
+}
+
+/** What the values of a column are (`Dialect.readKinds`). */
+export const VALUE_KINDS = ["text", "number", "binary"] as const;
+export type ValueKind = (typeof VALUE_KINDS)[number];
+
+/** A table as a listing gives it, for `Dialect.readKinds`. */
+export interface KindsTable {
+  schema: string | null;
+  name: string;
+  kind: string;
+  /** All its columns; `primaryKey` where they are its key, which no two rows share and none lacks. */
+  columns: readonly { name: string; primaryKey: boolean }[];
+  /** The columns the engine keeps it sorted by, in order; empty where it has none. */
+  sortKey: readonly string[];
 }
 
 /** An expression written for a dialect, with what the compiler knows of its value. */
@@ -173,6 +222,13 @@ export interface Compiled {
    * directly (and use an index) instead of converting every row.
    */
   stored?: { storage: TemporalStorage; column: Sql } | undefined;
+  /**
+   * For a time whose column may hold one no result shows: how to tell
+   * (`Presence`). Set wherever `sql` may still give such a time, a bucket
+   * made from one included, and read through `compile/presence.ts` by what
+   * tells a missing value from one that is there.
+   */
+  present?: Presence | undefined;
   /**
    * The type as the database names it, where known: a table's column read
    * as it is stored (`ColumnInfo.databaseType`), or a dialect's own result
@@ -219,8 +275,23 @@ export interface Compiled {
    * in whole-number bins) rather than in doubles.
    */
   binned?: { width: number; origin: number; of: Compiled; exact: boolean } | undefined;
+  /**
+   * For an output of a SQL question whose values are of no one kind known
+   * (`NativeColumns.checkValue` cannot vouch for them): which SQL question of
+   * the statement and which of its outputs. Its values pass from step to step
+   * and into the answer as they are. The first use that needs a kind (a sum, a
+   * comparison, a bin) checks them, and so refuses them in words.
+   */
+  mixed?: { source: number; index: number } | undefined;
   /** For a condition: set when its SQL is never missing (true or false for every row). */
   definite?: boolean | undefined;
+  /**
+   * For a true or false: set where its SQL is a predicate (a comparison, an
+   * `IS NULL`, several joined), not a value (a column, a parameter, a
+   * `CASE`). Only an engine that keeps the two apart reads it
+   * (`Dialect.truth`).
+   */
+  condition?: boolean | undefined;
   /**
    * For a double: set where its SQL may be an infinity or not a number (a
    * stored double read as it is stored, a result of arithmetic on an engine
@@ -281,8 +352,7 @@ export type DialectExpansion = (
 /** Where a needle must be found in text. */
 export type TextMatch = "contains" | "starts" | "ends";
 
-/** Comparison operators, as the compiler writes them. "Is not" is the negation of `=`. */
-export type Comparison = "=" | "<" | "<=" | ">" | ">=";
+export type { Comparison };
 
 /** Conversions and comparisons of times, shared by every dialect. */
 export interface TimeOps {
@@ -346,6 +416,8 @@ export interface ReadContext {
   sourceZone: string;
   /** Whether the column holds days or dates and times. */
   type: "date" | "datetime";
+  /** The column's type as the driver names it, where it is known. */
+  databaseType?: string | undefined;
 }
 
 /**
@@ -398,6 +470,9 @@ export interface TimeDialect {
    * before they are compared.
    */
   ordered: ReadonlySet<TemporalStorage>;
+  /** All ordered storage kinds are readable between two bounds within
+   * years 1–9999. A dynamic storage class may need checking even there. */
+  readableWithinCalendar?: true;
   /**
    * How an instant is bound to compare with a column of `databaseType`
    * stored as instants: `local` binds its UTC reading, for a type without
@@ -431,6 +506,18 @@ export interface TimeDialect {
   storedInstant:
     | ((at: number, databaseType: string | undefined) => Sql | "before" | "after")
     | null;
+  /**
+   * The same for a column of wall-clock readings: a reading (epoch
+   * milliseconds, read as if on UTC) as the engine compares it with a
+   * column of `databaseType`, where a bound reading (`ParamKind` `local`)
+   * would not compare with the column as Novi reads it. T-SQL's `datetime`
+   * holds three-hundredths of a second, read to the nearest millisecond:
+   * the first one read as the constant or later is what the column is
+   * compared with. Absent where a bound reading is compared as it is.
+   */
+  storedReading?:
+    | ((reading: number, databaseType: string | undefined) => Sql | "before" | "after")
+    | undefined;
   /**
    * A time or a date as the engine holds it, written as text that reads
    * back as the same value, so a place in a table's reading stands exactly
@@ -487,6 +574,25 @@ export interface TimeDialect {
    * computed from times grow by a step, not a multiple, a calculation.
    */
   shownLocal?: ((local: Sql, zone: string) => Sql) | undefined;
+  /**
+   * The reading `to`'s clock shows at the instant a reading of `from`'s
+   * clock stands for, neither of them UTC:
+   * `toLocal(fromLocal(local, from), to)` where absent; a dialect gives it
+   * when it can write it in one step.
+   */
+  betweenZones?: ((local: Sql, from: string, to: string) => Sql) | undefined;
+  /**
+   * The first moment of the bucket whose first reading on `zone`'s clock is
+   * `label` (R3), and the reading the clock shows then: the reading's own
+   * instant and itself, or where the zone skips the reading part of the way
+   * into a change, the change and the reading after it. `label` starts a
+   * minute, an hour, a day, or longer. Worked out from the conversions
+   * above where absent, each read several times; a dialect gives them when
+   * it can write each in one step.
+   */
+  bucketStart?:
+    | { at(label: Sql, zone: string): Sql; shown(label: Sql, zone: string): Sql }
+    | undefined;
   /** A calendar day as wall-clock time at its midnight. */
   dateToLocal(date: Sql): Sql;
   /** The calendar day of a wall-clock time. */
@@ -527,6 +633,11 @@ export interface TimeDialect {
 export interface Dialect extends RenderTarget {
   /** Exhaustive groups of stored types the engine can match exactly. */
   keyTypes: KeyTypes;
+  /** Per-value checks for input keys. A projection can preserve evidence
+   * that the source would discard before its driver sees the value. */
+  transferChecks?: Readonly<
+    Record<string, TransferCheck & { project?(shown: Sql, stored: Sql): Sql }>
+  >;
   /** Additional proof of the live column types, where the engine can still use a key index. */
   keyGuard?: (
     left: Sql,
@@ -536,7 +647,25 @@ export interface Dialect extends RenderTarget {
     origin?: FieldOrigin,
   ) => Sql | undefined;
   /** Whether a stored value survives its field’s reader, separately for each end. */
-  keyPresent?: (value: Sql, column: JoinColumn, sourceZone: string) => Sql | undefined;
+  keyPresent?: (
+    value: Sql,
+    column: JoinColumn,
+    settings: TimeSettings,
+    side: "reference" | "target",
+    /** On the target only, the reference whose reading is also checked. */
+    reference?: JoinColumn,
+  ) => Sql | undefined;
+  /**
+   * Where an index gives a column of times in order, so a summary by it,
+   * alone or beside other values, can stop at its limit: a condition that is
+   * true exactly where `keyPresent` or the column's reader takes the value as
+   * missing, a null included, and false (never missing) elsewhere, written
+   * as ranges of the bare column for that index to serve. The engine must
+   * sort by the alias of a grouping. Undefined elsewhere
+   * (`QueryCompiler.firstGroups`, and `eitherWay` for a summary a later
+   * step limits).
+   */
+  keyAbsent?: (value: Sql, column: JoinColumn, settings: TimeSettings) => Sql | undefined;
   /** An exact comparison that keeps an implicit conversion off the target key. */
   keyEquality?: (left: Sql, right: Sql, field: BaseType, key: BaseType) => Sql | undefined;
   /** Exact equality where the order by bytes is unnecessary or unavailable. */
@@ -617,8 +746,13 @@ export interface Dialect extends RenderTarget {
   aggregateConflict:
     | ((functions: ReadonlySet<string>) => readonly [string, string] | undefined)
     | null;
-  /** A sort key with missing values last, in either direction. */
-  orderKey(value: Sql, direction: "asc" | "desc"): Sql;
+  /**
+   * A sort key with missing values last, in either direction. `present`
+   * where the key is a column of a table's primary key: an engine whose
+   * primary keys hold no missing value need not sort by its being missing
+   * first, and can then read an index in order.
+   */
+  orderKey(value: Sql, direction: "asc" | "desc", present?: boolean): Sql;
   /**
    * How `ORDER BY` refers to a column of the select: by its alias, or by
    * its expression (a grouping's being the one the statement groups by,
@@ -636,8 +770,32 @@ export interface Dialect extends RenderTarget {
    * engine that finds an output's name ambiguous beside a column of the
    * input with that name which it sorts by but does not output
    * (DataFusion: `SELECT CAST(t2.c0 AS VARCHAR) AS c0 … ORDER BY t2.c0`).
+   * With `always`, a statement that sorts always does so in a select of its
+   * own, by the names of the columns of the one it reads: for an engine
+   * that reads an output's name in `ORDER BY` only where it stands alone,
+   * and takes no constant and no key twice there (T-SQL).
    */
-  orderByInputs: "select" | "subquery";
+  orderByInputs: "select" | "subquery" | "always";
+  /**
+   * Whether the engine names a value for the rest of a select with
+   * `CROSS APPLY (SELECT …)` after its input (T-SQL). A step then groups by
+   * names given so, since such an engine takes no position in `GROUP BY`,
+   * nor an expression that reads no column; and a value a writer marks as
+   * computed once (`once` of `sql.ts`) is. Where absent, a step groups by
+   * the positions of its select's columns (`GROUP BY 1, 2`).
+   */
+  applies?: true | undefined;
+  /**
+   * For an engine whose catalog can name a type that says nothing of a
+   * column's values (`IntrospectedColumn.typeAssumed`): a select that tells
+   * what `columns` hold from the first `rows` rows of `table`. It gives one
+   * row, with an output for each of `columns` in their order: `text` where
+   * any value is text that is not blank, `number` where the others are
+   * numbers, `binary` where they are nothing but binary, and missing where
+   * no value tells. Which rows are the first does not depend on the table's
+   * indexes. It binds nothing, so its text stands by itself.
+   */
+  readKinds?: ((table: KindsTable, columns: readonly string[], rows: number) => Sql) | undefined;
   /**
    * Whether `column` of a table is one `SELECT *` leaves out, as an
    * engine's pseudo-columns are. The rows a row policy allows are read
@@ -657,6 +815,12 @@ export interface Dialect extends RenderTarget {
    */
   storedText?: ((column: Sql, databaseType: string) => StoredText | undefined) | undefined;
   /**
+   * For an engine that keeps bytes in a column of any type: whether a stored
+   * value is bytes, never missing. A result shows such a value by its size
+   * alone, in a column of text too.
+   */
+  isBytes?: ((column: Sql) => Sql) | undefined;
+  /**
    * How a column a data source stores is read, where not as it is: given
    * the column and what Novi knows of it, an expression every operation
    * reads instead, and how a comparison with a constant still reads the
@@ -666,12 +830,7 @@ export interface Dialect extends RenderTarget {
    * column is asked too, and `time.read` then reads the column as read.
    * Undefined where the column is read as it is.
    */
-  storedRead?:
-    | ((
-        column: Sql,
-        stored: { baseType: BaseType; databaseType: string | undefined },
-      ) => StoredRead | undefined)
-    | undefined;
+  storedRead?: ((column: Sql, stored: StoredFacts) => StoredRead | undefined) | undefined;
   /**
    * A number made missing where it is infinite or not a number: a double,
    * or a decimal that may hold one (`StoredRead.nonFinite`), which it must
@@ -733,6 +892,11 @@ export interface Dialect extends RenderTarget {
    * no guard around the division, which is then used.
    */
   quotient?: ((dividend: Sql, divisor: Sql) => Sql) | undefined;
+  /**
+   * How the engine counts a step's rows as a whole number of 64 bits,
+   * where its `COUNT(*)` is narrower and fails past what it holds.
+   */
+  countRows?: Sql | undefined;
   /** Whole-number division of whole numbers, rounding toward zero. */
   intDivide(dividend: Sql, divisor: Sql): Sql;
   /**
@@ -743,6 +907,13 @@ export interface Dialect extends RenderTarget {
   remainder?: ((dividend: Sql, divisor: Sql) => Sql) | undefined;
   /** A number rounded toward zero to a whole number. */
   truncate(value: Sql): Sql;
+  /**
+   * A double rounded down to a whole number, as a double, where the
+   * engine's `FLOOR` of one gives a whole-number type instead, which a
+   * large double does not fit and arithmetic on would overflow. `FLOOR`
+   * where absent.
+   */
+  floor?: ((value: Sql) => Sql) | undefined;
   /** A number as a whole number of the type the engine's functions take for counts and positions. */
   toInteger(value: Sql): Sql;
   /**
@@ -761,18 +932,55 @@ export interface Dialect extends RenderTarget {
    * clause writes them another way.
    */
   definite: ((condition: Sql, negate: boolean) => Sql) | null;
+  /**
+   * A text constant of a question built from parts, given its placeholder:
+   * for an engine that compares a bare placeholder by the database's own
+   * collation, the placeholder under the collation text is compared by.
+   * The value of a tag in a question a person wrote stays bare, so their
+   * SQL means what it says. Absent where a placeholder compares as the
+   * dialect's text does.
+   */
+  textConstant?: ((placeholder: Sql) => Sql) | undefined;
+  /**
+   * How a predicate is made a value and a value a predicate, for an engine
+   * whose predicates are not values (T-SQL: `SELECT a = b` is no true or
+   * false, and `WHERE flag` no condition). The compiler writes each where
+   * the other is needed (`Compiled.condition`). `value` is true where the
+   * predicate holds and false where it does not or is missing; `condition`
+   * holds where the value is true. Absent where the engine takes either
+   * for the other.
+   */
+  truth?: { value(condition: Sql): Sql; condition(value: Sql): Sql } | undefined;
   /** Text joined, missing when any part is missing. */
   joinText(parts: readonly Sql[]): Sql;
   /** A value in the final select list: how the driver receives booleans and the like. */
   output(value: Compiled): Sql;
-  /** The row limit clause. `rows` is a checked whole number. */
+  /**
+   * The row limit clause. `rows` is a checked whole number. The compiler
+   * writes it through `limited` (`compile/window.ts`), so that `window` has
+   * its say.
+   */
   limit(rows: number): Sql;
   /**
-   * The clause that skips `rows` rows, written after the limit clause: how
-   * a table is read a window at a time. Null where the engine has none; its
-   * tables then show their first rows only.
+   * The clause that skips `rows` rows, written after the limit clause
+   * unless `offsetFirst`: how a table is read a window at a time. Null
+   * where the engine has none; its tables then show their first rows only.
    */
   offset: ((rows: number) => Sql) | null;
+  /**
+   * How a select is limited, for an engine whose limit is not one clause at
+   * its end (T-SQL: `SELECT TOP (n)`, and with rows skipped an `OFFSET …
+   * FETCH` that needs an `ORDER BY` before it). `head` is written after
+   * `SELECT`, or `SELECT DISTINCT`, and `tail` after the last clause, which
+   * is an `ORDER BY` where `ordered`. Where absent, `limit` and `offset`
+   * are written at the end.
+   */
+  window?: ((rows: number, skip: number, ordered: boolean) => RowWindow) | undefined;
+  /**
+   * Set where the engine's grammar takes the offset clause before the limit
+   * clause and nowhere else (Trino's `OFFSET 20 LIMIT 10`).
+   */
+  offsetFirst?: true | undefined;
   /**
    * Whether the engine's text, as its columns hold it unless they say
    * otherwise, compares equal only when it is the same text (its order is
@@ -845,13 +1053,28 @@ export interface Dialect extends RenderTarget {
   nativeColumns: NativeColumns;
 }
 
+/** The two parts of a select's row limit (`Dialect.window`). */
+export interface RowWindow {
+  /** What follows `SELECT`, or `SELECT DISTINCT`. */
+  head: Sql;
+  /** What follows the select's last clause. */
+  tail: Sql;
+}
+
 /** How the engine identifies and describes an embedded statement's columns. */
 export interface NativeColumns {
   /** How to read a quoted output without another output or a string taking its place. */
   reference: "qualified" | "unqualified";
   /** Database type changes known to preserve how this dialect computes and decodes this kind. */
   compatible?: (type: BaseType, before: string, after: string) => boolean;
-  /** Validate a dynamic output at each read where its declaration cannot guarantee its kind. */
+  /** Undeclared SQL kinds whose values checkValue verifies before transfer. */
+  checkedTransfer?: Partial<Record<BaseType, string>>;
+  /**
+   * Validate a dynamic output at each read where its declaration cannot
+   * guarantee its kind: always, where it has none and where it is a number.
+   * One of no known kind (`Compiled.mixed`) is validated only where something
+   * is computed from it, and then any value refuses it.
+   */
   checkValue?: (
     value: Sql,
     type: BaseType,
@@ -861,12 +1084,34 @@ export interface NativeColumns {
   ) => Sql;
   /** Names with the same key cannot be told apart, even quoted. */
   key(name: string): string;
-  /** Names the engine might invent while making a subquery's names unique. */
-  synthetic?: (name: string) => boolean;
+  /** Output keys that subquery renaming can assign to a different column. Receives folded keys. */
+  shadowed?: (keys: readonly string[]) => ReadonlySet<string>;
+  /**
+   * Written before the text of a SQL question the statement reads in more
+   * than one place, where the engine would else keep all its rows to read
+   * them twice, and not stop at a limit (`NOT MATERIALIZED`).
+   */
+  again?: string;
   /** An engine may qualify the later of two equally named outputs on its own. */
   unqualifiedName?: (name: string) => string | undefined;
+  /**
+   * Whether a name the driver reports is one the engine shows for an output
+   * that has none, which nothing around the statement can say (Trino's
+   * `_col0`): such an output is read by its place. `names` are all it
+   * reports for the statement: an engine that renames the second of two
+   * alike in the result alone (GoogleSQL's `x_1`) says so of both, since the
+   * first one's name then means either. True for a name that would do is
+   * never wrong.
+   */
+  unnamed?: (name: string, names: readonly string[]) => boolean;
   /** A subquery with any repeated names needs a column list, even if they are unused. */
   uniqueRequired?: boolean;
+  /**
+   * A subquery takes neither a `WITH` of its own nor an order without a
+   * limit: a question's `WITH` is written at the head of the statement and
+   * its order ends in `OFFSET 0 ROWS` (`native/derived.ts`).
+   */
+  plainSubqueries?: true;
   /** Whether a column list can safely rename these outputs by position. */
   canPosition?: (names: string[]) => boolean;
   /**
@@ -875,15 +1120,6 @@ export interface NativeColumns {
    * table expression holds. `name (names) AS (text)` is written where absent.
    */
   byPlace?: (text: Sql, names: readonly Sql[]) => Sql;
-  /**
-   * Whether a query around a statement cannot refer to one of its outputs by
-   * `name`, one of the `names` the engine reported for it, since the engine
-   * made names for the statement's result alone: for an output without a
-   * name, or for the second of two alike, whose first then has a name that
-   * means both. Such an output is read by its place. True for a name that
-   * would do is never wrong.
-   */
-  invented?: (name: string, names: readonly string[]) => boolean;
   /** One statement giving the original names in order without reading any rows. */
   describe(text: Sql, dialect: Dialect, alias: Sql): RenderedSql & { describeOnly?: true };
 }

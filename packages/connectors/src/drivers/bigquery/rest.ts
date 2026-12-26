@@ -95,12 +95,13 @@ export interface ApiRequest {
 }
 
 /**
- * An answer that began well, and the token its request carried: nothing it
- * says may hold it, whatever tokens replaced it meanwhile.
+ * An answer that began well, and what nothing it says may hold: the key,
+ * part by part, and the token its request carried, whatever tokens replaced
+ * it meanwhile.
  */
 export interface Answer {
   stream: http.IncomingMessage;
-  token: string;
+  secrets: readonly string[];
 }
 
 /** A path of the API, its parts encoded: a dataset's or a job's name is never read as more of the path. */
@@ -208,7 +209,8 @@ export class Rest {
           throw new NeverSent(error);
         });
         if (request.signal?.aborted) throw new NeverSent();
-        return { stream: await this.#send(lane, request, token), token };
+        const stream = await this.#send(lane, request, token);
+        return { stream, secrets: [token, ...this.#settings.account.secrets] };
       } catch (error) {
         if (request.signal?.aborted || this.#closed) throw error;
         // A token may end before its time: its account's key was replaced, say. One other is asked for.
@@ -227,8 +229,8 @@ export class Rest {
 
   /** Sends a request and reads its whole answer, which is an object. */
   async json(lane: Lane, request: ApiRequest): Promise<JsonObject> {
-    const { stream, token } = await this.open(lane, request);
-    return readObject(stream, token);
+    const { stream, secrets } = await this.open(lane, request);
+    return readObject(stream, secrets);
   }
 
   #send(lane: Lane, request: ApiRequest, token: string): Promise<http.IncomingMessage> {
@@ -476,8 +478,11 @@ function refusalBody(text: string): JsonObject {
   }
 }
 
-/** A whole answer as an object; one that says back the token it was asked with is not one BigQuery sends. */
-async function readObject(response: http.IncomingMessage, token?: string): Promise<JsonObject> {
+/** A whole answer as an object; one that says back one of `secrets` is not one BigQuery sends. */
+async function readObject(
+  response: http.IncomingMessage,
+  secrets: readonly string[] = [],
+): Promise<JsonObject> {
   const pieces: Buffer[] = [];
   let held = 0;
   for await (const piece of whileItComes(response)) {
@@ -498,6 +503,6 @@ async function readObject(response: http.IncomingMessage, token?: string): Promi
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new UnreadableAnswer("The answer is not an object.");
   }
-  if (token !== undefined) refuseEcho(value, token);
+  refuseEcho(value, secrets);
   return answerOf(value);
 }

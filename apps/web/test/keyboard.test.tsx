@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import {
   Combobox,
   type Command,
   CommandPalette,
+  type CommandSearch,
   ConfirmDialog,
   Dialog,
   DialogFooter,
@@ -409,19 +410,18 @@ describe("Dialog", () => {
 });
 
 describe("CommandPalette", () => {
-  function Palette({
-    commands,
-    search,
-  }: {
-    commands: Command[];
-    search?: (text: string, signal: AbortSignal) => Promise<Command[]>;
-  }) {
+  function Palette({ commands, searches }: { commands: Command[]; searches?: CommandSearch[] }) {
     const [open, setOpen] = useState(false);
     useCommandPaletteShortcut(setOpen);
     return (
       <>
         <Button onClick={() => setOpen(true)}>Search</Button>
-        <CommandPalette open={open} onOpenChange={setOpen} commands={commands} search={search} />
+        <CommandPalette
+          open={open}
+          onOpenChange={setOpen}
+          commands={commands}
+          searches={searches}
+        />
       </>
     );
   }
@@ -489,7 +489,7 @@ describe("CommandPalette", () => {
       signals.push(signal);
       return [{ id: `q:${text}`, label: `Revenue by ${text}`, group: "Found", run: () => {} }];
     });
-    wrap(<Palette commands={commands(() => {})} search={search} />);
+    wrap(<Palette commands={commands(() => {})} searches={[search]} />);
     await user.keyboard("{Control>}k{/Control}");
     const input = await screen.findByRole("combobox");
     await user.type(input, "month");
@@ -499,6 +499,45 @@ describe("CommandPalette", () => {
     await user.type(input, "s");
     await screen.findByRole("option", { name: "Revenue by months" });
     expect(signals.slice(0, -1).every((signal) => signal.aborted)).toBe(true);
+  });
+
+  it("lists what each search finds as it answers, in order, and asks only one that failed again", async () => {
+    const user = userEvent.setup();
+    const found = (label: string, group: string): Command[] => [
+      { id: label, label, group, run: () => {} },
+    ];
+    let answerTables: (results: Command[]) => void = () => {};
+    const content = vi
+      .fn<CommandSearch>()
+      .mockRejectedValueOnce(new Error("Search is down."))
+      .mockResolvedValue(found("Revenue by month", "Found"));
+    const tables = vi.fn<CommandSearch>(
+      () =>
+        new Promise((resolve) => {
+          answerTables = resolve;
+        }),
+    );
+    wrap(<Palette commands={commands(() => {})} searches={[content, tables]} />);
+    await user.keyboard("{Control>}k{/Control}");
+    const input = await screen.findByRole("combobox");
+    await user.type(input, "rev");
+    // One failed while the other is still asked for: neither hides the other.
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByRole("status").textContent).toBe("Searching…");
+    act(() => answerTables(found("Revenue", "Tables")));
+    expect(await screen.findByRole("option", { name: "Revenue" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("");
+
+    await user.click(retry);
+    expect(await screen.findByRole("option", { name: "Revenue by month" })).toBeTruthy();
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Revenue by month",
+      "Revenue",
+    ]);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(document.activeElement).toBe(input);
+    expect(content).toHaveBeenCalledTimes(2);
+    expect(tables).toHaveBeenCalledTimes(1);
   });
 
   it("closes on Escape and returns focus to what opened it", async () => {

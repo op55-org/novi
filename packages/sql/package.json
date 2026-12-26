@@ -23,6 +23,7 @@
     "@types/pg": "catalog:",
     "mysql2": "catalog:",
     "pg": "catalog:",
+    "tedious": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

@@ -1,32 +1,36 @@
 import {
   AUTO_VISUALIZATION,
-  cardInputSchema,
+  type CountedThings,
+  DELETION_NAMES,
   type Draft,
   type DraftSummary,
   draftPath,
   type Json,
   NoviError,
   newId,
-  ownedQuestionSchema,
-  parameterSchema,
-  querySchema,
-  tabSchema,
-  visualizationSchema,
 } from "@novi/core";
-import { and, eq, getTableColumns, gt, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
-import { z } from "zod";
+import { and, desc, eq, getTableColumns, gt, isNull, lt, sql } from "drizzle-orm";
 import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
 import { draftCards } from "../content/dashboards.ts";
 import type { QuestionRow } from "../content/items.ts";
 import { listedColumns, visibleItems } from "../content/items.ts";
-import { canSeeQuestion, type WithinChange } from "../content/questions.ts";
+import { canSeeQuestion } from "../content/questions.ts";
+import type { DraftSave } from "../content/save.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import {
+  type DashboardDraftDocument,
+  dashboardDocumentSchema,
+  draftUses,
+  type QuestionDraftDocument,
+  questionDocumentSchema,
+} from "../db/draft-documents.ts";
+import { holdContent } from "../db/held-content.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
-import { dashboards, drafts, questions, users } from "../db/schema.ts";
+import { dashboards, drafts, questions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
-import type { UserSubject } from "../identity/subject.ts";
+import { holdPerson, type Subject, type UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { appLink } from "./answers.ts";
 import { refuse, type ToolContext } from "./registry.ts";
@@ -60,28 +64,6 @@ const ACCOUNT_PATH = "/account";
 /** How long after an opening another opening is not written down: one person's page, opened again. */
 const OPENING_KEPT_MS = 60 * 60_000;
 
-/** A question draft as stored. */
-const questionDocumentSchema = z.strictObject({
-  version: z.literal(1),
-  name: z.string(),
-  description: z.string().nullable(),
-  query: querySchema,
-  visualization: visualizationSchema,
-});
-export type QuestionDraftDocument = z.infer<typeof questionDocumentSchema>;
-
-/** A dashboard draft as stored: its document without a revision, and its own questions. */
-const dashboardDocumentSchema = z.strictObject({
-  version: z.literal(1),
-  name: z.string(),
-  description: z.string().nullable(),
-  parameters: z.array(parameterSchema),
-  tabs: z.array(tabSchema),
-  cards: z.array(cardInputSchema),
-  questions: z.array(ownedQuestionSchema),
-});
-export type DashboardDraftDocument = z.infer<typeof dashboardDocumentSchema>;
-
 export type DraftRow = typeof drafts.$inferSelect;
 
 /** Saves a draft for the acting agent's person; returns its id, link, and expiry. */
@@ -100,9 +82,23 @@ export async function saveDraft(
   const userId = context.subject.userId;
   // Typed documents are JSON; they are checked against their schemas when read back.
   const document = { version: 1, ...draft.document } as unknown as Record<string, Json>;
+  const uses = draftUses(draft);
   await transaction(context.services.db, async (tx) => {
+    // What it uses is there, and stays until the draft names it: a deletion finds it by that.
+    const needed = {
+      questions: [...uses, ...(draft.kind === "question" && replaces ? [replaces.id] : [])],
+      dashboards: draft.kind === "dashboard" && replaces ? [replaces.id] : [],
+      collections: collectionId === null ? [] : [collectionId],
+    };
+    const there = await holdContent(tx, needed);
+    if (Object.values(needed).some((ids) => ids.some((each) => !there.has(each)))) {
+      throw refuse(
+        "conflict",
+        "Something this draft uses was deleted meanwhile. Read what it is built on again, and draft it anew.",
+      );
+    }
     // A person's drafts are counted under a lock on their row, so drafts saved at once cannot pass the limit.
-    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+    await holdPerson(tx, userId);
     const [waiting] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(drafts)
@@ -125,6 +121,7 @@ export async function saveDraft(
       userId,
       kind: draft.kind,
       document,
+      uses,
       replacesId: replaces?.id ?? null,
       replacesRevision: replaces?.revision ?? null,
       collectionId,
@@ -260,63 +257,50 @@ function openable(userId: string, now: Date) {
 /** That a draft is not done: no save has finished it (`finishDraft`). */
 const notDone = () => isNull(drafts.publishedAt);
 
-/**
- * Finishes a draft with the save `changed` is, inside that save's
- * transaction: an agent's publish of it (`tools/publish-draft.ts`), or its
- * person's save on the page it opened on (`finishedByPage`). The one rule
- * of a draft done, whoever saved it: it is listed no more, opens no more,
- * counts toward no bound, and publishing it again answers with what this
- * save saved. Whether this call finished it: false when a save did first,
- * or `only` does not hold.
- */
+/** Records the save that finished a draft, under the lock taken before the save. */
 export async function finishDraft(
   tx: Executor,
   id: string,
   changed: { id: string; revision: number },
   at: Date,
-  only?: SQL,
-): Promise<boolean> {
-  const finished = await tx
+): Promise<void> {
+  await tx
     .update(drafts)
     .set({ publishedAt: at, publishedId: changed.id, publishedRevision: changed.revision })
-    .where(and(eq(drafts.id, id), notDone(), only))
-    .returning({ id: drafts.id });
-  return finished.length > 0;
+    .where(eq(drafts.id, id));
 }
 
 /**
- * What a save through the page does, in its transaction, for the draft the
- * page opened it from (the save's `draftId`): finishes it, when it is the
- * person's own, of the kind saved, and neither expired nor done. One of
- * theirs that another save already finished as something else (their
- * agent's publish of a new one, or another page's save) is saved once:
- * this save is refused, undone with its transaction, saying so
- * (`draftSavedAlready`); the save that finished it, made again, is taken
- * as before. Any other id changes nothing and the save answers the same,
- * so a save tells nothing of drafts that are not the person's.
+ * Locks the person's draft before touching the content. A second writer
+ * sees the first one's result. Saving that same item again is an ordinary
+ * edit, including its revision check. An id outside this person's drafts
+ * of this kind has exactly the effect of omitting it.
  */
 export function finishedByPage(
   services: Pick<Services, "clock">,
   subject: UserSubject,
   kind: DraftRow["kind"],
   draftId: string | undefined,
-): WithinChange | undefined {
+): DraftSave | undefined {
   if (draftId === undefined) return undefined;
-  return async (tx, changed) => {
+  return async (tx, id) => {
     const now = services.clock.now();
-    const theirs = and(
-      eq(drafts.userId, subject.userId),
-      eq(drafts.kind, kind),
-      gt(drafts.expiresAt, now),
-    );
-    if (await finishDraft(tx, draftId, changed, now, theirs)) return;
-    // Read after the update, which waited for any save finishing it at once to end.
-    const [done] = await tx
-      .select({ publishedId: drafts.publishedId })
+    const [row] = await tx
+      .select({ publishedAt: drafts.publishedAt, publishedId: drafts.publishedId })
       .from(drafts)
-      .where(and(eq(drafts.id, draftId), theirs, isNotNull(drafts.publishedAt)));
-    if (!done?.publishedId || done.publishedId === changed.id) return;
-    throw await draftSavedAlready(tx, subject, kind, done.publishedId);
+      .where(
+        and(
+          eq(drafts.id, draftId),
+          eq(drafts.userId, subject.userId),
+          eq(drafts.kind, kind),
+          gt(drafts.expiresAt, now),
+        ),
+      )
+      .for("update");
+    if (!row) return;
+    if (row.publishedAt === null) return (tx, changed) => finishDraft(tx, draftId, changed, now);
+    if (row.publishedId && row.publishedId !== id)
+      throw await draftSavedAlready(tx, subject, kind, row.publishedId);
   };
 }
 
@@ -422,6 +406,22 @@ export async function listDrafts(
   });
 }
 
+/** These drafts, counted, and the first of the reader's own by name: nobody is told of another's. */
+export async function countedDrafts(
+  executor: Executor,
+  subject: Subject,
+  ids: readonly string[],
+): Promise<CountedThings> {
+  if (ids.length === 0 || subject.type !== "user") return { count: ids.length, named: [] };
+  const own = await executor
+    .select()
+    .from(drafts)
+    .where(and(inIds(drafts.id, ids), eq(drafts.userId, subject.userId)))
+    .orderBy(desc(drafts.createdAt), desc(drafts.id))
+    .limit(DELETION_NAMES);
+  return { count: ids.length, named: own.map((row) => ({ id: row.id, name: storedName(row) })) };
+}
+
 /** A draft's name as stored, whatever version of Novi stored it. */
 function storedName(row: DraftRow): string {
   const name = row.document.name;
@@ -474,7 +474,7 @@ export async function discardDraft(
   if (gone.length === 0) throw noDraft();
 }
 
-/** The draft one token made for its person, locked for the rest of the transaction when `tx` is one. */
+/** The draft one token made for its person, read before preparing its publication. */
 export async function ownDraft(
   executor: Executor,
   who: { userId: string; tokenId: string },

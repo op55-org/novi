@@ -1,10 +1,10 @@
 import type { TimeUnit } from "@novi/core";
-import { DUCKDB_KEY_TYPES } from "@novi/core";
+import { DUCKDB_KEY_TYPES, readableCalendar } from "@novi/core";
 import {
   binWriter,
   quantileOf,
   roundDigits,
-  roundLarge,
+  roundShown,
   STANDARD_FUNCTIONS,
   widenedArithmetic,
 } from "../compile/functions.ts";
@@ -266,11 +266,10 @@ const functions: Record<string, FunctionWriter> = {
     };
   },
   round: (context) => {
-    // Exact numbers round halves away from zero. A double is first written
-    // as the shortest decimal that reads back as it, which is how it shows,
-    // and rounded as that decimal (as long as it fits DECIMAL(38, 18)).
+    // Exact numbers round halves away from zero, and a double as the decimal it shows.
     const [value] = context.args as [Compiled];
-    const digits = raw(String(roundDigits(context)));
+    const places = roundDigits(context);
+    const digits = raw(String(places));
     if (value.type === "integer") {
       // In the wider type: a narrow column rounded up past its largest value.
       return wideTagged(() => ({
@@ -281,25 +280,7 @@ const functions: Record<string, FunctionWriter> = {
     if (value.type !== "float") {
       return { sql: sql`ROUND(${value.sql}, ${digits})`, type: context.call.type };
     }
-    // The decimal must hold every digit of the text, or the cast rounds it
-    // first and can carry it across the half (0.000000000049999999999 to
-    // 18 places is 0.000000000050000000). A double's text has at most 17
-    // significant digits: from 0.1 they end within 18 places; below, a
-    // number that rounds to more than zero starts within `places + 1`
-    // places and ends within 28, which 37 places hold.
-    const places = roundDigits(context);
-    const text = sql`CAST(${value.sql} AS VARCHAR)`;
-    const half = raw(`5e${-places - 1}`);
-    // From 1e19 a double is a whole number (`roundLarge`).
-    const large = roundLarge(
-      value.sql,
-      places,
-      sql`CAST(ROUND(CAST(${text} AS DECIMAL(38, 0)), ${digits}) AS DOUBLE)`,
-    );
-    return {
-      sql: sql`(CASE WHEN ABS(${value.sql}) < ${half} THEN CAST(0 AS DOUBLE) WHEN ABS(${value.sql}) < 0.1 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 37)), ${digits}) AS DOUBLE) WHEN ABS(${value.sql}) < 1e19 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 18)), ${digits}) AS DOUBLE) ELSE ${large} END)`,
-      type: context.call.type,
-    };
+    return { sql: roundShown(value.sql, places), type: context.call.type };
   },
   "approx-distinct": (context) => ({
     sql: sql`APPROX_COUNT_DISTINCT(${(context.args[0] as Compiled).sql})`,
@@ -335,7 +316,7 @@ function storedText(column: Sql, databaseType: string): StoredText | undefined {
 }
 
 /** The type a time of the kind `value` holds is, as `TimeDialect.exactTime` reads it back. */
-function timeTypeOf(value: Compiled): string {
+function timeTypeOf(value: Pick<Compiled, "time" | "databaseType">): string {
   const type = value.databaseType?.toUpperCase();
   if (type !== undefined) {
     if (/WITH TIME ZONE|^TIMESTAMPTZ|^TIMESTAMP_TZ/.test(type)) return "TIMESTAMPTZ";
@@ -429,6 +410,7 @@ export const duckdb: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    readableWithinCalendar: true,
     // Microseconds (`TIMESTAMPTZ`) or nanoseconds (`TIMESTAMP_NS`); not `TIMESTAMP_MS` or `TIMESTAMP_S`.
     finerThanMilliseconds: (type) => !/^TIMESTAMP_(?:MS|S)\b/i.test(type),
     storedInstant: null,
@@ -519,12 +501,50 @@ export const duckdb: Dialect = {
       );
     return sql`(typeof(${left}) = ${name(field.databaseType)} AND typeof(${right}) = ${name(key.databaseType)})`;
   },
-  // An isfinite filter on the target prevents an indexed time probe.
-  // Equal stored times are either both finite or both missing.
+  // A filter on the target prevents an indexed time probe. Check
+  // finiteness here so the default stored reader leaves the target bare.
   keyEquality: (left, right, field) =>
     field === "datetime" || field === "date"
       ? sql`((${left} = ${right}) AND ISFINITE(${left}))`
       : undefined,
+  keyPresent(value, field, settings, side) {
+    // Each accepted pair uses the same clock and precision. Filtering
+    // only the reference keeps the target available for an indexed probe.
+    if (side === "target" || (field.baseType !== "datetime" && field.baseType !== "date")) return;
+    const storage = field.temporalStorage;
+    if (storage === "epoch-ms" || storage === "epoch-seconds" || storage === "iso-text") return;
+    const type = timeTypeOf({
+      databaseType: field.databaseType ?? undefined,
+      time: field.baseType === "date" ? "date" : "source-local",
+    });
+    // Every finite nanosecond timestamp fits the result calendar, and no other reads.
+    if (type === "TIMESTAMP_NS") return sql`ISFINITE(${value})`;
+    const zone =
+      type === "DATE"
+        ? settings.reportTimeZone
+        : type === "TIMESTAMPTZ"
+          ? "UTC"
+          : settings.sourceTimeZone;
+    const [first, last] = readableCalendar(zone);
+    const unit = type === "DATE" ? 86_400_000 : type === "TIMESTAMP_S" ? 1000 : 1;
+    const bound = (at: number) => {
+      const iso = new Date(at).toISOString().replace(/^\+/, "");
+      const text =
+        type === "DATE"
+          ? iso.slice(0, iso.indexOf("T"))
+          : type === "TIMESTAMPTZ"
+            ? iso
+            : iso.slice(0, -1);
+      return sql`CAST(${param(text, "text")} AS ${raw(type)})`;
+    };
+    const lower = bound(Math.ceil(first / unit) * unit);
+    const upper = bound(Math.floor(last / unit) * unit);
+    const end =
+      type === "TIMESTAMPTZ" || type === "TIMESTAMP"
+        ? sql`${value} < (${upper} + CAST(${param("1 millisecond", "text")} AS INTERVAL))`
+        : sql`${value} <= ${upper}`;
+    return sql`(${value} >= ${lower} AND ${end})`;
+  },
   keyText: (left, right) => sql`${left} COLLATE "binary" = ${right} COLLATE "binary"`,
   textOrderTotal: true,
   // A blob compares by its bytes; a cast to text keeps a column's collation (`NOCASE`, `NFC`).
@@ -557,7 +577,29 @@ export const duckdb: Dialect = {
   nativeColumns: {
     reference: "qualified",
     key: asciiName,
-    synthetic: (name) => /_[1-9][0-9]*$/.test(name),
+    // A duplicate x takes the first free x_N. Consider any order of
+    // these outputs: occupied suffixes can be taken by a duplicate,
+    // which can in turn displace another name (x_1_1, for example).
+    shadowed(keys) {
+      const seen = new Set<string>();
+      const duplicates: string[] = [];
+      for (const key of keys) {
+        if (seen.has(key)) duplicates.push(key);
+        seen.add(key);
+      }
+      const next = new Map<string, number>();
+      const shadowed = new Set<string>();
+      for (const key of duplicates) {
+        let suffix = next.get(key) ?? 1;
+        while (seen.has(`${key}_${suffix}`)) {
+          const occupied = `${key}_${suffix++}`;
+          shadowed.add(occupied);
+          duplicates.push(occupied);
+        }
+        next.set(key, suffix + 1);
+      }
+      return shadowed;
+    },
     // A subquery adds suffixes to duplicate names. A top-level limit keeps them.
     describe: (text, dialect) => render(sql`(\n${text}\n) LIMIT 0`, dialect),
   },

@@ -1,5 +1,5 @@
 import type { ColumnData, ResultColumn, ResultSet } from "@novi/core";
-import { typeFamily } from "@novi/core";
+import { type Binning, binEnd, binStart, exactBin, typeFamily, withoutEndZeroes } from "@novi/core";
 import type { FieldRule, ValueMapping } from "herceg/fields";
 
 /**
@@ -19,7 +19,10 @@ import type { FieldRule, ValueMapping } from "herceg/fields";
 export interface ExactColumn {
   /** Each row's double; NaN where the row has no number. */
   values: Float64Array;
-  /** The digits each double stands for, canonical ("-12.5"), where the double is not them. */
+  /**
+   * The digits each double stands for, canonical ("-12.5"), where the double
+   * is not them, or is written otherwise (2^60 reads "1152921504606847000").
+   */
   digits: ReadonlyMap<number, string>;
 }
 
@@ -45,7 +48,7 @@ export function canonicalDigits(text: string): string | undefined {
   const match = NUMBER_TEXT.exec(text.trim());
   if (match === null) return undefined;
   const whole = (match[2] ?? "").replace(/^0+(?=\d)/, "");
-  const fraction = (match[3] ?? "").replace(/0+$/, "");
+  const fraction = withoutEndZeroes(match[3] ?? "");
   const magnitude = fraction === "" ? whole : `${whole}.${fraction}`;
   return match[1] === "-" && magnitude !== "0" ? `-${magnitude}` : magnitude;
 }
@@ -73,9 +76,19 @@ export function above(value: number): number {
   return bits[0] ?? value;
 }
 
-/** A double's digits, canonical: its shortest decimal, written out without an exponent. */
+/** A double's digits, canonical: a whole number's own, else its shortest decimal. */
 function digitsOfDouble(value: number): string | undefined {
-  if (Number.isInteger(value)) return canonicalDigits(BigInt(value).toString());
+  return Number.isInteger(value)
+    ? canonicalDigits(BigInt(value).toString())
+    : shortestDigits(value);
+}
+
+/**
+ * The digits a finite double is written by, canonical: its shortest decimal,
+ * without an exponent. A whole number past 2^53 may be written as another
+ * that shares its double (2^60 as "1152921504606847000").
+ */
+function shortestDigits(value: number): string | undefined {
   const text = String(value);
   if (!text.includes("e")) return canonicalDigits(text);
   const [mantissa = "", exponent = "0"] = text.split("e");
@@ -114,6 +127,32 @@ export function clickedNumber(value: number, digits: string | null | undefined):
   return Math.abs(value) > Number.MAX_SAFE_INTEGER || digitsOf(value) !== digits ? digits : value;
 }
 
+/**
+ * Digits as a click or a filter takes them: a number where a double holds
+ * them, else the digits.
+ */
+export function numberOf(digits: string): number | string {
+  const value = Number(digits);
+  return digitsOf(value) === digits ? value : digits;
+}
+
+/**
+ * The bin a number is in, by its edges' digits: a number given as digits is
+ * cut exactly (`exactBin`), a double among the doubles, as the query's own
+ * bins of doubles are (`binStart`).
+ */
+export function binOf(value: number | string, binning: Binning): { from: string; to: string } {
+  const bin =
+    typeof value === "string"
+      ? exactBin(value, binning)
+      : { start: binStart(value, binning), end: binEnd(value, binning) };
+  const [from, to] = [digitsOf(bin?.start), digitsOf(bin?.end)];
+  if (from === undefined || to === undefined) {
+    throw new RangeError("A bin needs a number, and edges a double can hold.");
+  }
+  return { from, to };
+}
+
 const made = new WeakMap<object, ExactColumn>();
 
 /** The doubles and digits of a column carried as digits (`carriedAsDigits`), made once per column's data. */
@@ -143,7 +182,7 @@ export function exactColumn(data: ColumnData | undefined, rowCount: number): Exa
     if (value <= last) value = above(last);
     last = value;
     at.set(text, value);
-    if (digitsOfDouble(value) !== text) digits.set(value, text);
+    if (digitsOfDouble(value) !== text || shortestDigits(value) !== text) digits.set(value, text);
   }
   const values = Float64Array.from(texts, (text) =>
     text === undefined ? Number.NaN : (at.get(text) ?? Number.NaN),
@@ -192,15 +231,91 @@ export function sumDigits(texts: Iterable<string>): string {
     }
     total += units(text, scale);
   }
+  return pointed(total, scale);
+}
+
+/** Integer units as the canonical decimal they are at `scale` places. */
+function pointed(total: bigint, scale: number): string {
   if (!scale) return String(total);
   const digits = (total < 0n ? -total : total).toString().padStart(scale + 1, "0");
-  const fraction = digits.slice(-scale).replace(/0+$/, "");
+  const fraction = withoutEndZeroes(digits.slice(-scale));
   return (total < 0n ? "-" : "") + digits.slice(0, -scale) + (fraction ? "." + fraction : "");
 }
 
 /** Exact difference of canonical decimals. */
 export function difference(a: string, b: string): string {
   return sumDigits([a, b.startsWith("-") ? b.slice(1) : "-" + b]);
+}
+
+/**
+ * The first quartile, the median, and the third of `count` numbers, `of`
+ * giving the canonical digits of each by its rank from the least, 0: where
+ * a quarter of the way falls between two of them, as far between their
+ * values (the usual rule, and Herceg's). At least one number.
+ */
+export function quartilesOf(count: number, of: (rank: number) => string): [string, string, string] {
+  const at = (quarter: number): string => {
+    const steps = (count - 1) * quarter;
+    const rank = Math.floor(steps / 4);
+    const below = of(rank);
+    const over = rank + 1 < count ? of(rank + 1) : below;
+    const past = steps % 4;
+    // A quarter of a number is it times 25 with the point moved two places.
+    const four = sumDigits([
+      ...Array.from({ length: 4 - past }, () => below),
+      ...Array.from({ length: past }, () => over),
+    ]);
+    const scale = places(four);
+    return pointed(units(four, scale) * 25n, scale + 2);
+  };
+  return [at(1), at(2), at(3)];
+}
+
+/**
+ * Whether these numbers' sums, however they are grouped, are all doubles:
+ * whole numbers whose sizes add up to no more than 2^53. Their sums can be
+ * left to doubles.
+ */
+export function sumAsDoubles(values: ArrayLike<number>): boolean {
+  let size = 0;
+  for (let row = 0; row < values.length; row++) {
+    const value = values[row] ?? Number.NaN;
+    if (Number.isNaN(value)) continue;
+    if (!Number.isInteger(value)) return false;
+    size += Math.abs(value);
+    if (size > Number.MAX_SAFE_INTEGER) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether adding doubles of one sign up, whichever of them and in whatever
+ * order, gives the sum: up to 2^53 what is lost is too small to read, and
+ * past it each must be a whole number of the steps doubles go in there.
+ */
+export function addExactly(values: Iterable<number>): boolean {
+  const all = [...values].filter(Number.isFinite);
+  const total = all.reduce((sum, value) => sum + Math.abs(value), 0);
+  if (total <= Number.MAX_SAFE_INTEGER) return true;
+  const step = above(total) - total;
+  return all.every((value) => value % step === 0);
+}
+
+/**
+ * Whether an amount (a sum, a difference) placed at a double would be read
+ * there as another number, so it is written from its own digits: 2^53 + 1
+ * is, and 0.3 at 0.1 + 0.2 is not in a format of a few decimals. A format
+ * in units (a duration, bytes) rounds to figures any double holds.
+ */
+export function readsOtherwise(
+  value: number,
+  amount: string,
+  format: unknown,
+  locale: string | undefined,
+): boolean {
+  const written = Number.isFinite(value) ? shortestDigits(value) : undefined;
+  if (written === undefined || written === amount || inUnits(format)) return false;
+  return writeDigits(written, format, locale) !== writeDigits(amount, format, locale);
 }
 
 /** Whether the share of a positive whole is below a setting, before any rounding. */
@@ -243,9 +358,18 @@ export function ratio(a: string, b: string): number {
   return Number(`${negative ? "-" : ""}${rounded}e${exponent - 16}`);
 }
 
+const writers = new Map<string, Intl.NumberFormat>();
+
 /** Exact decimal input to Intl.NumberFormat, whose TypeScript signature only names numbers. */
 function decimal(digits: string, options: Intl.NumberFormatOptions, locale?: string): string {
-  return new Intl.NumberFormat(locale, options).format(digits as unknown as number);
+  // Making one takes far longer than writing with it, and a drawing writes many amounts alike.
+  const key = JSON.stringify([locale, options]);
+  let writer = writers.get(key);
+  if (writer === undefined) {
+    writer = new Intl.NumberFormat(locale, options);
+    writers.set(key, writer);
+  }
+  return writer.format(digits as unknown as number);
 }
 
 const PATTERN = /^([+( -])?(,)?(?:\.(\d+))?(~)?([dfegs%])?$/;
@@ -316,6 +440,15 @@ function patternText(
   return (sign === "+" || sign === " " ? sign : "") + body;
 }
 
+/** Whether a format converts to units of its own: a duration, a unit's prefixes, bytes. */
+function inUnits(format: unknown): boolean {
+  return (
+    typeof format === "object" &&
+    format !== null &&
+    ("duration" in format || "si" in format || "binary" in format)
+  );
+}
+
 /**
  * A number written from its decimal digits. Patterns and Intl options
  * round the digits directly. Unit conversions would round through a
@@ -325,7 +458,7 @@ export function writeDigits(digits: string, format: unknown, locale: string | un
   if (format && typeof format === "object") {
     if ("number" in format && typeof format.number === "string")
       return patternText(digits, format as { number: string }, locale);
-    if ("duration" in format || "si" in format || "binary" in format) return digits;
+    if (inUnits(format)) return digits;
     return decimal(digits, format as Intl.NumberFormatOptions, locale);
   }
   const small = compareDigits(digits.replace(/^-/, ""), "1") < 0 && digits !== "0";

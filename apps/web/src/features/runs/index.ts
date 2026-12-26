@@ -2,10 +2,10 @@
 
 export {
   type DownloadSort,
-  downloadRun,
   downloadSortOf,
   useDownloadLimitLabel,
 } from "./download.ts";
+export { DownloadNotices, type Downloads, useDownloads } from "./downloads.tsx";
 export { type RunPhase, runError, runPhaseAfter } from "./events.ts";
 export { formatDuration, phaseWords, RunStatus, type RunStatusProps } from "./RunStatus.tsx";
 export {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { formSpecSchema, formValueSchema } from "../form.ts";
+import { formSpecSchema, formValueSchema, secretStateSchema } from "../form.ts";
 import { idSchema } from "../ids.ts";
 import { defineRoute } from "../route.ts";
 import { hasControlCharacters } from "../sort-key.ts";
@@ -15,18 +15,31 @@ import {
 } from "./common.ts";
 
 /**
- * Signing in through a provider that redirects (single sign-on), and how
- * administrators set such providers up. A provider's kind (its protocol)
- * declares its own settings form; everything else here is the same for
- * every kind.
+ * Signing in through a provider (single sign-on), and how administrators
+ * set such providers up. A provider's kind (its protocol) declares its own
+ * settings form and which of three shapes it has (`PROVIDER_SHAPES`);
+ * everything else here is the same for every kind.
  *
- * A sign-in through a provider begins with `authRoutes.startProvider`,
- * which answers with where to send the browser. The provider sends the
- * browser back to `/auth/<slug>/callback`, which the server answers with a
- * redirect: to the path the person was going to, signed in, or to
- * `/auth/sign-in?failed=<kind>&provider=<id>`, where `kind` is one of
- * `SIGN_IN_FAILURES`. What the provider sent is never repeated to anyone.
+ * - **redirect**: a sign-in begins with `authRoutes.startProvider`, which
+ *   answers with where to send the browser. The provider sends the browser
+ *   back to `/auth/<slug>/callback` (by a redirect, or by a form it posts,
+ *   as its kind says), which the server answers with a redirect: to the
+ *   path the person was going to, signed in, or to
+ *   `/auth/sign-in?failed=<kind>&provider=<id>`, where `kind` is one of
+ *   `SIGN_IN_FAILURES`.
+ * - **credentials**: the sign-in page asks for a name and a password and
+ *   sends them to `authRoutes.signInThrough`.
+ * - **per-request**: each request says by itself who it is from.
+ *   `authRoutes.status` says that this one does, and the page goes on with
+ *   `authRoutes.continueThrough`, which begins the session.
+ *
+ * What a provider sent is never repeated to anyone.
  */
+
+/** How a kind of provider signs people in. */
+export const PROVIDER_SHAPES = ["redirect", "credentials", "per-request"] as const;
+export const providerShapeSchema = z.enum(PROVIDER_SHAPES);
+export type ProviderShape = z.infer<typeof providerShapeSchema>;
 
 // ---------------------------------------------------------------------------
 // Failures
@@ -39,10 +52,12 @@ import {
  * | Kind | Means |
  * | --- | --- |
  * | `cancelled` | The person declined at the provider. |
- * | `refused` | The provider answered with an error. |
+ * | `refused` | The provider answered with an error, or did not take the name and password. |
+ * | `change-password` | The provider wants the person's password changed before it is used. |
  * | `expired` | No such attempt, or it ran out of time. |
  * | `used` | The attempt was already completed once. |
  * | `other-browser` | It was started in another browser or window. |
+ * | `started-elsewhere` | It was started at the provider, and people start here. |
  * | `changed` | The provider's settings changed while it was under way. |
  * | `unavailable` | The provider is turned off or no longer exists. |
  * | `unreachable` | Novi could not reach the provider. |
@@ -66,9 +81,11 @@ import {
 export const SIGN_IN_FAILURES = [
   "cancelled",
   "refused",
+  "change-password",
   "expired",
   "used",
   "other-browser",
+  "started-elsewhere",
   "changed",
   "unavailable",
   "unreachable",
@@ -88,39 +105,16 @@ export type SignInFailure = z.infer<typeof signInFailureSchema>;
 
 /**
  * What a trial found wrong with a response that did not pass the checks
- * (`invalid-response`), or with reaching the provider, for the
- * administrator who ran it. Novi's own names, never the provider's text.
- *
- * | Problem | Means |
- * | --- | --- |
- * | `signature` | The ID token's signature does not verify. |
- * | `unknown-key` | It is signed by a key the issuer does not publish. |
- * | `unsigned` | It is not signed, or signed with a shared secret. |
- * | `issuer` | It, or the response's `iss`, names another issuer. |
- * | `audience` | It is for another client. |
- * | `nonce` | Its nonce is not the attempt's. |
- * | `token-expired` | It has expired, or is not valid yet. |
- * | `client` | The token endpoint refused the client id or secret. |
- * | `code` | The token endpoint refused the code (used, expired, or for another address). |
- * | `subject` | User information is about someone else. |
- * | `no-id-token` | The token endpoint sent no ID token. |
- * | `malformed` | A response is not what the protocol says it is. |
+ * (`invalid-response`), or with reaching the provider, or doubtful in one
+ * that did, for the administrator who ran it. Each kind of provider names its own problems
+ * and says each in Novi's words, never the provider's text.
  */
-export const TRIAL_PROBLEMS = [
-  "signature",
-  "unknown-key",
-  "unsigned",
-  "issuer",
-  "audience",
-  "nonce",
-  "token-expired",
-  "client",
-  "code",
-  "subject",
-  "no-id-token",
-  "malformed",
-] as const;
-export const trialProblemSchema = z.enum(TRIAL_PROBLEMS);
+export const trialProblemSchema = z.strictObject({
+  /** The kind's name for it, as the server's log has it. */
+  name: z.string(),
+  /** What it is and what to do, as a sentence. */
+  words: z.string(),
+});
 export type TrialProblem = z.infer<typeof trialProblemSchema>;
 
 // ---------------------------------------------------------------------------
@@ -319,14 +313,27 @@ const attributeMappingsSchema = z
 // Providers
 // ---------------------------------------------------------------------------
 
+/**
+ * What an administrator copies into the provider to register Novi there,
+ * in the order it is shown: for OpenID Connect, its callback address.
+ */
+export const registrationSchema = z.array(
+  z.strictObject({ label: z.string().min(1).max(120), value: z.string() }),
+);
+export type Registration = z.infer<typeof registrationSchema>;
+
 /** A kind of provider this server can use, and the form its settings are entered in. */
 export const signInProviderKindSchema = z.strictObject({
   type: z.string(),
   displayName: z.string(),
+  shape: providerShapeSchema,
+  /** What a kind that takes a name and a password calls the name; absent for the others. */
+  prompt: z.strictObject({ name: z.string() }).optional(),
   form: formSpecSchema,
   /** The address a new provider of this kind is given: its callback is `/auth/<slug>/callback`. */
   slug: z.string(),
-  callbackUrl: z.string(),
+  /** What to register at a new provider of this kind; empty for one that is told nothing of Novi. */
+  registration: registrationSchema,
 });
 export type SignInProviderKind = z.infer<typeof signInProviderKindSchema>;
 
@@ -348,12 +355,12 @@ export const signInProviderSchema = z.strictObject({
   /** False when this server has no implementation of its kind. */
   typeAvailable: z.boolean(),
   slug: z.string(),
-  /** The one address to register at the provider. */
-  callbackUrl: z.string(),
+  /** What to register at the provider; empty for a kind that is told nothing of Novi. */
+  registration: registrationSchema,
   /** Its kind's form's value, without the secret ones. */
   settings: formValueSchema,
-  /** Whether each secret setting of its kind's form has a value. */
-  secrets: z.record(z.string(), z.strictObject({ set: z.boolean() })),
+  /** Whether each secret setting of its kind's form has a value, and can be read. */
+  secrets: z.record(z.string(), secretStateSchema),
   admission: admissionSchema,
   /** Each mapping with its group's name; null when the group no longer exists. */
   groupMappings: z.array(groupMappingSchema.extend({ groupName: z.string().nullable() })),
@@ -373,6 +380,14 @@ export const signInProviderSchema = z.strictObject({
   updatedAt: instantSchema,
 });
 export type SignInProvider = z.infer<typeof signInProviderSchema>;
+
+/**
+ * Why a change was refused when people can sign in through the provider
+ * now and no one could with the settings given: `details.reason` of the
+ * `conflict` refusal. Its message says why; sent again with
+ * `evenIfUnusable`, the change is saved.
+ */
+export const SETTINGS_UNUSABLE = "unusable";
 
 /** What a check of a provider's settings found, in words for the administrator. */
 export const providerCheckSchema = z.discriminatedUnion("ok", [
@@ -432,6 +447,8 @@ export const trialAnswerSchema = z.discriminatedUnion("status", [
     status: z.literal("failed"),
     failure: signInFailureSchema,
     problem: trialProblemSchema.nullable(),
+    /** What was wrong in the kind's own words, where no shared problem says it. */
+    said: z.string().optional(),
   }),
   z.strictObject({
     status: z.literal("signed-in"),
@@ -445,10 +462,40 @@ export const trialAnswerSchema = z.discriminatedUnion("status", [
     }),
     /** Every claim the provider gave, by name. */
     claims: z.array(z.strictObject({ name: z.string(), value: jsonSchema })),
+    /** What to mend at the provider although the answer is good, in its kind's words. */
+    warnings: z.array(trialProblemSchema),
     decision: trialDecisionSchema,
   }),
 ]);
 export type TrialAnswer = z.infer<typeof trialAnswerSchema>;
+
+/** The longest name and password a kind that takes them is given. */
+export const MAX_TYPED_NAME = 256;
+export const MAX_TYPED_PASSWORD = 1024;
+
+/**
+ * Characters that show nothing, as the inside of a regular expression's
+ * brackets: the preparation of names and passwords drops them (RFC 4518,
+ * 2.2; RFC 4013, 2.1). Control and format characters, those Unicode says to
+ * ignore, the Mongolian soft hyphen, and the object replacement character.
+ */
+export const UNSEEN_CHARACTERS = String.raw`\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u1806\uFFFC`;
+const SHOWS = new RegExp(`[^\\s${UNSEEN_CHARACTERS}]`, "u");
+
+/**
+ * Whether a password can be sent on to a provider that checks it, a
+ * person's or that of an account Novi has there: it holds a character that
+ * shows, and nothing a provider would stop at. RFC 4513 calls a bind with
+ * an empty password unauthenticated, and directories answer it as success;
+ * one that prepares a password drops the characters that show nothing,
+ * which can leave none; and one written in C may end it at a NUL. One of
+ * blanks alone is not empty by either document, but is no one's password,
+ * and refusing it costs nobody anything. A lone half of a surrogate pair
+ * has no octets of its own to send.
+ */
+export function canSendPassword(password: string): boolean {
+  return !/[\p{Surrogate}\0]/u.test(password) && SHOWS.test(password);
+}
 
 /** Where to send the browser to sign in at a provider. */
 export const redirectSchema = z.strictObject({ redirectUrl: z.string() });
@@ -482,7 +529,11 @@ export const providerImpactSchema = z.strictObject({
   signedOut: z.number().int().min(0),
   /** Whether the session asking is one of them: confirming signs the administrator out too. */
   endsYourSession: z.boolean(),
-  /** People with an identity there and no other way in: no password they may use, no other enabled provider. */
+  /**
+   * People with an identity there and no other way in: no password they
+   * may use, no other provider they can sign in through. None while it is
+   * no way in itself.
+   */
   loseWayIn: z.number().int().min(0),
   /** Memberships it gave, which deleting it removes, and the groups they are in. */
   memberships: z.number().int().min(0),
@@ -491,9 +542,9 @@ export const providerImpactSchema = z.strictObject({
   attributes: z.number().int().min(0),
   /**
    * Why turning it off, or deleting it, is refused now, when it is:
-   * `required`, it is the last provider on while single sign-on is
-   * required; `last-administrator`, no administrator who can sign in would
-   * be left. Null when it is not.
+   * `required`, it is the last provider people can sign in through while
+   * single sign-on is required; `last-administrator`, no administrator who
+   * can sign in would be left. Null when it is not.
    */
   refused: z.strictObject({
     turnOff: providerRefusalSchema.nullable(),
@@ -501,6 +552,9 @@ export const providerImpactSchema = z.strictObject({
   }),
 });
 export type ProviderImpact = z.infer<typeof providerImpactSchema>;
+
+/** The provider's revision on the administrator's page, whose settings they mean to try. */
+const triedRevision = z.number().int().min(1);
 
 export const signInProviderRoutes = {
   kinds: defineRoute({
@@ -556,10 +610,12 @@ export const signInProviderRoutes = {
       groupMappings: providerBodyShape.groupMappings.optional(),
       attributeMappings: providerBodyShape.attributeMappings.optional(),
       sessionHours: providerBodyShape.sessionHours.optional(),
+      /** Saves settings no one could sign in with, for an administrator who was told so (`SETTINGS_UNUSABLE`). */
+      evenIfUnusable: z.boolean().optional(),
     }),
     response: signInProviderSchema,
     summary:
-      "Changes what it is given of a sign-in provider, leaving the rest. Refused with `conflict` when someone changed it since `revision`, when it would change whose subjects its identities are while anyone has one, and when mapping nothing to Administrators would leave no administrator who can sign in.",
+      "Changes what it is given of a sign-in provider, leaving the rest. Refused with `conflict` when someone changed it since `revision`; when it would change whose subjects its identities are while anyone has one; when mapping nothing to Administrators, or settings no one could sign in with, would leave no administrator who can sign in; when such settings are for the only provider people can sign in through while single sign-on is required; and, unless `evenIfUnusable`, when people can sign in through it and could not with the settings given (`details.reason` is `unusable`).",
   }),
   impact: defineRoute({
     method: "GET",
@@ -593,19 +649,40 @@ export const signInProviderRoutes = {
     method: "POST",
     path: "/api/v1/sign-in-providers/check",
     access: "admin",
-    body: z.strictObject({ type: z.string().min(1).max(64), settings: formValueSchema }),
+    body: z.strictObject({
+      type: z.string().min(1).max(64),
+      settings: formValueSchema,
+      /** The saved provider the settings are a change of: its stored secrets stand in for those left out. */
+      saved: z.strictObject({ id: idSchema, revision: z.number().int().min(1) }).optional(),
+    }),
     response: providerCheckSchema,
     summary:
-      "Reads what a provider publishes about itself with these settings, and says in words what is wrong.",
+      "Asks a provider about itself with these settings, and says in words what is wrong. Refused with `conflict` when someone changed the saved provider since `revision`.",
   }),
   startTrial: defineRoute({
     method: "POST",
     path: "/api/v1/sign-in-providers/:id/trial",
     access: "admin",
     params: idParamsSchema,
+    body: z.strictObject({ revision: triedRevision }),
     response: redirectSchema,
     summary:
-      "Begins a sign-in through a saved provider, enabled or not, that starts no session and changes nothing.",
+      "Begins a sign-in through a saved provider, enabled or not, that starts no session and changes nothing. Refused with `conflict` when someone changed the provider since `revision`.",
+  }),
+  tryHere: defineRoute({
+    method: "POST",
+    path: "/api/v1/sign-in-providers/:id/trial/here",
+    access: "admin",
+    params: idParamsSchema,
+    /** The name and password to try, for a kind that takes them; neither for one that reads the request. */
+    body: z.strictObject({
+      revision: triedRevision,
+      name: z.string().max(MAX_TYPED_NAME).optional(),
+      password: z.string().max(MAX_TYPED_PASSWORD).optional(),
+    }),
+    response: trialAnswerSchema,
+    summary:
+      "Tries a saved provider that sends the browser nowhere, enabled or not, with the name and password typed or with what this request carries, and says what Novi would do. Starts no session and changes nothing; counted against the limits a sign-in is. Refused with `conflict`, before anything is asked of the provider, when someone changed it since `revision`.",
   }),
   completeTrial: defineRoute({
     method: "POST",
@@ -613,7 +690,7 @@ export const signInProviderRoutes = {
     access: "admin",
     params: idParamsSchema,
     body: z.strictObject({
-      /** What the provider sent back, as the callback received it: its query string. */
+      /** What the callback handed the page in the address's fragment. */
       response: z.string().min(1).max(16_384),
     }),
     response: trialAnswerSchema,
@@ -636,15 +713,16 @@ export const signInSettingsSchema = z.strictObject({
   /** Raised by each change; a change names the revision it read. */
   revision: z.number().int().min(0),
   /**
-   * Why this administrator cannot turn the requirement on now: no
-   * provider is enabled, or this session did not begin through one. Null
-   * when they can, or it is on.
+   * Why this administrator cannot turn the requirement on now: there is
+   * no provider people can sign in through (enabled, and one this server
+   * can use), or this session did not begin through one. Null when they
+   * can, or it is on.
    */
   cannotRequire: z.enum(["no-provider", "not-through-provider"]).nullable(),
   /**
    * Active people who could not sign in were it required, as far as Novi
-   * can tell: no identity at an enabled provider, and no enabled provider
-   * that joins their address. The first of them, and how many in all.
+   * can tell: no identity at a provider people can sign in through, and
+   * no such provider that joins their address. The first of them, and how many in all.
    */
   stranded: z.strictObject({
     people: z.array(accountRefSchema),

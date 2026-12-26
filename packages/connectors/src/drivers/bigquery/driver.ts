@@ -246,6 +246,8 @@ export function bigqueryDriver(options: BigqueryDriverOptions = {}): Driver {
   return {
     id: "bigquery",
     displayName: "Google BigQuery",
+    // Not yet run against the service, only against its reference and a stand-in.
+    experimental: true,
     form: FORM,
     schemaChoices: { list: "datasets", requires: ["key"] },
     async listChoices(config, context, { list, search, limit, signal, heldSecret }) {
@@ -256,14 +258,6 @@ export function bigqueryDriver(options: BigqueryDriverOptions = {}): Driver {
       } finally {
         for (const secret of connection.secrets) heldSecret(secret);
         await connection.close();
-      }
-    },
-    secretParts({ key }) {
-      try {
-        return key === undefined ? [] : readServiceAccount(key).secrets;
-      } catch {
-        // Not a key: a connection with it was refused, and nothing was said back.
-        return [];
       }
     },
     // One service for every server of an installation. BigQuery's own limits

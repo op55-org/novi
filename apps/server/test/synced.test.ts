@@ -82,6 +82,7 @@ function ledgerKind(ledger: Ledger): SyncedKind {
   return {
     id: "ledger",
     displayName: "Ledger",
+    experimental: false,
     form: {
       sections: [
         {
@@ -206,6 +207,7 @@ describe("a synced source", () => {
     expect(syncLoopback).toEqual(["127.0.0.1:3241", "[::1]:3242"]);
     expect(engines.find((engine) => engine.id === "ledger")).toMatchObject({
       displayName: "Ledger",
+      experimental: false,
       synced: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
     });
     const id = await addLedger("Intervals");
@@ -459,12 +461,20 @@ describe("a synced source", () => {
     // The copy before is kept while a run may still read it, then removed.
     await tidyCopies(server.services);
     expect(copies()).toHaveLength(2);
-    server.clock.advance(24 * 60 * 60_000);
-    await tidyCopies(server.services);
     const [row] = await server.services.db
-      .select({ file: syncedCopies.file })
+      .select({ file: syncedCopies.file, superseded: syncedCopies.superseded })
       .from(syncedCopies)
       .where(eq(syncedCopies.datasourceId, id));
+    // Replaced a day ago, by the database's clock.
+    const files = (row?.superseded.files ?? []).map((entry) => ({
+      ...entry,
+      at: new Date(Date.parse(entry.at) - 24 * 60 * 60_000).toISOString(),
+    }));
+    await server.services.db
+      .update(syncedCopies)
+      .set({ superseded: { version: 1, files } })
+      .where(eq(syncedCopies.datasourceId, id));
+    await tidyCopies(server.services);
     expect(copies()).toEqual([row?.file]);
 
     await admin.ok(datasourceRoutes.delete, { params: { id } });

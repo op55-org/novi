@@ -1,15 +1,16 @@
 import {
+  DuckDBBlobVector,
   type DuckDBDataChunk,
   DuckDBDateValue,
   type DuckDBType,
   DuckDBTypeId,
   type DuckDBValue,
-  JsonDuckDBValueConverter,
 } from "@duckdb/node-api";
 import bindings from "@duckdb/node-bindings";
 import type { BaseType, TemporalStorage } from "@novi/core";
 import type { ByteMeter } from "../../batch-bytes.ts";
 import type { DriverValue } from "../../types.ts";
+import { decodeText, jsonColumn } from "./text.ts";
 
 /**
  * The base type of a DuckDB type, from its name as DuckDB writes it
@@ -88,7 +89,7 @@ export function chunkRows(
   meter: ByteMeter,
 ): { rows: DriverValue[][]; next: number } {
   const lengths = types.map((type, c) => stringLengths(chunk, c, type.typeId));
-  const vectors = types.map((_, c) => chunk.getColumnVector(c));
+  const columns = types.map((type, c) => columnReader(chunk, c, type));
   const rows: DriverValue[][] = [];
   meter.begin();
   let r = from;
@@ -104,20 +105,43 @@ export function chunkRows(
         if (taken + length + 3 > meter.rowLimit) return { oversize: length + 3 };
         taken += length + 3;
       }
-      const value = vectors[c]?.getItem(r) ?? null;
-      if (value === null) return null;
-      if (isNested(type.typeId)) {
-        return JSON.stringify(
-          JsonDuckDBValueConverter(value, type, JsonDuckDBValueConverter) ?? null,
-        );
-      }
-      return driverValue(value, type.typeId);
+      return columns[c]?.(r) ?? null;
     });
     rows.push(row);
     r++;
     if (!meter.add(row)) break;
   }
   return { rows, next: r };
+}
+
+/** How a column of a chunk is read as driver values, by its type. */
+function columnReader(
+  chunk: DuckDBDataChunk,
+  column: number,
+  type: DuckDBType,
+): (row: number) => DriverValue {
+  if (type.typeId === DuckDBTypeId.VARCHAR) {
+    const vector = DuckDBBlobVector.fromRawVector(
+      bindings.data_chunk_get_vector(chunk.chunk, column),
+      chunk.rowCount,
+    );
+    return (row) => {
+      const bytes = vector.getItemBytes(row);
+      return bytes === null ? null : decodeText(bytes);
+    };
+  }
+  if (isNested(type.typeId)) {
+    const read = jsonColumn(chunk, column, type);
+    return (row) => {
+      const value = read(row);
+      return value === undefined ? null : JSON.stringify(value);
+    };
+  }
+  const vector = chunk.getColumnVector(column);
+  return (row) => {
+    const value = vector.getItem(row);
+    return value === null ? null : driverValue(value, type.typeId);
+  };
 }
 
 /** Types DuckDB keeps as a `duckdb_string_t`: text and bytes of any length. */

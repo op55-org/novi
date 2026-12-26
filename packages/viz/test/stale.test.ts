@@ -18,6 +18,19 @@ const refusal = (promise: Promise<unknown>) =>
   );
 
 describe("a chart whose saved column is gone", () => {
+  it("names a missing SQL selection by its label and keeps the key only for repair", async () => {
+    const key = `__novi_${"a".repeat(32)}_g1p1_${"b".repeat(32)}_amount`;
+    for (const [column, label] of [
+      [key, "amount"],
+      [`orders__${key}`, "amount"],
+      [`__novi_${"a".repeat(64)}`, "Missing column"],
+    ] as const) {
+      const error = await refusal(draw("line", fixtures.revenueByMonth(), { y: [column] }));
+      expect(staleSettings(error)?.[0]?.column).toBe(column);
+      expect(error).toMatchObject({ message: `Y axis: “${label}” is no longer in the results.` });
+    }
+  });
+
   it("is not drawn with another column under its title, and says which is gone", async () => {
     // Saved as bars of revenue titled Revenue; the results now hold orders only.
     const error = await refusal(
@@ -49,6 +62,45 @@ describe("a chart whose saved column is gone", () => {
         message: `Y axis: “${name}” is no longer in the results.`,
       });
     }
+  });
+
+  it("is not drawn as another comparison where one of its sides is gone, and says what is left", async () => {
+    const team = {
+      name: "team",
+      displayName: "Team",
+      baseType: "string",
+      kind: "breakout",
+    } as const;
+    const year = { ...team, name: "year", displayName: "Year" };
+    const amount = {
+      name: "amount",
+      displayName: "Amount",
+      baseType: "integer",
+      kind: "aggregation",
+    } as const;
+    const saved = { split: "year", value: "amount", swap: true, xTitle: "Sales 2026 to 2025" };
+    const refused = async (result: ResultSet) => refusal(draw("change", result, saved));
+    const oneYear = fixtures.makeResult(
+      [team, year, amount],
+      [
+        ["A", "2026", 20],
+        ["B", "2026", 5],
+      ],
+    );
+    expect(await refused(oneYear)).toMatchObject({
+      message: "Year is only “2026” in the results, and an arrow goes between two of its values.",
+    });
+    // A title of both its sides is the name of neither.
+    const noYear = fixtures.makeResult(
+      [team, { ...team, name: "region", displayName: "Region" }, amount],
+      [
+        ["A", "East", 20],
+        ["A", "West", 5],
+      ],
+    );
+    expect(await refused(noYear)).toMatchObject({
+      message: "Compare: “year” is no longer in the results.",
+    });
   });
 
   it("is not drawn without one of several columns it was saved with", async () => {

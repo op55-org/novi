@@ -44,6 +44,7 @@ import {
   type Value,
 } from "./engines.ts";
 import { DATASOURCE, nativeTable, schemaOf } from "./fixtures.ts";
+import { limitText } from "./row-limit.ts";
 
 /**
  * Windows of a question's rows (`windowQuery`), read a window at a time
@@ -838,8 +839,13 @@ forEachEngine(({ engines, it: test }) => {
         pivot.totals = { row: true, columns: true };
         const kept = keys.slice(0, 2);
         pivot.maxKeys = 2;
+        // The records under each heading, those without an amount too, then its sum.
+        const under = kept.flatMap((key) => {
+          const members = rows.filter((row) => row[1] === key);
+          return [members.length, sum(members)];
+        });
         expect((await run({ part: "totals", keys: kept })).rows).toEqual([
-          [3, 6, ...kept.map((key) => sum(rows.filter((row) => row[1] === key))), sum(rows)],
+          [3, 6, ...under, sum(rows)],
         ]);
         pivot.sort = [{ by: { kind: "cell", name: "amount", across: "a" }, direction: "desc" }];
         const sorted = [false, true, null]
@@ -1545,7 +1551,8 @@ forEachDialect(({ dialect }) => {
       questions: { [VIEW_SOURCE]: { type: "structured", resolved: question } },
     });
     const text = compiled.request.text;
-    expect(text).toMatch(/LIMIT 51 OFFSET 4\s*$/);
+    const { tail } = limitText(dialect, 51, { skip: 4, ordered: true });
+    expect(text.trimEnd().endsWith(tail), text).toBe(true);
     // The place's values are bound, never written.
     expect(text).not.toMatch(/1\.5/);
     // Some drivers are given a double as its text.

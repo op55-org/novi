@@ -1,0 +1,945 @@
+{
+  "visualization": "violin",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "violin", "settings": {} },
+      "account": {
+        "type": "violin",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "violins": {
+              "dimensions": ["product__category"],
+              "measures": [],
+              "table": {
+                "rows": 400,
+                "fields": {
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 0, "useGrouping": false },
+                "label": "ID",
+                "match": "id"
+              },
+              { "label": "Created at", "match": "created_at" },
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 0 },
+                "label": "Quantity",
+                "match": "quantity"
+              },
+              { "expectMissing": true, "match": "quantity" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total",
+                "match": "total"
+              },
+              { "expectMissing": true, "match": "total" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount",
+                "match": "discount"
+              },
+              { "expectMissing": true, "match": "discount" },
+              {
+                "label": "First order",
+                "mappings": [
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              },
+              {
+                "mappings": [
+                  { "text": "(empty)", "value": "(empty)" },
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "cut": 0,
+                  "densityNorm": "width",
+                  "fill": "#3266d6",
+                  "id": "violins",
+                  "inner": "box",
+                  "type": "violin",
+                  "x": "product__category",
+                  "y": "total"
+                },
+                "table": {
+                  "rows": 400,
+                  "fields": {
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": ["Toys", "Books", "Kitchen", "Outdoor", "Garden"],
+              "title": "Product → Category"
+            },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Total" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "box true",
+      "stored": { "type": "violin", "settings": { "box": true } },
+      "account": {
+        "type": "violin",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "violins": {
+              "dimensions": ["product__category"],
+              "measures": [],
+              "table": {
+                "rows": 400,
+                "fields": {
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 0, "useGrouping": false },
+                "label": "ID",
+                "match": "id"
+              },
+              { "label": "Created at", "match": "created_at" },
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 0 },
+                "label": "Quantity",
+                "match": "quantity"
+              },
+              { "expectMissing": true, "match": "quantity" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total",
+                "match": "total"
+              },
+              { "expectMissing": true, "match": "total" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount",
+                "match": "discount"
+              },
+              { "expectMissing": true, "match": "discount" },
+              {
+                "label": "First order",
+                "mappings": [
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              },
+              {
+                "mappings": [
+                  { "text": "(empty)", "value": "(empty)" },
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "cut": 0,
+                  "densityNorm": "width",
+                  "fill": "#3266d6",
+                  "id": "violins",
+                  "inner": "box",
+                  "type": "violin",
+                  "x": "product__category",
+                  "y": "total"
+                },
+                "table": {
+                  "rows": 400,
+                  "fields": {
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": ["Toys", "Books", "Kitchen", "Outdoor", "Garden"],
+              "title": "Product → Category"
+            },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Total" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "box false",
+      "stored": { "type": "violin", "settings": { "box": false } },
+      "account": {
+        "type": "violin",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "violins": {
+              "dimensions": ["product__category"],
+              "measures": [],
+              "table": {
+                "rows": 400,
+                "fields": {
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 0, "useGrouping": false },
+                "label": "ID",
+                "match": "id"
+              },
+              { "label": "Created at", "match": "created_at" },
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 0 },
+                "label": "Quantity",
+                "match": "quantity"
+              },
+              { "expectMissing": true, "match": "quantity" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total",
+                "match": "total"
+              },
+              { "expectMissing": true, "match": "total" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount",
+                "match": "discount"
+              },
+              { "expectMissing": true, "match": "discount" },
+              {
+                "label": "First order",
+                "mappings": [
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              },
+              {
+                "mappings": [
+                  { "text": "(empty)", "value": "(empty)" },
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "cut": 0,
+                  "densityNorm": "width",
+                  "fill": "#3266d6",
+                  "id": "violins",
+                  "inner": "none",
+                  "type": "violin",
+                  "x": "product__category",
+                  "y": "total"
+                },
+                "table": {
+                  "rows": 400,
+                  "fields": {
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": ["Toys", "Books", "Kitchen", "Outdoor", "Garden"],
+              "title": "Product → Category"
+            },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Total" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "width \"same\"",
+      "stored": { "type": "violin", "settings": { "width": "same" } },
+      "account": {
+        "type": "violin",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "violins": {
+              "dimensions": ["product__category"],
+              "measures": [],
+              "table": {
+                "rows": 400,
+                "fields": {
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 0, "useGrouping": false },
+                "label": "ID",
+                "match": "id"
+              },
+              { "label": "Created at", "match": "created_at" },
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 0 },
+                "label": "Quantity",
+                "match": "quantity"
+              },
+              { "expectMissing": true, "match": "quantity" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total",
+                "match": "total"
+              },
+              { "expectMissing": true, "match": "total" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount",
+                "match": "discount"
+              },
+              { "expectMissing": true, "match": "discount" },
+              {
+                "label": "First order",
+                "mappings": [
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              },
+              {
+                "mappings": [
+                  { "text": "(empty)", "value": "(empty)" },
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "cut": 0,
+                  "densityNorm": "width",
+                  "fill": "#3266d6",
+                  "id": "violins",
+                  "inner": "box",
+                  "type": "violin",
+                  "x": "product__category",
+                  "y": "total"
+                },
+                "table": {
+                  "rows": 400,
+                  "fields": {
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": ["Toys", "Books", "Kitchen", "Outdoor", "Garden"],
+              "title": "Product → Category"
+            },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Total" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "width \"rows\"",
+      "stored": { "type": "violin", "settings": { "width": "rows" } },
+      "account": {
+        "type": "violin",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "violins": {
+              "dimensions": ["product__category"],
+              "measures": [],
+              "table": {
+                "rows": 400,
+                "fields": {
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 0, "useGrouping": false },
+                "label": "ID",
+                "match": "id"
+              },
+              { "label": "Created at", "match": "created_at" },
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 0 },
+                "label": "Quantity",
+                "match": "quantity"
+              },
+              { "expectMissing": true, "match": "quantity" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total",
+                "match": "total"
+              },
+              { "expectMissing": true, "match": "total" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount",
+                "match": "discount"
+              },
+              { "expectMissing": true, "match": "discount" },
+              {
+                "label": "First order",
+                "mappings": [
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              },
+              {
+                "mappings": [
+                  { "text": "(empty)", "value": "(empty)" },
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "cut": 0,
+                  "densityNorm": "count",
+                  "fill": "#3266d6",
+                  "id": "violins",
+                  "inner": "box",
+                  "type": "violin",
+                  "x": "product__category",
+                  "y": "total"
+                },
+                "table": {
+                  "rows": 400,
+                  "fields": {
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": ["Toys", "Books", "Kitchen", "Outdoor", "Garden"],
+              "title": "Product → Category"
+            },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Total" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}
