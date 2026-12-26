@@ -321,12 +321,20 @@ interface FromItem {
  * mark, whether such a time went into it: `BLANK` for one that is there
  * and does not read, `MISSING` for one that is not there. No filter of a
  * later step drops a row marked `BLANK`.
+ *
+ * A later step takes such a time as it is: a grouping, a sort key, a column
+ * it passes on, or what a filter compares (`takesAsIs`). A value made of one
+ * is not what it is made of a missing time: it may sort elsewhere, and
+ * making it may fail. So may any other computed for a row that a filter
+ * would have dropped.
  */
 interface AsKept {
   /** Set where a step is in no form whose first rows can be told to be right. */
   refused: boolean;
   /** How many groupings are times as they are kept. */
   times: number;
+  /** Whether a filter has let marked rows through that it would have dropped. */
+  loosened: boolean;
 }
 
 const BLANK = 2;
@@ -401,6 +409,43 @@ function columnsUsed(expr: ResolvedExpr, into: Map<string, ScopeColumn>): void {
     else if (next.kind === "call") stack.push(...next.args);
   }
 }
+
+/** The aggregates that no value of a column makes fail. */
+const NEVER_FAIL = new Set(["count", "min", "max"]);
+
+/** Whether an expression reads a column, or one that `test` holds for. */
+function readsColumn(expr: ResolvedExpr, test: (column: ScopeColumn) => boolean = () => true) {
+  const used = new Map<string, ScopeColumn>();
+  columnsUsed(expr, used);
+  return [...used.values()].some(test);
+}
+
+const isTimeColumn = (column: ScopeColumn): boolean => isTemporal(column.baseType);
+
+/**
+ * Whether an expression takes what it reads as it is: a column, the count,
+ * the least or the greatest of one that is no time, or, in a filter,
+ * conditions that each compare one column with constants. Anything else
+ * computes with it, and can fail on a value.
+ */
+function takesAsIs(expr: ResolvedExpr, filter = false): boolean {
+  if (expr.kind === "custom") return takesAsIs(expr.definition, filter);
+  if (expr.kind !== "call" || !readsColumn(expr)) return true;
+  const { name, category } = expr.fn;
+  if (NEVER_FAIL.has(name)) return !readsColumn(expr, isTimeColumn) && expr.args.every(isColumn);
+  if (!filter) return false;
+  if (category === "logic") return expr.args.every((arg) => takesAsIs(arg, true));
+  const reading = expr.args.filter((arg) => readsColumn(arg));
+  return (
+    (category === "comparison" || name === "time-range") &&
+    reading.length === 1 &&
+    reading.every(isColumn)
+  );
+}
+
+/** Whether an expression is a column itself, named or not. */
+const isColumn = (expr: ResolvedExpr): boolean =>
+  expr.kind === "custom" ? isColumn(expr.definition) : expr.kind === "column";
 
 /** The registry names of the aggregates in an expression. */
 function aggregatesIn(expr: ResolvedExpr): Set<string> {
@@ -606,7 +651,7 @@ export class QueryCompiler {
     }
     const start = statement.written();
     const counts = [this.native.length, this.tableReads, this.questionReads] as const;
-    const kept: AsKept = { refused: false, times: 0 };
+    const kept: AsKept = { refused: false, times: 0, loosened: false };
     const early = this.steps(resolved, true, maxRows, 0, [], { kept, sorted: true });
     const failed = statement.written().diagnostics > start.diagnostics;
     if (failed || kept.refused || early.mark === undefined || early.sorted === undefined) {
@@ -1487,9 +1532,19 @@ export class QueryCompiler {
           firstOf({ ...stage, someRows: false }, 0) !== undefined &&
           (!marked || stage.breakouts.every(({ expr }) => steady(expr)))
         : !marked || sorts.every((expr) => expr !== undefined && steady(expr));
-      if (layered || !told || (marked && stage.joins.length + stage.via.length > 0)) {
-        kept.refused = true;
-      }
+      /** Whether an expression is right, and does not fail, for every row that reaches it. */
+      const safe = (expr: ResolvedExpr | undefined, filter: boolean, loosened: boolean) =>
+        expr === undefined ||
+        takesAsIs(expr, filter) ||
+        (!loosened && !readsColumn(expr, isTimeColumn));
+      const { filters, outputs } = stage;
+      const passing = kept.loosened || filters.length > 0;
+      const taken =
+        filters.every((expr) => safe(expr, true, kept.loosened || filters.length > 1)) &&
+        [...outputs.map(({ expr }) => expr), ...sorts].every((expr) => safe(expr, false, passing));
+      const joined = stage.joins.length + stage.via.length > 0;
+      if (layered || !told || (marked && (joined || !taken))) kept.refused = true;
+      if (marked) kept.loosened = passing;
     }
     const values = stage.outputs.map((output) => {
       const value = rows.compile(output.expr);
