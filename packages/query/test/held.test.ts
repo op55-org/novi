@@ -172,6 +172,8 @@ describe("the period filters hold a time to", () => {
     // Two that hold together are the days both hold; none, where they hold none.
     expect(either(call("and", [last(7), last(60)]), last(30))).toEqual([null, null, "30 day"]);
     expect(either(call("and", [last(7), next(7)]), last(30))).toEqual([null, null, "30 day"]);
+    const january = call("time-range", [created, day("2026-01-01"), day("2026-02-01")]);
+    expect(either(call("and", [last(7), next(7)]), january)).toEqual(JANUARY);
     // A fixed period lies anywhere from now.
     expect(either(last(7), call("=", [created, day("2026-01-01")]))).toEqual([null, null]);
   });
@@ -517,5 +519,12 @@ describe("the range filters hold a number to", () => {
     ]);
     expect(range(call("=", [total, lit("ten")]))).toEqual([null, null]);
     expect(range()).toEqual([NOT_HELD.from, NOT_HELD.to]);
+  });
+
+  it("holds the one number of a range from it to it, beside another range", () => {
+    const five = call("between", [total, lit(5), lit(5)]);
+    const twenties = call("between", [total, lit(20), lit(30)]);
+    expect(range(call("or", [five, twenties]))).toEqual([5, 30]);
+    expect(range(call("or", [twenties, five]))).toEqual([5, 30]);
   });
 });
