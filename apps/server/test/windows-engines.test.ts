@@ -99,6 +99,9 @@ const ROUNDED = [
 /** Decimals of few digits, which a double rounds only in their last bit. */
 const SHORT = ["0.1", "0.0000001", "2.5", "0.1", "NULL", "-0.3", "2.5"];
 
+/** A day past the last a result's calendar has: it shows blank, and is there. */
+const PAST = "'290000-01-01'";
+
 const KINDS: Record<string, Kind[]> = {
   postgres: [
     {
@@ -125,6 +128,7 @@ const KINDS: Record<string, Kind[]> = {
         "'2026-01-01'",
         "'0044-03-15 BC'",
         "'infinity'",
+        PAST,
       ],
     },
     {
@@ -137,6 +141,7 @@ const KINDS: Record<string, Kind[]> = {
         "NULL",
         "'2026-01-01 00:00:00.000001'",
         "'0044-03-15 12:00 BC'",
+        PAST,
       ],
     },
     {
@@ -148,6 +153,7 @@ const KINDS: Record<string, Kind[]> = {
         "'-infinity'",
         "NULL",
         "'2026-01-01 00:00:00+00'",
+        PAST,
       ],
     },
     { name: "chr", type: "char(3)", values: ["'a'", "'a  '", "' a'", "'b'", "NULL", "'a'", "''"] },
@@ -224,7 +230,7 @@ const KINDS: Record<string, Kind[]> = {
     {
       name: "day",
       type: "DATE",
-      values: ["'infinity'", "'2026-01-01'", "'-infinity'", "NULL", "'2026-01-01'"],
+      values: ["'infinity'", "'2026-01-01'", "'-infinity'", "NULL", "'2026-01-01'", PAST],
     },
     {
       name: "local",
@@ -235,6 +241,7 @@ const KINDS: Record<string, Kind[]> = {
         "'-infinity'",
         "NULL",
         "'2026-01-01 00:00:00.000001'",
+        PAST,
       ],
     },
   ],

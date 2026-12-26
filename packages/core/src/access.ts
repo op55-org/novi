@@ -421,6 +421,39 @@ function sameAccessFor(
   });
 }
 
+/** The grants of the groups asked about on one data source, by group, each group's in their order. */
+function grantsByGroup(
+  grants: readonly DataGrant[],
+  asked: ReadonlySet<string>,
+  datasourceId: string,
+): ReadonlyMap<string, readonly DataGrant[]> {
+  const byGroup = new Map<string, DataGrant[]>();
+  for (const grant of grants) {
+    if (grant.datasourceId !== datasourceId || !asked.has(grant.groupId)) continue;
+    const own = byGroup.get(grant.groupId);
+    if (own) own.push(grant);
+    else byGroup.set(grant.groupId, [grant]);
+  }
+  return byGroup;
+}
+
+/**
+ * The grants held on one side only. A grant is told by the object that holds
+ * it: one read again is taken to differ, which costs a decision and changes
+ * no answer.
+ */
+function onOneSide(
+  before: ReadonlyMap<string, readonly DataGrant[]>,
+  after: ReadonlyMap<string, readonly DataGrant[]>,
+): DataGrant[] {
+  const was = new Set([...before.values()].flat());
+  const is = new Set([...after.values()].flat());
+  return [
+    ...[...was].filter((grant) => !is.has(grant)),
+    ...[...is].filter((grant) => !was.has(grant)),
+  ];
+}
+
 /**
  * What changing `groupId`'s grants from `before` to `after` does to the
  * people in that group (see `GrantChangeEffect`). A person's access is the
@@ -440,18 +473,33 @@ export function grantChangeEffect(
   tables: readonly { tableId: string; schema: string | null }[],
   overlap: GroupOverlap | undefined,
 ): GrantChangeEffect {
-  const same = (groups: string[]) =>
-    sameAccessFor(before, after, new Set(groups), datasourceId, tables);
-  if (same([groupId])) return { kind: "own" };
   const within = [
     ...(groupId === EVERYONE_GROUP_ID ? [] : [EVERYONE_GROUP_ID]),
     ...(overlap?.within ?? []),
   ].filter((other) => other !== groupId);
+  const sharing = (overlap?.sharing ?? []).filter((other) => other !== groupId);
+  // The permissions screens ask this of every exception they show, among all
+  // of a source's grants. So the grants are gone through once, and each
+  // decision reads those of the groups it is about.
+  const asked = new Set([groupId, ...within, ...sharing]);
+  const was = grantsByGroup(before, asked, datasourceId);
+  const is = grantsByGroup(after, asked, datasourceId);
+  // A table none of the differing grants covers is decided by the same
+  // grants on both sides, and so the same.
+  const differing = onOneSide(was, is);
+  const touched = tables.filter((table) => differing.some((each) => appliesTo(each.scope, table)));
+  const same = (groups: string[]) =>
+    sameAccessFor(
+      groups.flatMap((group) => was.get(group) ?? []),
+      groups.flatMap((group) => is.get(group) ?? []),
+      new Set(groups),
+      datasourceId,
+      touched,
+    );
+  if (same([groupId])) return { kind: "own" };
   const whole = within.find((other) => same([groupId, other]));
   if (whole !== undefined) return { kind: "nothing", groupId: whole };
-  const some = (overlap?.sharing ?? []).filter(
-    (other) => other !== groupId && same([groupId, other]),
-  );
+  const some = sharing.filter((other) => same([groupId, other]));
   return some.length > 0 ? { kind: "some", groupIds: some } : { kind: "changes" };
 }
 
@@ -496,11 +544,12 @@ export function decidingTables(
     if (schema !== undefined) named.set(grant.scope.tableId, schema);
   }
   const deciding = [...named].map(([tableId, schema]) => ({ tableId, schema }));
+  const namedIn = new Map<string | null, number>();
+  for (const schema of named.values()) namedIn.set(schema, (namedIn.get(schema) ?? 0) + 1);
   let rest: number | undefined = places.tableCount;
   for (const schema of schemas) {
     const count = places.schemas.get(schema);
-    const own = [...named.values()].filter((each) => each === schema).length;
-    if (count === undefined || count > own) {
+    if (count === undefined || count > (namedIn.get(schema) ?? 0)) {
       deciding.push({ tableId: `\u0000schema\u0000${schema}`, schema });
     }
     rest = count === undefined || rest === undefined ? undefined : rest - count;

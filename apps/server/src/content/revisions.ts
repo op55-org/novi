@@ -14,8 +14,8 @@ import { unseen } from "../access/checker.ts";
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { writeDepths } from "../db/question-reads.ts";
-import { knownColumns } from "../db/result-columns.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, revisions } from "../db/schema.ts";
+import { availableColumns } from "../pipeline/native-names.ts";
 import type { Services } from "../services.ts";
 import { queueHistoryPrune } from "./history.ts";
 import type { QuestionRow } from "./items.ts";
@@ -40,7 +40,7 @@ export function questionSnapshot(row: QuestionRow): QuestionSnapshot {
     dashboardId: row.dashboardId,
     query: row.query,
     visualization: row.visualization,
-    resultColumns: knownColumns(row.resultColumns),
+    resultColumns: availableColumns(row),
     archived: row.archivedAt !== null,
   });
 }
@@ -70,6 +70,30 @@ async function questionChanged(
   await writeDepths(tx, id);
   await queueReadsIfDue(services, tx, id);
   await queueReadsOfDependents(services, tx, id);
+}
+
+/** A card as a dashboard's document has it, from its row. */
+export function cardInputOf(card: typeof dashboardCards.$inferSelect): CardInput {
+  const box = { id: card.id, tabId: card.tabId, x: card.x, y: card.y, w: card.w, h: card.h };
+  const content = card.content as { text?: string; url?: string; title?: string };
+  if (card.kind === "text" || card.kind === "heading") {
+    return { ...box, kind: card.kind, text: content.text ?? "" };
+  }
+  if (card.kind === "link") {
+    return {
+      ...box,
+      kind: "link",
+      url: content.url ?? "",
+      ...(content.title !== undefined ? { title: content.title } : {}),
+    };
+  }
+  return {
+    ...box,
+    kind: "question",
+    questionId: card.questionId ?? "",
+    overrides: card.overrides,
+    wiring: card.wiring,
+  };
 }
 
 /** A dashboard's snapshot, read from what is stored of it through `tx`. */
@@ -110,28 +134,7 @@ export async function dashboardSnapshot(tx: Executor, id: string): Promise<Dashb
     collectionId: row.collectionId,
     parameters: row.parameters,
     tabs,
-    cards: cards.map((card): CardInput => {
-      const box = { id: card.id, tabId: card.tabId, x: card.x, y: card.y, w: card.w, h: card.h };
-      const content = card.content as { text?: string; url?: string; title?: string };
-      if (card.kind === "text" || card.kind === "heading") {
-        return { ...box, kind: card.kind, text: content.text ?? "" };
-      }
-      if (card.kind === "link") {
-        return {
-          ...box,
-          kind: "link",
-          url: content.url ?? "",
-          ...(content.title !== undefined ? { title: content.title } : {}),
-        };
-      }
-      return {
-        ...box,
-        kind: "question",
-        questionId: card.questionId ?? "",
-        overrides: card.overrides,
-        wiring: card.wiring,
-      };
-    }),
+    cards: cards.map(cardInputOf),
     questions: owned.map((question) => ({ id: question.id, revision: question.revision })),
     archived: row.archivedAt !== null,
   });

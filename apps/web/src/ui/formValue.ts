@@ -1,4 +1,4 @@
-import type { FormControl, FormSpec, FormValue, Json } from "@novi/core";
+import type { FormControl, FormSpec, FormValue, Json, SecretStates } from "@novi/core";
 import { t } from "../i18n/index.ts";
 
 /**
@@ -7,11 +7,12 @@ import { t } from "../i18n/index.ts";
  *
  * A secret's place in the value says what to do with the stored one: absent
  * keeps it, text replaces it, and null removes it. A form never holds a
- * stored secret: the server does not send them.
+ * stored secret: the server does not send them. One the server cannot read
+ * (`lost`) is not kept: it is entered again, or removed.
  */
 
 /** Which secrets already have a stored value, as the server says. */
-export type SecretsState = Readonly<Record<string, { set: boolean }>>;
+export type SecretsState = SecretStates;
 
 /** Messages by control key. */
 export type FormErrors = Readonly<Record<string, string>>;
@@ -66,10 +67,12 @@ export function validateForm(
     const current = value[control.key];
     const label = control.label;
     if (control.kind === "secret") {
-      const stored = secrets[control.key]?.set === true;
-      const keeping = current === undefined && stored;
+      const { set = false, lost = false } = secrets[control.key] ?? {};
+      const keeping = current === undefined && set && !lost;
       if (control.required && !keeping && isEmpty(current)) {
         errors[control.key] = t("{label} is needed.", { label });
+      } else if (lost && current !== null && isEmpty(current)) {
+        errors[control.key] = t("Enter {label} again, or remove it.", { label });
       }
       continue;
     }

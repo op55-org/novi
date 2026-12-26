@@ -1,5 +1,5 @@
 import type { Expr } from "@novi/core";
-import { call, col, lit } from "@novi/core";
+import { call, col, LARGE_TABLE_PERIOD_LIMITS, lit } from "@novi/core";
 import { resolveRelativeTimes } from "@novi/query";
 import { describe, expect } from "vitest";
 import { forEachEngine } from "./engines.ts";
@@ -200,6 +200,38 @@ forEachEngine(({ engines, it }) => {
       }
     });
 
+    it("reads each end of a range by itself, a day whole and an instant to the instant", async () => {
+      // Rows 1 and 2 are on March 8th in New York, at 06:30 and 07:30 UTC.
+      const second = "2026-03-08T07:30:00Z";
+      const eighth = lit("2026-03-08", "date");
+      const ninth = lit("2026-03-09", "date");
+      const cases: [string, Expr[], number[][]][] = [
+        ["between", [eighth, lit(second, "datetime")], [[1], [2]]],
+        ["between", [eighth, lit("2026-03-08T07:29:59Z", "datetime")], [[1]]],
+        ["between", [lit(second, "datetime"), eighth], [[2]]],
+        ["time-range", [eighth, lit(second, "datetime")], [[1]]],
+        ["time-range", [lit(second, "datetime"), ninth], [[2]]],
+      ];
+      for (const column of ["at_local", "at_text", "at_seconds", "at_ms"]) {
+        for (const [fn, ends, rows] of cases) {
+          const filter = call(fn, [col(column), ...ends]);
+          expect(
+            await everywhere(
+              engines,
+              (engine) =>
+                tableQuery(engine, "events", {
+                  filters: [filter],
+                  fields: [col("id")],
+                  orderBy: [{ by: col("id"), direction: "asc" }],
+                }),
+              { reportTimeZone: NY, sourceTimeZone: NY },
+            ),
+            JSON.stringify(filter),
+          ).toEqual(rows);
+        }
+      }
+    });
+
     it("compares a date column with an instant's day in the report zone (R4)", async () => {
       const ids = (filter: Expr) =>
         everywhere(
@@ -395,5 +427,44 @@ forEachEngine(({ engines, it }) => {
       );
       expect(rows).toEqual([[3], [4], [5]]);
     });
+
+    // The rows of each table that are not after this year, quarter, month, week, or day.
+    const reached = { year: [7, 4], quarter: [5, 3], month: [5, 3], week: [5, 3], day: [5, 3] };
+    for (const [unit, amount] of Object.entries(LARGE_TABLE_PERIOD_LIMITS)) {
+      it(`reach back the ${amount} ${unit}s a large table may open on, for every kind of time`, async () => {
+        const [orders, events] = reached[unit as keyof typeof reached];
+        for (const [table, column, count] of [
+          ["orders", "created_at", orders],
+          ["events", "at_local", events],
+          ["events", "at_text", events],
+          ["events", "at_seconds", events],
+          ["events", "at_ms", events],
+          ["events", "day", events],
+        ] as const) {
+          const rows = await everywhere(
+            engines,
+            (engine) =>
+              resolveRelativeTimes(
+                tableQuery(engine, table, {
+                  filters: [
+                    call("time-relative", [col(column)], {
+                      direction: "last",
+                      amount,
+                      unit,
+                      includeCurrent: true,
+                    }),
+                  ],
+                  aggregations: [{ name: "count", expr: call("count", []) }],
+                }),
+                utc("2026-03-10T15:00:00Z"),
+                NY,
+                1,
+              ),
+            { reportTimeZone: NY, sourceTimeZone: NY },
+          );
+          expect([column, rows]).toEqual([column, [[count]]]);
+        }
+      });
+    }
   });
 });

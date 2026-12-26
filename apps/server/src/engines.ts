@@ -1,9 +1,11 @@
 import {
   amazonDynamoDb,
+  athenaDriver,
   azureDevOpsBoards,
   type Combiner,
   clickhouseDriver,
   type Driver,
+  databricksDriver,
   duckdbCombiner,
   duckdbDriver,
   influxdbDriver,
@@ -15,12 +17,15 @@ import {
   snowflakeDriver,
   sqliteDriver,
   syncedDriver,
+  trinoDriver,
   uploadedFiles,
 } from "@novi/connectors";
 import { type NativeSyntax, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import {
+  athena,
   clickhouse,
   type Dialect,
+  databricks,
   duckdb,
   influxdb,
   influxql,
@@ -32,6 +37,7 @@ import {
   snowflake,
   sqlite,
   sqlLanguage,
+  trino,
 } from "@novi/sql";
 
 /**
@@ -76,6 +82,8 @@ export interface EngineDefinition {
 /** The engine that combines (`EngineDefinition.combines`): its combiner and the dialect of its statements. */
 export interface CombiningEngine {
   id: string;
+  /** How its answers are read (`Driver.readingRevision`). */
+  reading: number;
   combiner: Combiner;
   dialect: Dialect;
 }
@@ -89,6 +97,9 @@ export interface CombiningEngine {
 export function syncedEngine(kind: SyncedKind): EngineDefinition {
   return { driver: syncedDriver(kind), dialect: duckdb, synced: kind };
 }
+
+/** How a driver reads values, as what is saved of them is known by (`Driver.readingRevision`). */
+export const readingRevision = (driver: Driver): number => driver.readingRevision ?? 1;
 
 /** The engines a server offers. An instance, so tests and builds can make their own. */
 export interface EngineRegistry {
@@ -179,7 +190,12 @@ export function createEngineRegistry(engines: readonly EngineDefinition[] = []):
     combining: () => {
       for (const engine of byId.values()) {
         if (engine.combines !== undefined && engine.dialect !== undefined) {
-          return { id: engine.driver.id, combiner: engine.combines, dialect: engine.dialect };
+          return {
+            id: engine.driver.id,
+            reading: readingRevision(engine.driver),
+            combiner: engine.combines,
+            dialect: engine.dialect,
+          };
         }
       }
       return undefined;
@@ -256,12 +272,15 @@ export function builtinEngines(): EngineDefinition[] {
     { driver: duckdbDriver(), dialect: duckdb, combines: duckdbCombiner() },
     { driver: clickhouseDriver(), dialect: clickhouse },
     { driver: redshiftDriver(), dialect: redshift },
+    { driver: databricksDriver(), dialect: databricks },
     {
       driver: influxdbDriver(),
       dialect: influxdb,
       languages: [sqlLanguage(influxdb), influxql],
     },
     { driver: snowflakeDriver(), dialect: snowflake },
+    { driver: trinoDriver(), dialect: trino },
+    { driver: athenaDriver(), dialect: athena },
     ...builtinSyncedKinds().map(syncedEngine),
   ];
 }

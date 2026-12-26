@@ -196,6 +196,12 @@ export interface Engine {
    */
   failsAfterReading: string | Lacking;
   /**
+   * What the engine counts a statement's read in, where it says it: `rows`
+   * and bytes, or `bytes` alone, as an engine that keeps columns apart and
+   * bills by them does (`RunRead.rows` is then null). `rows` when absent.
+   */
+  readIn?: "rows" | "bytes";
+  /**
    * How far a statement of the run `runId` has got while it runs in the
    * engine, as the engine says apart from the driver (its process list):
    * the rows it has read, or 1 where the engine says only that it runs;
@@ -371,6 +377,9 @@ async function eventually(check: () => Promise<boolean>, ms: number): Promise<bo
  */
 export function checkCapabilities(driver: Driver): void {
   const capabilities = driver.capabilities;
+  // Its status is declared, not written into its name, so each screen says it once and alike.
+  expect(typeof driver.experimental).toBe("boolean");
+  expect(driver.displayName).not.toMatch(/experimental|beta|preview/i);
   expect(Object.keys(capabilities).sort()).toEqual(
     [
       "billsByRead",
@@ -1145,6 +1154,27 @@ export function describeConformance(
       await context.annotate(`${Math.round(kept / 1024)} kB kept after a run`, "room");
     });
 
+    it("reads every leading U+FEFF in text, including a mark before a long value", async (context) => {
+      if (!engine.driver.capabilities.binds) {
+        context.skip(`${engine.driver.displayName} cannot bind the text fixture`);
+        return;
+      }
+      const text = `SELECT ${engine.param(1, "text")} AS code`;
+      for (const bytes of [
+        "4742",
+        "efbbbf4742",
+        "efbbbfefbbbf4742",
+        "47efbbbf42",
+        `efbbbf${"41".repeat(30)}`,
+      ]) {
+        const value = Buffer.from(bytes, "hex").toString("utf8");
+        const result = await rowsOf(await run(connection, text, [value], ["text"]));
+        const read = at(result.columns[0]?.data, 0);
+        expect.soft(typeof read).toBe("string");
+        expect.soft(Buffer.from(String(read)).toString("hex")).toBe(bytes);
+      }
+    });
+
     it("binds parameters as values, never as SQL", async (context) => {
       if (!engine.driver.capabilities.binds) {
         const error = await failure(
@@ -1166,6 +1196,40 @@ export function describeConformance(
       );
       expect(quoted.rowCount).toBe(1);
       expect(at(quoted.columns[0]?.data, 0)).toBe("O'Brien; DROP TABLE customers");
+    });
+
+    // Where a library or a protocol ends text at U+0000, what is sent is not what is run.
+    it("takes a value that holds U+0000 whole, or refuses the query for it", async (context) => {
+      if (!engine.driver.capabilities.binds) {
+        await notObserved(context, "a value that holds U+0000", {
+          lacking: "the driver binds no values (capabilities.binds)",
+        });
+        return;
+      }
+      const text = `SELECT id FROM customers WHERE name = ${engine.param(1, "text")}`;
+      const matched = (name: string) =>
+        run(connection, text, [name], ["text"])
+          .then(rowsOf)
+          .then(
+            (result) => result.rowCount,
+            (error: { code?: string }) => error.code,
+          );
+      expect(await matched("Ann Okafor")).toBe(1);
+      expect([0, "query-failed", "invalid-query"]).toContain(await matched("Ann Okafor\0x"));
+      expect(await matched("Ann Okafor")).toBe(1);
+    });
+
+    it("runs no statement that holds U+0000 up to it alone, and says it is the query", async () => {
+      const [one, cut] = ["SELECT id FROM customers WHERE id = 1", "SELECT id FROM customers \0"];
+      const answer = (text: string) =>
+        run(connection, text)
+          .then(rowsOf)
+          .then(
+            (result) => result.rowCount,
+            (error: { code?: string }) => error.code,
+          );
+      expect([1, "query-failed", "invalid-query"]).toContain(await answer(`${cut} WHERE id = 1`));
+      expect(await answer(one)).toBe(1);
     });
 
     it("lists only the schemas it is asked for", async (context) => {
@@ -1261,6 +1325,15 @@ export function describeConformance(
             known: true,
           });
         }
+        // A main time is one the engine keeps the table by, never a guess from a name.
+        if (table.mainTime !== null) {
+          const main = table.columns.find((column) => column.name === table.mainTime);
+          expect({ table: table.name, holds: main?.baseType }).toEqual({
+            table: table.name,
+            holds: expect.stringMatching(/^date(time)?$/),
+          });
+          expect(table.partitionKey.length + table.sortKey.length).toBeGreaterThan(0);
+        } else expect(table.mainTime).toBeNull();
       }
       if (engine.driver.capabilities.foreignKeys) {
         const orders = tables.find((table) => table.name === "orders");
@@ -1531,9 +1604,13 @@ export function describeConformance(
         await notObserved(context, "what a statement read, however it ends", failing);
         return;
       }
+      const inBytes = engine.readIn === "bytes";
+      /** What a statement read, in what its engine counts. */
+      const counted = (read: RunRead | undefined) => (inBytes ? read?.bytes : read?.rows);
       const read = await totals(whole);
-      expect(read?.rows).toBeGreaterThan(0);
+      expect(counted(read)).toBeGreaterThan(0);
       expect(read?.bytes).toBeGreaterThan(0);
+      if (inBytes) expect(read?.rows).toBeNull();
       if (!engine.driver.capabilities.billsByRead) expect(read?.billedBytes).toBeNull();
       // A statement that fails after reading.
       const failed = reads();
@@ -1549,7 +1626,7 @@ export function describeConformance(
         })(),
       );
       expect(error.code).toBe("query-failed");
-      expect((await totals(failed))?.rows).toBeGreaterThan(0);
+      expect(counted(await totals(failed))).toBeGreaterThan(0);
       // A statement cancelled while its rows arrive.
       const controller = new AbortController();
       const cancelled = reads();
@@ -1562,7 +1639,7 @@ export function describeConformance(
           for await (const _ of endlessHandle.batches) controller.abort();
         })(),
       ).rejects.toMatchObject({ code: "query-cancelled" });
-      expect((await totals(cancelled))?.rows).toBeGreaterThan(0);
+      expect(counted(await totals(cancelled))).toBeGreaterThan(0);
     });
 
     it("ends runs in flight when it is closed", async () => {

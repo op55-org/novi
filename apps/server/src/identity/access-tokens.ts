@@ -13,8 +13,9 @@ import {
   personalTokenPattern,
 } from "@novi/core";
 import { and, eq, exists, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
-import { accessTokens, identities, signInProviders, users } from "../db/schema.ts";
+import { accessTokens, identities, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { hashToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
@@ -23,6 +24,7 @@ import type { Invocation } from "./invocation.ts";
 import { confirmPerson } from "./presence.ts";
 import { type Attempt, type RateLimit, takeAttempt } from "./rate-limit.ts";
 import { loadUserSubject, type UserSubject } from "./subject.ts";
+import { wayInIds } from "./ways-in.ts";
 
 /**
  * Personal access tokens: what an agent comes with. A person makes one for
@@ -292,7 +294,7 @@ export interface VerifiedToken {
  * `mayActThroughToken`) all answer null alike.
  */
 export async function verifyAccessToken(
-  services: Pick<Services, "db" | "clock">,
+  services: Pick<Services, "db" | "clock" | "signIn" | "config">,
   text: string,
 ): Promise<VerifiedToken | null> {
   const row = await findLiveToken(services, text);
@@ -326,10 +328,10 @@ export async function findLiveToken(
  * (`mayActThroughToken`).
  */
 export async function actingThrough(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "signIn" | "config">,
   row: TokenRow,
 ): Promise<VerifiedToken | null> {
-  if (!(await mayActThroughToken(services.db, row.userId))) return null;
+  if (!(await mayActThroughToken(services, row.userId))) return null;
   const person = await loadUserSubject(services.db, row.userId, null);
   if (!person) return null;
   return { row, subject: { ...person, invocation: invocationOf(row) } };
@@ -338,13 +340,17 @@ export async function actingThrough(
 /**
  * Whether a person's tokens may act for them now. A token is the person's
  * standing permission, so it acts only while they could sign in at all:
- * active, with a password or an identity at a provider that is on. Whether
- * single sign-on is required is not asked: requiring it does not by itself
- * stop tokens. And once an administrator ended their sessions, it acts
- * again only after they signed in since.
+ * active, with a password or an identity at a provider people can sign in
+ * through (`ways-in.ts`). Whether single sign-on is required is not asked:
+ * requiring it does not by itself stop tokens. And once an administrator
+ * ended their sessions, it acts again only after they signed in since.
  */
-async function mayActThroughToken(executor: Executor, userId: string): Promise<boolean> {
-  const [found] = await executor
+async function mayActThroughToken(
+  services: Pick<Services, "db" | "signIn" | "config">,
+  userId: string,
+): Promise<boolean> {
+  const ways = await wayInIds(services, services.db);
+  const [found] = await services.db
     .select({ id: users.id })
     .from(users)
     .where(
@@ -354,11 +360,10 @@ async function mayActThroughToken(executor: Executor, userId: string): Promise<b
         or(
           isNotNull(users.passwordHash),
           exists(
-            executor
+            services.db
               .select({ one: sql`1` })
               .from(identities)
-              .innerJoin(signInProviders, eq(signInProviders.id, identities.providerId))
-              .where(and(eq(identities.userId, users.id), eq(signInProviders.enabled, true))),
+              .where(and(eq(identities.userId, users.id), inIds(identities.providerId, ways))),
           ),
         ),
         or(isNull(users.sessionsEndedAt), gt(users.lastSignInAt, users.sessionsEndedAt)),
@@ -474,17 +479,24 @@ export async function touchAccessToken(
     .where(eq(accessTokens.id, row.id));
 }
 
-/** A client's name as it gave it, made fit to keep and show: printable, trimmed, bounded. */
+/**
+ * A client's name as it is shown: printable, trimmed, bounded. One the
+ * database cannot hold is refused before this (`agents/mcp.ts`): what is
+ * made here is a shorter form of a name that could be kept, never another
+ * text in place of one that could not.
+ */
 export function clientName(name: unknown, version: unknown): string | null {
   if (typeof name !== "string") return null;
-  const clean = (text: string) =>
+  const clean = (text: string, atMost: number) =>
     text
       .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
       .trim()
-      .slice(0, 80);
-  const base = clean(name);
+      .slice(0, atMost)
+      // The cut may have gone through a character.
+      .replace(/\p{Cs}$/u, "");
+  const base = clean(name, 80);
   if (base === "") return null;
-  const suffix = typeof version === "string" ? clean(version).slice(0, 30) : "";
+  const suffix = typeof version === "string" ? clean(version, 30) : "";
   return suffix === "" ? base : `${base} ${suffix}`;
 }
 

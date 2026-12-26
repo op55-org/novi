@@ -14,7 +14,6 @@ import {
   type RunRoom,
 } from "@novi/connectors";
 import {
-  type ColumnDecoding,
   type CombinedInputSize,
   combinedTooLargeMessage,
   isNoviError,
@@ -42,6 +41,8 @@ import {
   resolve,
   rowsOf,
   tooManyInputs,
+  transferChecks,
+  withBinsTaken,
 } from "@novi/query";
 import { compile, type Dialect, type InputColumn, type NestedQuestion } from "@novi/sql";
 import { eq } from "drizzle-orm";
@@ -73,7 +74,7 @@ import {
   waitingForTurn,
 } from "./run.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "./shares.ts";
-import { graphColumns } from "./sources.ts";
+import { asSource, graphColumns } from "./sources.ts";
 import type { Turn } from "./turns.ts";
 
 /**
@@ -190,11 +191,15 @@ export function dialectOf(context: RunContext, datasourceId: string): Dialect | 
 
 /**
  * The resolve options for a query of a data source with `dialect`: the
- * functions it runs, and those the engine that combines runs, where one is
- * registered.
+ * functions it runs, those the engine that combines runs, where one is
+ * registered, and the report's zone and week start.
  */
 export function optionsFor(context: RunContext, dialect: Dialect | undefined): ResolveOptions {
-  return sourceOptions(context.env.services, dialect);
+  return {
+    ...sourceOptions(context.env.services, dialect),
+    timeZone: context.zones?.report,
+    weekStart: context.zones?.weekStart,
+  };
 }
 
 /** Functions available at a source and when combining several sources. */
@@ -260,20 +265,29 @@ export async function planCombined(context: RunContext): Promise<void> {
   const others = (id: string) => graph.sources.get(id);
   const columns = graphColumns(graph);
 
+  /**
+   * A question as it is planned: a number of bins by the width they come
+   * to, since the rest may cut them over rows whose range it does not know.
+   */
+  const cutByWidth = async (
+    resolved: ResolvedQuery,
+    again: (query: StructuredQuery) => Promise<ResolvedQuery>,
+  ) => {
+    const cut = withBinsTaken(resolved);
+    return cut === resolved.query ? resolved : again(cut);
+  };
+
   const questions = new Map<string, PlanQuestion>();
   for (const [id, node] of graph.questions) {
     const query = prepared.questions.get(id);
     const own = graph.sources.get(node.row.query.datasourceId);
-    const resolved =
-      query === undefined || own === undefined
-        ? null
-        : await own.metadata.resolve(
-            query,
-            columns,
-            "all",
-            optionsFor(context, dialectOf(context, own.id)),
-            others,
-          );
+    let resolved: ResolvedQuery | null = null;
+    if (query !== undefined && own !== undefined) {
+      const options = asSource(optionsFor(context, dialectOf(context, own.id)));
+      const again = (as: StructuredQuery) =>
+        own.metadata.resolve(as, columns, "all", options, others);
+      resolved = await cutByWidth(await again(query), again);
+    }
     questions.set(id, { datasourceId: node.row.query.datasourceId, name: node.row.name, resolved });
   }
   const scope = context.spec.origin === "saved" ? "all" : "visible";
@@ -285,10 +299,11 @@ export async function planCombined(context: RunContext): Promise<void> {
       optionsFor(context, context.dialect ?? undefined),
       others,
     );
-  const whole = await resolveRoot(prepared.root);
+  const asked = await resolveRoot(prepared.root);
+  const whole = await cutByWidth(asked, resolveRoot);
   // A filter's choices: the answer is the listing's; its inputs are the query's own.
   const listing = context.spec.listing;
-  const root = listing ? await resolveRoot(listingQuery(prepared.root, listing)) : whole;
+  const root = listing ? await resolveRoot(listingQuery(prepared.root, listing)) : asked;
   const listed = root.stages.at(-1)?.breakouts[0]?.expr;
   const planned = plan(
     { datasourceId: graph.datasourceId, root: whole, questions },
@@ -374,6 +389,12 @@ export async function compileCombined(context: RunContext): Promise<void> {
     const width = described.length + (position === null ? 0 : 1);
     const bound = Math.max(1, Math.floor(cap / width));
     const compiled = compile(resolved, input.dialect, {
+      transferChecks: transferChecks(described, input.planned.keys, {
+        keyTypes: input.dialect.keyTypes,
+        checkedTransfer: input.dialect.nativeColumns.checkedTransfer,
+        table: (ref) => source.metadata.get(ref)?.relation,
+      }),
+      transferred: true,
       reportTimeZone: input.zones.report,
       sourceTimeZone: input.zones.source,
       weekStart: input.zones.weekStart,
@@ -416,7 +437,13 @@ export async function compileCombined(context: RunContext): Promise<void> {
           ];
   }
   const zones = need(context.zones, "load");
-  context.statement = compileRest(context, combined, zones.source, guessedTypes(combined));
+  context.statement = compileRest(
+    context,
+    combined,
+    zones.source,
+    guessedTypes(combined),
+    "estimate",
+  );
 }
 
 /** The questions an input's statement may read: those of its own source, none combined. */
@@ -448,7 +475,7 @@ async function nestedOf(
     if (query === undefined) continue;
     nested[id] = {
       type: "structured",
-      resolved: await source.metadata.resolve(query, columns, "all", options),
+      resolved: await source.metadata.resolve(query, columns, "all", asSource(options)),
     };
   }
   return nested;
@@ -459,30 +486,12 @@ function guessedTypes(combined: CombinedRun): InputColumn[][] {
   return combined.inputs.map((input) =>
     input.columns.map((column, index) => {
       const time = input.statement?.decoding?.[index]?.time;
-      return { databaseType: guessedType(column, time), ...(time !== undefined ? { time } : {}) };
+      return {
+        databaseType: combined.combining.combiner.inputType(column.baseType, time),
+        ...(time !== undefined ? { time } : {}),
+      };
     }),
   );
-}
-
-function guessedType(column: QueryColumn, time: ColumnDecoding["time"]): string {
-  switch (column.baseType) {
-    case "integer":
-      return "BIGINT";
-    case "decimal":
-      return "DECIMAL(38, 9)";
-    case "float":
-      return "DOUBLE";
-    case "boolean":
-      return "BOOLEAN";
-    case "date":
-      return "DATE";
-    case "datetime":
-      return time === "date" ? "DATE" : time === "instant" ? "TIMESTAMPTZ" : "TIMESTAMP";
-    case "time":
-      return "TIME";
-    default:
-      return "VARCHAR";
-  }
 }
 
 /**
@@ -494,6 +503,7 @@ function compileRest(
   combined: CombinedRun,
   sourceZone: string,
   loaded: readonly (readonly InputColumn[])[],
+  kept: readonly Kept[] | "estimate",
 ): CompiledStatement {
   const prepared = need(context.prepared, "prepare");
   const zones = need(context.zones, "load");
@@ -504,7 +514,14 @@ function compileRest(
     const physical = loaded[input.index - 1] ?? [];
     infos[input.planned.id] = {
       name: input.name,
-      columns: loadedColumns(input.columns, physical),
+      columns: loadedColumns(input.columns, physical, {
+        exactTextGrouping: combined.combining.combiner.exactTextGrouping,
+        keyTypes: input.dialect.keyTypes,
+        checkedTransfer: input.dialect.nativeColumns.checkedTransfer,
+        kept: kept === "estimate" ? "estimate" : kept[input.index - 1]?.columns,
+        table: (ref) =>
+          context.graph?.sources.get(input.planned.datasourceId)?.metadata.get(ref)?.relation,
+      }),
     };
     nested[input.planned.id] = {
       type: "input",
@@ -627,7 +644,7 @@ export function combinedKey(context: RunContext): string {
   const limits = context.env.services.pipeline.limits;
   const never = new AbortController().signal;
   return statementKey(context, {
-    combining: combined.combining.id,
+    combining: [combined.combining.id, combined.combining.reading],
     inputs: combined.inputs.map((input) =>
       statementKey(inputContext(context, input, never, () => true, unstopped(context))),
     ),
@@ -977,7 +994,7 @@ async function startCombining(
       );
     }
     read.release();
-    const statement = compileRest(context, combined, times.sourceZone, loaded);
+    const statement = compileRest(context, combined, times.sourceZone, loaded, read.kept);
     return {
       statement,
       sourceZone: times.sourceZone,

@@ -2244,6 +2244,8 @@ describe("listing Snowflake's tables", () => {
       rowEstimate: 1,
       sortKey: ["REGION"],
       partitionKey: [],
+      // Known only inside of an expression, which is not read.
+      mainTime: null,
       foreignKeys: [
         {
           column: "ID",
@@ -2264,6 +2266,27 @@ describe("listing Snowflake's tables", () => {
       "view",
       "materialized-view",
       "external",
+    ]);
+  });
+
+  it("names the first time a table is clustered by", async () => {
+    const columns = [
+      { name: "REGION", type: "TEXT", characters: 16 },
+      { name: "AT", type: "TIMESTAMP_NTZ", fraction: 9 },
+      { name: "DAY", type: "DATE" },
+    ];
+    const catalog: FixtureCatalog = {
+      database: "SHOP",
+      schemas: ["SALES"],
+      tables: [
+        table("SALES", "BOTH", { columns, clustering: "LINEAR(REGION, DAY, AT)" }),
+        table("SALES", "NONE", { columns }),
+      ],
+    };
+    const pages = await listed(await connect(await service({}, catalog)));
+    expect(pages.flat().map(({ name, mainTime }) => [name, mainTime])).toEqual([
+      ["BOTH", "DAY"],
+      ["NONE", null],
     ]);
   });
 

@@ -7,7 +7,7 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
-import { type EditResult, newQuery } from "@novi/query";
+import { newQuery } from "@novi/query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import type userEvent from "@testing-library/user-event";
@@ -74,7 +74,9 @@ function table(name: string, displayName: string, fields: Field[]): TableMetadat
     rowEstimate: 1000,
     partitionKey: [],
     sortKey: [],
+    mainTime: null,
     fields,
+    large: false,
     accessKey: "all",
     access: { level: "query", rowsLimited: false },
   };
@@ -114,6 +116,7 @@ export const datasource: DatasourceSummary = {
   engine: "sqlite",
   engineName: "SQLite",
   engineAvailable: true,
+  timeZone: null,
   access: { sourceLevel: "query", canQuery: true, canWriteNative: true },
   sync: { status: "ok", startedAt: null, lastSyncedAt: null, lastError: null, progress: null },
   capabilities: {
@@ -252,8 +255,9 @@ export function renderSentence(start: StructuredQuery = ordersQuery(), timeZone 
       <QuestionSentence
         query={query}
         metadata={metadata}
+        asOpened={state.present.asOpened}
         timeZone={timeZone}
-        onEdit={(edit: (query: StructuredQuery) => EditResult) => dispatch({ type: "edit", edit })}
+        onEdit={(edit) => dispatch({ type: "edit", edit })}
       />
     );
   }

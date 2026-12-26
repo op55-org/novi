@@ -53,6 +53,73 @@ describe("joins as pairs of columns", () => {
 });
 
 describe("the columns each side may pair", () => {
+  it("distinguishes known different count units from an unknown remote reading", () => {
+    const elsewhere = "0193a000-0000-7000-8000-000000000002";
+    const id = column("id", "integer", { databaseType: "count" });
+    const reference = column("k", "integer", {
+      databaseType: "count",
+      temporalStorage: "epoch-seconds",
+      foreignKey: { schema: "public", table: "products", column: "code" },
+    });
+    for (const storage of ["epoch-ms", "epoch-seconds"] as const) {
+      const right = column("code", "integer", { databaseType: "count", temporalStorage: storage });
+      const source = { ...products, columns: [id, right] };
+      const metadata = {
+        ...metadataFrom(
+          [{ ...orders, columns: [id, reference] }, source],
+          {},
+          { [elsewhere]: { name: "Other", tables: [source] } },
+        ),
+        keyTypes: [
+          {
+            baseType: "integer" as const,
+            pattern: "count",
+            group: "whole",
+            keepsKeyOnTransfer: true,
+            timeChecks: { "epoch-ms": "milliseconds", "epoch-seconds": "seconds" },
+          },
+        ],
+      };
+      const remote = { ...productsSource, datasourceId: elsewhere };
+      const query = ordersQuery({
+        joins: [
+          {
+            source: remote,
+            strategy: "left",
+            alias: "f",
+            on: call("=", [col("id"), col("id", { join: "f" })]),
+          },
+        ],
+      });
+      const fits = (source: typeof productsSource) => {
+        const sides = joinSides(query, 0, { source }, { metadata });
+        const a = sides?.left[0]?.columns.find((c) => c.name === "k");
+        const b = sides?.right.find((c) => c.name === "code");
+        if (!sides || !a || !b) throw Error("Missing time pair");
+        return sides.fits(a, b);
+      };
+      const same = storage === "epoch-seconds";
+      expect.soft(fits(productsSource)).toBe(same);
+      expect.soft(fits(remote)).toBe(true);
+      expect.soft(!!joinCondition(query, 0, productsSource, { metadata })).toBe(same);
+      const explicit = addJoin(
+        query,
+        0,
+        {
+          source: productsSource,
+          strategy: "left",
+          on: (alias) => call("=", [col("k"), col("code", { join: alias })]),
+        },
+        { metadata },
+      );
+      const errors = resolve(explicit.query, metadata).diagnostics.filter(
+        (d) => d.severity === "error",
+      );
+      if (same) expect(errors).toEqual([]);
+      else expect(errors.map((e) => e.message).join(" ")).toMatch(/seconds.*milliseconds/i);
+    }
+  });
+
   it("offers the step's columns on the left and the joined table's on the right, before it is added", () => {
     const sides = joinSides(ordersQuery(), 0, { source: peopleSource }, context);
     expect(sides?.alias).toBe("people");

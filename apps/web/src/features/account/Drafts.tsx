@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiKey, call } from "../../api/index.ts";
 import { useListParts } from "../../api/parts.ts";
+import { useUnread } from "../../app/shell/Page.tsx";
 import { formatDate } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
 import { Button, ConfirmDialog, ErrorState, Link, LoadMore } from "../../ui/index.ts";
@@ -15,7 +16,10 @@ import { Button, ConfirmDialog, ErrorState, Link, LoadMore } from "../../ui/inde
  */
 export function Drafts() {
   const queryClient = useQueryClient();
-  const list = useListParts(draftRoutes.list, { query: {} }, (answer) => answer.drafts);
+  const list = useListParts(draftRoutes.list, { query: {} }, (answer) => answer.drafts, {
+    keep: true,
+  });
+  useUnread(list.unread);
   const [discarding, setDiscarding] = useState<DraftSummary | null>(null);
   if (list.isPending || (list.items.length === 0 && list.firstError === null)) return null;
   return (

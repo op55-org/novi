@@ -1,10 +1,11 @@
-import { NoviError, newId, nextOccurrence, REPORT_LIMITS, subscriptionRoutes } from "@novi/core";
+import { isNoviError, NoviError, newId, REPORT_LIMITS, subscriptionRoutes } from "@novi/core";
 import { and, eq, gt, ilike, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { deliveryAccess, maySubscribe, nameable } from "../access/subscriptions.ts";
+import { readyChannels } from "../channels/settings.ts";
 import type { Executor } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
-import { channelConfigs, groups, subscriptionStops, subscriptions, users } from "../db/schema.ts";
+import { groups, subscriptionStops, subscriptions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { bodyForm, checkBodyLength } from "../http/body.ts";
 import type { AppEnv, Router } from "../http/router.ts";
@@ -22,7 +23,16 @@ import {
   validateSpec,
 } from "./items.ts";
 import { listSubscriptions, targetItem } from "./list.ts";
-import { creatingSchedule, queueSending } from "./schedule.ts";
+import {
+  asExpected,
+  creatingSchedule,
+  foreseen,
+  queueSending,
+  rescheduled,
+  scheduled,
+  stopping,
+  switched,
+} from "./schedule.ts";
 
 const missing = () =>
   new NoviError("not-found", "This subscription is unavailable. Check your account.");
@@ -38,13 +48,6 @@ function target(row: Subscription) {
     entityId: row.spec.item.id,
     details: { subscriptionId: row.id },
   };
-}
-async function channels(services: Services, db: Executor) {
-  const ready = await db.select({ id: channelConfigs.id }).from(channelConfigs);
-  return ready.flatMap(({ id }) => {
-    const channel = services.channels.get(id);
-    return channel ? [{ id, name: channel.name }] : [];
-  });
 }
 async function optOut(
   services: Services,
@@ -109,6 +112,27 @@ function limitStops(services: Services, address: string | null) {
   );
 }
 
+/**
+ * Counts a sending asked for by hand against the person who asks, or
+ * refuses it. Taken in the transaction that queues the sending, so one
+ * that is refused or undone for any other reason is not counted.
+ */
+async function countByHand(db: Executor, userId: string) {
+  const max = REPORT_LIMITS.byHandPerHour;
+  try {
+    await takeAttempt({ db }, { name: "subscription-by-hand", max, windowMs: 60 * 60_000 }, userId);
+  } catch (error) {
+    if (!isNoviError(error) || error.code !== "rate-limited") throw error;
+    const retryAfterSeconds = Number(error.details?.retryAfterSeconds ?? 3600);
+    const minutes = Math.ceil(retryAfterSeconds / 60);
+    throw new NoviError(
+      "rate-limited",
+      `You can send ${max} reports an hour with Send now. Try again in ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`,
+      { details: { retryAfterSeconds } },
+    );
+  }
+}
+
 /** Signed-in routes decide management independently of the recipient's right to opt out. */
 export function registerSubscriptions(router: Router, services: Services) {
   const { db } = services;
@@ -119,7 +143,7 @@ export function registerSubscriptions(router: Router, services: Services) {
         subject,
         route === subscriptionRoutes.all,
         query,
-        (await channels(services, db)).map((c) => c.id),
+        (await readyChannels(services, db)).map((c) => c.id),
       ),
     );
   }
@@ -129,11 +153,11 @@ export function registerSubscriptions(router: Router, services: Services) {
   });
   router.route(subscriptionRoutes.preview, async ({ subject, body }) => {
     if (!maySubscribe(subject, "list")) throw missing();
-    const zone = (await readInstanceSettings(db)).reportTimeZone;
-    return {
-      zone,
-      nextAt: new Date(nextOccurrence(body, zone, services.clock.now().getTime())).toISOString(),
-    };
+    const now = services.clock.now();
+    if (!body.edit) return foreseen(db, null, body.schedule, now);
+    const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, body.edit));
+    if (!row || !maySubscribe(subject, "manage", row)) throw missing();
+    return foreseen(db, row, body.schedule, now);
   });
   router.route(subscriptionRoutes.definition, async ({ subject, params }) => {
     const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, params.id));
@@ -187,13 +211,13 @@ export function registerSubscriptions(router: Router, services: Services) {
       .from(subscriptions)
       .where(and(eq(subscriptions.ownerId, subject.userId), gt(subscriptions.failures, 0)));
     return {
-      ready: (await channels(services, db)).length > 0,
+      ready: (await readyChannels(services, db)).length > 0,
       failed: failed.map(({ item }) => item),
     };
   });
   router.route(subscriptionRoutes.options, async ({ body, subject }) => {
     const facts = await requireItem(db, subject, body);
-    const available = await channels(services, db);
+    const available = (await readyChannels(services, db)).map(({ id, name }) => ({ id, name }));
     const others = available.length > 0 && maySubscribe(subject, "others", facts);
     const [failed] = await db
       .select({ ownerResult: subscriptions.ownerResult })
@@ -215,7 +239,7 @@ export function registerSubscriptions(router: Router, services: Services) {
   });
   router.route(subscriptionRoutes.save, ({ actor, body, subject }) =>
     transaction(db, async (tx) => {
-      const { edit, spec } = body;
+      const { edit, spec, expected } = body;
       const [before] = edit
         ? await tx.select().from(subscriptions).where(eq(subscriptions.id, edit.id)).for("update")
         : [];
@@ -247,11 +271,16 @@ export function registerSubscriptions(router: Router, services: Services) {
       }
       const ownerId = before?.ownerId ?? subject.userId;
       await validateSpec(tx, subject, spec, ownerId);
-      if (!(await channels(services, tx)).some((c) => c.id === spec.channel)) throw notReady();
-      const zone = (await readInstanceSettings(tx)).reportTimeZone;
-      const nextAt = new Date(nextOccurrence(spec.schedule, zone, services.clock.now().getTime()));
+      if (!(await readyChannels(services, tx)).some((c) => c.id === spec.channel)) throw notReady();
+      const revision = (before?.revision ?? 0) + 1;
+      // One instant decides what is due and what is done about it.
+      const now = services.clock.now();
+      await asExpected(tx, before ?? null, spec.schedule, now, expected);
+      const cursor = before
+        ? await rescheduled(services, tx, before, spec.schedule, revision, now)
+        : await scheduled(tx, spec.schedule, now);
       const id = edit?.id ?? newId();
-      const change = { spec, zone, nextAt, revision: (before?.revision ?? 0) + 1 };
+      const change = { spec, revision, ...cursor };
       if (before) await tx.update(subscriptions).set(change).where(eq(subscriptions.id, id));
       else await tx.insert(subscriptions).values({ ...change, id, ownerId });
       await audit(services, tx, actor, {
@@ -286,29 +315,27 @@ export function registerSubscriptions(router: Router, services: Services) {
         checkRevision(row, revision);
         if (personal) await optOut(services, tx, row, subject.userId, action === "join");
         else if (action === "send") {
-          if (!(await channels(services, tx)).some((c) => c.id === row.spec.channel))
+          if (!(await readyChannels(services, tx)).some((c) => c.id === row.spec.channel))
             throw notReady();
           const reason = await pauseReason(tx, row);
           if (reason || row.jobId)
             throw new NoviError("conflict", reason ?? "This subscription is already sending.");
+          await countByHand(tx, subject.userId);
           await queueSending(services, tx, row, services.clock.now(), subject.userId);
         } else {
-          if (action === "stop") await tx.delete(subscriptions).where(eq(subscriptions.id, id));
-          else {
-            const zone = (await readInstanceSettings(tx)).reportTimeZone;
+          if (action === "stop") {
+            await stopping(services, tx, row);
+            await tx.delete(subscriptions).where(eq(subscriptions.id, id));
+          } else
             await tx
               .update(subscriptions)
               .set({
                 paused: action === "pause",
                 revision: revision + 1,
                 failures: 0,
-                zone,
-                nextAt: new Date(
-                  nextOccurrence(row.spec.schedule, zone, services.clock.now().getTime()),
-                ),
+                ...(await switched(services, tx, row, action === "pause")),
               })
               .where(eq(subscriptions.id, id));
-          }
           await audit(services, tx, actor, {
             ...target(row),
             action:

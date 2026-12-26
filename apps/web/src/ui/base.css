@@ -38,6 +38,15 @@ ol {
   list-style: none;
 }
 
+/* What a person wrote may be one long run of letters: it breaks anywhere, and the cell it is in may be narrower than it. */
+h1,
+h2,
+h3,
+h4,
+p {
+  overflow-wrap: anywhere;
+}
+
 h1 {
   font: var(--text-title);
 }

@@ -12,12 +12,13 @@ import {
 } from "herceg";
 import { barCell, type GridColumn, type GridModelOptions } from "herceg/grid/model";
 import type { PivotGridModelOptions } from "herceg/grid/pivot";
-import { type PivotValue, pivotRows, type RowPivot } from "herceg/pivot";
+import { PIVOT_LIMITS, type PivotValue, pivotRows, type RowPivot } from "herceg/pivot";
 import type { CellClick, PivotCellClick, RowClick } from "./click.ts";
 import type { VizColumn } from "./columns.ts";
 import type { GridDrawing, PivotDrawing } from "./contracts.ts";
 import { carriedAsDigits, exactColumn } from "./exact.ts";
 import { ExactGroups, ExactPivot, ExactTotals, GridSums } from "./grid-sums.ts";
+import { recordByName } from "./records.ts";
 import type { HercegTable } from "./table.ts";
 import { STATIC_FONT } from "./theme.ts";
 
@@ -189,6 +190,26 @@ export function gridModelOptions(
 }
 
 /**
+ * Whether a pivot of `table`'s rows makes more columns than Herceg's takes
+ * (`PIVOT_LIMITS`): one for each value across, the missing one too, and
+ * for a totals column, times its measures. Herceg refuses to make such a
+ * pivot. `table` is either table of the result: both keep its values apart.
+ */
+export function pivotTooWide(
+  drawing: Pick<PivotDrawing, "pivot" | "measures" | "totals">,
+  table: HercegTable,
+): boolean {
+  const most =
+    Math.floor(PIVOT_LIMITS.generatedColumns / drawing.measures.length) - (drawing.totals ? 1 : 0);
+  if (table.length <= most) return false;
+  const across = new Set<number | string | null>();
+  for (let row = 0; row < table.length && across.size <= most; row++) {
+    across.add(table.value(drawing.pivot, row));
+  }
+  return across.size > most;
+}
+
+/**
  * The options of a Herceg pivot grid model for a pivot drawing. A cell of
  * a measure that adds up is the sum of its rows' values, and totals add
  * the cells up; a cell of one kept apart (`PivotDrawing.apart`) is the one
@@ -196,14 +217,15 @@ export function gridModelOptions(
  * measure's display: its value, its missing text, or the drawing's words
  * for several. A missing key of either grouping is a row or column of its
  * own, written as the rules write the empty group. `table` is
- * `toHercegTable(result)`.
+ * `toHercegTable(result)`. Throws where the rows make more columns than
+ * the grid takes, which `PivotDrawing.held` is drawn for.
  */
 export function pivotModelOptions(
   drawing: PivotDrawing,
   table: HercegTable,
 ): PivotGridModelOptions {
   const view = rowView(table);
-  const aggregates: Record<string, { title: string; width?: number }> = {};
+  const aggregates = recordByName<{ title: string; width?: number }>();
   const apart = new Set((drawing.apart ?? []).map((entry) => entry.column));
   const sums = new GridSums(
     drawing,
@@ -317,7 +339,7 @@ export function gridGroupClick(
   const row = model.row(at.rowIndex);
   if (row.kind !== "group") return undefined;
   const by = model.groups?.by ?? [];
-  const values: Record<string, string | number | null> = {};
+  const values = recordByName<string | number | null>();
   for (const [level, value] of row.key.entries()) {
     const name = by[level];
     if (name === undefined) continue;

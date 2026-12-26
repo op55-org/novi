@@ -1,7 +1,6 @@
 import { NoviError } from "@novi/core";
+import { HIDDEN_FROM } from "../../message.ts";
 
-/** The least characters of a secret looked for inside a text, as in an engine's messages (`redact`). */
-const SHORTEST = 4;
 /** The least characters of a line of a key that say which key it is. */
 const KEY_LINE = 32;
 
@@ -44,7 +43,7 @@ export class Secrets {
    * characters is found only where it is all of the text: inside others it
    * would be found by chance.
    */
-  check(text: string, shortest = SHORTEST): void {
+  check(text: string, shortest = HIDDEN_FROM): void {
     if (
       this.#known.some(
         (secret) => text === secret || (secret.length >= shortest && text.includes(secret)),

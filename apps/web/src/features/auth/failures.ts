@@ -19,6 +19,11 @@ export function failureWords(failure: SignInFailure, name: string | undefined): 
         "{Provider} did not sign you in. Try again, and if it happens again, tell an administrator.",
         { Provider },
       );
+    case "change-password":
+      return t(
+        "{Provider} wants your password changed before you sign in with it. Change it there, then sign in here with the new one.",
+        { Provider },
+      );
     case "expired":
       return t("That sign-in took too long. Start again.");
     case "used":

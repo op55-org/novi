@@ -1,21 +1,34 @@
 # Extending Novi
 
-How to add to Novi through its public contracts. Each section is one kind
-of addition: the files to write, the contract of each part, and the tests
+How to add to Novi through its public contracts. Each section but the first
+and the last is one kind of addition: the files to write, the contract of each part, and the tests
 that prove it works.
 
+- [Changing a stored document](#changing-a-stored-document)
 - [Adding a chart type](#adding-a-chart-type)
 - [Adding a data source engine](#adding-a-data-source-engine)
+- [Adding a synced source](#adding-a-synced-source)
 - [Adding a sign-in provider](#adding-a-sign-in-provider)
 - [Adding a channel](#adding-a-channel)
 - [Adding a tool for agents](#adding-a-tool-for-agents)
+- [Checking a web fake against the server](#checking-a-web-fake-against-the-server)
+
+## Changing a stored document
+
+Give each stored form a version and refuse unknown versions. A change
+to the form also needs a migration in `apps/server/drizzle` and its
+journal, even when no table changes. The migration identifies which
+servers can safely read and write the database. Test the upgrade from
+a saved document and check that an older server refuses to write.
 
 ## Adding a chart type
 
 A chart type is a **visualization**: a definition the picker reads at once,
 and an implementation loaded when the visualization is first used. The web
 app, the settings panel, the states, clicks, and exports know a
-visualization from the registry alone; nothing else names it.
+visualization from the registry alone; nothing else names it. Public pages
+and emailed reports draw the built-in ones only: each makes a registry of
+its own.
 
 ### The files to write
 
@@ -44,7 +57,9 @@ const registry = createVisualizationRegistry([...builtinVisualizations(), dotPlo
 ```
 
 The web app takes its registry from `VisualizationRegistryProvider` at its
-root (`apps/web/src/app/App.tsx`).
+root (`apps/web/src/app/create.tsx`). Beside it `SignedInProvider` says that
+whoever is looking is signed in: under a root that does not say so, a
+drawing that fails says nothing of what it threw.
 
 ### The definition
 
@@ -84,7 +99,7 @@ export const dotPlot: VisualizationDefinition = {
 | `icon` | Shapes on a 24 by 24 grid, stroked as Lucide's icons are: `["path", { d }]`, `["circle", { cx, cy, r }]`, `rect`, `line`, `polyline`, `polygon`, `ellipse`; `fill: "currentColor"` for a solid dot. Any Lucide icon is its `node` without the keys (keep Lucide's license notice: `visualizations/ICONS-LICENSE.txt`). The web app draws only shapes and their geometry. |
 | `group` | A built-in group (`GROUPS.tables`, `numbers`, `timeAndComparison`, `partOfWhole`, `distributionAndRelation`, `flowAndOther`), or one of its own, `{ id, label }`, which the picker shows after the built-in groups. |
 | `skeleton` | The loading skeleton's shape: `"bars"` (the default), `"rows"`, `"number"`, `"round"`, or `"block"`. |
-| `suitability(columns, stats)` | `fit(score)` with a score in (0, 1], higher listed first, or `misfit(reason)` with what the result would need, in words a person can act on ("Needs a number to measure."). A fit may also ask to be the automatic choice (below). Light and synchronous: the picker calls every fit when a result arrives. Write it with `shapeOf` (the result's groupings, names, times, measures, numbers, and rows), `distinct`, `zeroOrMore`, `NEEDS_NUMBER`, and `NEEDS_GROUPING`; `isAdditiveMeasure` and `NEEDS_ADDITIVE` where it adds values up; `axisGrouping` and `covering` for a chart along an axis. It fits only what `build` draws: the [suite](#tests) draws every result each visualization says it fits. |
+| `suitability(columns, stats)` | `fit(score)` with a score in (0, 1], higher listed first, or `misfit(reason)` with what the result would need, in words a person can act on ("Needs a number to measure."). A fit may also ask to be the automatic choice (below). Light and synchronous: the picker calls every fit when a result arrives. Write it with `shapeOf` (the result's groupings, names, times, measures, numbers, and rows), `distinct`, `zeroOrMore`, `NEEDS_NUMBER`, and `NEEDS_GROUPING`; `isAdditiveMeasure` and `NEEDS_ADDITIVE` where it adds values up; `axisGrouping` and `covering` for a chart along an axis. It fits only what `build` draws: the [suite](#tests) draws every result each visualization says it fits. One that throws is offered as not fitting, and where a question chose it, fails as one that throws while it draws. |
 | `load()` | A dynamic `import()` of the implementation, so its code (and Herceg's parts it uses) loads when the visualization is first drawn. |
 | `example()` | A result it draws, a name for it, and settings a person set, loaded only when asked for. The developer gallery and the web app's tests draw every registered visualization on its own example, so adding one changes no shared sample. `shopExample` makes one from the sample shop's results (`@novi/viz/fixtures`). |
 
@@ -195,7 +210,7 @@ const panel: SettingsPanel = {
 | --- | --- |
 | `text`, `number`, `toggle`, `choice` | A string, a number, a boolean, or one of the options' values. A `choice` of up to three short options shows side by side. |
 | `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type (those it takes, and with `exceptSemanticTypes` those it never takes, such as keys), and `additive` (numbers that add up), and by what the result's values allow: `grouped` (times grouped by a unit, not single times), `minValues` (a grouping of at least that many values), `rowsPlaced` (a place of its own for each row, `"alone"` or within a split), and `summedAt` (a number that does not add up only where each place of another picker has one row). It offers only what `resolve` takes and the chart draws for this result (`offeredColumns`). `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
-| `member` | One of the columns another picker holds (`of` names the picker): the measure a goal is for. |
+| `member` | One of the columns another picker holds (`of` names the picker): the measure a goal is for. `resolve` reads it with `reader.member` (below). |
 | `color` | A hex color, or nothing for the palette's. |
 | `format` | A Herceg field display: number or time format, missing text, thresholds. |
 | `bands` | A list of `{ to, color }`: a gauge's bands. |
@@ -238,15 +253,60 @@ offers to choose again. Where it was one of a list that keeps the rest
 (`columnList` with a minimum of 0), it is `dropped`. `readCommon` reads the
 title, description, and per-column settings every visualization has.
 
+**A choice among the columns another picker holds** is a `member`
+control and one call in `resolve`. A goal, for one of a chart's measures:
+
+<!-- held by packages/viz/src/settings.ts -->
+```ts
+{
+  kind: "member" as const,
+  key: "goalFor",
+  label: "Goal for",
+  of: measures,
+  visibleWhen: { key: "goal", set: true as const },
+},
+```
+
+<!-- held by packages/viz/src/settings.ts -->
+```ts
+const goalFor = reader.member("goalFor", measures);
+const goalMoved = reader.moved("goalFor", measures, title);
+```
+
+| Argument | Is |
+| --- | --- |
+| `key` | The control's key. |
+| `names` | The columns the picker resolved to, in its order (its `of` in the control is that picker's key). |
+| `title` | What the chart calls a column of the result, so a notice and the chart use one name. |
+
+`member` returns the stored column while the picker holds it, else the
+first, or null where the picker holds none. What is stored stays stored,
+so the choice holds again once the picker holds its column. `moved`
+returns the names of both where another column is read in the stored one's
+place, else null. Say it from `build`, where the drawing does read the
+other: a chart's `settingIssues` are said beside the drawing, in its
+description, and in the settings panel ("The goal was set for {column}; it
+is drawn for {instead}."), and a goal that is not drawn has none. Name
+measures to people with `measureNames`, which tells those of one name
+apart in the chart's order; `moved` numbers what the picker holds first,
+as the chart does, and then the result's others.
+
 **`build(input)`** returns a drawing from the result, its Herceg table
 (`input.table`, made once per run), the field rules (`input.fields`, for
 formats), the statistics, the resolved settings, and the context (size,
 locale, `mode` interactive or static, `theme`, `translate`). It throws a
 `NoviError` `"unsupported"` only where this result cannot be drawn this
-way; the app shows that as the visualization not fitting. Every Herceg
+way; the app shows that as the visualization not fitting, with its message
+for people signed in. A visitor of a published page reads only that it
+does not fit: nothing a definition throws is shown to one, nor the reason
+`suitability` gives. Every Herceg
 mark of a chart has an `id`: one drawn of the result's rows is in `marks`
 with its table; any other (a goal line, values written on marks, a
 donut's total) is named in `annotations`, since it stands for no row.
+One that says something of the whole chart (a goal) also gives its words
+in `lines`, and is left out of both where the chart cannot show it: the
+description, the keyboard's reading, a picture, and a report say what
+`lines` holds and nothing else.
 
 **`variations(columns, stats)`** (optional) lists settings worth drawing
 a result with besides the panel's choices and toggles, which the
@@ -291,6 +351,10 @@ the input:
   between two periods, a value against a goal.
 - No mark covers another: rows that would share a place are refused
   with the reason `covering` gives, or stacked where they add up.
+- A column, a series, or an axis can have any name, one every object
+  answers to (`constructor`, `__proto__`) included. Make a record of what
+  each is given with `recordByName()`, and read one from elsewhere with
+  `ownValue(record, name)`.
 - Words the drawing writes itself go through `wordsOf(input.context)`,
   keyed by their English text; one that counts takes `count` and needs
   its English plural forms in the app's catalog (`VIZ_MESSAGES` are the
@@ -298,7 +362,7 @@ the input:
 
 | `kind` | Is | Drawn by |
 | --- | --- | --- |
-| `chart` | Herceg chart options. Start from `baseOptions(input, settings)` for the theme, zone, locale, fields, and description. | Herceg's React chart; `chartToSVG` for exports |
+| `chart` | Herceg chart options. Start from `baseOptions(input, settings)` for the theme, zone, locale, fields, and description. One whose view zooms or pans takes `MOVABLE_VIEW` as its `interaction`, which leaves a finger's drag to the page. | Herceg's React chart; `chartToSVG` for exports |
 | `grid` | A table of the result's rows | Herceg's grid |
 | `pivot` | A crosstab of two groupings | Herceg's pivot grid |
 | `tile` | A number, a trend, or a progress bar | Novi |
@@ -358,6 +422,7 @@ const rankedRenderer: ElementRenderer<RankedSettings> = {
 | `mount(element, input)` | Draw into `element`: empty, positioned, the size of the drawing. Return the view. |
 | `view.update(input)` | Draw again: the settings, result, size, or colors changed. The page keeps the view while the renderer object is the same, so return the same renderer from every `build`. |
 | `view.destroy()` | Take out what was drawn, with listeners and timers. |
+| What either throws | Takes the drawing's place, with its message for people signed in and none of it for a visitor of a published page. |
 | `toSVG(input)` | Optional: a standalone SVG document for pictures and exports, with text written through `escapeText` and nothing that runs or loads (a picture holding a script, an event attribute, HTML, or a link elsewhere is refused). Without it, `drawsAsPicture` is false: the page offers no picture of it, and exports say it is drawn in a page only. |
 | `input` | `result`, the resolved `settings`, `width` and `height`, `colors` (text, muted, faint, line, background, accent, the series palette, and the font: the page's variables, which follow light and dark mode), `timeZone`, `locale`, and `onClick` where the page takes clicks. |
 
@@ -611,7 +676,7 @@ For all that, a definition declares:
 
 | Declare | So the suite can |
 | --- | --- |
-| Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures`; other marks in `annotations` | Read what each mark draws, and of which rows; any other mark fails |
+| Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures`; other marks in `annotations`, and the words of those across the chart in `lines` | Read what each mark draws, and of which rows; any other mark fails, and any words on the chart that are not a value, a name, or a line's |
 | Rows left out, in `issues` (`IssueList`) | Count them, and find them in the description, the export, and the picture |
 | `truncated` from the result | See a result cut short said |
 | Column pickers in `panel`, with what each `owns` | Move each, save each chosen column with a title and each series with a name, then take the column away |
@@ -755,7 +820,7 @@ and the builder does not offer it there.
 
 | File | Holds |
 | --- | --- |
-| `packages/connectors/src/drivers/<id>/driver.ts` | The driver: id, display name, connection form, capabilities, statement limits, and `connect`. Helpers of its own sit beside it (ClickHouse's `types.ts` reads its type names). |
+| `packages/connectors/src/drivers/<id>/driver.ts` | The driver: id, display name, whether it is experimental, connection form, capabilities, statement limits, and `connect`. Helpers of its own sit beside it (ClickHouse's `types.ts` reads its type names). |
 | `packages/connectors/src/index.ts` | One export. |
 | `packages/sql/src/dialects/<id>.ts` | The dialect. |
 | `packages/sql/src/dialects/index.ts` | One export. |
@@ -778,6 +843,16 @@ and undo it before metering or decoding a row. SQLite declares this in
 its driver's `wholeText` projection. Its dialect keeps checked text
 inside the database until then. Never let shared code guess by engine id.
 
+What is sent must be what is run, too. A run's values and its SQL may
+hold U+0000
+([Text the database can hold](architecture.md#text-the-database-can-hold)),
+and a library that takes C strings, or a protocol that ends them with a
+zero byte, reads a statement only up to it: a filter written after it is
+gone, and the answer is another query's. Call `checkWholeText` on the
+statement's text there. Bind a value whole, or let the engine refuse it as
+`query-failed`; neither is ever `datasource-unavailable`. The conformance
+suite sends both.
+
 An engine that speaks another's protocol builds on that driver's shared
 module instead of copying it: Redshift's driver is a `WireEngine` (its
 preamble, reset, types, errors, how it stops a statement, and how large a
@@ -791,12 +866,13 @@ outside the repository needs no import by source path:
 | For | Exported |
 | --- | --- |
 | A run and its stops | `RunControl`, `untilStopped`, `runLabel`, `stoppedError`, `CONFIRMED`, `unconfirmed`, `waitedOut` |
-| Rows | `BatchStream`, `BatchSource`, `COMPLETE`, `cutBy`, `ByteMeter`, `BATCH_BYTES`, `READ_SLACK`, `valueBytes`, `rowBytes`, `droppedRow`, `binaryText`, `Lines`, `TOO_LONG`, `NO_ROOM` |
+| Rows | `BatchStream`, `BatchSource`, `COMPLETE`, `cutBy`, `ByteMeter`, `BATCH_BYTES`, `READ_SLACK`, `valueBytes`, `rowBytes`, `droppedRow`, `binaryText`, `Lines`, `JsonRows`, `UnreadableAnswer`, `TOO_LONG`, `NO_ROOM` |
 | Room | `RunRoom`, `unboundedRoom` |
-| Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `lex`, `leadingKeyword`, `hasWord` |
+| Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `checkWholeText` (no U+0000, where the library or the protocol would end the text there), `lex`, `leadingKeyword`, `hasWord` |
 | PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
 | Servers and their forms | `serverForm`, `readServerSettings`, `ServerSettings`, `tlsOptions`, `connectChecked`, `checkedSocket`, `checkedAgent`, `ResourcePool` |
-| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `resourcesExhausted`, `isExhausted`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
+| Addresses a service gives | `prepareOutbound`, `openOutbound` (an answer read as it arrives), `sendOutbound` (one held whole), `STORAGE_CALLER`, `OutboundError`, `trustedBeside` (an authority trusted beside those Node and its operator already trust) |
+| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `certificatesSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `numberOverflow`, `resourcesExhausted`, `isExhausted`, `strayValue`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
 | Limits | `DEFAULT_STATEMENT_LIMIT` |
 
 A dialect is built from `@novi/sql`'s entry point, and the server for a
@@ -881,6 +957,11 @@ In short:
   warehouse's queue). `statementLimitPerServer` is true only where each
   server reads its own copy of the data (a synced source's), so the limit
   holds on each server instead of being divided among them.
+- **A change in what a value reads as is a new revision.** Raise
+  `readingRevision` (1 where left out) with any change that makes a stored
+  value arrive as another text, number, time, or type, or as missing where
+  it was not. Saved results are known by it, so none read the old way is
+  served, or joined with values read the new way.
 - **Limits are stated, and the engine enforces what it can**, never
   cutting a result short of what Novi's own limit keeps. Novi's measure is
   what cuts a result; an engine's limit is a backstop that fails the run
@@ -973,12 +1054,41 @@ In short:
   enforces it; a key it only declares is `declaredPrimaryKey`, and a
   foreign key it does not check has `enforced: false`; a sort key that is
   not unique is `sortKey`.
+- **The main time column is one the engine keeps the table by**: `mainTime`
+  names the date or date and time a table is partitioned by, or else
+  sorted by; `timeOfKeys(columns, partitionKey, sortKey)` finds it. Where
+  a part of a key is an expression, give the columns it names
+  (`[["at"], "site"]`), read as the engine writes them: whole names, in
+  the key's order, and no word of the engine's own that a column is also
+  called (`EXTRACT(YEAR FROM placed)` names `placed`, not `year`). A part
+  that names two times is passed over. It is
+  null where the engine keeps the table by no time or does not say: never
+  a guess from a column's name, since a large table opens on a recent
+  period of it ([Large data](architecture.md#large-data)) and a filter on
+  a column the engine does not keep the table by reads all of it. A time
+  the engine keeps as a number or text is an administrator's to name.
+- **Estimates come from the engine's own statistics**: `rowEstimate` is
+  null where it keeps none, and never a count. A table made of partitions
+  has its partitions' together.
 - **One table that cannot be read does not end the listing.** List it with
   `unread`, saying why in the engine's words (through `databaseDetails`, as
   an error's) or your own, and go on: a sync keeps what it has of it. Never
   list it without columns, which says they were dropped, nor leave it out,
-  which says the table was. Reject only where the catalog, a schema of it,
-  or the way there fails.
+  which says the table was, nor with some of its columns, where a row of the
+  catalog lacks a name or a type. Reject where the catalog, a schema of it,
+  or the way there fails: before you hold a table to be at fault, see that
+  one that was read still can be.
+- **What a service names is text it supplied.** A table's name is told as it
+  is where it is a table's name. In an error, a warning, or a state, it goes
+  through `engineText` with the connection's secrets, as a message does: a
+  service may echo a key as a name. The server does so for a sync's state with
+  the secrets as they were saved, so use a secret as it was saved: refuse a key
+  or a token with blanks around it, and do not trim it on its way.
+- **A listing reads no rows.** Where the engine's catalog can name a type
+  that says nothing of a column's values, the driver sets `typeAssumed` on
+  the column and declares `resumesListing`, and the dialect declares the
+  statement that tells what the values are (`Dialect.readKinds`). The sync
+  runs it through the pipeline, as upkeep, before it records the table.
 - **No connection is left behind**, and none returns to the pool with
   session state.
 - **Every connection goes through the `ConnectContext`**: `resolveHost`
@@ -1067,6 +1177,13 @@ and Redshift's class 53 (but too many connections), ClickHouse's 241 and
 243, the MySQL family's 1021, 1037, 1038, 1041, and 1114, DuckDB's and
 InfluxDB's messages.
 
+An engine that lets a column hold values of another kind than its
+declared type can refuse an answer over one with `strayValue`, where the
+request says that the text is a person's own (`RunRequest.byHand`). The
+driver gives the column's place, its label and the two kinds; the server
+words the refusal with what the person can do in the SQL. In a statement
+Novi compiled, hand the value over as it is.
+
 The connection form has a label for each setting and a placeholder where
 the format helps. Help under a control is the exception, a few words
 where a wrong value does harm; settings most people never change are
@@ -1074,11 +1191,22 @@ where a wrong value does harm; settings most people never change are
 `title` and `description`, since a form has no headings inside it. What each setting means goes in the engine's section of
 `docs/running.md`.
 
+A setting that holds certificates is a `secret` control with
+`certificates: true`, read with `certificatesSetting`: any other text, a
+private key above all, is refused with words when the form is sent, before
+anything is stored.
+
+A secret the service may repeat in an error, as part of its own words,
+declares the fewest characters it has (`minLength`), at least
+`HIDDEN_FROM` (`message.ts`): fewer are not hidden in those words, since
+they would take ordinary ones apart. A shorter one is refused with words
+when the form is sent, before anything is stored.
+
 ### Offering names on a form
 
 A connection form can offer names as soon as the person has filled in
 enough to ask the service. The same control works on a synced kind or a
-redirect sign-in provider.
+sign-in provider.
 
 <!-- held by apps/server/test/form-choices.test.ts -->
 ```ts
@@ -1095,7 +1223,7 @@ redirect sign-in provider.
 
 - `list` is the owner's name for the list. Only visible controls in
   `requires` must have values. A saved secret counts until it is replaced
-  or removed. A driver that offers schemas for the sync filter declares
+  or removed, unless the server cannot read it. A driver that offers schemas for the sync filter declares
   `schemaChoices: { list: "schemas", requires: [...] }` beside its form.
 - `multiple: false` stores one name as text. Several are lines of text.
   `commas: true` also reads comma-separated names. Use `ignoreCase: true`
@@ -1136,19 +1264,34 @@ covers. What most often needs care:
   ranges of the stored column), truncation and arithmetic in a zone, and
   `instantAs` when a column of a type without a zone holds instants and an
   instant must be bound as its reading to compare with it as stored.
+  Opt into `time.readableWithinCalendar` only if every ordered storage
+  reads every value between two bounds in years 1 through 9999.
+  Open ranges still check whether the reader can display the value,
+  and so do counts and groups ("Times that show blank" in
+  [Time](architecture.md#time)): write the check so the engine works its
+  constants out once, not for each row.
+  The shared tests allow the declared presence checks beside the bounds
+  and require the bounds themselves to compare the bare column.
 - **Columns of SQL questions** (`nativeColumns`). Set `reference` to
   `qualified` when the engine reads the table alias and quoted column
   separately. Use `unqualified` when the engine reads a qualification
   as part of a name and refuses an unknown quoted word. Check both
   `x` and `d0.x` together with `c0` and `c1`. Give quoted names that
-  the engine treats alike the same `key`. Declare names a subquery can
-  make up for a duplicate (`synthetic`), whether even unused duplicates
-  require a column list (`uniqueRequired`), and any case where that list
-  cannot safely rename the outputs (`canPosition`). An engine that adds
+  the engine treats alike the same `key`. Given the folded output keys,
+  `shadowed` returns those the engine could give to duplicates when
+  renaming a subquery. Set `uniqueRequired` if the engine rejects a
+  subquery with any duplicates. Both limitations refuse affected reads
+  by name. Use `canPosition` for limits on reading by position. An engine that adds
   a qualifier to the second output of a repeated name needs
-  `unqualifiedName` to recover the possible original spelling.
+  `unqualifiedName` to recover the possible original spelling. One that
+  names an output itself, by a name nothing in the statement can say
+  (Trino's `_col0`), marks such names (`unnamed`): the column is read by
+  its place.
+  An engine that keeps the rows of a common table expression named twice
+  gives in `again` the words that have it read each time instead.
   The compiler reserves aliases across all the embedded SQL, folding
-  case and applying `key`. It accounts for SQL Unicode escapes and, when
+  case and applying `key`. Match the compiled outputs by position. Even
+  `c0` can have a prefix. The compiler accounts for SQL Unicode escapes and, when
   `identifierBackslash` is set, hex escapes in quoted identifiers.
   Use the alias fragment passed to `describe`
   for any derived table it needs. A driver must preserve the statement's
@@ -1160,15 +1303,28 @@ covers. What most often needs care:
   `describeOnly` and stop there. The pipeline compares full descriptions
   before and after running. A saved display label without a recorded
   name must match the description in its place. The compiler quotes it
-  by name if unique. Blank or repeated outputs need a checked column
-  list. Positional keys retire when their layout changes or the SQL is
-  edited. They stay reserved for the life of the question. Drivers return
-  the source labels exactly, regardless of reserved keys.
+  by name if unique and nonblank, even beside blank or repeated outputs.
+  Whitespace alone counts as blank. A blank or repeated output requires
+  a position in a checked list with the same SQL and ordered layout.
+  A key belongs to one output for the life of the question. A
+  missing or ambiguous name retires its key, as does a SQL or layout
+  change for a position. A name that stays single can change owners
+  without detection, as can two positions with identical labels and
+  kinds in an unchanged layout. Keep the question's generation and its
+  reservations across edits, restores and changes to a builder. Only
+  a direct selection of the same table field can reclaim its reserved
+  name. A chart's columns are checked against the question when it is
+  saved and carried to the keys they have there. Past
+  4,096 reserved names every ordinary name is reserved, and SQL can
+  still issue keys in a fresh generation. Drivers return the source
+  labels exactly, regardless of reserved keys.
   Declare `compatible` only for database types
   of one base type that compute and decode alike. If a type is unknown
   or unenforced, provide `checkValue` to check the value at its first
   use in SQL. It receives the database type too, so it can pass through
-  values that need no check. Bind the expected kind and identify the source and column
+  values that need no check. The compiler calls it for a column of
+  unknown kind only where something is computed from the column, and it
+  must then refuse every value present. Bind the expected kind and identify the source and column
   by compiler indices. Check the engine's own `names` in the compiler
   tests and exercise changed names and kinds in the server's table of
   paths (`sql-columns-engines.test.ts`).
@@ -1195,14 +1351,16 @@ covers. What most often needs care:
   `packages/sql/test/stored-text.test.ts`, which works out every answer
   from the values' text.
 - **Stored values read as something else** (`storedRead`): given a
-  column and its database type, say how it is read, as it is or through
-  an expression, and how a comparison with a constant is written on the
-  column as stored so the engine can still skip data. A double type that
+  column and what is known of it (`StoredFacts`), say how it is read, as
+  it is or through an expression, and how a comparison with a constant is
+  written on the column as stored so the engine can still skip data. A double type that
   can hold infinity or not a number is read with those as missing
   (`finiteRead`); a number offered as true or false is read as "not
   zero"; a time the engine holds that names no day is missing, with
-  `present` saying so on the stored column for filters. Text can be read
-  here too, as the MySQL family does, with `compare` for one value and
+  `present` saying so on the stored column for filters; a blank in a
+  column of numbers is missing where the engine keeps text there, as
+  SQLite does, except in a column that holds none (`complete`). Text can
+  be read here too, as the MySQL family does, with `compare` for one value and
   `key` for joins. The compiler applies it on every path a column is
   read, times included (before `time.read`). Where `present` is given,
   give `absent` too: where the column as read is missing, written as
@@ -1217,7 +1375,8 @@ covers. What most often needs care:
   under a limit) are taken in that order, so a small table with a key
   answers with the same rows each time; elsewhere they are taken in none.
   Cite the engine's documentation in a comment, and give null where
-  every order is a sort of every row read (DuckDB, Redshift, InfluxDB),
+  every order is a sort of every row read (DuckDB, Redshift, Databricks,
+  InfluxDB, Trino, Athena),
   or where the metadata does not say which order is kept (a key of
   several columns, whose order the metadata does not give:
   `singleKeyOrder`). A sort by a stored double the table is kept in order
@@ -1238,6 +1397,9 @@ covers. What most often needs care:
   a whole number past its type, cutting places, clamping a day), leave it
   out, since it matches nothing. `listParam` takes the engine's own name
   of the values' type where the dialect writes it from the column's.
+- **A page of rows** (`limit`, `offset`, `offsetFirst`): how a stage's
+  limit and the rows it passes over are written. Set `offsetFirst` where
+  the engine takes `OFFSET` before `LIMIT` alone (Trino, Athena).
 - **Conditions** (`definite`): where the engine takes `IS TRUE` only in a
   `WHERE` clause (Redshift), say how a condition is made true or false for
   every row; null elsewhere.
@@ -1246,13 +1408,17 @@ covers. What most often needs care:
   one place (a `LIMIT` on a distributed engine) costs more than it saves.
 - **Native text** (`syntax`, a `NativeSyntax` in `packages/core`): how
   the language writes strings (each quote, and whether a backslash escapes
-  in it), escape strings (`E'…'`), quoted names (`"`, `` ` ``, `[ ]`, and
-  whether a backslash escapes in them), dollar quoting, its own
-  placeholders, comments (`--` and whether it needs a space after it, `#`,
-  nested `/* */`, and comments the server runs, `/*! … */`), how it reads
-  a name without quotes (`identifierCase`: as written, in small letters,
-  in capitals, or in any case), and what its
-  text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is
+  in it), escape strings (`E'…'`), raw strings (`r'…'`, where nothing
+  escapes: `rawStrings`), quoted names (`"`, `` ` ``, `[ ]`, and
+  whether a backslash escapes in them), whether its schemas are kept in
+  catalogs, so a table's name has three parts (`catalogs`), dollar
+  quoting, its own placeholders (whether a `:` after a value reads a part
+  of it, `placeholders.paths`, and which `:name` numbers a value in Novi's
+  own statements, `placeholders.numbered`), comments (`--` and whether it
+  needs a space after it, `#`, nested `/* */`, and comments the server
+  runs, `/*! … */`), how it reads a name without quotes
+  (`identifierCase`: as written, in small letters, in capitals, or in any
+  case), and what its text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is
   plain data, one declaration for each language, read by everything that
   reads the language's text: the template reader of `@novi/query`, which
   finds tags outside strings, names, and comments; the driver's statement
@@ -1262,7 +1428,7 @@ covers. What most often needs care:
   it from each data source's languages in `GET /api/v1/datasources`
   (`SourceLanguage.syntax`). No reader names an engine.
 - **Errors** (`mapError`): codes for timeouts, cancellation, missing
-  objects, and refused access. The server does not call it yet: what
+  objects, and refused access. The server does not call it: what
   people read is the driver's translation, so an error the dialect can
   cause (Redshift's rule for medians) is explained by the driver too.
 - **No infinity inside a statement** (`finite`, `overflow`, `divide`):
@@ -1343,14 +1509,15 @@ none of it. Required beside the obvious ones: `fence`,
 `mergesSubqueries`, `maxStatementBytes`, `aggregateConflict`,
 `orderByOutputs`, `orderByInputs`, `definite`, `freeOrder`, `session`,
 `nativeTimes`, `finite`, and in `time` `finerThanMilliseconds`,
-`storedInstant`, and `zoneRange`; a driver's `defaultStatementLimit` and
-`statementLimitPerServer`. What is left optional is held by a shared test
+`storedInstant`, and `zoneRange`; a driver's `experimental`,
+`defaultStatementLimit`, and `statementLimitPerServer`. What is left optional is held by a shared test
 on every engine, or its default is never wrong, only slower:
 
 | Member | Left out | What holds it |
 | --- | --- | --- |
 | `storedText` | Text types read as stored | `stored-text.test.ts`, on the engine's `textTypes` |
-| `storedRead` | Every column read as it is | `nonfinite.test.ts` (doubles that are not finite), `typed-vectors.test.ts` (numbers offered as true or false, `flagTypes`) |
+| `storedRead` | Every column read as it is | `nonfinite.test.ts` (doubles that are not finite), `typed-vectors.test.ts` (numbers offered as true or false, `flagTypes`), `sqlite.test.ts` (blanks among numbers) |
+| `isBytes` | A column of text is taken to hold text alone, as on every engine that checks a column's type | `sqlite-types-by-values.test.ts` in `apps/server` (SQLite, which does not) |
 | `double` | No cast to a double | `doubles.test.ts` |
 | `expansions` | Each aggregate as written | `aggregates.test.ts`, `numbers.test.ts` |
 | `time.instantAs` | An instant bound as an instant | `storage.test.ts`, `clock.test.ts`, `zones.test.ts` |
@@ -1358,6 +1525,8 @@ on every engine, or its default is never wrong, only slower:
 | `bindList` | Each choice bound as its own value | Never wrong: more parameters |
 | `quotient` | Every division guarded (`divide`) | Never wrong: a guard where none was needed |
 | `time.moveInstant` | A move as three calls | Never wrong: a longer statement |
+| `keyAbsent` | The first groups by a time, and the first rows of a step after such a summary, read every row | Never wrong: slower on a large table. Where given, it must be true exactly where the time reads as missing and false elsewhere: `postgres.test.ts` shows how to hold it to every limit. An engine that keeps the rows of a common table expression read twice needs `nativeColumns.again` beside it |
+| A driver's `readingRevision` | 1 | Never wrong until a release changes what a value reads as, which must raise it |
 
 ### Stored column comparisons
 
@@ -1374,8 +1543,88 @@ app's tests use the engine's declarations.
 
 Declare `losesKeyOnGrouping` for a type whose displayed value can
 merge distinct keys, such as nanoseconds read as milliseconds or an
-integer read as true or false. Test an identity alias and repeated
-groupings through saved questions as well as a direct match.
+integer read as true or false. This includes DISTINCT. For text, prove
+that grouping uses exact equality from the declared collation or from
+the dialect's grouping expression. If this depends on the column, set
+`losesKeyOnGrouping` to `"collation"` and report `exactGrouping: true`
+on each introspected column whose own collation proves it. No proof
+ends the link. Sync keeps this alongside the field's other catalog
+details. After an upgrade, those details can lack evidence until the
+next sync. When the driver already reads a schema revision for each
+statement, it can report that revision as a string in `exactGrouping`
+and check `groupingRevisions` before running a statement that relies on
+it. Set `Combiner.exactTextGrouping` only for input tables whose
+text always groups exactly. Test A, a and B with three labels
+under a folding collation. Group by the code alone with a count, then
+repeat the grouping through a saved question. Check the counts and
+that no lookup, join suggestion or drill attributes a merged count to
+one label. Repeat with a deterministic order and compare the groups
+and counts with and without a lookup. Test an identity alias and a
+direct match as controls. Change just the collation, sync again and
+check that the column follows the changed declaration.
+
+Set `keepsKeyOnTransfer` to true if storage, decoding and loading always
+preserve equality. Leave it out or use false when they cannot. For a
+conditional guarantee, give the name of a check in the dialect's
+`transferChecks`. Use `timeChecks` by storage for configured times.
+Use the same check name for two time readers only when they encode a
+stored key the same way.
+
+The collector calls `accepts` for each non-null value of each requested
+key on the ordinary read. If decoding itself can merge two keys, supply
+`project` to preserve the evidence in that output of the same statement.
+If that adds to the text, declare it as the check's `marker`: the most
+UTF-8 bytes it adds to one value and how to `remove` it. A person's byte
+limit is then charged for their text alone. If equality depends on a
+single representation, `accepts` can return the value to keep and a
+`spelling` identifying its format. Each present value on both sides
+must use that same spelling. A side with no present value has none to
+compare, which the keeper records itself. Preserve nulls. Test a
+genuine replacement character, invalid bytes that decode alike and an
+embedded zero. For dynamic SQL outputs supply `nativeColumns.checkValue`
+and `checkedTransfer`, preserving bytes until they have been checked.
+A combining engine supplies `Combiner.inputType` for the estimate and
+reports physical types on loading.
+
+SQLite accepts a day as `YYYY-MM-DD` or with a fixed ` 00:00:00` or
+`T00:00:00` suffix. For an ISO instant it accepts a date followed by
+`T` or a space, hours, minutes and seconds, optionally one to three
+fractional digits, then `Z`, a signed `HH:MM` offset or no offset.
+Both inputs must agree on the separator, number of digits and offset
+or source zone. A local time skipped by a clock change is refused.
+Values written differently can describe the same instant.
+
+Test both directions directly, through a saved target, through a saved
+combined question, in a subsequent join on its answer and back to
+the first source. Change which column is the key, change one value
+between loads and compare the byte cap and the number of checks with
+and without a key.
+
+The compiler tests configured ISO and epoch readings with `time.read`
+and the result clock's limits. The target's `keyPresent` also receives
+the checked reference. A dialect can omit a redundant check only when
+its equality and the two readings prove the target is present. SQLite
+does this for plain integers, since numeric equality preserves finiteness
+and equal text has identical bytes. Use `keyPresent` when the engine needs
+a different test or can do it directly on the stored column. Reuse
+the limits and parsers in `RESULT_READERS`. For times, `readableCalendar` gives the first and
+last millisecond a zone can read. Check both columns unless stored equality alone
+guarantees identical readings. Test the projected value beside its
+label in both directions, including malformed text, an out-of-range
+number and each storage choice on the same physical type. The shared
+`key-readers.test.ts` exercises each descriptor. Supply `keys.blankEpoch`
+where non-null counts can produce a blank, in seconds and milliseconds.
+Use `keys.blankCalendar` for missing days, local times and instants the
+source can store. Both entries are required. Where an engine cannot
+store such a value, supply the reason as a string. Name in
+`keys.blankEnds` each type of time that keeps two such values, as either
+infinity. The shared
+`presence.test.ts` holds every filter, list, count, and group of these
+values to the rows the engine shows. If the usual text fixture is not a
+time key, supply its declared type in `keys.clockType`.
+Set `keys.visibleLargeEpoch` if the engine returns a visible time even
+for counts beyond the result calendar. Adjacent counts must match only
+themselves, even when the engine displays the same time for both.
 
 Use `keyGuard` to check live types where the engine can do so cheaply.
 Check its plan with both a single reference and a large join. For
@@ -1401,13 +1650,15 @@ hash join instead of a lookup by an ordinary index.
 | MySQL | Whole numbers of like sign, identical decimals, VARBINARY, matching BIT(1) or TINYINT(1). Text and varchar require known utf8mb4 on both ends. No temporal keys. |
 | Redshift | Whole numbers, booleans, dates, identical decimals with specified precision and scale, and timestamps of the same zone kind. No text or floating keys. |
 | Snowflake | Whole numbers, identical decimals, text by its bytes whatever its collation, UUID by value, booleans, dates, and timestamps of the same zone kind. No floating keys. |
+| Databricks | Whole numbers, booleans, dates, identical decimals, timestamps of the same zone kind, and `STRING` of the default collation, which compares by bytes. No text of another collation, `CHAR`, or `VARCHAR`, and no floating keys. |
+| Trino, Amazon Athena | Whole numbers, like doubles, booleans, dates, varchar by value, UUID by value, and identical decimals and timestamps. |
 
 For both MariaDB and MySQL a common UTF-8 character set and collation
 let ordinary equality serve the index alongside the byte comparison.
 
-Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite and ClickHouse
-qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
-MySQL, Redshift, and Snowflake declarations need verification against those servers.
+Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite, ClickHouse, Trino and
+Athena qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
+MySQL, Redshift, Snowflake, Databricks, Trino and Athena declarations need verification against those servers.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
@@ -1499,7 +1750,7 @@ Things to settle for a language, as InfluxQL did:
 | What only reads | Statements the driver lets through (`SELECT`, `SHOW`), with the server the second lock |
 | Built on | Never: only SQL is embedded in SQL |
 
-**What the contract cannot say yet (planned).** Two kinds of language
+**What the contract cannot say.** Two kinds of language
 need the contract extended, not only a new page:
 
 - A language whose request has parts outside its text, as PromQL's range
@@ -1538,12 +1789,14 @@ with ClickHouse's answer and what Novi does about it.
 | Do aliases leak into other clauses? | Yes, and a duplicate alias is refused | Pinned with `prefer_column_name_to_alias = 0`; compiled aliases (`c0`, `c1`) never meet a column, which is always qualified |
 | How are parameters written? | `{p1:Type}`, with `Nullable(T)` for a missing value | `kinds` gives each its type |
 | How are names quoted and escaped? | Backticks, with backslash escapes | `quoteIdentifier` escapes both, and refuses NUL |
+| What does U+0000 do in a value, and in a statement? | A value holds it; in a statement it is text inside a string or a comment, and a syntax error elsewhere | Both are sent as they are |
 | Which comments and placeholders does native text have? | `#`, nested `/* */`, `{name:Type}` | Declared in `syntax` |
 | Can an error arrive after rows? | Yes, inside a successful response: the format's `exception` object, or a block framed by the tag in the response's `X-ClickHouse-Exception-Tag` header (25.11 and later) | The driver reads it from that framing, never from a row's text, and fails the result |
 | How is a statement stopped? | `KILL QUERY … SYNC` by query id answers once the statement ended, one row each; `NOTHING_TO_KILL` (785) when none runs | Sent on every stop, on one connection of its own; the query id is the run's id and a part of the statement's own, since a run may send its statement again while the first is being stopped |
 | What does a read-only account allow? | `readonly = 1` forbids settings; `readonly = 2` allows them | `readonly = 2`, and `test()` explains a user at 1 |
 | Which limits cut silently? | Result limits with `break`; its byte count cannot be related to Novi's (a `FixedString`'s padding) | The row limit with `break`, which returns at least its rows, so fewer means the end was reached; no byte limit; the profile's are overridden |
 | Where are keys and estimates? | `system.tables`: sorting and partition keys, `total_rows` | Read from there, never `COUNT(*)` |
+| Which time is a table kept by? | The partition key's (`toYYYYMM(day)`), or the sort key's, which may read it through a function (`toStartOfHour(at)`) | `is_in_partition_key` and `is_in_sorting_key` in `system.columns` say which columns each key reads: the first that is a time is `mainTime` |
 
 What Redshift taught, beside ClickHouse's answers:
 
@@ -1587,7 +1840,9 @@ What MySQL and MariaDB taught, first run against a server:
 | What is a zero date? | `0000-00-00`, a zero month or day, and with `ALLOW_INVALID_DATES` a day the month does not have, where the SQL mode lets them be stored; the server orders them among real days and compares them in ranges | Missing, by the column's type, in the driver and in SQL (`storedRead`, with the day checked beside each range); text is never looked at |
 | Is a `BOOLEAN` a boolean? | `TINYINT(1)`: any small number, and the server treats any but 0 as true in a condition, but groups and compares the numbers | Read as "not zero" (`storedRead`), so -1, 1, and 2 are one true |
 | How does the client check a certificate for an address? | `mysql2` names no server to TLS for an IP address, so checks against "localhost" | Verified TLS needs a host name |
-| Which catalog reads open tables? | MariaDB scans a whole schema for a list of names, and opens each table's definition for its kind, comment, `TABLE_ROWS`, and keys | Names a page at a time after the last page's, by code point (`Skip_open_table`), then one `SELECT` a table by equality, joined by `UNION ALL`, for that page's kinds, columns, and keys; no row estimates |
+| Which catalog reads open tables? | MariaDB scans a whole schema for a list of names, and opens each table's definition for its kind and comment, and the table itself for its keys and `TABLE_ROWS` | Names a page at a time after the last page's, by code point (`Skip_open_table`), then one `SELECT` a table by equality, joined by `UNION ALL`, for that page's kinds, columns, keys, partitions, and row estimates |
+| What does an estimate of rows cost, and how good is it? | `TABLE_ROWS` reads no rows of the table: InnoDB answers from the statistics it holds (sampled again first, a few pages of each index, where `innodb_stats_on_metadata` is on and a table's statistics are not kept on disk; it is off by default), and MySQL 8 from a copy up to a day old. InnoDB's is often off by up to half, and far off for a table changed much since it was sampled; MyISAM's and Aria's are exact. FEDERATED and Spider ask another server, and CONNECT may read a file | Read for InnoDB, MyISAM, Aria, and RocksDB tables, after the keys, which open the same tables; none said where it is 0. `ANALYZE TABLE` mends one that is far off |
+| How is a partition key read? | `information_schema.PARTITIONS` gives an expression (``to_days(`at`)``), not columns | The columns it names, in its order; the first that is a time is `mainTime` |
 | Does cancelling reach a statement waiting for a connection? | The pool's wait knows nothing of it | The wait ends with the cancel, a connection that arrives later is given back, and the read says it was cancelled |
 
 What InfluxDB taught, beside the others' answers:
@@ -1611,7 +1866,7 @@ What InfluxDB taught, beside the others' answers:
 | Can an error arrive after rows? | Yes: the chunked response ends without its last chunk, and the error is only in the server's log | A response that ends so fails the result |
 | How is a statement stopped? | By closing its request, which the server notices; nothing confirms it, and there is no time limit | Held to the run's own time limit (`StopOutcome` not confirmed) |
 | What does a read-only token allow? | Core has administrator tokens only; Enterprise has tokens for reading a database | The query API plans reads only, whatever the token |
-| Where are keys and estimates? | `information_schema`; files in `system.parquet_files`, partitioned by time and sorted by tags | Partition key `time`, sort key the tags and `time`; row estimates from the files |
+| Where are keys and estimates? | `information_schema`; files in `system.parquet_files`, partitioned by time and sorted by tags | Partition key and main time column `time`, sort key the tags and `time`; row estimates from the files |
 | How does a deleted table look? | Listed as `name-YYYYMMDDTHHMMSS` until removed, which a table may be named too; marked `deleted` in `_internal`'s `system.tables` | Left out by the catalog's mark, never by its name; listed where the token may not read `_internal` |
 
 What Snowflake taught, from its documentation alone, beside the others'
@@ -1623,7 +1878,7 @@ answers:
 | Can a statement be stopped before it answered? | By its handle, which the API gives once a statement is submitted to run on its own | `async=true` always, then asked after with growing waits and no connection held |
 | What if the request that submits it is lost? | A `requestId` sent again with `retry=true` does not run it twice | One id a statement, sent again a few times |
 | Does refusing to cancel mean it still runs? | It does not say: a statement that ended is refused as one that is not there | Its status is asked for, and decides where it names this statement as over; otherwise the place is held until the statement's own time limit |
-| How is a large result sent? | In partitions of one JSON document each, all but the first compressed | Read by a scanner that keeps one row at a time (`answer.ts`), up to the run's own limit of rows |
+| How is a large result sent? | In partitions of one JSON document each, all but the first compressed | Read by a scanner a row at a time (`answer.ts`), up to the run's own limits, and held until the partition has said whose it is (`rows.ts`) |
 | Can an answer of status 200 be wrong? | It names the statement, a code, and the rows of each partition, the first two after the rows | All three are checked, and nothing may be given twice or follow the end (`result.ts`): a mismatch is a refusal, not a result. Every part is parsed, one nothing is made of too, so that none hides what follows it |
 | Can a partition be the wrong one? | A later one describes nothing, by one page, and the whole result, by another's example | Asked for by number, each once; one that does describe the result has to have its columns, and rows that none before it had |
 | What does "not found" say of a statement? | That it is not known, be it over, or accepted and not yet started | Nothing: it is asked for again until the statement's own time limit |
@@ -1649,6 +1904,73 @@ answers:
 | What is a foreign key of several columns? | A row for each column, numbered within the key | No link: one of its columns alone joins rows the key keeps apart |
 | What does a warehouse bill? | Time, a minute at least | `billsByRead: false`; the bounds are the warehouse's own, documented |
 
+What Databricks' documentation taught, none of it run against a warehouse:
+
+| Ask | Databricks SQL | Novi |
+| --- | --- | --- |
+| Can a statement ask for its settings? | No: the API takes none, and an administrator may have set the session's zone and `ANSI_MODE` | The SQL depends on neither: instants are compared and counted, never converted; whole numbers are decimals; casts are `TRY_CAST` |
+| How is a name written? | Catalog, schema, table | `NativeSyntax.catalogs`: a schema is `catalog.schema`, each part quoted apart, and completion offers both |
+| What happens past a decimal's digits? | Not documented for sums and products, whose type has at most 38; an overflow is an error, or missing where `ANSI_MODE` is off | The operands of `+`, `-`, and `*` give up digits before the point, never after it, until the type of the result has room (`TRY_CAST`, missing in either mode for a value that does not fit), and the statement raises the error for what went missing (`RAISE_ERROR`). Refused before it runs where a factor would keep fewer than 8 (`databricks-exact.ts`) |
+| Does comparing round? | A common type past 38 digits drops places | A constant beside one column brought to the column's own places, and the column never cast to a type it may not fit; any other numbers that need more (two columns, a constant looked for among columns, constants alone) refused |
+| Do whole numbers wrap? | Where `ANSI_MODE` is off | Computed as decimals |
+| Is a doubled quote a quote? | No: two strings joined; a backslash escapes, but in raw strings (`r'…'`) | No constant of Novi's holds either; `NativeSyntax.rawStrings` |
+| Is `:name` always a placeholder? | Not after a value, where it is a path into it (`doc:owner`) | `placeholders.paths`: the template reader looks at what stands before it, for a language that says so |
+| How is a time written in a result? | Not documented | Novi's own statements ask for text; a hand-written one's is read with its offset, and refused without: what another statement says of its session's zone says nothing of this one's |
+| Is a percentile's fraction a value? | A literal only | A checked literal |
+| Is variance stable? | No promise | Not offered |
+| How do rows arrive? | As links to cloud storage, each a credential of 15 minutes, or from the API up to 25 MiB | `openOutbound` under the storage's own rules (`STORAGE_CALLER`), part after part; the API where the source is set so |
+| How are rows framed? | Arrays in one JSON document | `JsonRows`: a row at a time, the rest of the document around them |
+| What says a result is whole? | An answer names its statement and its state, which may stand after the rows; the manifest lists every part with where it begins and its rows, and each part says the same of itself, with the part after it | All of it held to the statement and the part asked for, and each part to its place in the manifest's list and to the counts of the whole, one of no rows too, which may leave its place out and may not give another; what a later answer, or a link, says beside its part to what the first one said; a part asked for by its number, never by the path an answer gives; no two parts read from one object in storage; anything else fails the result |
+| Is a value always one of its column's type? | Values are text | Text that is no number, no date, or neither `true` nor `false` fails the result; it is never read as a value |
+| Does a run hold a connection? | Not where it is started without waiting (`wait_timeout` `0s`) | Asked for its state after longer and longer waits, up to 5 s |
+| How is a statement stopped? | A cancel request whose answer says only that it was received | Its state asked for until it is a documented end of this statement, in an answer read to its end; a 404, an unknown state, and an answer that names its state or its statement twice confirm nothing; bounded by the run's own limit |
+| What if the answer that names a statement is lost? | It runs until the warehouse's own limit; the query history lists it, under a scope of its own | Found there by the label its text begins with and cancelled; where Novi may not read the history, its place held until the run's own limit, reported as not confirmed |
+| What says a statement was not started? | The API's own error, JSON whose `error_code` is one the reference has for a refusal, under that code's status; it warns that what was away (503), aborted, or out of time may have been done, and a server in between may answer for the API after it took the statement | Such a refusal, and a 401. After any other answer (one without a code, with an empty one, a number, or one nobody knows, and any 503) the statement may be running: it is looked for as one whose answer was lost, and not sent again |
+| What does a read-only credential allow? | A scope exists; its list leaves out reading a state or a result | Grants that only read; the driver's gate reads what follows a `WITH` |
+| What does listing cost? | A filter on catalog and schema is used, a `LIMIT` is not | Schemas first, then their tables, columns, and keys by equality on both; names in pages of a fixed size, by their order. Each page is checked before any of it is given on: its rows are of the catalogs and schemas the statement names, each comes after the one before it and after the page before, the last page's too, and what the reference says is never missing is there. Any other answer fails the sync, which keeps what it knew |
+| Are keys enforced? | Never | `declaredPrimaryKey`, foreign keys `enforced: false`, those of one column alone |
+
+What Trino's documentation and source say, beside the others' answers:
+
+| Ask | Trino | Novi |
+| --- | --- | --- |
+| How are values bound? | By no typed parameter: `EXECUTE IMMEDIATE '…' USING` takes an expression for each `?` | One function writes each value as a constant, held by a test of every kind and of text that tries to end one; the statement casts it |
+| Does a cast between times round? | To the digits kept: `23:59:59.9999` becomes the next day | Cut with `DATE_TRUNC` before every cast |
+| What does a zone conversion give at a clock change? | Not documented from a zone (`with_timezone`); from UTC it is a reading | Conversions from UTC only, checked a day before and after |
+| Do narrow whole numbers overflow? | `tinyint + tinyint` is a `tinyint`, and fails past it | Whole-number arithmetic in `bigint` |
+| What does `TRIM` take away? | Every kind of white space | Spaces alone, by a regular expression |
+| What does a pattern's `$` match? | The end, or just before a final line's end | `\A` and `\z` |
+| Is there an exact median? | `approx_percentile` alone | Not offered |
+| Is variance stable? | `var_samp` loses digits far from zero (`VarianceState`, a running mean of doubles) | Not offered |
+| How large a count does `date_add` take? | A `bigint`, which it narrows to 32 bits before version 480, and fails past them | Hours and the rest apart, each within 32 bits |
+| Which text functions take an interval? | None: it is cast to `varchar` | Cast where text is asked for |
+| Which way round are `LIMIT` and `OFFSET`? | `OFFSET` first | `offsetFirst` |
+| Which host does a page's address name? | The one the coordinator knows itself by, which may not be the one Novi reached | Its path alone, on the host the form names |
+| When does a statement start? | Once its first page is asked for, so one posted twice runs once | Requests a load balancer lost are sent again |
+| Can a statement change its own limits? | `WITH SESSION query_max_run_time = … SELECT` | Refused before it is sent |
+| How is a statement stopped? | `DELETE` of its next page: answered 204 once an executing statement is cancelled, but at once for a queued one, which is cancelled when it was created; 404 and 410 say only that the page is not known, be it another coordinator's | Stopped by a page that names no other, or by the 204 for a page Trino's own address says is executing; nothing else confirms it, and until then the run keeps its place |
+| Can a page lead back? | Pages are numbered upwards | One asked for before is refused, and so is one that describes other columns than the first |
+| How long may a statement be? | 1,000,000 characters (`query.max-length`) | Checked on the whole of what is sent |
+| What does a listing say of a table whose metadata cannot be read? | Nothing, as a rule: Iceberg's and Hive's connectors leave its columns out of `information_schema`, as Iceberg's does those of a metastore's tables that are not Iceberg's; what Hive's does not expect fails the statement | Listed as `unread`. A statement that fails for a page of tables is asked again for a table read before, whose failure ends the listing, and then for the page by halves |
+| Where does a listing start? | Anywhere in the order, but each statement about a schema reads all its names; up to a hundred tables are looked up by name | Names five thousand at a time, columns a hundred tables at a time |
+
+What AWS's documentation and its published model of the API say of Amazon
+Athena, whose SQL is the same:
+
+| Ask | Athena | Novi |
+| --- | --- | --- |
+| How are values bound? | `ExecutionParameters`: an expression for each `?`, of 1 to 1,024 characters | Trino's constants; a longer value is refused before it is sent |
+| Can a request be sent twice? | `ClientRequestToken`: the same token starts one query | A token for each run; a start whose answer was lost is sent again |
+| Is there a limit of time, or of what is read, for one query? | For the account and for the workgroup alone | Neither is declared (`limits`); Novi stops the query itself, by what Athena says it scanned |
+| How do rows arrive? | As text, a thousand a page, once the query has succeeded; a missing value has no text | Read a row at a time from each page |
+| Where is the header? | The first row of a `SELECT`'s result, and of no other statement's; `StatementType`, which tells them apart, may be left out | Read past where it is `DML`, refused if it is not the columns' names, and no result read without a `StatementType` |
+| What was scanned? | `DataScannedInBytes`, which may be left out | Missing then, not 0; the limit is checked again on the last word, before any row |
+| Do a page's columns come before its rows? | Not said | Asked for first, with a page of one row |
+| How is a nested value written? | As text that is not JSON (`{a=1, b=[x, y]}`) | Cast to JSON by the dialect; given as text, with the type of one, in a hand-written question |
+| What does a listing say of an Iceberg table? | What AWS Glue keeps: Iceberg's library writes dropped columns among the others, and `timestamptz` as `timestamp` | Its columns are asked of `information_schema`, a page of tables in one query, by halves where it fails; a table Athena gives none of is `unread` |
+| In what order are tables listed? | Not said | `resumesListing` is false |
+| How is a query stopped? | `StopQueryExecution`, answered before the query ends | Asked how it is doing until it says it ended; an answer about another query is refused |
+
 An engine whose SQL cannot write (InfluxDB's query API) loads the tests'
 tables another way: its test engine gives `append`, and suites that load
 a table with `INSERT` give it the rows instead. An engine whose tables
@@ -1662,12 +1984,13 @@ An engine that cannot start here runs the compiler's suites on another
 with stand-ins: Redshift's run on PGlite with SQL functions that imitate
 the Redshift functions PostgreSQL lacks, each linked to the documentation
 of the one it imitates, and a rewrite of the syntax PostgreSQL cannot
-parse (`packages/sql/test/redshift-stand-ins.ts`). Its descriptor
-(`engines/redshift.ts`) marks its engine `standIn`, so suites that measure a planner leave it
-out, and it runs on a real cluster when a URL is given. Snowflake's run
-on DuckDB the same way (`engines/snowflake-stand-ins.ts`), or on an
-account. What only the real
-engine can show goes in the dialect's list of assumptions.
+parse (`packages/sql/test/redshift-stand-ins.ts`). Trino's and
+Snowflake's run on DuckDB the same way
+(`packages/sql/test/engines/trino-stand-ins.ts`, `snowflake-stand-ins.ts`). Such an
+engine's descriptor (`engines/redshift.ts`, `engines/trino.ts`) marks it
+`standIn`, so suites that measure a planner leave it out, and it runs on a
+real server when a URL is given. What only the real engine can show goes in
+the dialect's list of assumptions.
 
 ### The tests' descriptors
 
@@ -1767,6 +2090,23 @@ with stand-ins. Its conformance suite runs on a stand-in for its SQL API
 each request as the service's reference says and answers from a script,
 on a thread of its own: the suite measures what the driver's thread
 holds.
+Trino's compiler suites run on a server named by `NOVI_TEST_TRINO_URL`
+([Trino](running.md#trino)), and otherwise on DuckDB with stand-ins. Its
+conformance suite runs on a stand-in for its coordinator
+(`support/trino-standin.ts`), which is as strict as the protocol and runs
+statements on DuckDB (`support/trino-engine.ts`). Athena's does the same on
+a stand-in for its API (`support/athena-standin.ts`).
+Databricks runs on a warehouse named by `NOVI_TEST_DATABRICKS_URL`
+([Connecting Databricks](running.md#databricks)); without one, its suites
+are skipped, its SQL is asserted as text, its driver runs on a
+stand-in for its API (`packages/connectors/test/support/databricks-standin.ts`),
+and what its sums and products give is worked out from the reference, with
+`ANSI_MODE` on and off (`scripts/databricks-test-decimals.ts`).
+A live suite works in somebody's account: both of Databricks' ask
+`scripts/databricks-test-warehouse.ts` for their schema, which makes one
+nobody else can have and drops only that. A package's tests may import
+such a file from `scripts/` (`*-test-*`), and nothing else outside their
+package.
 
 | Suite | File | Holds the engine to |
 | --- | --- | --- |
@@ -1794,6 +2134,8 @@ export NOVI_TEST_INFLUXDB=/path/to/influxdb3       # optional: InfluxDB's, from 
 export NOVI_TEST_MYSQL_URL=mysql://…               # optional: MySQL's, on a server
 export NOVI_TEST_REDSHIFT_URL=postgres://…         # optional: Redshift's, on a cluster
 export NOVI_TEST_SNOWFLAKE_URL=snowflake://…       # optional: Snowflake's, on an account
+export NOVI_TEST_DATABRICKS_URL=https://…          # optional: Databricks', on a warehouse
+export NOVI_TEST_TRINO_URL=http://…                # optional: Trino's, on a server
 pnpm --filter @novi/connectors test                # the drivers
 pnpm --filter @novi/sql test                       # the dialects, on every engine
 pnpm --filter @novi/connectors exec vitest run test/clickhouse.test.ts   # one driver
@@ -1802,7 +2144,9 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 
 An engine that cannot run here is checked as SQL text, through the code
 it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
-(Redshift, Snowflake), and says so in its status until it runs against a server.
+(Redshift's functions, Databricks' API, Snowflake's, Trino, Athena), and declares
+`experimental: true` until its suites have run against a server: the form that offers it then says **Experimental** beside
+its name. A synced kind declares the same until it has read its service.
 
 ### The engines' example
 
@@ -1826,7 +2170,10 @@ there, as the charts' example is:
   (`packages/connectors/src/index.ts`), one of its dialect
   (`packages/sql/src/dialects/index.ts`), one entry in `builtinEngines()`,
   one line registering each of its two test descriptors, and the fixtures
-  `pnpm fixtures` writes. Nothing else names it.
+  `pnpm fixtures` writes.
+- An engine tested on a server of its own: the script that starts it, named
+  in the `vitest.config.ts` of `packages/connectors`, `packages/sql`, and
+  `apps/server`, and its walkthrough's entry in `scripts/walkthroughs.mjs`.
 - The sample data source is a SQLite file, and its module names SQLite
   (`apps/server/src/datasources/sample.ts`): the sample is that module's
   own, not something an engine provides.
@@ -1855,7 +2202,7 @@ Nothing outside its files names it.
 
 | File | Holds |
 | --- | --- |
-| `packages/connectors/src/synced/kinds/<id>/` | The kind (`kind.ts`: id, display name, form, limits, `scope`, `connect`) and what reads the service, in as many files as it needs. Azure DevOps Boards has `odata.ts` (signing in, paging, refusals), `model.ts` (its tables), and `pulls.ts` (how each is read); Amazon DynamoDB has `aws.ts` (the SDK over `context.fetch`, credentials, refusals), `scan.ts` (a parallel scan under a read ceiling), and `items.ts` (items to rows and typed columns). |
+| `packages/connectors/src/synced/kinds/<id>/` | The kind (`kind.ts`: id, display name, whether it is experimental, form, limits, `scope`, `connect`) and what reads the service, in as many files as it needs. Azure DevOps Boards has `odata.ts` (signing in, paging, refusals), `model.ts` (its tables), and `pulls.ts` (how each is read); Amazon DynamoDB has `aws.ts` (the SDK over `context.fetch`, credentials, refusals), `scan.ts` (a parallel scan under a read ceiling), and `items.ts` (items to rows and typed columns). |
 | `packages/connectors/src/synced/kinds/<id>/index.ts` | Its export. |
 | `packages/connectors/src/index.ts` | One export. |
 | `apps/server/src/engines.ts` | One entry in `builtinSyncedKinds()`. |
@@ -1975,6 +2322,7 @@ core:
 const ledgerKind = (ledger: Ledger): SyncedKind => ({
   id: "ledger",
   displayName: "Ledger",
+  experimental: true,
   form: {
     sections: [
       {
@@ -2074,52 +2422,99 @@ against the real service.
 
 ## Adding a sign-in provider
 
-A kind of sign-in provider that sends the browser away and back (SAML,
-another protocol) is a **redirect provider**: a settings form and four
-operations. The routes, the transactions, who gets in, groups and
-attributes, trials, requiring single sign-on, and every screen are shared
-and know a kind from the registry alone; nothing outside the kind's own
-folder names it. Read [Sign-in](architecture.md#sign-in) first.
+A kind of sign-in provider is a settings form, the rules of its settings,
+and what its shape asks for:
+
+| Shape | For | Its own operations |
+| --- | --- | --- |
+| `RedirectProvider` | One that sends the browser away and back (OpenID Connect, SAML) | `begin`, `complete` |
+| `CredentialsProvider` | A name and a password typed on Novi's page and checked elsewhere (LDAP) | `authenticate` |
+| `PerRequestProvider` | One that every request says by itself who it is from (a trusted proxy's header) | `read` |
+
+The routes, the transactions, the limits, sessions, who gets in, groups
+and attributes, trials, requiring single sign-on, and every screen are
+shared and know a kind from the registry alone; nothing outside the kind's
+own folder names it. Read [Sign-in](architecture.md#sign-in) first.
 
 ### The files to write
 
 | File | Holds |
 | --- | --- |
-| `apps/server/src/identity/<kind>/provider.ts` | The `RedirectProvider`: `type`, `displayName`, `form`, and its four operations. |
+| `apps/server/src/identity/<kind>/provider.ts` | The provider, of one of the three shapes. |
 | `apps/server/src/identity/<kind>/...` | Whatever the protocol needs: parsing, signatures, classifying failures. |
 | `apps/server/test/<kind>-*.test.ts` | Its tests, against a provider of its own in `test/support/` (see [Tests](#tests-1)). |
 | `apps/server/src/identity/builtin.ts` | One entry in `builtinSignInProviders()`. |
 
 Then `pnpm fixtures` writes its form into the web app's test fixture
 (`apps/web/test/admin/sign-in-kinds.json`), and the admin screens offer it.
+The sign-in page draws a redirect or a per-request kind as "Continue with",
+and a credentials one as a name and a password.
 
 ### The contract
 
-`RedirectProvider` (`identity/providers.ts`):
+Every kind (`ProviderKind` in `identity/providers.ts`):
 
 | Member | Does |
 | --- | --- |
-| `type` | The kind's id, stored on each provider an administrator adds; also the first callback address's name (`/auth/<type>/callback`). Lowercase letters, digits, and `-`. |
+| `shape` | `redirect`, `credentials`, or `per-request`. |
+| `type` | The kind's id, stored on each provider an administrator adds; also the first one's name in addresses (`/auth/<type>/callback`). Lowercase letters, digits, and `-`. |
 | `displayName` | The kind's name on the admin screens. |
 | `form` | A `FormSpec` (`core`'s `form.ts`), drawn by the admin screen as a data source's form is. Secrets are `secret` controls: sealed, never sent back, kept when left out. Rarely changed settings are `advanced`. |
 | `identifies` | The keys of `form` whose values say whose subjects the provider's identities are (OpenID Connect: `issuer` and `clientId`; SAML would name its entity ID). While anyone has an identity at a provider, a change to any of them is refused: another issuer's subject of the same text is another person. |
-| `normalize(services, value, secrets)` | The value as it is kept, checked and tidied; throws a `NoviError` (`invalid-request`, `details.field` naming the control) in words that say what to enter. |
-| `check(services, settings)` | Reads what the provider publishes about itself; answers `{ ok: true }` or `{ ok: false, problem }` in words for an administrator: not reachable, refused by the host rules and what to set, not this kind of provider, no keys. |
+| `resetOn` | Optional: the keys of `form` that decide where its secrets are sent, and how safely. A change to any of them asks for the stored secrets again. |
+| `cannotUse(services, settings)` | Optional: why this server cannot use a provider with these settings, in words that say what to do. Asked as one is turned on, at every sign-in and every request a per-request kind reads, and by every count of who can sign in, so it reads the settings and the configuration and nothing slower. |
+| `normalize(services, value, secrets)` | The value as it is kept, checked and tidied; throws a `NoviError` (`invalid-request`, `details.field` naming the control) in words that say what to enter. It deletes from `secrets` one its settings have no use for. |
+| `check(services, settings, secrets)` | Asks the provider about itself, with the secrets typed or stored; answers `{ ok: true }` or `{ ok: false, problem }` in words for an administrator: not reachable, refused by the host rules and what to set, not this kind of provider, no keys. |
+
+A `RedirectProvider`:
+
+| Member | Does |
+| --- | --- |
 | `begin(services, provider, attempt)` | Where to send the browser, given the attempt's `state`, `nonce`, PKCE `verifier`, and `redirectUri`. The server keeps all of them in the attempt's transaction. |
 | `complete(services, provider, attempt)` | Checks what came back to the callback (`attempt.callbackUrl`) against the attempt, and returns an `ExternalIdentity`: the subject, the address and whether the provider says it is verified, a name, and every claim. Throws `SignInError` with a failure kind and, for trials, a problem. |
 
+A `CredentialsProvider`:
+
+| Member | Does |
+| --- | --- |
+| `nameLabel` | What the sign-in page calls the name people type. |
+| `refusalTakesMs` | Refusals are answered after a whole number of these, so that one with less to do is not answered sooner. Longer than a refusal usually takes. |
+| `authenticate(services, provider, { name, password }, guess)` | Whose they are, as an `ExternalIdentity`. Before it sends a password on, it asks `guess.at(person, most)`, with the provider's own id for the person: null when it may not, or the guess, now counted, on which it calls `answered("right" \| "wrong" \| "not-judged")` before it asks the provider anything else. `wrong` is for an answer that says so of the password; a refusal for anything else (a locked account, a rule, a failure) is `not-judged` and counts nothing. Nobody, more than one, a password not to be tried, and a wrong one all throw `refused`, having asked the provider for as much. |
+
+An empty password, and one that could be taken for empty, never reaches
+`authenticate` (`core`'s `canSendPassword`); the limits by name and address
+are counted before it. A kind with an account of its own at the provider
+holds that account's password to the same function, as it is saved
+(`normalize`) and before it connects.
+
+A `PerRequestProvider`:
+
+| Member | Does |
+| --- | --- |
+| `read(settings, arrival)` | Who the request says it is from; null when it says nothing the kind may believe; throws `SignInError` when it says it in a way that cannot be believed. Runs at every request of a session begun through it, so it reads the request and nothing else. `arrival.fromSignInProxy` says whether the connection came from an address in `NOVI_SIGN_IN_PROXIES`, and `arrival.header(name)` gives a header once for each time it was sent. |
+
 What every kind must hold to:
 
-- **Every request through `createOutbound`** (`identity/outbound.ts`), so
-  it meets the operator's host rules, goes to the address they checked,
-  has a time and a size limit, and follows no redirect.
-- **Nothing the provider sent leaves `complete`** except the identity:
-  not in an error's message, a log line, or storage. Failures are
-  `SignInError`s named by `SIGN_IN_FAILURES` and `TRIAL_PROBLEMS`; add to
-  those lists (in `core`) only for a failure no existing name covers.
+- **Every connection to a checked address**: a request through
+  `createOutbound` (`identity/outbound.ts`), another protocol's client on
+  a socket from `outboundSocket` (`packages/connectors`). Both meet the
+  operator's host rules and go to the address they checked. Every exchange
+  has a time and a size limit, and no redirect or referral is followed. A
+  client library must be unable to open a connection of its own.
+- **Nothing the provider sent leaves it** except the identity: not in an
+  error's message, a log line, or storage. Failures are `SignInError`s
+  named by `SIGN_IN_FAILURES` and `TRIAL_PROBLEMS`; add to those lists (in
+  `core`) only for a failure no existing name covers. What was wrong in
+  words of the kind's own goes in the error's `said`, which an
+  administrator's trial shows and the sign-in page never does.
+- **What a person types is a value, never part of a query's text** or of
+  a name; a password is held for the request alone.
 - **The subject is stable and the provider's own**: the same person
-  always has the same one, and it is never an address. Whatever settings
-  it depends on are in `identifies`.
+  always has the same one, and no one else is ever given it. It is an id,
+  not a user name or an address, wherever the provider has one (a header
+  often has not). Whatever settings it depends on are in `identifies`. One
+  that Novi's database cannot hold is refused as a malformed answer,
+  whatever the kind.
 - **An address is what the provider says, and whether it is verified is
   what it says too**: `email` held to `core`'s `emailSchema` (null when it
   refuses it), `emailVerified` true or false only when the provider says
@@ -2130,25 +2525,23 @@ What every kind must hold to:
 - **A provider whose answer is not proved is refused**: signatures checked
   against keys the provider publishes, the answer bound to the attempt
   (its state or relay state, its nonce or request id), its audience this
-  client, its time window held.
+  client, its time window held. What a request says of itself is believed
+  by where it came from alone.
 - **Settings are checked where they are entered** (`normalize`) and again
-  where they are used; an address is `https` unless it is a loopback
+  where they are used; a web address is `https` unless it is a loopback
   address the operator allows over `http`.
-
-A kind that signs in from a form (LDAP) is a `CredentialsProvider`, and
-one that reads each request (a trusted proxy header) a
-`PerRequestProvider`; their routes are planned.
 
 ### Tests
 
 - A provider of the protocol's own in `test/support/`, as strict as a real
   one, that can be made to misbehave in each way the kind must refuse (see
-  `test/support/oidc-provider.ts`).
+  `test/support/oidc-provider.ts` and `test/support/ldap-directory.ts`).
 - The shared suites run a kind through the routes: `sso-flow.test.ts`
   (each attack and failure refused, with the right words, leaving nothing
   behind), `sso-admission.test.ts` (who gets in), and `sso-admin.test.ts`
   (checks, trials, requiring, access, and what reaches logs). Copy what
-  they do for the new kind with its own provider.
+  they do for the new kind with its own provider. For the other shapes,
+  start from `ldap-security.test.ts` and `proxy-sign-in.test.ts`.
 - Nothing it is sent appears in logs, audit events, or answers: the leak
   test in `sso-admin.test.ts` shows how to look.
 
@@ -2163,15 +2556,16 @@ one that reads each request (a trusted proxy header) a
 ## Adding a channel
 
 Write a module under `apps/server/src/channels/` implementing `Channel`
-from `registry.ts`. Add one entry to `builtinChannels`. A build or test can
-also pass a registry to `createApp`. Use a stable id and a name people
-will recognize. Shared forms, settings, subscriptions and workers read
-the registry.
+from `registry.ts`. Add one entry to `builtinChannels`. A test can also pass
+a registry to `createApp`; a build of its own cannot, since `startNovi`
+takes engines alone. Use a stable id and a name people will recognize.
+Shared forms, settings, subscriptions and workers read the registry.
 
 - Declare a core `FormSpec`. Use secret controls for credentials. Include
   every field capable of changing the destination or account in
   `resetOn`. The settings service encrypts secrets, supplies unchanged
-  ones and refuses to move them to a different destination.
+  ones and refuses to move them to a different destination. It asks for
+  one again by its label in the form.
 - In `check`, parse the whole form, apply defaults and refuse invalid
   combinations with an actionable `NoviError`. Return only the declared
   fields. The successful test saves exactly that configuration.
@@ -2185,6 +2579,17 @@ the registry.
   Use the outbound module for every connection, including upgrades.
   Honor the signal, bound silence and total time, and verify the
   original host on a secured socket.
+- A sending may declare `budget`, the room one message has. The report
+  reader calls it with the address of the item for each copy, and gives the
+  counter it returns each part in reading order as soon as it is read. A
+  counter that answers false ends the reading: the part is replaced by an
+  `omitted` one, with `rest` set when more was to follow, and no later
+  question runs or is drawn. Charge what your format makes of a part, and
+  leave room for what surrounds the parts. Without a budget, every part is
+  read and `send` has to deal with the size.
+- A chart that cannot be drawn arrives as a `table` with the chart's own
+  `title` and `description`. Show them with it: they may be all that
+  tells two charts apart.
 - Report text arrives through `messageText` in `subscriptions/text.ts`.
   Use it for text the channel adds too. It removes C0 controls except
   tabs and intentional line feeds, DEL and C1. It turns carriage returns,
@@ -2193,7 +2598,10 @@ the registry.
   text for the destination format after this step. Write the parsed
   address and isolate the label's writing direction from its destination.
 - Return after acceptance. Translate failures to safe messages and a
-  fixed failure kind. Keep addresses, secrets, protocol replies and
+  fixed failure kind. Give the kind `unknown` when the message may have
+  been taken without an answer, also when the signal ended the wait: any
+  other failure lets a server that takes the sending over send the copy
+  again. Keep addresses, secrets, protocol replies and
   bodies out of logs. Test against a local stand-in with refusal, time
   limit, cancellation, credential changes and a repeated delivery.
 
@@ -2218,8 +2626,9 @@ names it. Read [Agents](architecture.md#agents) first.
 | `apps/server/src/agents/builtin.ts` | One entry in `builtinTools()`. |
 | `apps/server/test/agents-*.test.ts` | Its rows in the access table, and its own tests. |
 
-A build of its own registers on the registry it passes to `createApp`
-(`tools`) instead; `agents-tools.test.ts` does so with `who_am_i`:
+A test registers on the registry it passes to `createApp` (`tools`)
+instead, as `agents-tools.test.ts` does with `who_am_i`. A build of its own
+cannot, since `startNovi` takes engines alone.
 
 ```ts
 const whoAmI = defineTool({
@@ -2257,7 +2666,7 @@ createApp({ ...deps, tools });
 | `scope` | The scope a token needs to be offered it. |
 | `discloses` | `rows` when its answers hold rows or anything made from them (profiles, values, a database's text): it is offered only where results may hold rows. |
 | `effects` | Whether it changes nothing, and whether calling it twice does what once does; sent to clients as annotations. |
-| `input`, `output` | zod schemas. The input is parsed before the handler runs; the answer is checked against the output before it is sent, and one that does not match is a refusal and a log line. |
+| `input`, `output` | zod schemas. The input is parsed before the handler runs, and text in it that Novi's database cannot hold is refused before that ([the rule](architecture.md#text-the-database-can-hold)); a tool that saves nothing of its input marks the schema `textUse("unsaved", …)`; the answer is checked against the output before it is sent, and one that does not match is a refusal and a log line. |
 | `handler(context, input)` | The work. |
 
 `context` holds the services, the subject (the person with the

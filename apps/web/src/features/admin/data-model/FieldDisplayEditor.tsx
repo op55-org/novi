@@ -150,6 +150,8 @@ export function FieldDisplayEditor({
             id={`${id}-decimals`}
             size="compact"
             integer
+            // Each change is saved, for everyone.
+            finished
             min={0}
             max={10}
             value={decimals}

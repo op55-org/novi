@@ -24,9 +24,33 @@ export const en: Catalog = {
     one: "{name} signed out everywhere and kept {count} token",
     other: "{name} signed out everywhere and kept {count} tokens",
   },
-  "Download up to {count} rows": {
-    one: "Download up to {count} row",
-    other: "Download up to {count} rows",
+  "Download up to {count} rows, {size} ({rowSize} a row), in {time}": {
+    one: "Download up to {count} row, {size} ({rowSize} a row), in {time}",
+    other: "Download up to {count} rows, {size} ({rowSize} a row), in {time}",
+  },
+  "“{file}” has {count} rows; the answer has more.": {
+    one: "“{file}” has {count} row; the answer has more.",
+    other: "“{file}” has {count} rows; the answer has more.",
+  },
+  "Its download reached the time limit after {count} rows.": {
+    one: "Its download reached the time limit after {count} row.",
+    other: "Its download reached the time limit after {count} rows.",
+  },
+  "Its download was stopped after {count} rows.": {
+    one: "Its download was stopped after {count} row.",
+    other: "Its download was stopped after {count} rows.",
+  },
+  "Its data source stopped answering after {count} rows.": {
+    one: "Its data source stopped answering after {count} row.",
+    other: "Its data source stopped answering after {count} rows.",
+  },
+  "Its data source stopped with an error after {count} rows.": {
+    one: "Its data source stopped with an error after {count} row.",
+    other: "Its data source stopped with an error after {count} rows.",
+  },
+  "Its download failed after {count} rows.": {
+    one: "Its download failed after {count} row.",
+    other: "Its download failed after {count} rows.",
   },
   "{count} questions built on it will not run while it is in the trash.": {
     one: "A question built on it will not run while it is in the trash.",
@@ -35,6 +59,22 @@ export const en: Catalog = {
   "{count} questions built on it will stop running when the dashboard is saved.": {
     one: "A question built on it will stop running when the dashboard is saved.",
     other: "{count} questions built on it will stop running when the dashboard is saved.",
+  },
+  "{count} cards will not be copied: you can't see them, or they are built on a question that is not copied.":
+    {
+      one: "{count} card will not be copied: you can't see it, or it is built on a question that is not copied.",
+      other:
+        "{count} cards will not be copied: you can't see them, or they are built on a question that is not copied.",
+    },
+  "{count} cards were not copied: you can't see them, or they are built on a question that was not copied.":
+    {
+      one: "{count} card was not copied: you can't see it, or it is built on a question that was not copied.",
+      other:
+        "{count} cards were not copied: you can't see them, or they are built on a question that was not copied.",
+    },
+  "Adding {count} questions. You can save when they are on the dashboard.": {
+    one: "Adding the question. You can save when it is on the dashboard.",
+    other: "Adding {count} questions. You can save when they are on the dashboard.",
   },
   "{count} more": { one: "{count} more", other: "{count} more" },
   "Revoke your {count} tokens for agents too": {
@@ -117,6 +157,8 @@ export const en: Catalog = {
     other: "{count} attributes it gave are removed.",
   },
   "{count} hours": { one: "{count} hour", other: "{count} hours" },
+  "{count} minutes": { one: "{count} minute", other: "{count} minutes" },
+  "{count} seconds": { one: "{count} second", other: "{count} seconds" },
   "{count} groups": { one: "{count} group", other: "{count} groups" },
   "{count} matches": { one: "{count} match", other: "{count} matches" },
   "{count} collections": { one: "{count} collection", other: "{count} collections" },

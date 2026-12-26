@@ -36,6 +36,8 @@ export interface LexProblem {
 }
 
 const IDENT_CHAR = /[A-Za-z0-9_$]/;
+/** What ends a value or a quoted name, after which a `:` may read a part of it (`placeholders.paths`). */
+const ENDS_VALUE = /[\])"'`]/;
 const TAG = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/y;
 const DOLLAR_TAG = /\$([A-Za-z_][A-Za-z0-9_]*)?\$/y;
 const DOLLAR_NUMBER = /\$\d+/y;
@@ -140,13 +142,15 @@ export function lex(
     // Strings.
     const stringSyntax = syntax.strings.find((candidate) => candidate.quote === char);
     if (stringSyntax) {
+      // A prefix is a letter of its own before the quote, not a name's last.
+      const prefix =
+        i > 1 && IDENT_CHAR.test(text[i - 2] as string) ? undefined : previous?.toLowerCase();
       const escaped =
-        stringSyntax.backslash ||
-        (syntax.escapeStrings &&
-          char === "'" &&
-          (previous === "E" || previous === "e") &&
-          !(i > 1 && IDENT_CHAR.test(text[i - 2] as string)));
-      const end = quotedEnd(text, i, char, escaped);
+        stringSyntax.backslash || (syntax.escapeStrings && char === "'" && prefix === "e");
+      const end =
+        syntax.rawStrings === true && prefix === "r"
+          ? rawEnd(text, i, char)
+          : quotedEnd(text, i, char, escaped);
       span?.("literal", i, end);
       keep(i, end);
       operand(end);
@@ -222,7 +226,12 @@ export function lex(
       (char === "{" && syntax.placeholders.braces === true ? matchAt(BRACES, i) : null) ??
       ((char === ":" || char === "@" || char === "$") &&
       syntax.placeholders.named.includes(char) &&
-      !(char === ":" && (next === ":" || previous === ":")) &&
+      !(
+        char === ":" &&
+        (next === ":" ||
+          previous === ":" ||
+          (syntax.placeholders.paths === true && previous && ENDS_VALUE.test(previous)))
+      ) &&
       !(previous && IDENT_CHAR.test(previous))
         ? matchAt(NAMED, i)
         : null);
@@ -376,6 +385,12 @@ function quotedEnd(text: string, from: number, quote: string, backslash: boolean
   return text.length;
 }
 
+/** The index after a raw string starting at `from`: nothing escapes in one, so its first quote ends it. */
+function rawEnd(text: string, from: number, quote: string): number {
+  const close = text.indexOf(quote, from + 1);
+  return close === -1 ? text.length : close + 1;
+}
+
 /** A tag's use in the text. */
 export interface TagUse {
   name: string;
@@ -511,13 +526,34 @@ export function sqlName(name: string, syntax: NativeSyntax): string {
   return `${quote}${escaped}${quote}`;
 }
 
+/**
+ * The names SQL of this syntax writes for a schema, outermost first, each
+ * quoted apart: its catalog and itself where schemas are kept in catalogs
+ * (`NativeSyntax.catalogs`), else its one name whatever it holds.
+ */
+export function schemaPath(schema: string, syntax: Pick<NativeSyntax, "catalogs">): string[] {
+  const dot = syntax.catalogs === true ? schema.indexOf(".") : -1;
+  return dot < 0 ? [schema] : [schema.slice(0, dot), schema.slice(dot + 1)];
+}
+
 /** A table as SQL of this syntax names it: in its schema, when it has one. */
 export function sqlTableName(
   table: { schema: string | null; name: string },
   syntax: NativeSyntax,
 ): string {
-  const name = sqlName(table.name, syntax);
-  return table.schema === null ? name : `${sqlName(table.schema, syntax)}.${name}`;
+  const path = table.schema === null ? [] : schemaPath(table.schema, syntax);
+  return [...path, table.name].map((name) => sqlName(name, syntax)).join(".");
+}
+
+/** Which value a placeholder says it stands for; undefined for one that stands for the next. */
+function numberOf(placeholder: string, syntax: NativeSyntax): number | undefined {
+  const { numbered } = syntax.placeholders;
+  const digits = placeholder.startsWith(":")
+    ? numbered !== undefined && placeholder.startsWith(numbered)
+      ? /^\d+$/.exec(placeholder.slice(numbered.length))?.[0]
+      : undefined
+    : /\d+/.exec(placeholder)?.[0];
+  return digits === undefined ? undefined : Number(digits);
 }
 
 /** A value bound to a compiled statement's placeholder. */
@@ -529,7 +565,10 @@ type BoundValue = string | number | boolean | null;
  * becomes a value tag (`{{value1}}`, …) whose default is the value it was
  * bound to, typed by that value, so the values stay bound and nothing is
  * written into the text. A placeholder bound to nothing is written `NULL`.
- * The same placeholder written twice is one tag.
+ * One that says its number (`$2`, `?2`, `{p2:Int64}`, and `:p2` where the
+ * engine declares that form, `placeholders.numbered`) is that value, so the
+ * same placeholder written twice is one tag; others stand for the values in
+ * order.
  */
 export function templateFromStatement(
   statement: { text: string; params: readonly BoundValue[] },
@@ -546,9 +585,8 @@ export function templateFromStatement(
     else if (token.kind === "close") text += "]]";
     else if (token.kind === "tag") text += statement.text.slice(token.start, token.end);
     else {
-      const numbered = /(\d+)/.exec(token.text);
       sequence += 1;
-      const index = numbered && token.text[0] !== ":" ? Number(numbered[1]) : sequence;
+      const index = numberOf(token.text, syntax) ?? sequence;
       const value = statement.params[index - 1];
       if (value === undefined || value === null) {
         text += "NULL";

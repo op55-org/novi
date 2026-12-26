@@ -20,9 +20,14 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
       (family(column) === "string" || family(column) === "boolean") &&
       column.semanticType !== "key",
   );
-  if (shape.numbers.length === 0 || groups.length === 0) {
-    return misfit("Needs rows with a number and a grouping of names.");
+  if (shape.numbers.length === 0) {
+    return misfit(
+      groups.length === 0
+        ? "Needs rows with a number and a grouping of names."
+        : "Needs rows with a number.",
+    );
   }
+  if (groups.length === 0) return misfit("Needs rows with a grouping of names.");
   return fit(shape.rows >= 20 ? 0.35 : 0.1);
 }
 

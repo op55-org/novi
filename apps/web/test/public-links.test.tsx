@@ -4,12 +4,16 @@ import {
   linkReference,
   publicLinkRoutes as manage,
   newId,
+  type Parameter,
+  type ParameterValue,
+  type ParameterValues,
   type PublicLink,
   type PublicPage,
   type PublicPreview,
   visitorRoutes as visit,
 } from "@novi/core";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { reviewValuesError, sameExpr, visitorMayAsk } from "@novi/query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../src/api/index.ts";
@@ -17,6 +21,7 @@ import { operatorsOf } from "../src/features/dashboards/filterbar/words.ts";
 import { PublicView } from "../src/features/public/PublicView.tsx";
 import { FakeNovi, me, openApp } from "./admin/harness.tsx";
 import { column, resultOf } from "./dashboards/harness.tsx";
+import reviewRequests from "./public-review-requests.json" with { type: "json" };
 import { ordersQuery } from "./questions/fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./questions/harness.tsx";
 import { useBoxes } from "./visualization/harness.tsx";
@@ -28,6 +33,11 @@ const name = "Monthly orders";
 const token = "novi_pub_test";
 const button = (name: string) => screen.getByRole("button", { name });
 const click = (name: string) => fireEvent.click(button(name));
+/** What each item of the list called `name` says. */
+const items = (name: string) =>
+  within(screen.getByRole("list", { name }))
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
 const preview = {
   name,
   target,
@@ -45,8 +55,8 @@ const preview = {
           default: "North",
           values: { source: "targets" },
         },
-        cards: [name],
-        fields: ["orders.region"],
+        cards: [{ text: `${name} · Region` }],
+        fields: [{ text: "orders.region" }],
       },
       {
         parameter: {
@@ -112,32 +122,37 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
   let sequence = Math.max(0, ...links.map((l) => Number.parseInt(l.reference.slice(1), 36)));
   const state = {
     controls: manage.preview.response.parse(preview).contents.controls,
+    cards: [] as PublicPreview["contents"]["cards"],
+    omitted: [] as PublicPreview["omitted"],
+    outputs: ["2"],
+    tables: preview.tables,
+    changes: [] as PublicPreview["changes"],
     actor: me().user.id,
     revision: 1,
     seal: preview.seal,
     allowed,
     multiple: false,
     required: false,
+    repairs: undefined as PublicPreview["repairs"],
+    variables: ["Region"],
   };
   const reviewInputs = [
     {
       id: target.id,
       name,
-      parameters: [
-        {
-          name: "Region",
-          id: "region",
-          type: "text",
-          slug: "region",
+      get parameters() {
+        return state.variables.map((name) => ({
+          name,
+          id: name.toLowerCase(),
+          type: "text" as const,
+          slug: name.toLowerCase(),
           required: true,
-          get multiple() {
-            return state.multiple;
-          },
-        },
-      ],
+          multiple: state.multiple,
+        }));
+      },
     },
   ];
-  const reviewed = new Map<string, string>();
+  const reviewed = new Map<string, unknown>();
   const wire = new Wire(({ method, path, body, query }) => {
     if (admin && path === manage.settings.path)
       return ok({ version: 1, revision: 1, enabled: true, origins: [] });
@@ -152,28 +167,42 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     const link = links.find(
       (l) => l.state !== "stopped" && (l.id === body?.linkId || path.includes(l.id)),
     );
-    const binding = (values: unknown) =>
-      JSON.stringify([
-        state.actor,
-        target,
-        state.seal,
-        state.revision,
-        state.controls,
-        link?.id,
-        link?.revision,
-        values,
-      ]);
+    const inputs = state.required ? reviewInputs : [];
+    const binding = (values: unknown) => [
+      state.actor,
+      target,
+      state.seal,
+      inputs,
+      state.controls,
+      state.cards,
+      state.omitted,
+      state.outputs,
+      state.tables,
+      state.changes,
+      link?.id,
+      link?.revision,
+      values ?? {},
+    ];
     if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind) {
       if (body.linkId && !link) return refuse(404, "not-found", "This link has been stopped.");
       const values = manage.preview.body?.parse(body).reviewValues;
-      if (state.required && !values?.[target.id]?.region)
-        return refuse(400, "invalid-request", "Choose values to review the SQL.", { reviewInputs });
+      const error = reviewValuesError(inputs, values);
+      if (error) return refuse(error.status, error.code, error.message, error.details);
       const bound = newId().replaceAll("-", "").repeat(2);
-      reviewed.set(bound, binding(values));
+      reviewed.set(bound, structuredClone(binding(values)));
       return ok(
         manage.preview.response.parse({
           ...preview,
-          contents: { ...preview.contents, controls: state.controls },
+          contents: {
+            ...preview.contents,
+            controls: state.controls,
+            cards: state.cards,
+            questions: preview.contents.questions.map((q) => ({ ...q, outputs: state.outputs })),
+          },
+          omitted: state.omitted,
+          repairs: state.repairs,
+          tables: state.tables,
+          changes: state.changes,
           reviewValues: values,
           revision: state.revision,
           seal: bound,
@@ -189,10 +218,14 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       link.revision++;
       return ok({ ok: true });
     }
+    const values = manage.preview.body?.parse({
+      ...target,
+      reviewValues: body?.reviewValues,
+    }).reviewValues;
+    const error = reviewValuesError(inputs, values);
+    if (error) return refuse(error.status, error.code, error.message, error.details);
     const valid =
-      typeof body?.seal === "string" &&
-      body.revision === state.revision &&
-      reviewed.get(body.seal) === binding(body.reviewValues);
+      typeof body?.seal === "string" && sameExpr(reviewed.get(body.seal), binding(values));
     if (!valid || !body || JSON.stringify(body.target) !== JSON.stringify(target))
       return refuse(409, "conflict", "Review the changed question.");
     if (method === "POST" && path === manage.make.path && typeof body.label === "string") {
@@ -235,25 +268,89 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
   });
   if (admin) {
     const other = new FakeNovi();
-    openApp("/admin/public-links", other);
+    const { queryClient } = openApp("/admin/public-links", other);
     vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
       String(url).includes("/public-links") ? wire.fetch(url, init) : other.fetch(url, init),
     );
     // Direct API assertions can finish before Admin's initial requests.
     // Keep the fake installed until the list has been requested.
     await waitFor(() => expect(wire.callsTo("GET", /public-links$/)).toHaveLength(1));
-    return { wire, state };
+    return { wire, state, queryClient };
   }
-  openQuestion(api, `/question/${target.id}`);
+  const { queryClient } = openQuestion(api, `/question/${target.id}`);
   vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
     String(url).includes("/public-links") ? wire.fetch(url, init) : api.fetch(url, init),
   );
   fireEvent.click(await screen.findByRole("button", { name: "Share" }));
   await waitFor(() => expect(wire.calls.length).toBeGreaterThan(0));
-  return { wire, state };
+  return { wire, state, queryClient };
 }
+/** The person comes back to the window, which reads what is out of date again. */
+const returnToWindow = () => act(() => void window.dispatchEvent(new Event("visibilitychange")));
+const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
+/** Whether the values asked for wait for an answer, taking no change. */
+const checking = (label: string) => field(label).closest("fieldset")?.disabled;
 describe("public links in Share", () => {
   useBoxes(1200, 800);
+  it("matches the server's SQL review requests and accepts the same content after an edit is reverted", async () => {
+    const { wire, state } = await share(true, [], true);
+    state.required = true;
+    const post = (path: string, body: unknown) =>
+      wire.fetch(path, { method: "POST", body: JSON.stringify(body) });
+    for (const { values, status, afterRevert } of reviewRequests) {
+      const reviewValues = { [target.id]: values };
+      const reply = await post(manage.preview.path, { ...target, reviewValues });
+      expect.soft(reply.status, JSON.stringify(values)).toBe(status);
+      if (!afterRevert) continue;
+      const { seal, revision } = manage.preview.response.parse(await reply.json());
+      const before = state.seal;
+      state.seal = "b".repeat(64);
+      state.revision++;
+      const confirm = () =>
+        post(manage.make.path, {
+          target,
+          seal,
+          revision,
+          reviewValues,
+          ends: null,
+          label: "Review",
+          lifetime: 60,
+        });
+      expect((await confirm()).status).toBe(409);
+      state.seal = before;
+      state.revision++;
+      expect((await confirm()).status).toBe(afterRevert);
+    }
+  });
+  it("checks the current SQL inputs on confirmation, including a change of required mode", async () => {
+    const { wire, state } = await share(true, [], true);
+    const post = (path: string, body: unknown) =>
+      wire.fetch(path, { method: "POST", body: JSON.stringify(body) });
+    const review = await post(manage.preview.path, target);
+    const { seal, revision } = manage.preview.response.parse(await review.json());
+    state.required = true;
+    expect(
+      (
+        await post(manage.make.path, {
+          target,
+          seal,
+          revision,
+          ends: null,
+          label: "Review",
+          lifetime: 60,
+        })
+      ).status,
+    ).toBe(400);
+    state.required = false;
+    expect(
+      (
+        await post(manage.preview.path, {
+          ...target,
+          reviewValues: { [target.id]: { extra: "York" } },
+        })
+      ).status,
+    ).toBe(409);
+  });
   it("stops an observation and binds the values of the completed review to creation", async () => {
     const { wire, state } = await share();
     state.required = true;
@@ -287,11 +384,36 @@ describe("public links in Share", () => {
     const { state } = await share();
     const controls: PublicPreview["contents"]["controls"] = [];
     const expected: string[] = [];
-    for (const type of ["text", "number", "date"] as const) {
+    expect(operatorsOf("text").map((op) => [op.value, op.label])).toEqual([
+      ["equals", "Is"],
+      ["not-equals", "Is not"],
+      ["contains", "Contains"],
+      ["starts-with", "Starts with"],
+    ]);
+    expect(operatorsOf("number").map((op) => [op.value, op.label])).toEqual([
+      ["equals", "Equal to"],
+      ["not-equals", "Not equal to"],
+      ["between", "Between"],
+      ["greater-than", "More than"],
+      ["less-than", "Less than"],
+    ]);
+    expect(operatorsOf("date").map((op) => [op.value, op.label])).toEqual([
+      ["equals", "On"],
+      ["not-equals", "Not on"],
+      ["between", "Between"],
+      ["greater-than", "After"],
+      ["less-than", "Before"],
+    ]);
+    expect(operatorsOf("boolean").map((op) => [op.value, op.label])).toEqual([
+      ["equals", "Is"],
+      ["not-equals", "Is not"],
+    ]);
+    expect(operatorsOf("date-range")).toEqual([]);
+    for (const type of ["text", "number", "date", "boolean"] as const) {
       for (const { value: operator, label } of operatorsOf(type)) {
         const id = `${type}-${operator}`;
         const parameter = { id, slug: id, name: id, type, operator };
-        controls.push({ parameter, cards: [name], fields: [] });
+        controls.push({ parameter, cards: [{ text: name }], fields: [] });
         expected.push(label);
       }
     }
@@ -308,8 +430,8 @@ describe("public links in Share", () => {
           default: ["Leeds", "Truro"],
           values: { source: "targets" },
         },
-        cards: [name],
-        fields: ["orders.city"],
+        cards: [{ text: name }],
+        fields: [{ text: "orders.city" }],
       });
     }
     state.controls = controls;
@@ -334,6 +456,211 @@ describe("public links in Share", () => {
           .map((item) => item.textContent),
       ).toEqual(["Leeds", "Truro"]);
   });
+  it("marks a card's place beside its words, in the filter, at its query and where it is left out", async () => {
+    const { state } = await share();
+    const parameter = { id: "area", slug: "area", name: "Area", type: "text" as const };
+    const review = async (cards: PublicPreview["omitted"]) => {
+      state.controls = [{ parameter, cards, fields: cards }];
+      fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+      const summary = await screen.findByText("What this link shows");
+      const contents = summary.closest("details");
+      if (!contents) throw Error("Missing contents");
+      const filters = within(contents).getByRole("list", { name: "Filters", hidden: true });
+      const marks = (part: Element) =>
+        Array.from(part.querySelectorAll(".ui-badge"), (mark) => mark.textContent);
+      const heads = Array.from(contents.querySelectorAll("strong"));
+      const result = {
+        filters: { words: filters.textContent, marks: marks(filters) },
+        queries: heads.map((head) => ({ words: head.textContent, marks: marks(head) })),
+        omitted: screen.queryAllByText("Stock", { selector: ".sharing__change li" }).map(marks),
+      };
+      click("Cancel");
+      await waitFor(() => expect(screen.queryByText("What this link shows")).toBeNull());
+      return result;
+    };
+    state.cards = [
+      { text: "Stock", place: 1, questionId: target.id },
+      { text: "Stock (card 1)", questionId: target.id },
+    ];
+    state.omitted = [{ text: "Stock", place: 2 }];
+    const first = await review([{ text: "Stock · origin", place: 1 }]);
+    const third = await review([{ text: "Stock (card 1) · origin" }]);
+    expect(first).toEqual({
+      filters: { words: "Stock · origin Card 1", marks: ["Card 1"] },
+      queries: [
+        { words: "Stock Card 1", marks: ["Card 1"] },
+        { words: "Stock (card 1)", marks: [] },
+      ],
+      omitted: [["Card 2"]],
+    });
+    expect(third.filters).toEqual({ words: "Stock (card 1) · origin", marks: [] });
+    // A title that spells the mark is still a title.
+    const spelled = await review([{ text: "Stock · origin Card 1" }]);
+    expect(spelled.filters).toEqual({ words: first.filters.words, marks: [] });
+  });
+  it("lists every name the server sends as an item of its own, whatever marks it holds", async () => {
+    const { state } = await share();
+    const parameter = {
+      id: "area",
+      slug: "area",
+      name: "Area",
+      type: "text" as const,
+      values: { source: "targets" as const },
+    };
+    const review = async (names: string[]) => {
+      const entries = names.map((text) => ({ text }));
+      state.controls = [{ parameter, cards: entries, fields: entries }];
+      state.outputs = names;
+      state.tables = names;
+      fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+      fireEvent.click(await screen.findByText("What this link shows"));
+      const lists = ["Filters", "Choices from", "Reads", `Columns of ${name}`].map(items);
+      click("Cancel");
+      await waitFor(() => expect(screen.queryByText("What this link shows")).toBeNull());
+      return lists;
+    };
+    // One field whose name reads as another card and its field.
+    const one = ["Sales · origin, Returns · destination"];
+    const two = ["Sales · origin", "Returns · destination"];
+    expect(await review(one)).toEqual([one, one, one, one]);
+    expect(await review(two)).toEqual([two, two, two, two]);
+  });
+  it("lists the columns a change is about apart from its words", async () => {
+    const { state } = await share();
+    const names = ["region, n", "n"];
+    state.changes = ["Added 1 card", { text: "Shows columns added to Orders", names }];
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("What this link shows");
+    expect(items("Shows columns added to Orders")).toEqual(names);
+    expect(screen.getByText("Added 1 card", { selector: "li" })).toBeTruthy();
+  });
+  it("advertises only the settings the comparison offers in the filter bar", async () => {
+    const { state } = await share();
+    const quantity = (id: string, values: Parameter["values"]) => ({
+      parameter: {
+        id,
+        slug: id,
+        name: "Quantity",
+        type: "number" as const,
+        operator: "greater-than" as const,
+        multiple: true,
+        values,
+      },
+      cards: [{ text: "Orders · Quantity" }],
+      fields: [{ text: "orders.qty" }],
+    });
+    // A number to pass is typed, so no values are read for it; a fixed list restricts it all the same.
+    state.controls = [
+      quantity("typed", { source: "targets" }),
+      quantity("listed", { source: "list", options: [{ value: 3 }] }),
+    ];
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const summary = await screen.findByText("What this link shows");
+    fireEvent.click(summary);
+    const controls = [...(summary.closest("details")?.querySelectorAll(".sharing__label") ?? [])]
+      .map((each) => each.textContent ?? "")
+      .filter((text) => text.startsWith("Quantity"));
+    expect(controls).toHaveLength(2);
+    for (const text of controls) {
+      expect(text).toContain("More than");
+      expect(text).not.toMatch(/Multiple values|Choices from/);
+    }
+    expect(controls[0]).toContain("No list of choices");
+    expect(controls[1]).toContain("Fixed choices3");
+  });
+  it("says of each control a visitor can clear what clearing it does, listed or not", async () => {
+    const { state } = await share();
+    const list = { source: "list" as const, options: [{ value: "York" }] };
+    const city = { text: "Orders · City" };
+    const region = { text: "Orders by SQL · {{region}}", needsValue: true as const };
+    const both = { text: "Stock, Returns · {{region}}", needsValue: true as const };
+    type Reviewed = (typeof state.controls)[number]["cards"];
+    const kinds: [name: string, change: Partial<Parameter>, cards?: Reviewed][] = [
+      ["Typed", {}],
+      ["Listed", { values: list }],
+      ["Read from the data", { values: { source: "targets" } }],
+      ["With a default", { values: list, default: "York", required: false }],
+      ["Required", { required: true }],
+      ["Required from a list", { values: list, required: true }],
+      ["Needed by some cards", {}, [city, region, both]],
+      ["Needed by its card", {}, [region]],
+      ["On no card", {}, []],
+    ];
+    state.controls = kinds.map(([name, change, cards = [city]], i) => ({
+      parameter: { id: `c${i}`, slug: `c${i}`, name, type: "text", ...change },
+      cards,
+      fields: [{ text: "orders.city" }],
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const summary = await screen.findByText("What this link shows");
+    fireEvent.click(summary);
+    const said = kinds.map(([name]) => {
+      const heading = within(summary.closest("details") as HTMLElement).getByText(
+        (text, element) => element?.tagName === "B" && text.startsWith(`${name} · `),
+      );
+      const control = heading.closest<HTMLElement>(".sharing__label");
+      if (!control) throw Error("Missing control");
+      const words = within(control).queryByText(/^A visitor can clear it/)?.textContent ?? null;
+      const list = words && within(control).queryByRole("list", { name: words });
+      return [
+        name,
+        / · Required( · |$)/.test(heading.textContent ?? ""),
+        words,
+        ...(list ? [Array.from(list.children, (card) => card.textContent)] : []),
+      ];
+    });
+    const goes = "A visitor can clear it, which takes this condition away";
+    expect(said).toEqual([
+      ["Typed", false, goes],
+      ["Listed", false, goes],
+      ["Read from the data", false, goes],
+      ["With a default", false, goes],
+      ["Required", true, null],
+      ["Required from a list", true, null],
+      [
+        "Needed by some cards",
+        false,
+        `${goes}, but there is then no answer from`,
+        ["Orders by SQL · {{region}}", "Stock, Returns · {{region}}"],
+      ],
+      [
+        "Needed by its card",
+        false,
+        "A visitor can clear it, but the cards it filters then have no answer",
+      ],
+      ["On no card", false, null],
+    ]);
+  });
+  it("shows one period in words and several choices as a list, however each is stored", async () => {
+    const { state } = await share();
+    const kinds: Partial<Parameter>[] = [
+      { type: "date-range", default: ["2025-01-01~2025-01-31"] },
+      { type: "date-range", operator: "equals", default: "2025-01-01~2025-01-31" },
+      { type: "number", operator: "between", default: [1, 4] },
+      { type: "text", default: ["York"] },
+      { type: "text", multiple: true, default: ["York"] },
+      { type: "text", multiple: true, default: "York" },
+    ];
+    state.controls = kinds.map((change, i) => ({
+      parameter: { id: `c${i}`, slug: `c${i}`, name: `F${i}`, type: "text", ...change },
+      cards: [{ text: "Orders" }],
+      fields: [],
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const summary = await screen.findByText("What this link shows");
+    fireEvent.click(summary);
+    const shown = kinds.map((_, i) => {
+      const heading = within(summary.closest("details") as HTMLElement).getByText(
+        (text, element) => element?.tagName === "B" && text.startsWith(`F${i} · `),
+      );
+      const value = heading.nextElementSibling;
+      const items = Array.from(value?.querySelectorAll("li") ?? [], (item) => item.textContent);
+      return items.length ? items : value?.textContent;
+    });
+    const period = "Default · Jan 1, 2025 – Jan 31, 2025";
+    const range = "Default · 1 – 4";
+    expect(shown).toEqual([period, period, range, "Default · York", ["York"], ["York"]]);
+  });
   it("shows filter defaults, targets, fields and fixed choices in the contents", async () => {
     await share();
     fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
@@ -342,7 +669,7 @@ describe("public links in Share", () => {
     const contents = summary.closest("details");
     if (!contents) throw Error("Missing contents");
     expect(contents.textContent).toMatch(
-      /Area · Category or text.*Default · North.*Filters Monthly orders.*Choices from orders.region/,
+      /Area · Category or text.*Default · North.*FiltersMonthly orders · Region.*Choices fromorders.region/,
     );
     expect(contents.textContent).toContain("On its way · Sent");
     const list = within(contents).getByRole("list", { name: "Default for Status" });
@@ -352,6 +679,23 @@ describe("public links in Share", () => {
         .map((item) => item.textContent),
     ).toEqual(["Held", "Sent"]);
   });
+  it("says what lets a card left out be shared, and nothing where none is known", async () => {
+    const { state } = await share();
+    const user = userEvent.setup();
+    const repair = "Give the bins of “Amounts” a width before you share it.";
+    const left = "Left out because they can’t be shared";
+    state.omitted = [{ text: "Amounts" }];
+    state.repairs = [repair];
+    await user.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText(repair);
+    expect(screen.getByText(left)).toBeTruthy();
+    await user.keyboard("{Escape}");
+    state.repairs = undefined;
+    await user.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText(left);
+    expect(screen.queryByText(repair)).toBeNull();
+  });
+
   it("names every value used to review a multiple SQL variable", async () => {
     const { state, wire } = await share();
     const user = userEvent.setup();
@@ -379,7 +723,151 @@ describe("public links in Share", () => {
     ).toEqual(values);
   });
 
-  it.each(["content", "address", "publisher", "comparison"])(
+  it("keeps a typed value while the preview is asked again, and never asks for it unasked", async () => {
+    const link = { ...example };
+    const { wire, state, queryClient } = await share(true, link);
+    state.required = true;
+    const asked = () => wire.callsTo("POST", /preview$/);
+    fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
+    fireEvent.change(await dialog.findByLabelText("Region"), { target: { value: "East" } });
+    // The list of links is read again; the preview waits for the person.
+    const lists = wire.callsTo("GET", /public-links$/).length;
+    returnToWindow();
+    await waitFor(() => expect(wire.callsTo("GET", /public-links$/).length).toBe(lists + 1));
+    expect(asked()).toHaveLength(1);
+    expect(field("Region").value).toBe("East");
+
+    // Asked twice more by the page, the first answer overtaken: the field waits with its text.
+    const gate = wire.hold("POST", /preview$/);
+    const again = () =>
+      act(() => void queryClient.resetQueries({ queryKey: ["review-public-link"] }));
+    again();
+    await waitFor(() => expect(asked()).toHaveLength(2));
+    again();
+    await waitFor(() => expect(asked()).toHaveLength(3));
+    await waitFor(() => expect(gate.count()).toBe(1));
+    expect(field("Region").value).toBe("East");
+    await waitFor(() => expect(checking("Region")).toBe(true));
+    click("Review SQL");
+    act(() => gate.release());
+    await waitFor(() => expect(checking("Region")).toBe(false));
+    expect(asked()).toHaveLength(3);
+    expect(field("Region").value).toBe("East");
+
+    // A review on its way takes no second press, and its answer comes late.
+    click("Review SQL");
+    await waitFor(() => expect(gate.count()).toBe(1));
+    await waitFor(() => expect(checking("Region")).toBe(true));
+    click("Review SQL");
+    expect(field("Region").value).toBe("East");
+    act(() => gate.release());
+    await dialog.findByText(/Region · .*East/);
+    expect(asked()).toHaveLength(4);
+    expect(asked()[3]?.body?.reviewValues).toEqual({ [target.id]: { region: "East" } });
+
+    // Someone else published first: the review starts again with what was typed.
+    link.revision++;
+    fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
+    await dialog.findByText(/changed while/);
+    await waitFor(() => expect(gate.count()).toBe(1));
+    expect(field("Region").value).toBe("East");
+    gate.end();
+    await waitFor(() => expect(checking("Region")).toBe(false));
+    click("Review SQL");
+    await dialog.findByText(/Region · .*East/);
+    fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
+    await waitFor(() => expect(screen.queryByText("Values used for this review")).toBeNull());
+    expect(link.revision).toBe(3);
+  });
+
+  it("keeps a typed value after a review that failed", async () => {
+    const { wire, state } = await share();
+    state.required = true;
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    fireEvent.change(await screen.findByLabelText("Region"), { target: { value: "East" } });
+    wire.interrupt("POST", /preview$/, () => refuse(503, "unavailable", "Try again later."));
+    click("Review SQL");
+    await screen.findByText("Try again later.");
+    fireEvent.change(field("Region"), { target: { value: "West" } });
+    const lists = wire.callsTo("GET", /public-links$/).length;
+    returnToWindow();
+    await waitFor(() => expect(wire.callsTo("GET", /public-links$/).length).toBe(lists + 1));
+    expect(await screen.findByText("Try again later.")).toBeTruthy();
+    expect(field("Region").value).toBe("West");
+    click("Review SQL");
+    await screen.findByText(/Region · .*West/);
+    expect(wire.callsTo("POST", /preview$/).map((c) => c.body?.reviewValues)).toEqual([
+      undefined,
+      { [target.id]: { region: "East" } },
+      { [target.id]: { region: "West" } },
+    ]);
+  });
+
+  it("asks for the variables the SQL has now, keeping what was typed for them", async () => {
+    const { wire, state } = await share();
+    state.required = true;
+    state.variables = ["Region", "City"];
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    fireEvent.change(await screen.findByLabelText("Region"), { target: { value: "East" } });
+    fireEvent.change(field("City"), { target: { value: "York" } });
+    state.variables = ["City"];
+    click("Review SQL");
+    await waitFor(() => expect(screen.queryByLabelText("Region")).toBeNull());
+    expect(field("City").value).toBe("York");
+    click("Review SQL");
+    await screen.findByText(/City · .*York/);
+    expect(wire.callsTo("POST", /preview$/).at(-1)?.body?.reviewValues).toEqual({
+      [target.id]: { city: "York" },
+    });
+  });
+
+  it("asks for a value the SQL needs only once it is confirmed", async () => {
+    const { state } = await share();
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("Shop · Orders");
+    fireEvent.change(field("Label"), { target: { value: "Stores" } });
+    state.required = true;
+    click("Make public link");
+    fireEvent.change(await screen.findByLabelText("Region"), { target: { value: "East" } });
+    expect(field("Label").value).toBe("Stores");
+    click("Review SQL");
+    await screen.findByText(/Region · .*East/);
+    click("Make public link");
+    await screen.findByDisplayValue(/public#novi_pub_test$/);
+  });
+
+  it("leaves a label being typed alone when the preview asks for values", async () => {
+    const { wire, state } = await share();
+    const user = userEvent.setup();
+    state.required = true;
+    const gate = wire.hold("POST", /preview$/);
+    await user.click(await screen.findByRole("button", { name: "Make a link" }));
+    await waitFor(() => expect(gate.count()).toBe(1));
+    await user.type(screen.getByLabelText("Label"), "Board ");
+    gate.end();
+    await screen.findByLabelText("Region");
+    await user.keyboard("pack");
+    expect(field("Label").value).toBe("Board pack");
+  });
+
+  it("keeps an address shown once when a later reading of the permission fails", async () => {
+    const { wire } = await share();
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("Shop · Orders");
+    fireEvent.change(field("Label"), { target: { value: "Stores" } });
+    click("Make public link");
+    await screen.findByDisplayValue(/public#novi_pub_test$/);
+    wire.interrupt("GET", /allowed$/, () => refuse(503, "unavailable", "Try again later."));
+    const lists = wire.callsTo("GET", /public-links$/).length;
+    returnToWindow();
+    await waitFor(() => expect(wire.callsTo("GET", /allowed$/)).toHaveLength(2));
+    await waitFor(() => expect(wire.callsTo("GET", /public-links$/).length).toBeGreaterThan(lists));
+    await act(() => new Promise((done) => setTimeout(done)));
+    expect(screen.getByDisplayValue(/public#novi_pub_test$/)).toBeTruthy();
+  });
+
+  it.each(["content", "address", "publisher", "comparison", "input definition"])(
     "expires a required-value review after a change of %s",
     async (change) => {
       const link = { ...example };
@@ -397,6 +885,7 @@ describe("public links in Share", () => {
       if (change === "content") state.seal = "b".repeat(64);
       if (change === "address") link.revision++;
       if (change === "publisher") state.actor = newId();
+      if (change === "input definition") state.multiple = true;
       if (change === "comparison" && state.controls[0])
         state.controls[0].parameter.operator = "not-equals";
       const publish = await post(manage.takeOver.path.replace(":id", link.id), {
@@ -465,12 +954,35 @@ describe("public links in Share", () => {
     const reopen = await screen.findByRole("button", { name: "Review and publish again" });
     expect(screen.queryByText(/again to reopen/)).toBeNull();
     fireEvent.click(reopen);
-    await screen.findByText("Reads Shop · Orders");
+    await screen.findByText("Shop · Orders");
     expect(wire.callsTo("POST", /preview$/)[0]?.body).toMatchObject({
       ...target,
       linkId: example.id,
     });
   });
+  it("keeps the links listed when they cannot be read again, and reads them on Retry", async () => {
+    const { wire } = await share(true, { ...example });
+    await screen.findByText(/Website/);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText(/Website/)).toBeNull());
+
+    const recover = wire.failWhile("GET", /public-links$/, () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    click("Share");
+    const said = await screen.findByText("Novi could not read these links again.");
+    expect(screen.getByText(/Website/)).toBeTruthy();
+    // The dialog says it for itself: the page's own line would be behind it.
+    expect(screen.queryByText("Novi could not read this page again.")).toBeNull();
+
+    recover();
+    fireEvent.click(within(said.parentElement as HTMLElement).getByRole("button"));
+    await waitFor(() =>
+      expect(screen.queryByText("Novi could not read these links again.")).toBeNull(),
+    );
+    expect(screen.getByText(/Website/)).toBeTruthy();
+  });
+
   it("does not list or offer links without permission", async () => {
     const { wire } = await share(false);
     expect(wire.calls.map((c) => c.path)).toEqual([manage.allowed.path]);
@@ -480,12 +992,12 @@ describe("public links in Share", () => {
     const { wire } = await share();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Make a link" }));
-    await screen.findByText("Reads Shop · Orders");
+    await screen.findByText("Shop · Orders");
     await user.type(screen.getByLabelText("Label"), "Discard");
     await user.keyboard("{Escape}");
     expect(wire.callsTo("POST", /public-links$/)).toHaveLength(0);
     await user.click(await screen.findByRole("button", { name: "Make a link" }));
-    await screen.findByText("Reads Shop · Orders");
+    await screen.findByText("Shop · Orders");
     const input = screen.getByLabelText("Label");
     expect((input as HTMLInputElement).value).toBe("");
     await user.type(input, "Board pack");
@@ -509,7 +1021,7 @@ describe("public links in Share", () => {
   it("checks the actual end control before sending and focuses an unfinished or elapsed day", async () => {
     const { wire } = await share();
     fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
-    await screen.findByText("Reads Shop · Orders");
+    await screen.findByText("Shop · Orders");
     fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Guests" } });
     const end = screen.getByLabelText(/Ends at midnight/);
     // A partial entry has no serialized value or change event.
@@ -554,7 +1066,7 @@ describe("public links in Share", () => {
     existing.revision++;
     fireEvent.click(publish);
     const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
-    await dialog.findByText("Reads Shop · Orders");
+    await dialog.findByText("Shop · Orders");
     fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
     await waitFor(() =>
       expect(wire.callsTo("POST", /publish$/).map((c) => c.body?.linkRevision)).toEqual([2]),
@@ -709,7 +1221,7 @@ describe("public links in Share", () => {
     const { wire } = await share(true, { ...example });
     fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
-    await dialog.findByText("Reads Shop · Orders");
+    await dialog.findByText("Shop · Orders");
     const stopped = await wire.fetch(manage.stop.path.replace(":id", example.id), {
       method: "POST",
       body: JSON.stringify({ linkRevision: 1 }),
@@ -730,7 +1242,7 @@ describe("public links in Share", () => {
     const user = userEvent.setup();
     fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
-    await dialog.findByText("Reads Shop · Orders");
+    await dialog.findByText("Shop · Orders");
     existing.revision++;
     const gate = wire.hold("POST", /preview$/);
     fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
@@ -745,7 +1257,7 @@ describe("public links in Share", () => {
     const { wire, state } = await share(true, { ...example });
     fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
-    await dialog.findByText("Reads Shop · Orders");
+    await dialog.findByText("Shop · Orders");
     const publish = dialog.getByRole("button", { name: "Publish changes" });
     wire.interrupt("POST", /publish$/, () => refuse(503, "unavailable", "Try again later."));
     fireEvent.click(publish);
@@ -801,6 +1313,17 @@ function visitor(state: { page: PublicPage } = { page }) {
     if (path === visit.page.path) return ok(state.page);
     if (body?.publicationId !== state.page.publicationId)
       return refuse(409, "conflict", "The page changed.");
+    // As the server, before either route: each value is one its published filter takes.
+    const values = Object.entries((body.parameters ?? {}) as ParameterValues);
+    for (const [id, value] of values) {
+      const parameter = state.page.parameters.find((p) => p.id === id);
+      if (!parameter || !visitorMayAsk(parameter, value))
+        return refuse(
+          400,
+          "invalid-request",
+          "Choose a question and filter values from this page.",
+        );
+    }
     if (
       path === visit.values.path &&
       state.page.parameters.some((p) => p.id === body.filterId && p.values)
@@ -814,23 +1337,14 @@ function visitor(state: { page: PublicPage } = { page }) {
     if (
       path === visit.run.path &&
       state.page.cards.some((c) => c.id === body.cardId && c.kind === "question")
-    ) {
-      const params = body.parameters;
-      if (
-        !params ||
-        typeof params !== "object" ||
-        Object.keys(params).some((k) => k !== "total") ||
-        ("total" in params && typeof params.total !== "string")
-      )
-        return refuse(400, "invalid-request", "Choose a value.");
+    )
       return ok({
         type: "result",
         result: resultOf(
           [column("count", "Count", "aggregation", "integer")],
-          [["total" in params ? 17 : 29]],
+          [[values.some(([id]) => id === "total") ? 17 : 29]],
         ),
       });
-    }
     return refuse(404, "not-found", CLOSED_LINK);
   });
   vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => {
@@ -880,6 +1394,25 @@ describe("a visitor", () => {
       expect(init?.redirect).toBe("error");
     }
   });
+  it("is asked for what a card needs of its filters, and shown no other reason", async () => {
+    const wire = visitor();
+    const refusal = (code: string, message: string) =>
+      wire.interrupt("POST", /run$/, () => ok({ type: "error", error: { code, message } }));
+    const asks = "Choose where the range starts and where it ends.";
+    refusal("invalid-query", asks);
+    render(<PublicView token={token} />);
+    await screen.findByText(asks);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    refusal("unavailable", "relation orders does not exist");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^Total/ }));
+    await user.type(screen.getByRole("textbox", { name: "Total" }), "5");
+    await user.click(button("Apply"));
+    await screen.findByText("This question cannot be shown.");
+    expect(screen.queryByText(/relation orders/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
   it("keeps compatible choices on a card conflict and reloads only once until asked", async () => {
     const state = { page };
     const wire = visitor(state);
@@ -938,13 +1471,53 @@ describe("a visitor", () => {
     await waitFor(() => expect(cards.count()).toBe(1));
     cards.end();
     expect(screen.queryByRole("button", { name: /^Total/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: /^Region/ }));
+    // The filter that was opened is still open, on the new copy's values.
     await screen.findByText("North");
     expect(wire.callsTo("POST", /values$/).at(-1)?.body).toMatchObject({
       publicationId: state.page.publicationId,
       parameters: {},
     });
     expect(wire.callsTo("GET", /page$/)).toHaveLength(2);
+  });
+
+  it("offers a fixed list for More than, and lets a choice go once the list no longer holds it", async () => {
+    const total = (...options: number[]) => ({
+      ...page,
+      publicationId: newId(),
+      parameters: page.parameters.map((p) => ({
+        ...p,
+        values: { source: "list" as const, options: options.map((value) => ({ value })) },
+      })),
+    });
+    const state = { page: total(10, 50, 100) };
+    const wire = visitor(state);
+    const sent = () => wire.callsTo("POST", /run$/).map((call) => call.body?.parameters);
+    render(<PublicView token={token} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /^Total/ }));
+    expect(await screen.findAllByRole("radio")).toHaveLength(3);
+    expect(screen.queryByRole("textbox", { name: "Total" })).toBeNull();
+    await user.click(screen.getByRole("radio", { name: "50" }));
+    await user.click(button("Apply"));
+    await waitFor(() => expect(sent()).toEqual([{}, { total: 50 }]));
+
+    // Republished without the choice being taken: it goes, and nothing asks the new page for it.
+    state.page = total(10, 50);
+    await user.click(screen.getByRole("button", { name: /^Total/ }));
+    await user.click(await screen.findByRole("radio", { name: "100" }));
+    await user.click(button("Apply"));
+    await waitFor(() => expect(sent()).toEqual([{}, { total: 50 }, { total: 100 }, {}]));
+    expect(wire.callsTo("GET", /page$/)).toHaveLength(2);
+    expect(screen.getByRole("button", { name: /^Total/ }).textContent).not.toContain("100");
+
+    const ask = async (value: ParameterValue) => {
+      const { publicationId } = state.page;
+      const body = JSON.stringify({ publicationId, cardId, parameters: { total: value } });
+      const headers = { "x-novi-link": token };
+      return (await fetch(visit.run.path, { method: "POST", headers, body })).status;
+    };
+    expect(await ask(100)).toBe(400);
+    expect(await ask("50.0")).toBe(200);
   });
 
   it("offers Reload when the replacement document fails, then respects revocation", async () => {

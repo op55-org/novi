@@ -1,4 +1,4 @@
-import { type Field, metadataRoutes, type TableSummary } from "@novi/core";
+import { type Field, metadataRoutes, storedName, type TableSummary } from "@novi/core";
 import { databaseName } from "@novi/query";
 import { ChevronDown, ChevronRight, Search } from "lucide-react";
 import { useId, useState } from "react";
@@ -167,9 +167,9 @@ function TableEntry({
                     type="button"
                     className="sql-tables__field ui-list-target"
                     onClick={() => onField(table, field)}
-                    title={field.displayName === field.name ? undefined : field.displayName}
+                    title={field.displayName === storedName(field) ? undefined : field.displayName}
                   >
-                    <span>{field.name}</span>
+                    <span>{storedName(field)}</span>
                     <span className="sql-tables__type">{field.databaseType ?? field.baseType}</span>
                   </button>
                 </li>

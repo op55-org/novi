@@ -90,3 +90,15 @@
     padding-top: var(--space-7);
   }
 }
+
+@media (pointer: coarse) {
+  .auth {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
+
+  .auth__submit,
+  .auth__providers .ui-button {
+    height: 44px;
+  }
+}

@@ -5,7 +5,9 @@ import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { useState } from "react";
 import {
   addressOf,
+  allUnread,
   failedReads,
+  keptRead,
   tableByIdQuery,
   useListParts,
   useTables,
@@ -43,10 +45,11 @@ import { TableList } from "./TableList.tsx";
 /** The data model's first page: which data source to describe. */
 export function DataModelSourcesPage() {
   const sources = useQuery(datasourcesQuery());
+  const kept = keptRead(sources);
   return (
-    <AdminDataPage title={t("Data model")} crumbs={[t("Data model")]}>
+    <AdminDataPage title={t("Data model")} crumbs={[t("Data model")]} unread={kept.unread}>
       <PageHeader title={t("Data model")} />
-      {sources.isPending ? (
+      {kept.state === "pending" ? (
         <Loading label={t("Loading data sources")}>
           <div className="app-list-skeleton dm-sources">
             {Array.from({ length: 3 }, (_, index) => (
@@ -56,18 +59,18 @@ export function DataModelSourcesPage() {
             ))}
           </div>
         </Loading>
-      ) : sources.isError ? (
-        isForbidden(sources.error) ? (
+      ) : kept.state === "lost" ? (
+        isForbidden(kept.error) ? (
           <DataNoAccess />
         ) : (
           <ErrorState
             title={t("Novi could not load the data sources")}
-            error={sources.error}
-            onRetry={() => void sources.refetch()}
-            retrying={sources.isRefetching}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
           />
         )
-      ) : sources.data.datasources.length === 0 ? (
+      ) : kept.data.datasources.length === 0 ? (
         <EmptyState
           title={t("No data sources yet")}
           action={
@@ -78,7 +81,7 @@ export function DataModelSourcesPage() {
         />
       ) : (
         <LinkList label={t("Data sources")} className="dm-sources">
-          {sources.data.datasources.map((source) => (
+          {kept.data.datasources.map((source) => (
             <LinkListItem
               key={source.id}
               link={
@@ -139,7 +142,7 @@ export function DataModelPage() {
       query: { limit: TABLES_PART, checkKeys: "true" },
     },
     (answer) => answer.tables,
-    { search },
+    { search, keep: true },
   );
   // The table chosen, read by its id into its entry, and shown from there as saves change it.
   const opened = useQuery({
@@ -159,8 +162,9 @@ export function DataModelPage() {
   ];
   // A list that fails once a search is typed says so in its own place, with the page around it.
   const firstRead = tableId === undefined && typed === undefined && tables.items.length === 0;
+  const kept = keptRead(source);
   const failure = failedReads([
-    source,
+    kept.state === "lost" ? source : undefined,
     firstRead
       ? { error: tables.firstError, isFetching: tables.refetching, refetch: tables.refetch }
       : undefined,
@@ -217,7 +221,7 @@ export function DataModelPage() {
     );
   }
 
-  if (source.data === undefined || (firstRead && tables.isPending)) {
+  if (kept.state !== "shown" || (firstRead && tables.isPending)) {
     return (
       <AdminDataPage title={name} crumbs={crumbs} width="full">
         <Loading label={t("Loading tables")}>
@@ -240,7 +244,7 @@ export function DataModelPage() {
     );
   }
 
-  const detail = source.data;
+  const detail = kept.data;
   const grouped =
     detail.capabilities?.schemas === true || tables.items.some((each) => each.schema !== null);
   // Not there: the link names no table of this source, or the table is gone since.
@@ -255,6 +259,7 @@ export function DataModelPage() {
       title={table ? `${table.displayName} · ${name}` : name}
       crumbs={crumbs}
       width="full"
+      unread={allUnread(kept.unread, tables.unread, keptRead(opened).unread)}
     >
       {header}
       {firstRead && !tables.boundary ? (

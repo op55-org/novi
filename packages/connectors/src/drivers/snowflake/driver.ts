@@ -238,6 +238,8 @@ export function snowflakeDriver(options: SnowflakeOptions = {}): Driver {
   return {
     id: "snowflake",
     displayName: "Snowflake",
+    // Not yet run against an account, only against its API's documentation and a stand-in.
+    experimental: true,
     form: FORM,
     schemaChoices: { list: "schemas", requires: ["account", "user", "privateKey", "database"] },
     async listChoices(config, context, { list, search, signal, limit, heldSecret }) {

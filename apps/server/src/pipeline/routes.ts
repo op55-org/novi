@@ -1,5 +1,6 @@
 import { runRoutes } from "@novi/core";
 import { accessFor } from "../access/checker.ts";
+import { downloadOutcome } from "../access/downloads.ts";
 import type { Router } from "../http/router.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
@@ -59,7 +60,7 @@ export function registerPipeline(router: Router, services: Services): void {
         ? runDashboardDraft(
             environment(subject, signal),
             writer,
-            params.id,
+            { id: params.id },
             body.draft,
             body.cardIds,
             body.parameters ?? {},
@@ -75,10 +76,24 @@ export function registerPipeline(router: Router, services: Services): void {
           ),
     ),
   );
+  router.streamRoute(runRoutes.newDashboard, async ({ subject, params, body, c }) =>
+    stream(c.req.raw.signal, (writer, signal) =>
+      runDashboardDraft(
+        environment(subject, signal),
+        writer,
+        { collectionId: params.id },
+        body.draft,
+        body.cardIds,
+        body.parameters ?? {},
+        { fresh: body.fresh },
+      ),
+    ),
+  );
   router.streamRoute(runRoutes.adHoc, async ({ subject, body, c }) =>
     stream(c.req.raw.signal, (writer, signal) =>
       runAdHoc(environment(subject, signal), writer, body.query, body.parameters ?? {}, {
         fresh: body.fresh,
+        draftOf: body.draftOf,
       }),
     ),
   );
@@ -155,6 +170,9 @@ export function registerPipeline(router: Router, services: Services): void {
       body.format,
       body,
     ),
+  );
+  router.route(runRoutes.downloadOutcome, async ({ subject, params }) =>
+    downloadOutcome(services.db, subject, params.id),
   );
   router.route(runRoutes.sql, async ({ subject, body, c }) =>
     statementOf(environment(subject, c.req.raw.signal), body.query),

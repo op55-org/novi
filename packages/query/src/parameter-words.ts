@@ -1,13 +1,18 @@
 import {
-  dateRangeSchema,
+  decimalDigits,
   formatDay,
   isDateOnly,
+  numberValue,
   type Parameter,
   type ParameterValue,
+  parameterCount,
+  parameterOperator,
   parseTime,
+  readParameterValue,
+  readsTwice,
   startOf,
 } from "@novi/core";
-import { finestTimeParts, markBlanks } from "./display.ts";
+import { finestTimeParts, markBlanks, offsetWords } from "./display.ts";
 import { type RelativeOptions, relativeText } from "./functions/time.ts";
 import { hasValue } from "./parameters.ts";
 
@@ -107,10 +112,11 @@ export function dayWords(text: string, locale = "en"): string {
 /**
  * An instant written for the locale on `timeZone`'s clock, to its finest
  * part as every filter's time is (`finestTimeParts`): "Dec 5, 2026, 1:45 PM",
- * "Dec 5, 2026, 1:45:30.250 PM".
+ * "Dec 5, 2026, 1:45:30.250 PM"; with its offset where `offset` says:
+ * "Nov 1, 2026, 1:55 AM (UTC−4)".
  */
-function instantWords(epochMs: number, timeZone: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, {
+function instantWords(epochMs: number, timeZone: string, locale: string, offset: boolean): string {
+  const words = new Intl.DateTimeFormat(locale, {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -119,13 +125,16 @@ function instantWords(epochMs: number, timeZone: string, locale: string): string
     ...finestTimeParts(epochMs, timeZone),
     timeZone,
   }).format(new Date(epochMs));
+  return offset ? `${words} (${offsetWords(epochMs, timeZone)})` : words;
 }
 
 /**
  * Two ends of a range, written as one in the report's zone: "1 Jan 2026 –
  * 31 Jan 2026", "From 1 Jan 2026". An end is a day or an instant; an
- * instant at midnight is written as a day (the end as the last day the
- * range includes), and any other with its time.
+ * instant that starts a day is written as a day (the end as the last day
+ * the range includes), and any other with its time. A range whose ends are
+ * not both days, and one of whose times the clock shows twice, has both
+ * instants written with their time and offset.
  */
 export function rangeWords(
   from: string | null,
@@ -135,15 +144,22 @@ export function rangeWords(
   t: Translate = english,
 ): string {
   const days = rangeDays({ from, to }, timeZone);
-  const words = (text: string | null, day: string | null): string | null => {
-    if (text === null || day === null) return null;
-    const instant = isDateOnly(text.trim()) ? null : parseTime(text, timeZone);
-    if (instant === null || startOf(instant, "day", timeZone) === instant)
-      return dayWords(day, locale);
-    return instantWords(instant, timeZone, locale);
+  const instants = [from, to].map((text) =>
+    text === null || isDateOnly(text.trim()) ? null : parseTime(text, timeZone),
+  );
+  const startsDay = (at: number) => startOf(at, "day", timeZone) === at;
+  const offset =
+    instants.some((at) => at !== null && !startsDay(at)) &&
+    instants.some((at) => at !== null && readsTwice(at, timeZone));
+  const words = (at: number | null, day: string | null): string | null => {
+    if (day === null) return null;
+    return at === null || (startsDay(at) && !offset)
+      ? dayWords(day, locale)
+      : instantWords(at, timeZone, locale, offset);
   };
-  const first = words(from, days.from);
-  const last = words(to, days.to);
+  const [starts = null, ends = null] = instants;
+  const first = words(starts, days.from);
+  const last = words(ends, days.to);
   if (first && last) return t("{from} – {to}", { from: first, to: last });
   if (first) return t("From {day}", { day: first });
   if (last) return t("Until {day}", { day: last });
@@ -152,12 +168,11 @@ export function rangeWords(
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-const valueText = (value: unknown) =>
-  typeof value === "string" ? markBlanks(value) : String(value);
-
 /**
  * A filter's value in a few words, for its place in the bar; empty when it
- * has none. Times are written in `timeZone`, the report's.
+ * has none. The words say the comparison too, wherever it is not plain
+ * equality: "Not Yes", "At least 10". Times are written in `timeZone`, the
+ * report's.
  */
 export function valueWords(
   parameter: Parameter,
@@ -167,31 +182,43 @@ export function valueWords(
   t: Translate = english,
 ): string {
   if (!hasValue(value)) return "";
-  if (parameter.type === "date-range") {
-    const range = dateRangeSchema.safeParse(value);
-    if (!range.success) return "";
-    if (range.data.type === "absolute") {
-      return rangeWords(range.data.from, range.data.to, timeZone, locale, t);
-    }
-    const { direction, amount, unit, includeCurrent } = range.data;
+  // A stored value the filter cannot read is still shown, as it is.
+  const read = readParameterValue(parameter, value) ?? value;
+  if (typeof read === "object" && !Array.isArray(read)) {
+    if (read === null || parameter.type !== "date-range") return "";
+    if (read.type === "absolute") return rangeWords(read.from, read.to, timeZone, locale, t);
+    const { direction, amount, unit, includeCurrent } = read;
     const period = { direction, amount, unit, includeCurrent };
     const quick = pickPeriods(QUICK_RANGES, t).find((entry) => samePeriod(entry.period, period));
     return quick ? quick.label : capital(relativeText(period));
   }
-  if (parameter.type === "boolean") return value === true ? t("Yes") : t("No");
-  if (parameter.type === "date" && typeof value === "string") return dayWords(value, locale);
-  const list = Array.isArray(value) ? value : [value];
-  // Text shows its blanks at either end, so one typed by accident is seen.
-  const first = valueText(list[0] ?? "");
-  const operator = parameter.operator ?? "equals";
-  if (operator === "between" && list.length === 2) {
-    return t("{from} – {to}", { from: first, to: valueText(list[1] ?? "") });
+  if (parameter.type === "date-range") return "";
+  const words = (item: string | number | boolean): string => {
+    if (parameter.type === "boolean")
+      return item === true ? t("Yes") : item === false ? t("No") : "";
+    if (parameter.type === "date" && typeof item === "string") return dayWords(item, locale);
+    const read = parameter.type === "number" ? numberValue(item) : undefined;
+    // A number is said in digits rather than with an exponent, unless they are too many.
+    if (typeof read === "number") return decimalDigits(read) ?? String(read);
+    // Text shows its blanks at either end, so one typed by accident is seen.
+    return markBlanks(String(read ?? item));
+  };
+  const list = Array.isArray(read) ? read : [read];
+  const first = words(list[0] ?? "");
+  if (first === "") return "";
+  const operator = parameterOperator(parameter);
+  if (operator === "between" && parameterCount(parameter) === "ends") {
+    const last = list[1];
+    if (last !== undefined) return t("{from} – {to}", { from: first, to: words(last) });
+    return parameter.type === "date"
+      ? t("From {day}", { day: first })
+      : t("At least {value}", { value: first });
   }
   const shown =
     operator === "greater-than"
-      ? t("More than {value}", { value: first })
+      ? t(parameter.type === "date" ? "After {value}" : "More than {value}", { value: first })
       : operator === "less-than"
-        ? t("Less than {value}", { value: first })
+        ? t(parameter.type === "date" ? "Before {value}" : "Less than {value}", { value: first })
         : operator === "contains"
           ? t("Contains {value}", { value: first })
           : operator === "starts-with"
@@ -199,7 +226,7 @@ export function valueWords(
             : operator === "not-equals"
               ? t("Not {value}", { value: first })
               : first;
-  return list.length > 1 && operator !== "between"
+  return list.length > 1
     ? t("{value} and {count} more", { value: shown, count: list.length - 1 })
     : shown;
 }

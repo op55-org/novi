@@ -506,6 +506,8 @@ export const snowflake: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    // Every date and timestamp of those years is one, and so is every count read as one.
+    readableWithinCalendar: true,
     // A timestamp holds nanoseconds unless its type says fewer digits (`TIMESTAMP_NTZ(3)`).
     finerThanMilliseconds: (type) => !/\([0-3]\)$/.test(type.trim()),
     storedInstant: null,
@@ -563,18 +565,31 @@ export const snowflake: Dialect = {
   output: (value) => plainOutput(snowflake, value),
   limit: limitClause,
   offset: offsetClause,
+  // The SQL API writes a value of these as exact text, and grouping keeps them apart: text is
+  // read without its collation. A timestamp is cut to its millisecond, so it makes no key there.
   keyTypes: [
-    { baseType: "integer", pattern: "NUMBER\\(\\d+,\\s*0\\)", group: "whole" },
+    {
+      baseType: "integer",
+      keepsKeyOnTransfer: true,
+      pattern: "NUMBER\\(\\d+,\\s*0\\)",
+      group: "whole",
+    },
     {
       baseType: "decimal",
       pattern: "NUMBER\\(\\d+,\\s*\\d+\\)",
       group: "same",
       identical: true,
     },
-    { baseType: "string", pattern: "VARCHAR(?:\\(\\d+\\))?", group: "text", text: true },
-    { baseType: "string", pattern: "UUID", group: "uuid" },
-    { baseType: "boolean", pattern: "BOOLEAN", group: "flag" },
-    { baseType: "date", pattern: "DATE", group: "day" },
+    {
+      baseType: "string",
+      keepsKeyOnTransfer: true,
+      pattern: "VARCHAR(?:\\(\\d+\\))?",
+      group: "text",
+      text: true,
+    },
+    { baseType: "string", keepsKeyOnTransfer: true, pattern: "UUID", group: "uuid" },
+    { baseType: "boolean", keepsKeyOnTransfer: true, pattern: "BOOLEAN", group: "flag" },
+    { baseType: "date", keepsKeyOnTransfer: true, pattern: "DATE", group: "day" },
     { baseType: "datetime", pattern: "TIMESTAMP_NTZ(?:\\(\\d\\))?", group: "local" },
     { baseType: "datetime", pattern: "TIMESTAMP_(?:LTZ|TZ)(?:\\(\\d\\))?", group: "instant" },
   ],

@@ -1,5 +1,6 @@
 import { isNoviError } from "@novi/core";
 import { throttledFor } from "./errors.ts";
+import { copyNames } from "./names.ts";
 import type { PullBatch, PullEnd, SyncedConnection } from "./types.ts";
 import type { WorkingCopy } from "./writer.ts";
 
@@ -24,7 +25,10 @@ import type { WorkingCopy } from "./writer.ts";
 
 /** Where a pass has got, for the record while it runs. */
 export interface PassProgress {
-  /** The table it is reading, or null between tables. */
+  /**
+   * The table it is reading, by its name in the copy (`copyNames`), or null
+   * between tables. The service's own may hold text no one could keep.
+   */
   table: string | null;
   /** Tables read by this working copy. */
   tablesRead: number;
@@ -45,7 +49,7 @@ export type PassEnd =
       stoppedBy: "time-limit" | "stopped" | "throttled";
       /** For `throttled`: how long the service asked to wait, in milliseconds. */
       retryAfterMs: number | null;
-      /** The table it was reading. */
+      /** The table it was reading, by its name in the copy. */
       table: string | null;
       tablesRead: number;
       rows: number;
@@ -90,8 +94,9 @@ export async function runPass(options: PassOptions): Promise<PassEnd> {
   try {
     const tables = await connection.tables(signal);
     await copy.declare(tables);
+    const names = copyNames(tables.map((each) => each.name));
     for (const declared of tables) {
-      table = declared.name;
+      table = names.get(declared.name) ?? null;
       if (signal.aborted) return stop("stopped");
       if (now() >= options.until) return stop("time-limit");
       await check();

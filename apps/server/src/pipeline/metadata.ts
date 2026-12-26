@@ -1,5 +1,7 @@
 import type {
   MetadataProvider,
+  NoviError,
+  Query,
   QueryColumn,
   RelationInfo,
   StructuredQuery,
@@ -12,6 +14,7 @@ import type { AccessChecker } from "../access/checker.ts";
 import { describeField } from "../datasources/field.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
+import { readEachRow } from "../db/each-row.ts";
 import { fields, tables } from "../db/schema.ts";
 
 /**
@@ -50,6 +53,7 @@ function relationOf(
     rowEstimate: row.rowEstimate,
     partitionKey: row.partitionKey,
     sortKey: row.sortKey,
+    mainTime: row.mainTime,
     fields: fieldRows
       .filter((field) => field.tableId === row.id)
       .map(describeField)
@@ -144,6 +148,8 @@ export interface QuestionColumns {
   datasourceId?: string | undefined;
   /** Whether it reads more than one data source. */
   combined?: boolean | undefined;
+  /** What it asks (`QuestionInfo.query`). */
+  query?: Query | undefined;
 }
 
 /**
@@ -173,6 +179,10 @@ export class SourceMetadata {
   readonly #checker: AccessChecker;
   /** By key; null when looked up and not found among the source's active tables. */
   readonly #loaded = new Map<string, LoadedTable | null>();
+  /** By key, why this version cannot read a table's documents or one of its fields'. */
+  readonly #refused = new Map<string, NoviError>();
+  /** Loads on their way, by the key of each table they bring. */
+  readonly #loading = new Map<string, Promise<void>>();
 
   readonly #project: (id: string, relation: RelationInfo) => RelationInfo;
 
@@ -205,50 +215,91 @@ export class SourceMetadata {
       );
   }
 
-  /** Loads the active tables among `refs` that were not looked up before, with their fields. */
+  /**
+   * Loads the active tables among `refs` that were not looked up before,
+   * with their fields. Refuses when one of them has a document this version
+   * cannot read.
+   */
   async load(refs: readonly TableRef[]): Promise<void> {
-    const wanted = new Map<string, TableRef>();
+    await this.prepare(refs);
+    for (const ref of refs) {
+      const refused = this.#refused.get(tableKey(ref));
+      if (refused) throw refused;
+    }
+  }
+
+  /**
+   * Reads together tables that several things about to be decided name, as
+   * `load` would for each. A table that cannot be read is no failure here:
+   * it refuses what asks for it, and nothing beside it. One that another
+   * caller is reading is waited for, not read again; a read that fails
+   * fails for all who wait, and what it was to bring is read again when
+   * next asked for.
+   */
+  async prepare(refs: readonly TableRef[]): Promise<void> {
+    const missing = new Map<string, TableRef>();
+    const waits = new Set<Promise<void>>();
     for (const ref of refs) {
       const key = tableKey(ref);
-      if (!this.#loaded.has(key)) wanted.set(key, ref);
+      if (this.#loaded.has(key) || this.#refused.has(key)) continue;
+      const loading = this.#loading.get(key);
+      if (loading) waits.add(loading);
+      else missing.set(key, ref);
     }
-    const missing = [...wanted.values()];
+    if (missing.size > 0) {
+      const loading = this.#read([...missing.values()]).finally(() => {
+        for (const key of missing.keys()) this.#loading.delete(key);
+      });
+      for (const key of missing.keys()) this.#loading.set(key, loading);
+      waits.add(loading);
+    }
+    await Promise.all(waits);
+  }
+
+  /** Reads tables not looked up yet, each named once, a chunk at a time. */
+  async #read(missing: readonly TableRef[]): Promise<void> {
     for (let start = 0; start < missing.length; start += LOOKUP_CHUNK) {
       const chunk = missing.slice(start, start + LOOKUP_CHUNK);
-      const rows = await this.#db
-        .select()
-        .from(tables)
-        .where(
-          and(
-            eq(tables.datasourceId, this.datasourceId),
-            eq(tables.active, true),
-            or(
-              ...chunk.map((ref) =>
-                and(
-                  ref.schema === null ? isNull(tables.schema) : eq(tables.schema, ref.schema),
-                  eq(tables.name, ref.table),
-                ),
+      const found = await readEachRow(
+        this.#db,
+        tables,
+        and(
+          eq(tables.datasourceId, this.datasourceId),
+          eq(tables.active, true),
+          or(
+            ...chunk.map((ref) =>
+              and(
+                ref.schema === null ? isNull(tables.schema) : eq(tables.schema, ref.schema),
+                eq(tables.name, ref.table),
               ),
             ),
           ),
-        );
-      const fieldRows =
-        rows.length === 0
+        ),
+      );
+      const foundFields =
+        found.length === 0
           ? []
-          : await this.#db
-              .select()
-              .from(fields)
-              .where(
-                and(
-                  inIds(
-                    fields.tableId,
-                    rows.map((row) => row.id),
-                  ),
-                  eq(fields.active, true),
+          : await readEachRow(
+              this.#db,
+              fields,
+              and(
+                inIds(
+                  fields.tableId,
+                  found.flatMap(({ known }) => known.id ?? []),
                 ),
-              )
-              .orderBy(asc(fields.position));
-      for (const row of rows) {
+                eq(fields.active, true),
+              ),
+              [asc(fields.position)],
+            );
+      const fieldRows = foundFields.flatMap(({ row }) => row ?? []);
+      for (const { row, known, error } of found) {
+        const refused =
+          error ?? foundFields.find((f) => f.error && f.known.tableId === known.id)?.error;
+        if (refused || !row) {
+          const { schema = null, name = "" } = known;
+          if (refused) this.#refused.set(tableKey({ schema, table: name }), refused);
+          continue;
+        }
         const access = await this.#checker.tableAccess(this.datasourceId, {
           tableId: row.id,
           schema: row.schema,
@@ -269,7 +320,7 @@ export class SourceMetadata {
       }
       for (const ref of chunk) {
         const key = tableKey(ref);
-        if (!this.#loaded.has(key)) this.#loaded.set(key, null);
+        if (!this.#loaded.has(key) && !this.#refused.has(key)) this.#loaded.set(key, null);
       }
     }
   }

@@ -29,6 +29,7 @@ import { Pictures } from "../src/subscriptions/pictures.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { buildSampleWorld } from "./support/sample-world.ts";
 import { smtpServer } from "./support/smtp.ts";
+import { confirmed } from "./support/subscribing.ts";
 
 const user: UserSubject = {
   type: "user",
@@ -89,7 +90,7 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops by
       csv: false,
       schedule: { frequency: "hourly", minute: 5 },
     };
-    expect((await admin.call(routes.save, { body: { edit: null, spec } })).status).toBe(400);
+    expect((await admin.call(routes.save, await confirmed(admin, null, spec))).status).toBe(400);
     await admin.ok(routes.test, {
       body: {
         id: channel.id,
@@ -97,8 +98,8 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops by
         value: { host: "127.0.0.1", security: "plain", port: relay.port, from: "novi@example.org" },
       },
     });
-    expect((await viewer.call(routes.save, { body: { edit: null, spec } })).status).toBe(403);
-    const { id } = await admin.ok(routes.save, { body: { edit: null, spec } });
+    expect((await viewer.call(routes.save, await confirmed(viewer, null, spec))).status).toBe(403);
+    const { id } = await admin.ok(routes.save, await confirmed(admin, null, spec));
     const action = { params: { id }, body: { action: "send" as const, revision: 1 } };
     expect((await viewer.call(routes.change, action)).status).toBe(404);
     await admin.ok(routes.change, action);
@@ -294,7 +295,7 @@ it("expands groups at delivery, catches up once and distinguishes temporary paus
       csv: false,
       schedule: { frequency: "daily", minute: 10, hour: 0 },
     };
-    const { id } = await admin.ok(routes.save, { body: { edit: null, spec } });
+    const { id } = await admin.ok(routes.save, await confirmed(admin, null, spec));
     const row = async () =>
       (await admin.ok(routes.all, { query: {} })).subscriptions.find((r) => r.id === id);
     const viewerId = (await viewer.me()).user.id;
@@ -385,10 +386,10 @@ it("keeps ownership on an administrator's send, caps a person's schedules, and a
       people: [user.id],
       groups: [],
     };
-    const save = () => viewer.ok(routes.save, { body: { edit: null, spec } });
+    const save = async () => viewer.ok(routes.save, await confirmed(viewer, null, spec));
     const { id } = await save();
     for (let i = 1; i < REPORT_LIMITS.subscriptions; i++) await save();
-    const full = await viewer.call(routes.save, { body: { edit: null, spec } });
+    const full = await viewer.call(routes.save, await confirmed(viewer, null, spec));
     expect(full.status).toBe(400);
     expect(JSON.stringify(full.body)).toContain("Stop one");
     const owner = (await admin.ok(routes.all, { query: {} })).subscriptions.find(

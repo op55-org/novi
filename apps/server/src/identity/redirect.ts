@@ -1,6 +1,6 @@
 import {
   isNoviError,
-  NoviError,
+  isStorable,
   newId,
   type SignInFailure,
   safeReturnPath,
@@ -10,25 +10,21 @@ import {
 import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
-import { olderServerMessage } from "../db/database.ts";
-import { isUniqueViolation } from "../db/errors.ts";
+import { OLDER_SERVER_MESSAGE } from "../db/database.ts";
 import { DB_NOW, interval } from "../db/now.ts";
 import { type SignInPurpose, signInProviders, signInTransactions } from "../db/schema.ts";
-import { transaction } from "../db/transactions.ts";
 import type { AppEnv } from "../http/router.ts";
 import { hashToken, newToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
 import type { SignedIn } from "./accounts.ts";
-import { applyPlan, describePlan, planSignIn } from "./admission.ts";
 import {
   bindingCookieName,
   clearBindingCookie,
   setBindingCookie,
   setSessionCookie,
 } from "./cookies.ts";
-import { confirmDeliveryAddress } from "./delivery.ts";
-import { type RedirectProvider, SignInError } from "./providers.ts";
+import { type ExternalIdentity, type RedirectProvider, SignInError } from "./providers.ts";
 import {
   type Attempt,
   addressKey,
@@ -37,15 +33,26 @@ import {
   PROVIDER_START_PER_ADDRESS,
   takeAttempt,
 } from "./rate-limit.ts";
-import { createSession } from "./sessions.ts";
 import {
   callbackUrl,
   configOf,
   findProvider,
   type ProviderRow,
-  rulesOf,
+  secretsLost,
 } from "./sign-in-providers.ts";
 import type { UserSubject } from "./subject.ts";
+import {
+  believable,
+  changedSinceRead,
+  describeTrial,
+  notOffered,
+  notReached,
+  notSetUp,
+  type Refused,
+  signInThrough,
+  toldAs,
+} from "./through.ts";
+import { isWayIn } from "./ways-in.ts";
 
 /**
  * Signing in through a provider that redirects, for every kind of
@@ -93,8 +100,8 @@ export interface Begun {
 }
 
 /**
- * Begins an attempt at `providerId`. A sign-in needs it enabled; a trial,
- * by an administrator (`userId`), only saved.
+ * Begins an attempt at `providerId`. A sign-in needs it to be a way in
+ * (`isWayIn`); a trial, by an administrator (`userId`), only saved.
  */
 export async function beginAttempt(
   services: Services,
@@ -104,17 +111,26 @@ export async function beginAttempt(
     userId: string | null;
     next: string | undefined;
     request: RequestInfo;
+    /** The provider's revision it is meant for, where that is known: another is refused. */
+    revision?: number;
   },
 ): Promise<Begun> {
   // Counted here and given back when the attempt ends in a sign-in: what is limited is what failed.
   await takeAttempt(services, PROVIDER_START_PER_ADDRESS, addressKey(input.request.ipAddress));
   const row = await findProvider(services.db, input.providerId);
   const implementation = row ? implementationOf(services, row) : null;
-  if (!row || !implementation || (input.purpose === "sign-in" && !row.enabled)) {
-    throw new NoviError(
-      "not-found",
-      "This way of signing in is not available. Reload the page to see the ways there are.",
+  if (!row || !implementation || (input.purpose === "sign-in" && !isWayIn(services, row))) {
+    throw notOffered();
+  }
+  if (input.revision !== undefined && input.revision !== row.revision) {
+    throw changedSinceRead(row.name);
+  }
+  if (secretsLost(services, row)) {
+    services.logger.warn(
+      "A sign-in through a provider could not begin: its saved secret cannot be read with this server's secret key.",
+      { requestId: input.request.requestId, providerId: row.id },
     );
+    throw notSetUp(row.name);
   }
   const state = newToken();
   const nonce = newToken();
@@ -137,12 +153,7 @@ export async function beginAttempt(
       providerId: row.id,
       failure,
     });
-    throw new NoviError(
-      "unavailable",
-      failure === "unreachable"
-        ? `Novi could not reach ${row.name}. Try again in a moment, and tell an administrator if it goes on.`
-        : `${row.name} is not set up so that Novi can sign people in with it. Tell an administrator.`,
-    );
+    throw failure === "unreachable" ? notReached(row.name) : notSetUp(row.name);
   }
   await services.db.insert(signInTransactions).values({
     id,
@@ -225,26 +236,6 @@ function failedAt(failure: SignInFailure, providerId: string | null, next: strin
   return `/auth/sign-in?${query}`;
 }
 
-/**
- * Refusals by a provider's rules of who gets in, which the person is told
- * alike: whether an account has their address must not show in the words
- * (an administrator's trial shows each as it is).
- */
-const ADMISSION_REFUSALS: ReadonlySet<SignInFailure> = new Set([
-  "not-admitted",
-  "account-exists",
-  "already-connected",
-  "unverified-email",
-  "domain-not-named",
-]);
-
-/** What the person is told of a refused sign-in. */
-function toldAs(failure: SignInFailure, byAddress: boolean): SignInFailure {
-  return ADMISSION_REFUSALS.has(failure) || (failure === "deactivated" && byAddress)
-    ? "not-admitted"
-    : failure;
-}
-
 /** Where a trial's callback sends the administrator back to: the provider's page. */
 const trialPage = (providerId: string) => `/admin/sign-in/${providerId}`;
 
@@ -272,10 +263,10 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
 
   // Nothing is counted until this browser's cookie matches a live attempt: before that, a
   // callback costs a lookup, and one a page elsewhere sends counts nowhere it could fill.
-  const [provider] = await services.db
-    .select()
-    .from(signInProviders)
-    .where(eq(signInProviders.slug, slug));
+  // No provider has a name the database cannot hold; anyone may ask for one.
+  const [provider] = isStorable(slug)
+    ? await services.db.select().from(signInProviders).where(eq(signInProviders.slug, slug))
+    : [];
   if (!provider) return fail("unavailable", null, failedAt("unavailable", null, null));
   providerId = provider.id;
   const state = query.get("state");
@@ -320,7 +311,7 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
     return fail("changed", null, failTo("changed"));
   }
   const implementation = implementationOf(services, provider);
-  if (!implementation || (!trial && !provider.enabled)) {
+  if (!implementation || (!trial && !isWayIn(services, provider))) {
     return fail("unavailable", null, failTo("unavailable"));
   }
   if (trial) {
@@ -334,12 +325,13 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
 
   let signedIn: SignedIn | Refused;
   try {
-    const identity = await implementation.complete(services, configOf(services, provider), {
+    const said = await implementation.complete(services, configOf(services, provider), {
       callbackUrl: new URL(`${callbackUrl(services, provider.slug)}${url.search}`),
       state,
       nonce: consumed.nonce,
       verifier: services.secrets.open(consumed.verifier, sealedVerifier(consumed.id)),
     });
+    const identity = believable(said);
     signedIn = await signInThrough(
       services,
       provider.id,
@@ -357,8 +349,7 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
       // to this server gets once it has looked, not as a sign-in to start again here.
       if (error.code === "unavailable") {
         await services.schema.refresh();
-        const needs = services.schema.needs();
-        if (needs !== null) return c.text(olderServerMessage(needs), 503);
+        if (services.schema.needs() !== null) return c.text(OLDER_SERVER_MESSAGE, 503);
       }
       services.logger.warn("A sign-in through a provider could not be completed.", {
         requestId: request.requestId,
@@ -375,7 +366,7 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
       providerId,
       failure: signedIn.failure,
     });
-    const told = toldAs(signedIn.failure, signedIn.byAddress);
+    const told = toldAs(signedIn);
     return fail(told, null, failTo(told));
   }
   await counted.giveBack();
@@ -384,75 +375,12 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
   return c.redirect(consumed.returnTo, 303);
 }
 
-/** A sign-in its provider's rules refused, and whether the refusal turned on an account found by address. */
-interface Refused {
-  failure: SignInFailure;
-  byAddress: boolean;
-}
-
-/**
- * Decides and acts on a sign-in in one transaction with its session, the
- * provider's row held so it cannot be turned off or changed meanwhile. A
- * first sign-in made twice at once meets the other's account or identity
- * and is decided again.
- */
-async function signInThrough(
-  services: Services,
-  providerId: string,
-  revision: number,
-  identity: Parameters<typeof planSignIn>[2],
-  request: RequestInfo,
-): Promise<SignedIn | Refused> {
-  const refused = (failure: SignInFailure, byAddress = false): Refused => ({ failure, byAddress });
-  for (let round = 0; ; round++) {
-    try {
-      return await transaction(services.db, async (tx) => {
-        const [row] = await tx
-          .select()
-          .from(signInProviders)
-          .where(eq(signInProviders.id, providerId))
-          .for("share");
-        if (!row?.enabled) return refused("unavailable");
-        if (row.revision !== revision) return refused("changed");
-        const rules = rulesOf(row);
-        const plan = await planSignIn(tx, rules, identity, { lock: true });
-        if (!plan.admitted) return refused(plan.failure, plan.byAddress);
-        const userId = await applyPlan(services, tx, rules, identity, plan, request);
-        await confirmDeliveryAddress(tx, userId, plan.verifiedEmail);
-        const started = await createSession(
-          services,
-          tx,
-          userId,
-          row.id,
-          request,
-          row.sessionHours * 60 * 60_000,
-        );
-        await audit(
-          services,
-          tx,
-          { subject: { type: "user", userId }, request },
-          {
-            action: "session.sign-in",
-            entityType: "user",
-            entityId: userId,
-            details: { method: row.id, account: plan.account.kind },
-          },
-        );
-        return { userId, ...started };
-      });
-    } catch (error) {
-      // The other's account or identity, made meanwhile (also when wrapped in a `conflict`).
-      if (round < 2 && isUniqueViolation(error)) continue;
-      throw error;
-    }
-  }
-}
-
-/** Begins a trial of a saved provider by an administrator. */
+/** Begins a trial of a saved provider, as it was at `revision`, by an administrator. */
 export function beginTrial(
   services: Services,
   subject: UserSubject,
   providerId: string,
+  revision: number,
   request: RequestInfo,
 ): Promise<Begun> {
   return beginAttempt(services, {
@@ -461,6 +389,7 @@ export function beginTrial(
     userId: subject.userId,
     next: undefined,
     request,
+    revision,
   });
 }
 
@@ -478,11 +407,11 @@ export async function completeTrial(
 ): Promise<TrialAnswer> {
   const params = new URLSearchParams(response.replace(/^[?#]/, ""));
   const state = params.get("state");
-  const failed = (failure: SignInFailure, problem: TrialProblem | null = null): TrialAnswer => ({
-    status: "failed",
-    failure,
-    problem,
-  });
+  const failed = (
+    failure: SignInFailure,
+    problem: TrialProblem | null = null,
+    said: string | null = null,
+  ): TrialAnswer => ({ status: "failed", failure, problem, ...(said === null ? {} : { said }) });
   if (state === null || state.length > MAX_STATE) return failed("expired");
   const [attempt] = await services.db
     .delete(signInTransactions)
@@ -507,14 +436,15 @@ export async function completeTrial(
     entityType: "sign-in-provider",
     entityId: providerId,
   });
-  let identity: Parameters<typeof planSignIn>[2];
+  let identity: ExternalIdentity;
   try {
-    identity = await implementation.complete(services, configOf(services, row), {
+    const said = await implementation.complete(services, configOf(services, row), {
       callbackUrl: new URL(`${callbackUrl(services, row.slug)}?${params}`),
       state,
       nonce: attempt.nonce,
       verifier: services.secrets.open(attempt.verifier, sealedVerifier(attempt.id)),
     });
+    identity = believable(said);
   } catch (error) {
     if (error instanceof SignInError) {
       services.logger.info("A trial of a sign-in provider did not sign anyone in.", {
@@ -523,23 +453,9 @@ export async function completeTrial(
         failure: error.failure,
         problem: error.problem,
       });
-      return failed(error.failure, error.problem);
+      return failed(error.failure, error.problem, error.said);
     }
     throw error;
   }
-  const rules = rulesOf(row);
-  const plan = await planSignIn(services.db, rules, identity, { lock: false });
-  return {
-    status: "signed-in",
-    identity: {
-      subject: identity.subject,
-      email: identity.email,
-      emailVerified: identity.emailVerified,
-      name: identity.name,
-    },
-    claims: Object.entries(identity.claims)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([name, value]) => ({ name, value })),
-    decision: await describePlan(services.db, rules, plan),
-  };
+  return describeTrial(services, row, identity);
 }

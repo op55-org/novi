@@ -1,5 +1,5 @@
 import type { ResultSet } from "@novi/core";
-import { hercegTheme, type PivotDrawing, PivotHeadingMismatch, remotePivotClick } from "@novi/viz";
+import { hercegTheme, type PivotDrawing, ReadingTooLarge, remotePivotClick } from "@novi/viz";
 import type { GridEvents } from "herceg/grid";
 import { createRemotePivotGrid } from "herceg/grid/remote";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -90,7 +90,11 @@ function PivotGrid({
         sort: [],
         groups: null,
         open: [],
-        pivot: { shape, sort: model.query.pivot.sort ?? [] },
+        // A sort that made the pivot too large is not how it is left: it opens again without.
+        pivot: {
+          shape,
+          sort: model.status.error instanceof ReadingTooLarge ? [] : (model.query.pivot.sort ?? []),
+        },
       }),
       take: ({ pivot }) => {
         if (
@@ -106,10 +110,6 @@ function PivotGrid({
     return kept.draw(drawer);
   }, [kept, model, shape]);
   const line = useLine(model, reading);
-  useLayoutEffect(() => {
-    if (line.error instanceof PivotHeadingMismatch && model.status.error === line.error)
-      kept?.mismatch(JSON.stringify([reads.key, shape]), result.runId);
-  }, [kept, model, line.error, reads.key, result.runId, shape]);
   const ended = readingEnded(line.error);
   const clicksEnd = useClicksEnd(source, result, ended);
   const { box, onPointerDownCapture, place } = useClickPlace();
@@ -118,7 +118,7 @@ function PivotGrid({
     onRender,
     click(event) {
       if (!onClick || ended) return;
-      const click = remotePivotClick(model, source, drawing, event);
+      const click = remotePivotClick(model, drawing, event);
       if (!click) return;
       const reported = clickEvent(
         "cell",

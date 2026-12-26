@@ -136,6 +136,9 @@ export const SNOWFLAKE: EngineDescriptor = {
   schema: OWN_SCHEMA,
   instances: [{ name: "snowflake", open }],
   keys: {
+    blankCalendar:
+      "Snowflake recommends years up to 9999 and does not say how far past them a column reaches: a bound at the end of a result's calendar is one it may refuse, so none is written",
+    blankEpoch: [8_700_000_000_000, 8_700_000_000_000_000],
     catalog: async (_engine, table) => declared.get(table) ?? [],
     spellings: [
       ["integer", "integer", "NUMBER(10,0)", "NUMBER(38, 0)"],

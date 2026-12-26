@@ -1,5 +1,6 @@
 import { sqlCompletion, sqlName } from "@novi/query";
 import { describe, expect, it } from "vitest";
+import { postgres } from "../src/index.ts";
 import { REGISTERED } from "./engines/index.ts";
 
 describe.each(REGISTERED)("catalog completion in $id", ({ dialect }) => {
@@ -50,4 +51,19 @@ describe.each(REGISTERED)("catalog completion in $id", ({ dialect }) => {
       folds === "exact" ? null : bare("d"),
     );
   });
+});
+
+it("reads a schema by its catalog and its own name where schemas are kept in catalogs", () => {
+  const syntax = { ...postgres.syntax, catalogs: true };
+  const at = (sql: string) => sqlCompletion(sql, sql.length, syntax);
+  expect(at("select * from main.sales.")).toMatchObject({ relation: true, schema: "main.sales" });
+  expect(at("select * from main.sales.orders o join main.hr.people on o.")?.table).toEqual({
+    schema: "main.sales",
+    name: "orders",
+  });
+  expect(at("select main.sales.orders.")?.table).toEqual({ schema: "main.sales", name: "orders" });
+  expect(at("select * from a.b.c.")).toBeUndefined();
+  expect(at("select * from sales.orders, main.sales.orders o where o.")?.reads).toEqual([
+    { schema: "sales", name: "orders" },
+  ]);
 });

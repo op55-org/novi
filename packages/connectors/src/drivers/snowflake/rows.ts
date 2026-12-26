@@ -1,6 +1,6 @@
 import { deserialize, serialize } from "node:v8";
 import { NoviError } from "@novi/core";
-import { BATCH_BYTES, type ByteMeter, droppedRow } from "../../batch-bytes.ts";
+import { BATCH_BYTES, type ByteMeter, droppedRow, isOversize } from "../../batch-bytes.ts";
 import { NO_ROOM, TOO_LONG } from "../../lines.ts";
 import type { RunRoom } from "../../room.ts";
 import type { DriverValue, ReadAhead, RunColumn, RunEnd } from "../../types.ts";
@@ -135,9 +135,6 @@ export class PartitionRows {
     this.#batches = [];
   }
 }
-
-const isOversize = (value: DriverValue): boolean =>
-  typeof value === "object" && value !== null && "oversize" in value;
 
 const tooMuchAtOnce = (): NoviError =>
   new NoviError(

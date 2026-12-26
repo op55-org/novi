@@ -74,12 +74,15 @@ export function syncedDriver(kind: SyncedKind): Driver {
   return {
     id: kind.id,
     displayName: kind.displayName,
+    experimental: kind.experimental,
     form: kind.form,
     // The copy's tables live in one schema, which people need not see.
     capabilities: { ...duckdb.capabilities, schemas: false },
     // Each server reads the copy on its own disk.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
     statementLimitPerServer: true,
+    // What reads the copy decides how its values arrive.
+    readingRevision: duckdb.readingRevision,
     async connect(config, context) {
       const synced = context.synced;
       if (synced === undefined) {

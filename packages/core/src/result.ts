@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { temporalStorageSchema } from "./metadata.ts";
 import { viewWindowEventSchema } from "./reading.ts";
 import {
   type BaseType,
@@ -88,6 +89,25 @@ export const queryColumnSchema = z.object({
   display: fieldDisplaySchema.optional(),
   /** A formula chosen by the author, distinct from a raw output of unknown type. */
   calculated: z.literal(true).optional(),
+  /** Which reading of a transferred time preserves its original key. */
+  keyReading: z.string().optional(),
+  /** Evidence about the stored representation from the source of a loaded input. */
+  keyForm: z
+    .object({
+      storage: temporalStorageSchema.optional(),
+      spelling: z.string().optional(),
+      /** No value was loaded, so none of its spelling is known. */
+      empty: z.literal(true).optional(),
+      lost: z.literal(true).optional(),
+    })
+    .optional(),
+  /** The combining engine groups this loaded column by exact equality. */
+  exactGrouping: z.literal(true).optional(),
+  /**
+   * Set on a SQL question's column of `unknown` type whose values were of more
+   * than one kind. Without it, none was there to read a kind from.
+   */
+  mixed: z.literal(true).optional(),
   /** The type as the database names it, where known. */
   databaseType: z.string().optional(),
 });
@@ -96,12 +116,26 @@ export type QueryColumn = z.infer<typeof queryColumnSchema>;
 /** A column of a result: its description, and how its values travel. */
 export const resultColumnSchema = queryColumnSchema.extend({
   encoding: columnEncodingSchema,
-  /** Set when a number lost precision on the way (more digits than a double holds). */
+  /**
+   * Set when a value could not be held exactly: a number with more digits
+   * than a double holds, or a value that could not be read (`unread`).
+   */
   lossy: z.boolean().optional(),
+  /**
+   * Set beside `lossy` when a value could not be read as the column's type
+   * and arrived as null, as text in a column of numbers.
+   */
+  unread: z.boolean().optional(),
   /** Set when not-a-number or infinite values were replaced by null. */
   nonFinite: z.boolean().optional(),
 });
 export type ResultColumn = z.infer<typeof resultColumnSchema>;
+
+/** What a result's column is, without how the values of this one answer travelled. */
+export function asQueryColumn(column: ResultColumn): QueryColumn {
+  const { encoding: _e, lossy: _l, unread: _u, nonFinite: _n, ...described } = column;
+  return described;
+}
 
 /**
  * What the compiler promises about a column of a statement it wrote, so that
@@ -117,7 +151,27 @@ export type ResultColumn = z.infer<typeof resultColumnSchema>;
  */
 export interface ColumnDecoding {
   baseType: BaseType;
+  /** A check of an input key. Its name and position are part of the statement cache key. */
+  transferCheck?: string;
   time?: "instant" | "report-local" | "source-local" | "date" | undefined;
+}
+
+/** A named test on the values handed over by the source, before any conversion. */
+export interface TransferCheck {
+  /** A source can return a lossless reading tied to one spelling. The
+   * spelling must agree throughout a column and across both inputs. */
+  accepts(
+    value: unknown,
+    sourceZone: string,
+  ): boolean | { value: string | number; spelling: string };
+  /**
+   * What the check's own statement adds to each text to carry its evidence:
+   * the most UTF-8 bytes it adds to one, and how to take them off again
+   * before the text is loaded. It is Novi's and not the person's, so it is
+   * never charged to a limit a person set; the driver is given room for it
+   * apart.
+   */
+  marker?: { bytes: number; remove(text: string): string };
 }
 
 export const columnDataSchema = z.union([

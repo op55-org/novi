@@ -140,6 +140,21 @@
   gap: var(--space-2);
 }
 
+/* What is wrong with the number goes under the whole row: under the field alone it has no room. */
+.filter-relative .filter-pair {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.filter-relative .ui-number {
+  display: contents;
+}
+
+.filter-relative .ui-number__problem {
+  grid-column: 1 / -1;
+  order: 1;
+}
+
 @media (pointer: coarse) {
   .filter-values__chip,
   .filter-values__chip button,

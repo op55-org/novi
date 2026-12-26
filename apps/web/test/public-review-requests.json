@@ -1,0 +1,7 @@
+[
+  { "values": {}, "status": 400 },
+  { "values": { "region": [] }, "status": 400 },
+  { "values": { "region": "  " }, "status": 400 },
+  { "values": { "region": "North", "extra": "South" }, "status": 409 },
+  { "values": { "region": "North" }, "status": 200, "afterRevert": 200 }
+]

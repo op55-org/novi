@@ -14,6 +14,7 @@ import type { Compiled, Dialect, FunctionWriter, StoredText, TextMatch } from ".
 import { join, numberOutOfRange, raw, type Sql, sql, word } from "../sql.ts";
 import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
 import {
+  calendarPresent,
   dateTrunc,
   doubleDivide,
   doubleQuotient,
@@ -452,6 +453,7 @@ export const redshift: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    readableWithinCalendar: true,
     // Every TIMESTAMP and TIMESTAMPTZ holds microseconds.
     finerThanMilliseconds: () => true,
     storedInstant: null,
@@ -514,16 +516,22 @@ export const redshift: Dialect = {
       : plainOutput(redshift, value),
   limit: limitClause,
   offset: offsetClause,
+  keyPresent: calendarPresent,
   keyTypes: [
-    { baseType: "integer", pattern: "smallint|integer|bigint|int[248]", group: "whole" },
+    {
+      baseType: "integer",
+      keepsKeyOnTransfer: true,
+      pattern: "smallint|integer|bigint|int[248]",
+      group: "whole",
+    },
     {
       baseType: "decimal",
       pattern: "(?:numeric|decimal)\\(\\d+,\\s*\\d+\\)",
       group: "same",
       identical: true,
     },
-    { baseType: "boolean", pattern: "boolean|bool", group: "flag" },
-    { baseType: "date", pattern: "date", group: "day" },
+    { baseType: "boolean", keepsKeyOnTransfer: true, pattern: "boolean|bool", group: "flag" },
+    { baseType: "date", keepsKeyOnTransfer: true, pattern: "date", group: "day" },
     {
       baseType: "datetime",
       pattern: "timestamp|timestamp without time zone",

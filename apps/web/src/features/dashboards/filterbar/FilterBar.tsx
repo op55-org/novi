@@ -1,6 +1,6 @@
 import "./filterbar.css";
 import type { Parameter, ParameterValue, ParameterValues } from "@novi/core";
-import { hasValue, sameExpr } from "@novi/query";
+import { hasValue, parameterValuesFor } from "@novi/query";
 import {
   ChevronDown,
   ChevronLeft,
@@ -28,9 +28,13 @@ import { valueWords } from "./words.ts";
 
 export interface FilterBarProps {
   parameters: readonly Parameter[];
-  /** The values the address sets, by parameter id. */
+  /** The values given, by parameter id: null for a filter cleared, none for one left at its default. */
   values: ParameterValues;
-  /** Sets a filter's value; undefined puts back its default. */
+  /**
+   * Sets a filter's value, or null where the person cleared it; undefined
+   * for its default. Keep the two apart: a card's SQL may have a default of
+   * its own, which stands for a filter left alone and not for one cleared.
+   */
   onChange: (parameter: Parameter, value: ParameterValue | undefined) => void;
   onReset: () => void;
   sourceFor: (parameter: Parameter) => ValuesSource | null;
@@ -59,7 +63,7 @@ export function FilterBar(props: FilterBarProps) {
   const changed = parameters.some(
     (parameter) =>
       Object.hasOwn(values, parameter.id) &&
-      !sameExpr(values[parameter.id], parameter.default ?? null),
+      applied(parameter, values[parameter.id] ?? null) !== undefined,
   );
   if (parameters.length === 0 && !editing) return null;
 
@@ -93,6 +97,12 @@ export function FilterBar(props: FilterBarProps) {
     </div>
   );
 }
+
+/**
+ * What a control's draft belongs to: the filter as it is defined. A dashboard read again may hold
+ * another filter under the same id, and a value chosen for the one is none for the other.
+ */
+const draftOf = (parameter: Parameter) => JSON.stringify(parameter);
 
 /** One filter in the bar: its name and value; its control in a popover. */
 function FilterChip({
@@ -147,6 +157,7 @@ function FilterChip({
       <PopoverTrigger asChild>{chip}</PopoverTrigger>
       <PopoverContent className="dash-filter__popover" aria-label={parameter.name}>
         <FilterControl
+          key={draftOf(parameter)}
           parameter={parameter}
           value={value}
           source={sourceFor(parameter)}
@@ -161,11 +172,13 @@ function FilterChip({
   );
 }
 
-/** What the address keeps for a value chosen: the default is left out, so the link stays short. */
+/**
+ * What is given for a filter whose control was applied: its default is left
+ * out, so a link stays short, and one cleared is always said to be.
+ */
 function applied(parameter: Parameter, value: ParameterValue): ParameterValue | undefined {
-  const fallback = parameter.default ?? null;
-  if (sameExpr(value, fallback) || (!hasValue(value) && !hasValue(fallback))) return undefined;
-  return value;
+  if (!hasValue(value)) return null;
+  return parameterValuesFor(parameter).same(value, parameter.default ?? null) ? undefined : value;
 }
 
 /** On a phone: one button for every filter, opening a sheet that lists them and shows one's control. */
@@ -193,6 +206,7 @@ function FilterSheet(props: FilterBarProps & { changed: boolean }) {
           {t("All filters")}
         </Button>
         <FilterControl
+          key={draftOf(parameter)}
           parameter={parameter}
           value={currentValue(parameter, values)}
           source={sourceFor(parameter)}

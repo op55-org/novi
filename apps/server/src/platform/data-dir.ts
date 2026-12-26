@@ -451,7 +451,7 @@ async function loadKeys(
   }
   if (await hasContent(databasePath)) {
     throw new DataDirectoryError(
-      `The data directory ${dir} holds a database but no secret key (${path}). Without the key, the secrets in the database cannot be read. Restore secret.key from the backup you made with the database, or set NOVI_SECRET_KEY to the key.`,
+      `The data directory ${dir} holds a database but no secret key (${path}). Without the key, the secrets in the database cannot be read. Restore secret.key from the backup you made with the database, or set NOVI_SECRET_KEY to the key. If the key is lost, set NOVI_SECRET_KEY to a new one (openssl rand -base64 32): the passwords of data sources, the secrets of sign-in providers, and the password of the email relay are lost with it and have to be entered again; everything else is kept.`,
     );
   }
   const key = randomBytes(32);

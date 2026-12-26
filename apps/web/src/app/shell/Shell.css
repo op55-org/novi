@@ -233,9 +233,11 @@
 
 /* -- Collections tree -------------------------------------------------------- */
 
+/* No wider than the sidebar, whatever a row says: a long name is cut, not scrolled to. */
 .app-tree,
 .app-tree ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 
@@ -418,6 +420,13 @@
 
 .app-page[data-width="narrow"] {
   max-width: calc(720px + 2 * var(--space-6));
+}
+
+/* What is on the page could not be read again: a line above all of it. */
+.app-page__unread {
+  margin: 0 0 var(--space-4);
+  color: var(--ink-2);
+  font: var(--text-small);
 }
 
 /* -- Drawer (phones) -------------------------------------------------------- */

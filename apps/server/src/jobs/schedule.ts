@@ -2,7 +2,7 @@ import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import { HISTORY_JOB, pruneHistoryOf, pruneOldHistory } from "../content/history.ts";
 import { queueDueReads, READS_JOB, refreshQuestionReads } from "../content/reads.ts";
 import { queueDueSyncs, SYNC_JOB_TIMEOUT_MS, syncDatasource } from "../datasources/sync.ts";
-import { syncCopy, tidyCopies } from "../datasources/synced.ts";
+import { maySync, showWorkingCopies, syncCopy, tidyCopies } from "../datasources/synced.ts";
 import { DB_NOW } from "../db/now.ts";
 import { dataSources, recentViews, sharedExecutions, signInTransactions } from "../db/schema.ts";
 import { pruneLinks } from "../identity/links.ts";
@@ -45,6 +45,7 @@ export function registerJobs(services: Services): void {
         // its claim: one whose job was taken from it, or that was stopped, reads and writes none.
         await syncCopy(services, id, {
           jobId: run.id,
+          holdsJob: run.holds,
           signal: run.signal,
           afterPublish: (hold) => syncDatasource(services, id, { signal: run.signal, hold }),
         });
@@ -52,8 +53,9 @@ export function registerJobs(services: Services): void {
       }
       await syncDatasource(services, id, { signal: run.signal });
     },
-    { timeoutMs: SYNC_JOB_TIMEOUT_MS },
+    { timeoutMs: SYNC_JOB_TIMEOUT_MS, mayTake: () => maySync(services) },
   );
+  services.membership?.onBeat(() => showWorkingCopies(services));
 
   services.jobs.register(HISTORY_JOB, async (payload) => {
     const { entityType, entityId } = payload;
@@ -80,7 +82,7 @@ export function registerJobs(services: Services): void {
       await pruneSessions(services);
       await pruneLinks(services);
       await pruneRateLimits(services);
-      await pruneJobs(services.db, now);
+      await pruneJobs(services.db);
       await services.db.delete(signInTransactions).where(lt(signInTransactions.expiresAt, DB_NOW));
       await services.db
         .delete(recentViews)

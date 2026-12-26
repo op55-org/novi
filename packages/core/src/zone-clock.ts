@@ -42,6 +42,8 @@ export interface ZoneClock {
   zonedParts(epochMs: number, timeZone: string): ZonedParts;
   zoneOffset(epochMs: number, timeZone: string): number;
   zonedToEpoch(parts: WallClockReading, timeZone: string): number;
+  /** First instant at or after a reading, including one the clock skips. */
+  clockStart(parts: WallClockReading, timeZone: string): number;
   /**
    * The instant at which `timeZone`'s clock reads `wall`, a reading written
    * as milliseconds from 1970 as if it were UTC's, by `zonedToEpoch`'s rule.
@@ -226,6 +228,24 @@ export function zoneClock(): ZoneClock {
 
   const zonedToEpoch = (parts: WallClockReading, timeZone: string): number =>
     fromWall(wallClock(parts), timeZone);
+
+  function clockStart(reading: WallClockReading, timeZone: string): number {
+    const at = zonedToEpoch(reading, timeZone);
+    if (timeZone === "UTC" || !Number.isFinite(at)) return at;
+    const wall = wallClock(reading);
+    if (at + zoneOffset(at, timeZone) === wall) return at;
+    // Skipped: read with the offset before the change, `at` is past it, and
+    // a day earlier the clock read less. The change is the first instant
+    // between whose reading is not below.
+    let low = at - 86_400_000;
+    let high = at;
+    while (high - low > 1) {
+      const middle = Math.floor((low + high) / 2);
+      if (middle + zoneOffset(middle, timeZone) >= wall) high = middle;
+      else low = middle;
+    }
+    return high;
+  }
 
   const fromWall = (wall: number, timeZone: string): number => {
     if (timeZone === "UTC") return wall;
@@ -429,6 +449,7 @@ export function zoneClock(): ZoneClock {
     zonedParts,
     zoneOffset,
     zonedToEpoch,
+    clockStart,
     fromWall,
     moveWall,
     isDateOnly,

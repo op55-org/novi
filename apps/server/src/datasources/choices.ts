@@ -67,7 +67,7 @@ const unknownList = () => new NoviError("invalid-request", "This form does not o
 
 /** Only a list the form actually offers can send a request, with the rest of the form still unfinished. */
 function checkList(form: FormSpec, config: FormValue, list: string, schemas?: FormList): void {
-  checkFormValue(form, config, new Set(), true);
+  checkFormValue(form, config, {}, true);
   const offered = offeredFormList(form, list, config, schemas);
   if (!offered) throw unknownList();
   if (!canListChoices(form, offered, config)) {
@@ -92,7 +92,7 @@ function forList(service: SyncedContext, request: Request): SyncedContext {
 async function prepare(services: Services, { owner, settings, list }: Input) {
   const saved = owner.saved;
   if (owner.kind === "provider") {
-    const kind = services.signIn.redirect(owner.type);
+    const kind = services.signIn.kind(owner.type);
     const read = kind?.listChoices;
     if (!kind || !read) throw unknownList();
     const config = { ...settings };

@@ -406,6 +406,8 @@ function annotationWords(drawing: Extract<Drawing, { kind: "chart" }>): Set<stri
       if (typeof label.text === "string") out.add(label.text.trim());
     }
   }
+  // A line drawn by the chart itself says what is written on it.
+  for (const line of drawing.lines ?? []) if (line.label !== "") out.add(line.label.trim());
   return out;
 }
 

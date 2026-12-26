@@ -1,6 +1,6 @@
 import { newId } from "@novi/core";
 import { Copy, Link2, Pencil, Trash2 } from "lucide-react";
-import { type FormEvent, memo, useCallback, useState } from "react";
+import { type FormEvent, memo, useCallback, useEffect, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -65,7 +65,12 @@ function editMenu(
 export const TextCard = memo(function TextCard({ card, editing, onPlace }: ContentProps<TextData>) {
   const dashboard = useDashboard();
   const { dispatch } = dashboard;
-  const [writing, setWriting] = useState(card.text === "");
+  const [writing, setWriting] = useState(card.text === "" || dashboard.writing.has(card.id));
+  useEffect(() => {
+    if (!writing) return;
+    dashboard.writing.add(card.id);
+    return () => void dashboard.writing.delete(card.id);
+  }, [writing, card.id, dashboard.writing]);
   const [view, setView] = useState<"write" | "preview">("write");
   const place = useCallback((box: Box) => onPlace(card.id, box), [onPlace, card.id]);
   const open = editing && writing;

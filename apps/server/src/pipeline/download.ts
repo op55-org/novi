@@ -1,5 +1,7 @@
-import { binaryText, type DriverValue } from "@novi/connectors";
+import { binaryText, type DriverValue, valueBytes } from "@novi/connectors";
 import {
+  DOWNLOAD_ID_HEADER,
+  type DownloadCut,
   type DownloadFormat,
   NoviError,
   type ParameterValues,
@@ -43,6 +45,14 @@ import { bytePieces, QUEUE_BYTES } from "./stream.ts";
  *   as an input is kept (`openCombined`), counted against the server's
  *   result memory as the person's, so it holds no place to combine while
  *   it is written.
+ * - **An outcome.** A file that ends at a limit is a valid file of the
+ *   first rows, and nothing in it says so: it holds rows only. Its
+ *   response names the download (`DOWNLOAD_ID_HEADER`), and how it ended
+ *   is recorded with its run before the file ends or breaks, on whichever
+ *   server wrote it. Whoever has read to that point can then ask any
+ *   server whether it is all of the answer, or why it broke
+ *   (`access/downloads.ts`). A report has nobody to ask, so its file is
+ *   refused instead.
  * - **Exact values.** Values are written as the data source gave them:
  *   numbers sent as digits stay digits (never rounded through a double),
  *   text as it is, a time sent as text as written. A time sent as a number
@@ -173,6 +183,20 @@ const outOfTime = () =>
     "The download took longer than allowed and was stopped before its file was whole. Download fewer rows, or ask an administrator to raise the time limit for downloads.",
   );
 
+/** Whether a driver kept a value of `row` out for its size: the rows end before it. */
+const keptOut = (row: readonly DriverValue[]): boolean =>
+  row.some((value) => typeof value === "object" && value !== null && "oversize" in value);
+
+/**
+ * What cut a file before `row`, of which the driver kept a value out: the
+ * row is past what one may hold, or else what the download may still read
+ * ran out in it.
+ */
+function cutBefore(row: readonly DriverValue[], maxRowBytes: number): DownloadCut {
+  const bytes = row.reduce<number>((sum, value) => sum + valueBytes(value), 0);
+  return bytes > maxRowBytes ? "value" : "bytes";
+}
+
 /**
  * The response for a download whose statement is running: the file,
  * written as the client reads it, a piece of at most `PIECE_BYTES` at a
@@ -180,7 +204,8 @@ const outOfTime = () =>
  * row's size). It ends at its time limit (`OpenDownload.deadline`) unless
  * its client has read its last byte by then: the file is closed only once
  * nothing of it waits to be read, and until then the limit breaks it as a
- * stall does.
+ * stall does. How it ended is recorded before it is closed or broken, so
+ * its reader can ask at once.
  */
 function fileResponse(
   env: RunEnvironment,
@@ -193,6 +218,8 @@ function fileResponse(
   const { logger, pipeline } = env.services;
   const signal = AbortSignal.any([env.signal, pipeline.lifetime]);
   let rows = 0;
+  /** The limit that ended the file before its answer's last row. */
+  let cut: DownloadCut | null = null;
   let stall: NodeJS.Timeout | undefined;
   let limit: NodeJS.Timeout | undefined;
   /** Every row the file holds is read from the data source: its place is given back. */
@@ -213,33 +240,42 @@ function fileResponse(
     void batches.return?.().catch(() => undefined);
     download.release();
   };
-  /** Ends the download once, with `error` unless its client read it whole: the run is recorded. */
-  const end = (error?: unknown) => {
+  /**
+   * Ends the download once, with `error` unless its client read it whole.
+   * Settles, and never rejects, once the run is recorded or could not be.
+   */
+  const end = async (error?: unknown): Promise<void> => {
     if (ended) return;
     ended = true;
     signal.removeEventListener("abort", cancelled);
     clearTimeout(stall);
     clearTimeout(limit);
     release(false);
-    download.finish(rows, error).catch((failure: unknown) => {
+    try {
+      await download.finish(rows, error, error === undefined ? cut : null);
+    } catch (failure) {
       logger.warn("Ending a download failed.", { error: failure });
-    });
+    }
   };
-  let fail: (error: NoviError) => void = (error) => end(error);
+  /** Ends the download with `error`, and only then breaks its file, so it is never taken for whole. */
+  const breakOff = async (
+    controller: ReadableStreamDefaultController<Uint8Array>,
+    error: unknown,
+  ): Promise<void> => {
+    if (ended) return;
+    await end(error);
+    try {
+      controller.error(error);
+    } catch {
+      // Its reader has left meanwhile.
+    }
+  };
+  let fail: (error: NoviError) => void = (error) => void end(error);
   const cancelled = () => fail(new NoviError("query-cancelled", "The download was cancelled."));
   const body = new ReadableStream<Uint8Array>(
     {
       start(controller) {
-        // Broken, as a stalled one is, so the file is never taken for whole.
-        fail = (error) => {
-          if (ended) return;
-          try {
-            controller.error(error);
-          } catch {
-            // Already closed.
-          }
-          end(error);
-        };
+        fail = (error) => void breakOff(controller, error);
         // A paused reader may never pull again after the server stops.
         if (signal.aborted) return cancelled();
         signal.addEventListener("abort", cancelled, { once: true });
@@ -264,33 +300,29 @@ function fileResponse(
             if (written) {
               // Closed once the client has read what waited: its last byte is taken.
               if ((controller.desiredSize ?? 0) >= QUEUE_BYTES) {
+                await end();
                 controller.close();
-                end();
               }
               return;
             }
             const next = await batches.next();
             if (ended) return;
             let text = "";
-            let full = next.done === true;
             if (next.done) {
               // Rows the driver says were cut end the file at a limit, as Novi's own do.
               release(next.value.complete);
+              if (!next.value.complete) cut = next.value.cut === "rows" ? "rows" : "bytes";
             } else {
               for (const row of next.value) {
-                const oversize = row.some(
-                  (value) => typeof value === "object" && value !== null && "oversize" in value,
-                );
-                if (rows >= maxRows || oversize) {
-                  full = true;
-                  break;
-                }
+                if (rows >= maxRows) cut = "rows";
+                else if (keptOut(row)) cut = cutBefore(row, pipeline.limits.downloadMaxRowBytes);
+                if (cut !== null) break;
                 text += format.row(row, columns);
                 rows++;
               }
             }
-            if (full) {
-              if (env.scope.checker.report && !(next.done && next.value.complete))
+            if (next.done || cut !== null) {
+              if (env.scope.checker.report && cut !== null)
                 throw new NoviError(
                   "query-too-large",
                   "The whole CSV exceeds a download limit. Choose fewer rows.",
@@ -305,16 +337,11 @@ function fileResponse(
             stall = setTimeout(() => fail(stalled()), pipeline.limits.stallMs);
           }
         } catch (error) {
-          try {
-            controller.error(error);
-          } catch {
-            // Already closed.
-          }
-          end(error);
+          await breakOff(controller, error);
         }
       },
       cancel() {
-        end(new NoviError("query-cancelled", "The download was cancelled."));
+        void end(new NoviError("query-cancelled", "The download was cancelled."));
       },
     },
     { highWaterMark: QUEUE_BYTES, size: (chunk) => chunk.byteLength },
@@ -324,6 +351,7 @@ function fileResponse(
     headers: {
       "content-type": format.contentType,
       "content-disposition": attachment(name, format.extension),
+      [DOWNLOAD_ID_HEADER]: download.id,
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
     },

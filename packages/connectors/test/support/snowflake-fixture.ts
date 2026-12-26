@@ -343,6 +343,9 @@ export function fixtureScript(database: string): Script {
         ],
       };
     }
+    if (/^SELECT CAST\(\? AS VARCHAR\) AS code$/.test(statement)) {
+      return { columns: [text("CODE")], rows: [[bindings[0]?.value ?? null]] };
+    }
     if (/^SELECT created_at FROM orders$/.test(statement)) {
       return {
         columns: [{ name: "CREATED_AT", type: "TIMESTAMP_NTZ", scale: 9 }],
@@ -360,6 +363,13 @@ export function fixtureScript(database: string): Script {
           (each) => [each],
         ),
       };
+    }
+    if (/^SELECT id FROM customers WHERE name = CAST\(\? AS VARCHAR\)$/.test(statement)) {
+      const at = CUSTOMERS.indexOf(bindings[0]?.value ?? "");
+      return { columns: [whole("ID")], rows: at < 0 ? [] : [[String(at + 1)]] };
+    }
+    if (/^SELECT id FROM customers WHERE id = 1$/.test(statement)) {
+      return { columns: [whole("ID")], rows: [["1"]] };
     }
     const one = /^SELECT (\d+)(?: AS (\w+))?$/.exec(statement);
     if (one !== null) {

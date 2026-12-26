@@ -289,6 +289,72 @@ describe("resolveFile with a root inside a denied directory", () => {
   });
 });
 
+describe("resolveFile with private directories", () => {
+  const base = mkdtempSync(join(tmpdir(), "novi-context-private-"));
+  const data = join(base, "novi");
+  const files = join(data, "files");
+  const copies = join(base, "shared", "synced");
+  const source = join(copies, "0193b000-0000-7000-8000-000000000001");
+  for (const folder of [source, files, join(files, "copies"), join(data, "exports")]) {
+    mkdirSync(folder, { recursive: true });
+  }
+  for (const file of [
+    join(source, "copy.duckdb"),
+    join(files, "sample.sqlite"),
+    join(files, "copies", "copy.duckdb"),
+    join(data, "exports", "sales.db"),
+  ]) {
+    writeFileSync(file, "x");
+  }
+  symlinkSync(source, join(base, "warehouse"));
+  symlinkSync(join(base, "shared"), join(base, "moved"));
+  afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+  const code = (context: ReturnType<typeof createConnectContext>, path: string) =>
+    context.resolveFile(path).then(
+      () => "opened",
+      (error: { code: string }) => error.code,
+    );
+
+  it.each([
+    ["the folder above them", () => [base]],
+    ["them", () => [copies]],
+    ["a folder in them", () => [source]],
+    ["a folder in them and the one above", () => [base, source]],
+    ["a link to a folder in them", () => [join(base, "warehouse")]],
+  ])("opens nothing in them for a root that names %s", async (_, roots) => {
+    // Named by the operator through a link themselves.
+    const context = createConnectContext({
+      fileRoots: roots(),
+      privateDirectories: [join(base, "moved", "synced")],
+    });
+    expect(await code(context, join(source, "copy.duckdb"))).toBe("forbidden");
+    expect(await code(context, join(base, "warehouse", "copy.duckdb"))).toBe("forbidden");
+  });
+
+  it("opens the data directory's own files though they lie inside one, and nothing else there", async () => {
+    const context = createConnectContext({
+      fileRoots: [files, join(data, "exports")],
+      deniedDirectories: [data],
+      privateDirectories: [data],
+      ownFiles: files,
+    });
+    expect(await code(context, join(files, "sample.sqlite"))).toBe("opened");
+    expect(await code(context, join(data, "exports", "sales.db"))).toBe("forbidden");
+  });
+
+  it("opens nothing of one that lies inside the data directory's own files", async () => {
+    const context = createConnectContext({
+      fileRoots: [files, join(files, "copies")],
+      deniedDirectories: [data],
+      privateDirectories: [join(files, "copies")],
+      ownFiles: files,
+    });
+    expect(await code(context, join(files, "sample.sqlite"))).toBe("opened");
+    expect(await code(context, join(files, "copies", "copy.duckdb"))).toBe("forbidden");
+  });
+});
+
 describe("splitList", () => {
   it("splits on commas and drops blanks", () => {
     expect(splitList(" a, b ,,c ")).toEqual(["a", "b", "c"]);

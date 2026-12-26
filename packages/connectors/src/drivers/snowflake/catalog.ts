@@ -1,4 +1,5 @@
 import { unavailable } from "../../errors.ts";
+import { timeOfKeys } from "../../main-time.ts";
 import type {
   IntrospectedColumn,
   IntrospectedTable,
@@ -270,6 +271,7 @@ function pageOf(
         foreignKeys: [],
         partitionKey: [],
         sortKey: [],
+        mainTime: null,
         unread,
       };
     }
@@ -279,6 +281,7 @@ function pageOf(
     const own = (columns.get(name) ?? []).map((column, position) =>
       columnOf(column, position, primary?.has(column.name ?? "") === true, enforced),
     );
+    const sortKey = clusteredBy(row.clustering ?? null, new Set(own.map((column) => column.name)));
     const count = Number(row.rows);
     return {
       schema,
@@ -294,7 +297,8 @@ function pageOf(
       })),
       // Snowflake divides every table into micro-partitions by itself, by no column of the table.
       partitionKey: [],
-      sortKey: clusteredBy(row.clustering ?? null, new Set(own.map((column) => column.name))),
+      sortKey,
+      mainTime: timeOfKeys(own, sortKey),
     };
   });
 }

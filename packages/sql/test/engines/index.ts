@@ -1,4 +1,6 @@
+import { ATHENA } from "./athena.ts";
 import { CLICKHOUSE } from "./clickhouse.ts";
+import { DATABRICKS } from "./databricks.ts";
 import type { EngineDescriptor } from "./descriptor.ts";
 import { DUCKDB } from "./duckdb.ts";
 import { EXAMPLE } from "./example.ts";
@@ -9,6 +11,7 @@ import { POSTGRES } from "./postgres.ts";
 import { REDSHIFT } from "./redshift.ts";
 import { SNOWFLAKE } from "./snowflake.ts";
 import { SQLITE } from "./sqlite.ts";
+import { TRINO } from "./trino.ts";
 
 /**
  * The engines the server registers, as the compiler's tests run on them:
@@ -25,6 +28,9 @@ export const REGISTERED: readonly EngineDescriptor[] = [
   MYSQL,
   INFLUXDB,
   SNOWFLAKE,
+  DATABRICKS,
+  TRINO,
+  ATHENA,
 ];
 
 /** Engines written in the tests from the package's entry point alone (`test/example/`). */
