@@ -1,8 +1,8 @@
 import dgram from "node:dgram";
 import dns from "node:dns";
 import { Socket } from "node:net";
-import type { FormValue } from "@novi/core";
-import { afterEach, expect, it, vi } from "vitest";
+import type { FormValue, NoviError } from "@novi/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ConnectContext, type StopOutcome, sqlserverDriver } from "../src/index.ts";
 import {
   conformanceAnswers,
