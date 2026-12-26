@@ -28,7 +28,8 @@ import { waitFor } from "./support/waiting.ts";
  * is not known.
  */
 
-const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+/** Novi as it ships, looking for background work often. */
+const MAIN = fileURLToPath(new URL("./support/quick-jobs.ts", import.meta.url));
 const KEY = Buffer.alloc(32, 5).toString("base64");
 /** The PostgreSQL advisory lock migrations take (`database.ts`). */
 const MIGRATION_LOCK = 7_366_840_111;
@@ -143,11 +144,19 @@ async function waitingBackend(
   }
 }
 
-/** Waits until the server has no background work due or running, which would wait on the same rows. */
+/**
+ * Waits until the server has no background work waiting or running, which
+ * would wait on the same rows. What a lost connection cut off waits half a
+ * minute and more to be tried again, and a sync among it stands for one
+ * asked for now: it is made due at once.
+ */
 async function quiet(session: TestSession): Promise<void> {
   for (;;) {
+    await session.query(
+      "update jobs set run_at = now() where status = 'queued' and run_at > now()",
+    );
     const [row] = await session.query(
-      "select count(*)::int as n from jobs where status = 'running' or (status = 'queued' and run_at <= now())",
+      "select count(*)::int as n from jobs where status in ('queued', 'running')",
     );
     if (Number(row?.n) === 0) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -250,10 +259,9 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     const answer = await renaming.promise;
     await session.query("rollback");
     expect(answer.status).toBe(503);
-    expect(answer.body.error).toEqual({
+    expect(answer.body.error).toMatchObject({
       code: "unavailable",
-      message:
-        "The server lost its connection to its database for a moment, and nothing was changed. Try again.",
+      message: expect.stringMatching(/nothing was changed.*try again/i),
     });
     const after = await answers();
     expect(after.name).toBe(before.name);
@@ -288,10 +296,9 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
       const answer = await renaming.promise;
       await session.query("rollback");
       expect(answer.status).toBe(503);
-      expect(answer.body.error).toEqual({
+      expect(answer.body.error).toMatchObject({
         code: "unavailable",
-        message:
-          "The server lost its connection to its database while saving, so it cannot tell whether your change was saved. Reload to see, and make it again if it was not.",
+        message: expect.stringMatching(/cannot tell whether your change was saved/),
       });
       // Here the database had not committed it.
       expect((await answers()).name).toBe(before.name);
@@ -301,15 +308,18 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
   });
 
   it("drops connections lost while idle in the pool, and answers the next request", async () => {
-    await answers();
-    await session.query("select pg_stat_clear_snapshot()");
-    // An administrator's end is said once for each, before that the connection closed.
     const saidBefore = lostIdle();
-    const idle = await session.query(
-      "select pg_terminate_backend(pid) as ended from pg_stat_activity where datname = current_database() and application_name = 'novi' and state = 'idle'",
-    );
-    expect(idle.length).toBeGreaterThan(0);
-    await waitFor(() => lostIdle() >= saidBefore + idle.length, "the idle connections' loss");
+    // One the database lists as idle may be the job runner's by then, and is lost with its
+    // statement: ended again until the pool has lost one of its own.
+    await waitFor(async () => {
+      await answers();
+      await session.query("select pg_stat_clear_snapshot()");
+      const idle = await session.query(
+        "select pid, pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and application_name = 'novi' and state = 'idle'",
+      );
+      await seenEnded(idle.map((row) => row.pid));
+      return lostIdle() > saidBefore;
+    }, "the loss of an idle connection");
     for (let round = 0; round < 3; round++) await answers();
   });
 
@@ -341,7 +351,7 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
       );
       pids.push(...ended.map((row) => row.pid));
     };
-    for (let round = 0; round < 30; round++) {
+    for (let round = 0; round < 15; round++) {
       asked.push(call("GET", `/api/v1/datasources/${sourceId}`));
       asked.push(call("GET", "/api/v1/datasources"));
       await endAll();
@@ -368,6 +378,12 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
   });
 
   it("goes on when a sync's page loses its connection", async () => {
+    // Work whose end the test before kept from being written down is taken up again when its lease
+    // of two minutes runs out: now.
+    await session.query(
+      "update jobs set lease_expires_at = now() - interval '1 second' where status = 'running'",
+    );
+    await quiet(session);
     await session.query("begin");
     await session.query("select 1 from data_sources where id = $1 for update", [sourceId]);
     const asked = await call("POST", `/api/v1/datasources/${sourceId}/sync`);

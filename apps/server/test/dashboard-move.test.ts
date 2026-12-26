@@ -1,7 +1,6 @@
 import { collectionRoutes, dashboardRoutes, newId, questionRoutes } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { documentOf } from "./support/dashboards.ts";
-import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { revisionOf, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -13,18 +12,14 @@ import { buildWorld, type World } from "./support/world.ts";
  * its owner can open the destination, and whether the move may take it.
  */
 
-const DATABASES = hasPostgres ? (["PGlite", "PostgreSQL"] as const) : (["PGlite"] as const);
-
-describe.each(DATABASES)("a dashboard's move, on %s", (database) => {
-  let fresh: FreshDatabase | null = null;
+describe("a dashboard's move", () => {
   let world: World;
   let eve: TestClient;
   let evePersonal: string;
   let team: string;
 
   beforeAll(async () => {
-    if (database === "PostgreSQL") fresh = await freshDatabase();
-    world = await buildWorld(fresh ? { database: await fresh.open() } : {});
+    world = await buildWorld();
     eve = await world.server.addUser(world.admin, {
       email: "eve@example.com",
       name: "Eve",
@@ -37,10 +32,7 @@ describe.each(DATABASES)("a dashboard's move, on %s", (database) => {
       })
     ).id;
   });
-  afterAll(async () => {
-    await world.server.stop();
-    await fresh?.drop();
-  });
+  afterAll(() => world?.server.stop());
 
   /** A dashboard by `client` in `collectionId` with a card for each question. */
   async function board(client: TestClient, collectionId: string, questionIds: string[]) {

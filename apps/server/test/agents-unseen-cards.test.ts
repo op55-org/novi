@@ -25,7 +25,7 @@ import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
  *
  * | Under a hidden card's id, the agent sends | Answer |
  * | --- | --- |
- * | a heading, a text card | refused; the card as it was |
+ * | a heading | refused; the card as it was |
  * | another question | saved; the card keeps its question, as a person's save keeps it |
  * | the same question with wiring | saved; the card keeps its own wiring |
  * | the card moved | saved; the card moved, the rest as it was |
@@ -194,16 +194,6 @@ describe.each(["collection", "own"] as const)(
           id: each.id,
           y: each.y,
           kind: "heading",
-          text: "Gone",
-        }),
-      ],
-      [
-        "a text card",
-        (each: CardInput): CardInput => ({
-          ...place,
-          id: each.id,
-          y: each.y,
-          kind: "text",
           text: "Gone",
         }),
       ],

@@ -58,7 +58,7 @@ beforeAll(async () => {
   await pglite.exec(
     `CREATE TABLE visits (id integer, seen_at timestamptz); INSERT INTO visits VALUES ${values("+00")};`,
   );
-}, 120_000);
+});
 afterAll(async () => {
   await pglite?.close();
   await world?.stop();

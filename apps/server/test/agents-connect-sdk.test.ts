@@ -13,7 +13,6 @@ import {
   CALLBACK,
   createConnectServer,
   get,
-  pageRequest,
   post,
   RESOURCE,
   SITE,
@@ -123,7 +122,8 @@ const WAYS: [string, () => Promise<Kept>][] = [
 ];
 
 describe.each(MODES)("the maintained client, speaking %s", (mode) => {
-  it.each(WAYS)(
+  // The ways differ in who the app says it is, which how it speaks has no part in.
+  it.each(mode === "legacy" ? WAYS : WAYS.slice(1, 2))(
     "known by %s, connects by the address alone, works, refreshes, and is ended",
     async (way, known) => {
       const kept = await known();
@@ -271,15 +271,5 @@ describe("the maintained client", () => {
     } finally {
       await turnOnAgents(admin);
     }
-  });
-
-  it("finds a request it was sent with is still a question the page can read", async () => {
-    // What the address carries is what the client wrote, through the browser and back.
-    const kept = new Kept("SDK app", CALLBACK);
-    const { client, transport } = clientOf(kept, "legacy");
-    await expect(client.connect(transport)).rejects.toThrow(UnauthorizedError);
-    const request = await pageRequest(server, kept.sent?.search.slice(1) ?? "");
-    expect(Buffer.from(request.slice(2), "base64url").toString()).toBe(kept.sent?.search.slice(1));
-    await client.close();
   });
 });

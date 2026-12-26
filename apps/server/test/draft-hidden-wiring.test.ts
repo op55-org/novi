@@ -169,7 +169,7 @@ beforeAll(async () => {
       unwired: await dashboardOf(questionId, null),
     };
   }
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 /** Everything one draft run answers and leaves, with what differs by place alone named alike. */
@@ -325,9 +325,10 @@ describe("a stored filter, by someone who may not see every card", () => {
   ];
   /** What stays theirs: the filter asks what it asked. */
   const kept: [string, Parameter][] = [
-    ["renamed", { ...filter, name: "Filter again" }],
-    ["at another address", { ...filter, slug: "p-again" }],
-    ["needing a value, with a default", { ...filter, required: true, default: "Pro" }],
+    [
+      "renamed, at another address, and needing a value, with a default",
+      { ...filter, name: "Filter again", slug: "p-again", required: true, default: "Pro" },
+    ],
     // A list of its own asks a column for nothing, as a free-form input does not.
     [
       "listing values of its own",

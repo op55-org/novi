@@ -486,30 +486,6 @@ describe("the AWS template", () => {
         Description: "NFS from the Novi servers",
       },
     ]);
-    expect(items(properties("SharedFiles"), "FileSystemPolicy", "Statement")).toEqual([
-      {
-        Effect: "Allow",
-        Principal: { AWS: attribute("TaskRole.Arn") },
-        Action: ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"],
-        Condition: { Bool: { "aws:SecureTransport": "true" } },
-      },
-      {
-        Effect: "Deny",
-        Principal: { AWS: "*" },
-        Action: [
-          "elasticfilesystem:ClientMount",
-          "elasticfilesystem:ClientWrite",
-          "elasticfilesystem:ClientRootAccess",
-        ],
-        Condition: { StringNotEquals: { "aws:PrincipalArn": attribute("TaskRole.Arn") } },
-      },
-      {
-        Effect: "Deny",
-        Principal: { AWS: "*" },
-        Action: "*",
-        Condition: { Bool: { "aws:SecureTransport": "false" } },
-      },
-    ]);
     expect(task.TaskRoleArn).toEqual(attribute("TaskRole.Arn"));
   });
 

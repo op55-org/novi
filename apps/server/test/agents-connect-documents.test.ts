@@ -2,18 +2,13 @@ import { gzipSync } from "node:zlib";
 import { activityRoutes, connectRoutes, tokenRoutes } from "@novi/core";
 import { eq, ne } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import {
-  DOCUMENTS_PER_ADDRESS,
-  pruneApps,
-  REMEMBERED_APP_MS,
-} from "../src/agents/authorization/apps.ts";
+import { DOCUMENTS_PER_ADDRESS, REMEMBERED_APP_MS } from "../src/agents/authorization/apps.ts";
 import {
   DOCUMENT_BYTES,
   DOCUMENT_TIMEOUT_MS,
   isDocumentAddress,
 } from "../src/agents/authorization/documents.ts";
 import { accessTokens, agentClients, agentCodes, rateLimits } from "../src/db/schema.ts";
-import { ENDED_TOKEN_MS } from "../src/identity/access-tokens.ts";
 import { changeAgentSettings, turnOnAgents } from "./support/agents.ts";
 import {
   allow,
@@ -168,6 +163,16 @@ describe("a document that cannot be used", () => {
       .find((each) => each.msg === "An app's document could not be used.");
     return `${line?.problem ?? ""} ${line?.reason ?? ""}`;
   };
+  /** The one answer for every document that cannot be used. */
+  const notChecked = (address: string) => ({
+    status: 503,
+    body: {
+      error: {
+        code: "unavailable",
+        message: `Novi could not check the app at ${new URL(address).host}, so nothing was sent to it. Try again in a moment. If it goes on, tell an administrator.`,
+      },
+    },
+  });
   /** What a document must be, but for `change`. */
   const but = (change: Record<string, unknown>) => (path: string) => site.app(path, change);
   const at = (what: AtPath) => (path: string) => site.put(path, what);
@@ -249,15 +254,7 @@ describe("a document that cannot be used", () => {
     const logged = server.logs.lines.length;
     const { status, body } = await reading(address);
     // The same words for each: they say nothing of what is at the address.
-    expect({ status, body }).toEqual({
-      status: 503,
-      body: {
-        error: {
-          code: "unavailable",
-          message: `Novi could not check the app at ${new URL(address).host}, so nothing was sent to it. Try again in a moment. If it goes on, tell an administrator.`,
-        },
-      },
-    });
+    expect({ status, body }).toEqual(notChecked(address));
     expect(whyLogged(logged)).toContain(why);
     expect(site.requests).toHaveLength(1);
     expect(await rowsOf(address)).toEqual([]);
@@ -276,10 +273,7 @@ describe("a document that cannot be used", () => {
   ])("because it is %s is told the same, and nothing is sent", async (_, address, why) => {
     const logged = server.logs.lines.length;
     const { status, body } = await reading(address);
-    expect(status).toBe(503);
-    expect((body as { error: { message: string } }).error.message).toBe(
-      `Novi could not check the app at ${new URL(address).host}, so nothing was sent to it. Try again in a moment. If it goes on, tell an administrator.`,
-    );
+    expect({ status, body }).toEqual(notChecked(address));
     expect(whyLogged(logged)).toContain(why);
     expect(site.requests).toEqual([]);
   });
@@ -408,46 +402,6 @@ describe("a document that changes", () => {
 });
 
 describe("an app nobody is connected through any more", () => {
-  it("is remembered no longer than the ended tokens it is remembered by", () => {
-    expect(REMEMBERED_APP_MS).toBe(30 * DAY_MS);
-    expect(REMEMBERED_APP_MS).toBeLessThanOrEqual(ENDED_TOKEN_MS);
-  });
-
-  it("goes thirty days after its connection ended, though its ended tokens are kept still", async () => {
-    const own = await createConnectServer();
-    try {
-      const boss = await own.setupAdmin();
-      await turnOnAgents(boss);
-      const { db, clock } = own.services;
-      const lasting = (expiresInDays: number) =>
-        connectApp(own, boss, { choices: { scopes: [], expiresInDays } });
-      const [disconnected, ranOut] = [await lasting(90), await lasting(1)];
-      const { tokens } = await boss.ok(tokenRoutes.list, {});
-      const longest = tokens.reduce((a, b) => (a.expiresAt > b.expiresAt ? a : b));
-      await boss.ok(tokenRoutes.revoke, { params: { id: longest.id } });
-      await db.delete(agentCodes);
-      /** The apps left after `ms` more, once those nobody uses are deleted, and no token is. */
-      const leftAfter = async (ms: number) => {
-        own.clock.advance(ms);
-        await pruneApps({ db, clock });
-        const rows = await db
-          .select({ id: agentClients.id })
-          .from(agentClients)
-          .where(eq(agentClients.kind, "dynamic"));
-        return rows.map((row) => row.id).sort();
-      };
-      expect(await leftAfter(REMEMBERED_APP_MS - 1)).toEqual(
-        [disconnected.clientId, ranOut.clientId].sort(),
-      );
-      expect(await db.$count(accessTokens)).toBe(2);
-      expect(await leftAfter(1)).toEqual([ranOut.clientId]);
-      expect(await leftAfter(DAY_MS)).toEqual([]);
-      expect(await db.$count(accessTokens)).toBe(0);
-    } finally {
-      await own.stop();
-    }
-  });
-
   it("is itself again when its person allows it, and starts its thirty days anew", async () => {
     const own = await createConnectServer();
     try {

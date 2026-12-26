@@ -434,7 +434,7 @@ beforeAll(async () => {
     ).id;
   }
   await server.services.jobs.runDue();
-}, 300_000);
+});
 
 afterAll(async () => {
   await server?.stop();
@@ -452,15 +452,24 @@ for (const pair of PAIRS) {
       ? `a question over PostgreSQL and ${pair.name}, answered as one source answers it`
       : `PostgreSQL with ${pair.name} (skipped: ${lacking})`,
     () => {
-      it("checks each key before a server can collapse different values on transfer", async () => {
-        const from = ids[pair.name],
-          to = ids[`${pair.name}Copy`];
-        if (!from || !to) throw Error();
-        const refs = { datasourceId: from, table: "refs", schema: DATABASE },
-          dest = { datasourceId: to, table: "dest", schema: DATABASE };
-        await checkTransfer(admin, refs, dest, pair.good, ["first", "second"]);
-        await checkTransfer(admin, refs, dest, [pair.bad], null);
-      }, 180_000);
+      it.each([
+        ...pair.good.map((key) => ({ key, labels: ["first", "second"] })),
+        { key: pair.bad, labels: null },
+      ])(
+        "checks key $key before a server can collapse different values on transfer",
+        async ({ key, labels }) => {
+          const from = ids[pair.name],
+            to = ids[`${pair.name}Copy`];
+          if (!from || !to) throw Error();
+          const refs = { datasourceId: from, table: "refs", schema: DATABASE },
+            dest = { datasourceId: to, table: "dest", schema: DATABASE };
+          // The ways a question can come to such a join are one code for every engine
+          // (`transfer-keys.test.ts`): here is what each kind of column is.
+          await checkTransfer(admin, refs, dest, [key], labels, undefined, {
+            only: "direct",
+          });
+        },
+      );
       const products = (strategy: Join["strategy"], datasourceId?: string): Join => ({
         alias: "p",
         strategy,
@@ -713,7 +722,7 @@ describe.skipIf(clickhouse.url === null)(
       from = await create("Codes");
       to = await create("Labels");
       await small.services.jobs.runDue();
-    }, 300_000);
+    });
     afterAll(async () => {
       await small?.stop();
       await clickhouseAdmin(`DROP DATABASE IF EXISTS ${database}`);

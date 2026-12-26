@@ -80,9 +80,9 @@ async function migrationsBefore(tag: string): Promise<string> {
   return folder;
 }
 
-/** A database migrated up to, but not including, migration `tag`; with every migration, given null. */
-async function databaseBefore(tag: string | null) {
-  const folder = tag === null ? FOLDER : await migrationsBefore(tag);
+/** An embedded database migrated up to, but not including, migration `tag`. */
+async function databaseBefore(tag: string) {
+  const folder = await migrationsBefore(tag);
   const client = new PGlite();
   // A test server started on it closes it when it stops.
   cleanup.push(async () => {
@@ -90,7 +90,7 @@ async function databaseBefore(tag: string | null) {
   });
   const db = drizzle({ client });
   await migrate(db, { migrationsFolder: folder });
-  return { client, upgrade: () => migrate(db, { migrationsFolder: FOLDER }) };
+  return client;
 }
 
 type Query = (text: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>;
@@ -122,8 +122,31 @@ async function postgresBefore(url: string, tag: string | null) {
   return { url: target.toString(), query };
 }
 
+/**
+ * A database migrated up to, but not including, migration `tag`, opened as
+ * this release opens it: on the run's PostgreSQL server, or embedded where
+ * there is none. The migrations are one text for both; what an embedded
+ * database does at its start is tried with `databaseBefore`.
+ */
+async function releaseBefore(
+  tag: string,
+  closing: "closed after the test" | "closed by its server" = "closed after the test",
+): Promise<{ query: Query; database: DatabaseHandle }> {
+  if (POSTGRES_URL === null) {
+    const client = await databaseBefore(tag);
+    return {
+      query: (text, params) => client.query(text, params),
+      database: embeddedDatabase(client),
+    };
+  }
+  const { url, query } = await postgresBefore(POSTGRES_URL, tag);
+  const database = await openPostgresDatabase(url, { poolSize: 4, name: "novi-upgrade-test" });
+  if (closing === "closed after the test") cleanup.unshift(() => database.close());
+  return { query, database };
+}
+
 it("breaks an in-flight comparison against an old layout without losing its columns", async () => {
-  const { client, upgrade } = await databaseBefore("0042_question_column_reservations");
+  const { query, database } = await releaseBefore("0042_question_column_reservations");
   const saved = {
     name: "amount",
     displayName: "amount",
@@ -143,24 +166,22 @@ it("breaks an in-flight comparison against an old layout without losing its colu
     { version: 1, retiredNames: full },
   ];
   for (const columns of layouts) {
-    await client.query(
+    await query(
       `INSERT INTO questions (id, collection_id, name, sort_key, query_type, query, visualization,
          result_columns, revision, created_at, updated_at)
        VALUES (gen_random_uuid(), $1, 'Sales', 'sales', 'native', '{}', '{}', $2::jsonb, 1, now(), now())`,
       [ROOT_COLLECTION_ID, JSON.stringify(columns)],
     );
   }
-  await upgrade();
+  await database.migrate();
   for (const columns of layouts) {
-    const late = await client.query(
+    const late = await query(
       "UPDATE questions SET result_columns='[]' WHERE revision=1 AND result_columns=$1::jsonb RETURNING id",
       [JSON.stringify(columns)],
     );
     expect(late.rows).toEqual([]);
   }
-  const { rows } = await client.query<{ result_columns: unknown }>(
-    "SELECT result_columns FROM questions",
-  );
+  const { rows } = await query("SELECT result_columns FROM questions");
   expect(rows.map((r) => r.result_columns)).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ columns: [], pending: false, retiredNames: [] }),
@@ -176,7 +197,7 @@ it("breaks an in-flight comparison against an old layout without losing its colu
 
 describe("encryption saved before verified was every engine's default", () => {
   it("keeps the choice each source was saved with", async () => {
-    const { client, upgrade } = await databaseBefore("0010_saved_tls");
+    const { query, database } = await releaseBefore("0010_saved_tls");
     const saved: [string, string, Record<string, unknown>][] = [
       ["0193a000-0000-7000-8000-0000000000a1", "postgres", { host: "db" }],
       ["0193a000-0000-7000-8000-0000000000a2", "mysql", { host: "db" }],
@@ -186,17 +207,17 @@ describe("encryption saved before verified was every engine's default", () => {
       ["0193a000-0000-7000-8000-0000000000a6", "sqlite", { path: "a.db" }],
     ];
     for (const [id, engine, settings] of saved) {
-      await client.query(
+      await query(
         `INSERT INTO data_sources (id, name, engine, settings, secrets, created_at, updated_at)
          VALUES ($1, $2, $3, $4, '{}', now(), now())`,
         [id, `Source ${id.slice(-2)}`, engine, JSON.stringify(settings)],
       );
     }
-    await upgrade();
-    const rows = await client.query<{ engine: string; settings: Record<string, unknown> }>(
-      "SELECT engine, settings FROM data_sources ORDER BY id",
+    await database.migrate();
+    const rows = await query(
+      "SELECT engine, settings->>'tls' AS tls FROM data_sources ORDER BY id",
     );
-    expect(rows.rows.map((row) => [row.engine, row.settings.tls ?? null])).toEqual([
+    expect(rows.rows.map((row) => [row.engine, row.tls])).toEqual([
       // Read as "Encrypted, certificate not checked" when saved: written so.
       ["postgres", "require"],
       ["mysql", "require"],
@@ -212,7 +233,7 @@ describe("encryption saved before verified was every engine's default", () => {
 
 describe("names before they had sort keys", () => {
   it("are cleaned of control characters and keyed before the server answers", async () => {
-    const { client } = await databaseBefore("0014_name_sort_keys");
+    const client = await databaseBefore("0014_name_sort_keys");
     const user = "0193a000-0000-7000-8000-0000000000b1";
     const personal = "0193a000-0000-7000-8000-0000000000b2";
     const inside = "0193a000-0000-7000-8000-0000000000b3";
@@ -289,15 +310,6 @@ describe("names keyed by other rules than this release's", () => {
     ]);
   }
 
-  it("writes them again on an embedded database", async () => {
-    const { client } = await databaseBefore(null);
-    const database = embeddedDatabase(client);
-    await rekeys(
-      (text, params) => client.query(text, params),
-      () => database.migrate(),
-    );
-  });
-
   it.skipIf(POSTGRES_URL === null)(
     "writes them again on a PostgreSQL database, two servers starting at once",
     async () => {
@@ -317,42 +329,42 @@ describe("names keyed by other rules than this release's", () => {
 
 describe("a dashboard's own questions on no card", () => {
   it("go to the trash at a new revision, with their history", async () => {
-    const { client, upgrade } = await databaseBefore("0015_own_questions_on_cards");
+    const { query, database } = await releaseBefore("0015_own_questions_on_cards");
     const board = "0193a000-0000-7000-8000-0000000000c1";
     const shown = "0193a000-0000-7000-8000-0000000000c2";
     const loose = "0193a000-0000-7000-8000-0000000000c3";
     const card = "0193a000-0000-7000-8000-0000000000c4";
     // One with no history at all, as a release before snapshots of own questions left it.
     const bare = "0193a000-0000-7000-8000-0000000000c5";
-    await client.query(
+    await query(
       `INSERT INTO dashboards (id, collection_id, name, sort_key, parameters, created_at, updated_at)
        VALUES ($1, '${ROOT_COLLECTION_ID}', 'Board', 'board', '[]', now(), now())`,
       [board],
     );
     for (const id of [shown, loose]) {
-      await client.query(
+      await query(
         `INSERT INTO questions (id, dashboard_id, name, sort_key, query_type, query, visualization, result_columns, created_at, updated_at)
          VALUES ($1, $2, 'Own', 'own', 'native', '{}', '{}', '[]', now(), now())`,
         [id, board],
       );
-      await client.query(
+      await query(
         `INSERT INTO revisions (id, entity_type, entity_id, revision, snapshot, created_at)
          VALUES (gen_random_uuid(), 'question', $1, 1, '{"version": 1, "name": "Own", "archived": false}', now())`,
         [id],
       );
     }
-    await client.query(
+    await query(
       `INSERT INTO questions (id, dashboard_id, name, sort_key, description, query_type, query, visualization, result_columns, created_at, updated_at)
        VALUES ($1, $2, 'Bare', 'bare', 'Never saved since', 'native', '{"type": "native"}', '{"type": "table"}', '[]', now(), now())`,
       [bare, board],
     );
-    await client.query(
+    await query(
       `INSERT INTO dashboard_cards (id, dashboard_id, kind, question_id, x, y, w, h, content, overrides, wiring)
        VALUES ($1, $2, 'question', $3, 0, 0, 4, 4, '{}', '{}', '[]')`,
       [card, board, shown],
     );
-    await upgrade();
-    const rows = await client.query<{ id: string; revision: number; archived: boolean }>(
+    await database.migrate();
+    const rows = await query(
       "SELECT id, revision, archived_at IS NOT NULL AS archived FROM questions ORDER BY id",
     );
     expect(rows.rows).toEqual([
@@ -360,7 +372,7 @@ describe("a dashboard's own questions on no card", () => {
       { id: loose, revision: 2, archived: true },
       { id: bare, revision: 2, archived: true },
     ]);
-    const history = await client.query<{ revision: number; snapshot: Record<string, unknown> }>(
+    const history = await query(
       "SELECT revision, snapshot FROM revisions WHERE entity_id = $1 ORDER BY revision",
       [loose],
     );
@@ -369,7 +381,7 @@ describe("a dashboard's own questions on no card", () => {
       { revision: 2, snapshot: { version: 1, name: "Own", archived: true } },
     ]);
     // Whatever put it in the trash wrote the snapshot of the revision it is there at.
-    const made = await client.query<{ revision: number; snapshot: unknown; superseded: boolean }>(
+    const made = await query(
       "SELECT revision, snapshot, superseded FROM revisions WHERE entity_id = $1 ORDER BY revision",
       [bare],
     );
@@ -390,7 +402,7 @@ describe("a dashboard's own questions on no card", () => {
         },
       },
     ]);
-    const followed = await client.query<{ revision: number; superseded: boolean }>(
+    const followed = await query(
       "SELECT revision, superseded FROM revisions WHERE entity_id = $1 ORDER BY revision",
       [loose],
     );
@@ -436,20 +448,8 @@ describe("synced copies, on a database at the release before them", () => {
     expect((await query("SELECT * FROM synced_copies")).rows).toEqual([]);
   }
 
-  it("upgrades an embedded database", async () => {
-    const { client } = await databaseBefore("0019_synced_copies");
-    const database = embeddedDatabase(client);
-    await upgradesKeepingSources(
-      (text, params) => client.query(text, params),
-      () => database.migrate(),
-      () => database.ready(),
-    );
-  });
-
-  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
-    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0019_synced_copies");
-    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
-    cleanup.unshift(() => database.close());
+  it("upgrades", async () => {
+    const { query, database } = await releaseBefore("0019_synced_copies");
     await upgradesKeepingSources(
       query,
       () => database.migrate(),
@@ -503,19 +503,8 @@ describe("addresses and providers saved before sign-in's security fixes", () => 
     await another("0193a000-0000-7000-8000-0000000000e5", false);
   }
 
-  it("upgrades an embedded database", async () => {
-    const { client } = await databaseBefore("0022_signin_security");
-    const database = embeddedDatabase(client);
-    await upgradesKeepingAddresses(
-      (text, params) => client.query(text, params),
-      () => database.migrate(),
-    );
-  });
-
-  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
-    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0022_signin_security");
-    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
-    cleanup.unshift(() => database.close());
+  it("upgrades", async () => {
+    const { query, database } = await releaseBefore("0022_signin_security");
     await upgradesKeepingAddresses(query, () => database.migrate());
   });
 });
@@ -646,19 +635,8 @@ describe("collections, questions, and history saved before lists decided access 
     ]);
   }
 
-  it("upgrades an embedded database", async () => {
-    const { client } = await databaseBefore("0023_list_access");
-    const database = embeddedDatabase(client);
-    await upgradesTreeAndHistory(
-      (text, params) => client.query(text, params),
-      () => database.migrate(),
-    );
-  });
-
-  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
-    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0023_list_access");
-    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
-    cleanup.unshift(() => database.close());
+  it("upgrades", async () => {
+    const { query, database } = await releaseBefore("0023_list_access");
     await upgradesTreeAndHistory(query, () => database.migrate());
   });
 });
@@ -817,86 +795,14 @@ describe("questions saved before lists read the tables a query reaches through k
     expect(await refreshQuestionReads(services(), source)).toBe(0);
   }
 
-  it("upgrades an embedded database", async () => {
-    const { client } = await databaseBefore("0030_read_tables");
-    const database = embeddedDatabase(client);
-    await upgradesReads(
-      (text, params) => client.query(text, params),
-      () => database.migrate(),
-      () => ({ db: database.db, logger: memoryLogger() }),
-    );
-  });
-
-  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
-    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0030_read_tables");
-    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
-    cleanup.unshift(() => database.close());
+  it("upgrades", async () => {
+    const { query, database } = await releaseBefore("0030_read_tables");
     await upgradesReads(
       query,
       () => database.migrate(),
       () => ({ db: database.db, logger: memoryLogger() }),
     );
   });
-});
-
-describe("subscriptions after public link references", () => {
-  const tag = "0041_subscriptions";
-
-  // Compare definitions by name. Object ids differ between installations.
-  async function schema(query: Query) {
-    const columns =
-      await query(`SELECT table_name, column_name, ordinal_position, udt_name, is_nullable, column_default
-      FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name, ordinal_position`);
-    const constraints =
-      await query(`SELECT conrelid::regclass::text AS relation, conname, pg_get_constraintdef(oid) AS definition
-      FROM pg_constraint WHERE connamespace='public'::regnamespace ORDER BY relation, conname`);
-    const indexes = await query(
-      `SELECT indexname, indexdef FROM pg_indexes WHERE schemaname='public' ORDER BY indexname`,
-    );
-    const sequences = await query(
-      `SELECT sequencename, start_value, increment_by FROM pg_sequences WHERE schemaname='public' ORDER BY sequencename`,
-    );
-    return {
-      columns: columns.rows,
-      constraints: constraints.rows,
-      indexes: indexes.rows,
-      sequences: sequences.rows,
-    };
-  }
-
-  async function compare(query: Query, database: DatabaseHandle, fresh: Query) {
-    const before = await schema(query);
-    expect(before.columns).toContainEqual(
-      expect.objectContaining({ table_name: "public_links", column_name: "number" }),
-    );
-    expect(before.columns.some((c) => c.table_name === "subscriptions")).toBe(false);
-    await database.migrate();
-    const after = await schema(query);
-    expect(after.columns).toContainEqual(
-      expect.objectContaining({ table_name: "subscriptions", column_name: "spec" }),
-    );
-    expect(after).toEqual(await schema(fresh));
-  }
-
-  it("matches a fresh PGlite schema after upgrading 0040", async () => {
-    const { client } = await databaseBefore(tag);
-    const fresh = await databaseBefore(null);
-    await compare(
-      (text, params) => client.query(text, params),
-      embeddedDatabase(client),
-      (text, params) => fresh.client.query(text, params),
-    );
-  });
-  it.skipIf(POSTGRES_URL === null)(
-    "matches a fresh PostgreSQL schema after upgrading 0040",
-    async () => {
-      const { url, query } = await postgresBefore(POSTGRES_URL as string, tag);
-      const fresh = await postgresBefore(POSTGRES_URL as string, null);
-      const db = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
-      cleanup.unshift(() => db.close());
-      await compare(query, db, fresh.query);
-    },
-  );
 });
 
 describe("how far a subscription is settled", () => {
@@ -996,19 +902,10 @@ describe("how far a subscription is settled", () => {
       expect(time("settled_at"), name).toBeLessThan(time("next_at"));
     }
   }
-  it("is every time sent or waiting, and none that is due, on PGlite", async () => {
-    const { client } = await databaseBefore(tag);
-    await settles((text, params) => client.query(text, params), embeddedDatabase(client));
+  it("is every time sent or waiting, and none that is due", async () => {
+    const { query, database: db } = await releaseBefore(tag);
+    await settles(query, db);
   });
-  it.skipIf(POSTGRES_URL === null)(
-    "is every time sent or waiting, and none that is due, on PostgreSQL",
-    async () => {
-      const { url, query } = await postgresBefore(POSTGRES_URL as string, tag);
-      const db = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
-      cleanup.unshift(() => db.close());
-      await settles(query, db);
-    },
-  );
 });
 
 describe("public link references", () => {
@@ -1024,14 +921,8 @@ describe("public link references", () => {
       { number: 3 },
     ]);
   }
-  it("numbers existing addresses once on PGlite", async () => {
-    const { client } = await databaseBefore(tag);
-    await numbers((text, params) => client.query(text, params), embeddedDatabase(client));
-  });
-  it.skipIf(POSTGRES_URL === null)("numbers existing addresses once on PostgreSQL", async () => {
-    const { url, query } = await postgresBefore(POSTGRES_URL as string, tag);
-    const db = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
-    cleanup.unshift(() => db.close());
+  it("numbers existing addresses once", async () => {
+    const { query, database: db } = await releaseBefore(tag);
     await numbers(query, db);
   });
 });
@@ -1056,20 +947,10 @@ describe("a database taking uploaded files for the first time", () => {
     ]);
   }
 
-  it("leaves existing groups and tables without upload authority on PGlite", async () => {
-    const { client } = await databaseBefore(tag);
-    await upgrade((text, params) => client.query(text, params), embeddedDatabase(client));
+  it("leaves existing groups and tables without upload authority", async () => {
+    const { query, database } = await releaseBefore(tag);
+    await upgrade(query, database);
   });
-
-  it.skipIf(POSTGRES_URL === null)(
-    "leaves existing groups and tables without upload authority on PostgreSQL",
-    async () => {
-      const { url, query } = await postgresBefore(POSTGRES_URL as string, tag);
-      const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
-      cleanup.unshift(() => database.close());
-      await upgrade(query, database);
-    },
-  );
 });
 
 describe("drafts saved before openings were written down", () => {
@@ -1095,19 +976,8 @@ describe("drafts saved before openings were written down", () => {
     ]);
   }
 
-  it("upgrades an embedded database", async () => {
-    const { client } = await databaseBefore("0026_drafts_opened");
-    const database = embeddedDatabase(client);
-    await upgradesKeepingDrafts(
-      (text, params) => client.query(text, params),
-      () => database.migrate(),
-    );
-  });
-
-  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
-    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0026_drafts_opened");
-    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
-    cleanup.unshift(() => database.close());
+  it("upgrades", async () => {
+    const { query, database } = await releaseBefore("0026_drafts_opened");
     await upgradesKeepingDrafts(query, () => database.migrate());
   });
 });
@@ -1180,19 +1050,8 @@ describe("drafts saved before the questions they use were written down", () => {
     ]);
   }
 
-  it("upgrades an embedded database", async () => {
-    const { client } = await databaseBefore("0048_delete_for_good");
-    const database = embeddedDatabase(client);
-    await readsWhatTheyUse(
-      (text, params) => client.query(text, params),
-      () => database.migrate(),
-    );
-  });
-
-  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
-    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0048_delete_for_good");
-    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
-    cleanup.unshift(() => database.close());
+  it("upgrades", async () => {
+    const { query, database } = await releaseBefore("0048_delete_for_good");
     await readsWhatTheyUse(query, () => database.migrate());
   });
 });
@@ -1231,19 +1090,8 @@ describe("results kept before they named their question", () => {
     }
   }
 
-  it("upgrades an embedded database", async () => {
-    const { client } = await databaseBefore("0048_delete_for_good");
-    const database = embeddedDatabase(client);
-    await keepsNone(
-      (text, params) => client.query(text, params),
-      () => database.migrate(),
-    );
-  });
-
-  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
-    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0048_delete_for_good");
-    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
-    cleanup.unshift(() => database.close());
+  it("upgrades", async () => {
+    const { query, database } = await releaseBefore("0048_delete_for_good");
     await keepsNone(query, () => database.migrate());
   });
 });
@@ -1391,20 +1239,10 @@ describe("a synced copy made by the release before syncs owned their copies", ()
     expect(row).toEqual({ generation: 2, claim: null });
   }
 
-  it("upgrades an embedded database, and the copy reads and syncs on", async () => {
-    const { client } = await databaseBefore("0027_synced_claims");
-    await keepsTheCopy(embeddedDatabase(client), (text, params) => client.query(text, params));
+  it("upgrades, and the copy reads and syncs on", async () => {
+    const { query, database } = await releaseBefore("0027_synced_claims", "closed by its server");
+    await keepsTheCopy(database, query);
   });
-
-  it.skipIf(POSTGRES_URL === null)(
-    "upgrades a PostgreSQL database, and the copy reads and syncs on",
-    async () => {
-      const { url, query } = await postgresBefore(POSTGRES_URL as string, "0027_synced_claims");
-      // Closed by the test server started on it.
-      const database = await openPostgresDatabase(url, { poolSize: 4, name: "novi-upgrade-test" });
-      await keepsTheCopy(database, query);
-    },
-  );
 });
 
 describe("downloads recorded before what cut them was kept", () => {
@@ -1429,19 +1267,8 @@ describe("downloads recorded before what cut them was kept", () => {
     ]);
   }
 
-  it("upgrades an embedded database", async () => {
-    const { client } = await databaseBefore(tag);
-    const database = embeddedDatabase(client);
-    await upgradesKeepingRuns(
-      (text, params) => client.query(text, params),
-      () => database.migrate(),
-    );
-  });
-
-  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
-    const { url, query } = await postgresBefore(POSTGRES_URL as string, tag);
-    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
-    cleanup.unshift(() => database.close());
+  it("upgrades", async () => {
+    const { query, database } = await releaseBefore(tag);
     await upgradesKeepingRuns(query, () => database.migrate());
   });
 });

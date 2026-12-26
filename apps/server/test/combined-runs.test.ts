@@ -40,7 +40,7 @@ CREATE TABLE fractional_keys(id INTEGER,n INTEGER);
 INSERT INTO fractional_keys VALUES(1,2.5),(2,2);
 INSERT INTO dest VALUES(1,1,'2026-01-01 19:00:00',x'6162',9007199254740992,'Wrong'),(2,0,'2025-02-02','match',2,'Exact');`,
   });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 const customersOf = (source: "shop" | "copy", strategy: Join["strategy"] = "left"): Join => ({
@@ -461,46 +461,52 @@ describe("who may run a question over several data sources", () => {
   });
 });
 
-it("keeps a transferred integer key and refuses flags, days and text that can collapse during loading", async () => {
-  const { admin } = world.clients;
-  const save = async (name: string, query: Query) => {
-    const { id } = await admin.ok(questionRoutes.create, {
-      body: { name, query, collectionId: world.ids.shared },
+it.each([
+  ["n", "keeps", "a whole number"],
+  ["flag", "refuses", "a flag"],
+  ["d", "refuses", "a day"],
+  ["t", "refuses", "text"],
+] as const)(
+  "on %s, %s a transferred key that is %s, by whatever way its question comes",
+  async (field, does, _what) => {
+    const { admin } = world.clients;
+    const save = async (name: string, query: Query) => {
+      const { id } = await admin.ok(questionRoutes.create, {
+        body: { name, query, collectionId: world.ids.shared },
+      });
+      return { type: "question" as const, questionId: id };
+    };
+    const saved = await save("Other table", world.table("copy", "dest"));
+    // A saved SQL input has no local field to consult at edit time. Its
+    // declared storage must still be checked when the inputs are loaded.
+    const native = await save("References", {
+      type: "native",
+      version: 1,
+      language: "sql",
+      datasourceId: world.ids.shop,
+      text: "SELECT id, flag, d, t, n FROM refs",
+      tags: [],
     });
-    return { type: "question" as const, questionId: id };
-  };
-  const saved = await save("Other table", world.table("copy", "dest"));
-  // A saved SQL input has no local field to consult at edit time. Its
-  // declared storage must still be checked when the inputs are loaded.
-  const native = await save("References", {
-    type: "native",
-    version: 1,
-    language: "sql",
-    datasourceId: world.ids.shop,
-    text: "SELECT id, flag, d, t, n FROM refs",
-    tags: [],
-  });
-  await runResult(admin, runRoutes.question, { params: { id: native.questionId }, body: {} });
+    await runResult(admin, runRoutes.question, { params: { id: native.questionId }, body: {} });
 
-  const foreign = world.joined("copy", "dest");
-  const local = { type: "table" as const, schema: null, table: "dest" };
-  const join = (field: string, source: Join["source"], alias: string): Join => ({
-    strategy: "left",
-    source,
-    alias,
-    on: call("=", [col(field), col(field, { join: alias })]),
-  });
-  const query = (field: string, joins: Join[]): StructuredQuery => ({
-    ...world.table("shop", "refs"),
-    stages: [
-      {
-        fields: [col("id"), col(field), col("label", { join: "m" })],
-        joins,
-        orderBy: [{ by: col("id"), direction: "asc" }],
-      },
-    ],
-  });
-  for (const field of ["flag", "d", "t", "n"]) {
+    const foreign = world.joined("copy", "dest");
+    const local = { type: "table" as const, schema: null, table: "dest" };
+    const join = (field: string, source: Join["source"], alias: string): Join => ({
+      strategy: "left",
+      source,
+      alias,
+      on: call("=", [col(field), col(field, { join: alias })]),
+    });
+    const query = (field: string, joins: Join[]): StructuredQuery => ({
+      ...world.table("shop", "refs"),
+      stages: [
+        {
+          fields: [col("id"), col(field), col("label", { join: "m" })],
+          joins,
+          orderBy: [{ by: col("id"), direction: "asc" }],
+        },
+      ],
+    });
     const own = await runResult(admin, runRoutes.adHoc, {
       body: { query: query(field, [join(field, local, "m")]) },
     });
@@ -525,7 +531,7 @@ it("keeps a transferred integer key and refuses flags, days and text that can co
     const check = (route: string, events: Awaited<ReturnType<typeof runEvents>>) => {
       const label = `${field} ${route}`;
       const result = events.find((e) => e.type === "result");
-      if (field === "n") expect.soft(result?.result.data.at(-1), label).toEqual([null, "Exact"]);
+      if (does === "keeps") expect.soft(result?.result.data.at(-1), label).toEqual([null, "Exact"]);
       else {
         expect.soft(result?.result.data.at(-1), label).toBeUndefined();
         expect
@@ -549,8 +555,8 @@ it("keeps a transferred integer key and refuses flags, days and text that can co
         body: { fresh: true },
       }),
     );
-  }
-}, 60000);
+  },
+);
 
 it("resolves grouped keys again under the combining engine's grouping rules", async () => {
   const { admin } = world.clients;

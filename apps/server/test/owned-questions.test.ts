@@ -27,13 +27,13 @@ import { buildWorld, type World } from "./support/world.ts";
  * dashboard they are listed nowhere, and their own routes change nothing.
  */
 
-describe("the dashboard's save", () => {
-  let world: World;
-  beforeAll(async () => {
-    world = await buildWorld();
-  });
-  afterAll(() => world.server.stop());
+let world: World;
+beforeAll(async () => {
+  world = await buildWorld();
+});
+afterAll(() => world.server.stop());
 
+describe("the dashboard's save", () => {
   const board = async (name: string) =>
     world.analyst.ok(dashboardRoutes.create, {
       body: { name, collectionId: world.ids.shared },
@@ -311,12 +311,6 @@ describe("the dashboard's save", () => {
 });
 
 describe("a question of a dashboard, apart from it", () => {
-  let world: World;
-  beforeAll(async () => {
-    world = await buildWorld();
-  });
-  afterAll(() => world.server.stop());
-
   it("is listed with its dashboard alone, and opened by those who may see the dashboard", async () => {
     const board = await world.analyst.ok(dashboardRoutes.create, {
       body: { name: "Own board", collectionId: world.ids.shared },
@@ -419,12 +413,6 @@ describe("a question of a dashboard, apart from it", () => {
 });
 
 describe("a dashboard's own question its saver may not see", () => {
-  let world: World;
-  beforeAll(async () => {
-    world = await buildWorld();
-  });
-  afterAll(() => world.server.stop());
-
   it("stays as it is through their saves, and listing it answers as a question that does not exist", async () => {
     // In Sales team, which the seller may edit: an own question on hr.salaries, which they may not read.
     const board = await world.admin.ok(dashboardRoutes.create, {

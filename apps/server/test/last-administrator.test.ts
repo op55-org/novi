@@ -10,12 +10,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { users } from "../src/db/schema.ts";
 import { ADMIN_LOCK, administratorsWhoCanSignIn } from "../src/identity/administrators.ts";
-import {
-  CLUSTER_DATABASES,
-  type Cluster,
-  type ClusterDatabaseKind,
-  startCluster,
-} from "./support/cluster.ts";
+import { CLUSTER_DATABASE, type Cluster, startCluster } from "./support/cluster.ts";
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS, testSession } from "./support/postgres.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 import { person, ssoWorld } from "./support/sso.ts";
@@ -149,26 +144,12 @@ async function walk(server: TestServer, table: readonly Door[]): Promise<void> {
 }
 
 describe("the doors that can take away the last administrator who can sign in", () => {
-  it("each asks the one rule, on PGlite", async () => {
+  it("each asks the one rule", async () => {
     const server = await createTestServer();
     try {
       await doors(server);
     } finally {
       await server.stop();
-    }
-  });
-
-  it.skipIf(!hasPostgres)(`each asks the one rule, ${ON_REAL_SESSIONS}`, async () => {
-    const database = await freshDatabase();
-    try {
-      const server = await createTestServer({ database: await database.open() });
-      try {
-        await doors(server);
-      } finally {
-        await server.stop();
-      }
-    } finally {
-      await database.drop();
     }
   });
 });
@@ -228,70 +209,67 @@ async function waitingForTheLock(
 }
 
 describe("two changes at once that would each be allowed alone", () => {
-  it.each(CLUSTER_DATABASES)(
-    "leave one administrator who can sign in: the second judged is refused, on %s",
-    async (kind: ClusterDatabaseKind) => {
-      const on = await startCluster({ servers: 2, statementLimit: 1, database: kind });
-      cluster = on;
-      const novi = on.servers[0]?.novi;
-      if (!novi) throw new Error("The cluster has no server.");
-      const ada = on.client(0, "admin");
-      const adaId = (await ada.me()).user.id;
-      const ana = on.client(1, "analyst");
-      const anaId = (await ana.me()).user.id;
-      const both = async () => {
+  it("leave one administrator who can sign in: the second judged is refused", async () => {
+    const on = await startCluster({ servers: 2, statementLimit: 1, database: CLUSTER_DATABASE });
+    cluster = on;
+    const novi = on.servers[0]?.novi;
+    if (!novi) throw new Error("The cluster has no server.");
+    const ada = on.client(0, "admin");
+    const adaId = (await ada.me()).user.id;
+    const ana = on.client(1, "analyst");
+    const anaId = (await ana.me()).user.id;
+    const both = async () => {
+      await on.db.execute(
+        sql`update users set active = true, deactivated_at = null where id in (${adaId}, ${anaId})`,
+      );
+      for (const id of [adaId, anaId]) {
         await on.db.execute(
-          sql`update users set active = true, deactivated_at = null where id in (${adaId}, ${anaId})`,
+          sql`insert into memberships (group_id, user_id, origin, created_at) values (${ADMIN_GROUP_ID}, ${id}, 'manual', now()) on conflict do nothing`,
         );
-        for (const id of [adaId, anaId]) {
-          await on.db.execute(
-            sql`insert into memberships (group_id, user_id, origin, created_at) values (${ADMIN_GROUP_ID}, ${id}, 'manual', now()) on conflict do nothing`,
-          );
-        }
-        expect(await canSignIn(novi)).toBe(2);
-        // Deactivating ends sessions: each signs in again.
-        for (const [client, email, password] of [
-          [ada, "admin@example.com", "correct horse"],
-          [ana, "analyst@example.com", "a good password"],
-        ] as const) {
-          if ((await client.call(meRoutes.get, {})).status !== 200) {
-            await client.ok(authRoutes.signIn, { body: { email, password } });
-          }
-        }
-      };
-      const revisionOf = async (id: string) =>
-        (await ada.ok(userRoutes.get, { params: { id } })).revision;
-      const takeOut = (by: TestClient, id: string) => () =>
-        by.call(groupRoutes.removeMember, { params: { id: ADMIN_GROUP_ID, userId: id } });
-      const deactivate = (by: TestClient, id: string, revision: number) => () =>
-        by.call(userRoutes.update, { params: { id }, body: { revision, active: false } });
-
-      const pairs = [
-        {
-          what: "each takes the other out of Administrators",
-          pair: () => [takeOut(ada, anaId), takeOut(ana, adaId)],
-        },
-        {
-          what: "each deactivates the other",
-          pair: async () => [
-            deactivate(ada, anaId, await revisionOf(anaId)),
-            deactivate(ana, adaId, await revisionOf(adaId)),
-          ],
-        },
-        {
-          what: "one takes the other out, who deactivates the first",
-          pair: async () => [takeOut(ada, anaId), deactivate(ana, adaId, await revisionOf(adaId))],
-        },
-      ];
-      for (const { what, pair } of pairs) {
-        await both();
-        const [first, second] = await pair();
-        if (!first || !second) throw new Error("A pair is two changes.");
-        const answers = await atOnce(on, first, second);
-        expect([what, answers, await canSignIn(novi)]).toEqual([what, "200+409", 1]);
       }
-    },
-  );
+      expect(await canSignIn(novi)).toBe(2);
+      // Deactivating ends sessions: each signs in again.
+      for (const [client, email, password] of [
+        [ada, "admin@example.com", "correct horse"],
+        [ana, "analyst@example.com", "a good password"],
+      ] as const) {
+        if ((await client.call(meRoutes.get, {})).status !== 200) {
+          await client.ok(authRoutes.signIn, { body: { email, password } });
+        }
+      }
+    };
+    const revisionOf = async (id: string) =>
+      (await ada.ok(userRoutes.get, { params: { id } })).revision;
+    const takeOut = (by: TestClient, id: string) => () =>
+      by.call(groupRoutes.removeMember, { params: { id: ADMIN_GROUP_ID, userId: id } });
+    const deactivate = (by: TestClient, id: string, revision: number) => () =>
+      by.call(userRoutes.update, { params: { id }, body: { revision, active: false } });
+
+    const pairs = [
+      {
+        what: "each takes the other out of Administrators",
+        pair: () => [takeOut(ada, anaId), takeOut(ana, adaId)],
+      },
+      {
+        what: "each deactivates the other",
+        pair: async () => [
+          deactivate(ada, anaId, await revisionOf(anaId)),
+          deactivate(ana, adaId, await revisionOf(adaId)),
+        ],
+      },
+      {
+        what: "one takes the other out, who deactivates the first",
+        pair: async () => [takeOut(ada, anaId), deactivate(ana, adaId, await revisionOf(adaId))],
+      },
+    ];
+    for (const { what, pair } of pairs) {
+      await both();
+      const [first, second] = await pair();
+      if (!first || !second) throw new Error("A pair is two changes.");
+      const answers = await atOnce(on, first, second);
+      expect([what, answers, await canSignIn(novi)]).toEqual([what, "200+409", 1]);
+    }
+  });
 
   it.skipIf(!hasPostgres)(
     `leave one when one requires single sign-on as the other takes them out of Administrators, ${ON_REAL_SESSIONS}`,

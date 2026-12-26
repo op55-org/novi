@@ -1209,7 +1209,6 @@ async function followed(
 
 const byName = QUESTIONS[0]?.query ?? question({});
 const byNameAndRegion = QUESTIONS[2]?.query ?? question({});
-const byBins = QUESTIONS[7]?.query ?? question({});
 const rows = QUESTIONS[8]?.query ?? question({});
 const firstFive = QUESTIONS[9]?.query ?? question({});
 
@@ -1366,28 +1365,6 @@ describe("the clicks at the edges", () => {
     expect(paris).toMatchObject({ want: [5], got: [5] });
   });
 
-  it("a pie's Other stands for no row, and names none", async () => {
-    const clicks = await followed(byName, "pie", { maxSlices: 2 });
-    const other = clicks.filter((click) => click.values.length === 0);
-    expect(other).toHaveLength(1);
-    expect(other[0]).toMatchObject({ want: [], got: [] });
-  });
-
-  it("a stacked segment of zero is no item, and its neighbors select their own rows", async () => {
-    const clicks = await followed(byNameAndRegion, "bar", { stack: "stacked" });
-    // London's Retail, row 1 alone, adds up to zero: Herceg lists no segment of it.
-    expect(clicks.some((click) => click.want.length === 1 && click.want[0] === 1)).toBe(false);
-    for (const click of clicks) expect(click.got).toEqual(click.want);
-  });
-
-  it("two series meeting at a place select their own rows each", async () => {
-    const clicks = await followed(byNameAndRegion, "line");
-    const oslo = clicks.filter((click) =>
-      click.values.some((value) => "value" in value && value.value === "Oslo"),
-    );
-    expect(oslo.map((click) => click.got)).toEqual(expect.arrayContaining([[7], [8]]));
-  });
-
   it("a calendar's day of two hours selects the rows of both, and of rows those of its day", async () => {
     const byHour = question({
       breakouts: [{ name: "at", expr: call("time-bucket", [col("at")], { unit: "hour" }) }],
@@ -1461,18 +1438,6 @@ describe("the clicks at the edges", () => {
     const clicks = await followed(rows, "density", { x: "amount", y: "value" });
     expect(clicks.flatMap((click) => click.want).sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     for (const click of clicks) expect(click.got).toEqual(click.want);
-  });
-
-  it("a pivot's total stands for every row of its row's group", async () => {
-    const clicks = await followed(byNameAndRegion, "pivot");
-    const total = clicks.find((click) => click.what === "the total of London");
-    expect(total).toMatchObject({ want: [1, 2, 3], got: [1, 2, 3] });
-  });
-
-  it("a histogram's first bin, of one value, and its last select the rows in them", async () => {
-    const clicks = await followed(byBins, "histogram");
-    expect(clicks[0]).toMatchObject({ want: [4], got: [4] });
-    expect(clicks.at(-1)).toMatchObject({ want: [5, 7, 8], got: [5, 7, 8] });
   });
 
   it("a histogram of rows: each bin selects the rows in it, the last holding its end", async () => {

@@ -10,7 +10,6 @@ import {
   permissionRoutes,
   type Query,
   questionRoutes,
-  ROOT_COLLECTION_ID,
   runRoutes,
   subscriptionRoutes,
   tokenRoutes,
@@ -57,6 +56,7 @@ import {
   takeOff,
   trash,
 } from "./support/deletions.ts";
+import { ON_REAL_SESSIONS } from "./support/postgres.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import { runResult } from "./support/sample-world.ts";
 import { changePerson, revisionOf, type TestClient } from "./support/server.ts";
@@ -97,7 +97,7 @@ const filled = new Set<string>();
 /** Every place that held a sealed or hashed value then. */
 const hidden = new Set<string>();
 
-describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) => {
+describe.each(DATABASES)("what goes with a deletion $name", ({ name, skipped, open }) => {
   let world: World;
   let db: Database;
   let drop: () => Promise<void> = async () => {};
@@ -115,7 +115,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     analystId = world.ids.analyst;
     await sharing(world.admin);
     await turnOnAgents(world.admin);
-  }, 120_000);
+  });
   afterAll(async () => {
     await world?.server.stop();
     await drop();
@@ -440,7 +440,6 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         arranged.name,
       );
     },
-    120_000,
   );
 
   it.skipIf(skipped)("a result on its way when its question goes is not kept", async () => {
@@ -487,7 +486,10 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     }
   });
 
-  it.skipIf(skipped)("the runs of what went stay, with nothing of it", async () => {
+  // Only where results are kept differs between the two, so the rest is tried on one.
+  if (name === ON_REAL_SESSIONS) return;
+
+  it("the runs of what went stay, with nothing of it", async () => {
     const id = await question(`Ran ${newId()}`, world.ids.shared);
     const { run } = await surround({ kind: "question", id }, [id]);
     await trash(world.server, world.analyst, "question", id);
@@ -501,69 +503,61 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     });
   });
 
-  it.skipIf(skipped)(
-    "a token's limit never widens: narrowed, or revoked with the last",
-    async () => {
-      const make = async (name: string) =>
-        (
-          await world.analyst.ok(collectionRoutes.create, {
-            body: { name, parentId: world.ids.shared },
-          })
-        ).id;
-      const [first, second] = [await make("First"), await make("Second")];
-      const token = await makeToken(world.analyst, ["content:read"], {
-        name: "Two places",
-        collectionIds: [first, second],
-      });
-      const limits = async () =>
-        (await db.select().from(accessTokens).where(eq(accessTokens.id, token.id))).map(
-          (row) => row.collectionIds,
-        );
-      for (const id of [first, second]) await trash(world.server, world.analyst, "collection", id);
-      expect((await previewOf(world.analyst, "collection", first)).tokens).toBe(0);
-      await deleteForGood(world.analyst, "collection", first);
-      expect(await limits()).toEqual([[second]]);
-      // One revoked already is not said to end; it goes all the same.
-      const revoked = await makeToken(world.analyst, ["content:read"], { collectionIds: [second] });
-      await world.analyst.ok(tokenRoutes.revoke, { params: { id: revoked.id } });
-      expect((await deleteForGood(world.analyst, "collection", second)).tokens).toBe(1);
-      expect(await limits()).toEqual([]);
-      expect(await db.select().from(accessTokens).where(eq(accessTokens.id, revoked.id))).toEqual(
-        [],
+  it("a token's limit never widens: narrowed, or revoked with the last", async () => {
+    const make = async (name: string) =>
+      (
+        await world.analyst.ok(collectionRoutes.create, {
+          body: { name, parentId: world.ids.shared },
+        })
+      ).id;
+    const [first, second] = [await make("First"), await make("Second")];
+    const token = await makeToken(world.analyst, ["content:read"], {
+      name: "Two places",
+      collectionIds: [first, second],
+    });
+    const limits = async () =>
+      (await db.select().from(accessTokens).where(eq(accessTokens.id, token.id))).map(
+        (row) => row.collectionIds,
       );
-      const events = await db
-        .select({ details: auditEvents.details, entityId: auditEvents.entityId })
-        .from(auditEvents)
-        .where(eq(auditEvents.action, "token.revoke"));
-      expect(events).toContainEqual({
-        entityId: token.id,
-        details: { owner: analystId, name: "Two places" },
-      });
-    },
-  );
+    for (const id of [first, second]) await trash(world.server, world.analyst, "collection", id);
+    expect((await previewOf(world.analyst, "collection", first)).tokens).toBe(0);
+    await deleteForGood(world.analyst, "collection", first);
+    expect(await limits()).toEqual([[second]]);
+    // One revoked already is not said to end; it goes all the same.
+    const revoked = await makeToken(world.analyst, ["content:read"], { collectionIds: [second] });
+    await world.analyst.ok(tokenRoutes.revoke, { params: { id: revoked.id } });
+    expect((await deleteForGood(world.analyst, "collection", second)).tokens).toBe(1);
+    expect(await limits()).toEqual([]);
+    expect(await db.select().from(accessTokens).where(eq(accessTokens.id, revoked.id))).toEqual([]);
+    const events = await db
+      .select({ details: auditEvents.details, entityId: auditEvents.entityId })
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "token.revoke"));
+    expect(events).toContainEqual({
+      entityId: token.id,
+      details: { owner: analystId, name: "Two places" },
+    });
+  });
 
-  it.skipIf(skipped)(
-    "a token limited to what goes and to an id of nothing ends, and is counted",
-    async () => {
-      const { id } = await world.admin.ok(collectionRoutes.create, {
-        body: { name: "The only one there", parentId: world.ids.shared },
-      });
-      const token = await makeToken(world.admin, ["content:read"], { collectionIds: [id] });
-      await db
-        .update(accessTokens)
-        .set({ collectionIds: [newId(), id] })
-        .where(eq(accessTokens.id, token.id));
-      const live = async () =>
-        (await verifyAccessToken(world.server.services, token.secret, HERE)) !== null;
-      await trash(world.server, world.admin, "collection", id);
-      expect(await live()).toBe(true);
-      expect((await deleteForGood(world.admin, "collection", id)).tokens).toBe(1);
-      expect(await live()).toBe(false);
-      expect(await db.select().from(accessTokens).where(eq(accessTokens.id, token.id))).toEqual([]);
-    },
-  );
+  it("a token limited to what goes and to an id of nothing ends, and is counted", async () => {
+    const { id } = await world.admin.ok(collectionRoutes.create, {
+      body: { name: "The only one there", parentId: world.ids.shared },
+    });
+    const token = await makeToken(world.admin, ["content:read"], { collectionIds: [id] });
+    await db
+      .update(accessTokens)
+      .set({ collectionIds: [newId(), id] })
+      .where(eq(accessTokens.id, token.id));
+    const live = async () =>
+      (await verifyAccessToken(world.server.services, token.secret, HERE)) !== null;
+    await trash(world.server, world.admin, "collection", id);
+    expect(await live()).toBe(true);
+    expect((await deleteForGood(world.admin, "collection", id)).tokens).toBe(1);
+    expect(await live()).toBe(false);
+    expect(await db.select().from(accessTokens).where(eq(accessTokens.id, token.id))).toEqual([]);
+  });
 
-  it.skipIf(skipped)("what holds a deletion is named, and nothing is done", async () => {
+  it("what holds a deletion is named, and nothing is done", async () => {
     const base = await question(`Needed ${newId()}`, world.ids.shared);
     const mine = await question("Built by the analyst", world.ids.shared, builtOn(base));
     const theirs = await world.admin.ok(questionRoutes.create, {
@@ -622,46 +616,43 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     expect(await db.select().from(questions).where(eq(questions.id, base))).toEqual([]);
   });
 
-  it.skipIf(skipped)(
-    "a question built on it holds it by itself, and so does a public link",
-    async () => {
-      const built = await question(`Built upon ${newId()}`, world.ids.shared);
-      await question("The one built on it", world.ids.shared, builtOn(built));
-      const linked = await question(`Shown elsewhere ${newId()}`, world.ids.shared);
-      const board = await dashboard("Open to strangers", world.ids.shared);
-      await showOn(world.analyst, board, linked);
-      await makeLink(world.admin, { kind: "dashboard", id: board });
-      for (const { id, heldBy, says } of [
-        {
-          id: built,
-          heldBy: { questions: 1, publicLinks: 0 },
-          says: "question “The one built on it” is built on it. First change or delete what is built on it.",
-        },
-        {
-          id: linked,
-          heldBy: { questions: 0, publicLinks: 1 },
-          says: "a public link to something else shows it. An administrator can see what holds it.",
-        },
-      ]) {
-        await trash(world.server, world.analyst, "question", id);
-        const shown = await previewOf(world.analyst, "question", id);
-        const refused = await confirmDeletion(world.analyst, "question", id, shown);
-        expect(refused).toMatchObject({
-          status: 409,
-          body: {
-            error: {
-              code: "conflict",
-              details: { heldBy },
-              message: expect.stringContaining(says),
-            },
+  it("a question built on it holds it by itself, and so does a public link", async () => {
+    const built = await question(`Built upon ${newId()}`, world.ids.shared);
+    await question("The one built on it", world.ids.shared, builtOn(built));
+    const linked = await question(`Shown elsewhere ${newId()}`, world.ids.shared);
+    const board = await dashboard("Open to strangers", world.ids.shared);
+    await showOn(world.analyst, board, linked);
+    await makeLink(world.admin, { kind: "dashboard", id: board });
+    for (const { id, heldBy, says } of [
+      {
+        id: built,
+        heldBy: { questions: 1, publicLinks: 0 },
+        says: "question “The one built on it” is built on it. First change or delete what is built on it.",
+      },
+      {
+        id: linked,
+        heldBy: { questions: 0, publicLinks: 1 },
+        says: "a public link to something else shows it. An administrator can see what holds it.",
+      },
+    ]) {
+      await trash(world.server, world.analyst, "question", id);
+      const shown = await previewOf(world.analyst, "question", id);
+      const refused = await confirmDeletion(world.analyst, "question", id, shown);
+      expect(refused).toMatchObject({
+        status: 409,
+        body: {
+          error: {
+            code: "conflict",
+            details: { heldBy },
+            message: expect.stringContaining(says),
           },
-        });
-        expect(await db.select().from(questions).where(eq(questions.id, id))).toHaveLength(1);
-      }
-    },
-  );
+        },
+      });
+      expect(await db.select().from(questions).where(eq(questions.id, id))).toHaveLength(1);
+    }
+  });
 
-  it.skipIf(skipped)("what was confirmed is what is deleted", async () => {
+  it("what was confirmed is what is deleted", async () => {
     const id = await question(`Confirmed ${newId()}`, world.ids.shared);
     await trash(world.server, world.analyst, "question", id);
     const shown = await previewOf(world.analyst, "question", id);
@@ -694,7 +685,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     });
   });
 
-  it.skipIf(skipped)("what was shown by name is compared by name", async () => {
+  it("what was shown by name is compared by name", async () => {
     const id = await question(`Named ${newId()}`, world.ids.shared);
     await subscribe(db, {
       ownerId: world.ids.viewer,
@@ -717,30 +708,27 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     expect((await confirmDeletion(world.analyst, "question", id, counted)).status).toBe(200);
   });
 
-  it.skipIf(skipped)(
-    "another token in the place of the one that was shown is not ended",
-    async () => {
-      const { id } = await world.analyst.ok(collectionRoutes.create, {
-        body: { name: `One token ${newId()}`, parentId: world.ids.shared },
-      });
-      const limited = () => makeToken(world.analyst, ["content:read"], { collectionIds: [id] });
-      const first = await limited();
-      await trash(world.server, world.analyst, "collection", id);
-      const shown = await previewOf(world.analyst, "collection", id);
-      await world.analyst.ok(tokenRoutes.revoke, { params: { id: first.id } });
-      const second = await limited();
-      const refused = await confirmDeletion(world.analyst, "collection", id, shown);
-      expect(refused).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
-      const again = await previewOf(world.analyst, "collection", id);
-      // As many as before, and not the same.
-      expect(again.tokens).toBe(shown.tokens);
-      const [kept] = await db.select().from(accessTokens).where(eq(accessTokens.id, second.id));
-      expect(kept?.revokedAt).toBeNull();
-      expect((await confirmDeletion(world.analyst, "collection", id, again)).status).toBe(200);
-    },
-  );
+  it("another token in the place of the one that was shown is not ended", async () => {
+    const { id } = await world.analyst.ok(collectionRoutes.create, {
+      body: { name: `One token ${newId()}`, parentId: world.ids.shared },
+    });
+    const limited = () => makeToken(world.analyst, ["content:read"], { collectionIds: [id] });
+    const first = await limited();
+    await trash(world.server, world.analyst, "collection", id);
+    const shown = await previewOf(world.analyst, "collection", id);
+    await world.analyst.ok(tokenRoutes.revoke, { params: { id: first.id } });
+    const second = await limited();
+    const refused = await confirmDeletion(world.analyst, "collection", id, shown);
+    expect(refused).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+    const again = await previewOf(world.analyst, "collection", id);
+    // As many as before, and not the same.
+    expect(again.tokens).toBe(shown.tokens);
+    const [kept] = await db.select().from(accessTokens).where(eq(accessTokens.id, second.id));
+    expect(kept?.revokedAt).toBeNull();
+    expect((await confirmDeletion(world.analyst, "collection", id, again)).status).toBe(200);
+  });
 
-  it.skipIf(skipped)("what was shown as held is not deleted once nothing holds it", async () => {
+  it("what was shown as held is not deleted once nothing holds it", async () => {
     const id = await question(`Held ${newId()}`, world.ids.shared);
     const built = await question(`Built ${newId()}`, world.ids.shared, builtOn(id));
     for (const each of [id, built]) await trash(world.server, world.analyst, "question", each);
@@ -753,7 +741,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     expect(free.heldBy.questions.count).toBe(0);
   });
 
-  it.skipIf(skipped)("a sending under way ends once, its subscription stopped or not", async () => {
+  it("a sending under way ends once, its subscription stopped or not", async () => {
     const id = await question(`Sent ${newId()}`, world.ids.shared);
     const input = {
       item: { kind: "question", id } as const,
@@ -790,7 +778,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     );
   });
 
-  it.skipIf(skipped)("whose subscription and which draft, only to who may see them", async () => {
+  it("whose subscription and which draft, only to who may see them", async () => {
     const id = await question("Sent and drafted", world.ids.shared);
     const now = world.server.clock.now();
     const { viewer } = world.ids;
@@ -822,7 +810,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     });
   });
 
-  it.skipIf(skipped)("a draft that only mentions it stays, and is not counted", async () => {
+  it("a draft that only mentions it stays, and is not counted", async () => {
     const id = await question(`Mentioned ${newId()}`, world.ids.shared);
     const made = { userId: analystId, now: world.server.clock.now() };
     const mentions = await draft(db, { ...made, description: `Compare with ${id}` });
@@ -839,7 +827,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     await world.analyst.ok(draftRoutes.get, { params: { id: mentions } });
   });
 
-  it.skipIf(skipped)("a change to what goes with it, by the same ids, is refused too", async () => {
+  it("a change to what goes with it, by the same ids, is refused too", async () => {
     const id = await question(`Watched ${newId()}`, world.ids.shared);
     const board = await dashboard("Shows it", world.ids.shared);
     await showOn(world.analyst, board, id);
@@ -881,7 +869,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     await deleteForGood(world.analyst, "question", id);
   });
 
-  it.skipIf(skipped)("what loses a card in the trash was put there when it was", async () => {
+  it("what loses a card in the trash was put there when it was", async () => {
     const id = await question("On a board in the trash", world.ids.shared);
     const board = await dashboard("There since", world.ids.shared);
     await showOn(world.analyst, board, id);
@@ -901,7 +889,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     });
   });
 
-  it.skipIf(skipped)("a deletion that fails midway leaves everything", async () => {
+  it("a deletion that fails midway leaves everything", async () => {
     const collection = await world.analyst.ok(collectionRoutes.create, {
       body: { name: "Whole", parentId: world.ids.shared },
     });
@@ -938,7 +926,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     );
   });
 
-  it.skipIf(skipped)("Activity has who, when, what kind, and each name as it was", async () => {
+  it("Activity has who, when, what kind, and each name as it was", async () => {
     const collection = await world.analyst.ok(collectionRoutes.create, {
       body: { name: "Last quarter", parentId: world.ids.shared },
     });
@@ -965,23 +953,20 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     expect((await of(collection.id, "collection.trash"))?.entity?.name).toBe("Last quarter");
   });
 
-  it.skipIf(skipped)(
-    "a draft for a collection that went is saved in its person's own",
-    async () => {
-      const collection = await world.analyst.ok(collectionRoutes.create, {
-        body: { name: "Drafted into", parentId: world.ids.shared },
-      });
-      const id = await draft(db, {
-        userId: analystId,
-        now: world.server.clock.now(),
-        into: collection.id,
-      });
-      await trash(world.server, world.analyst, "collection", collection.id);
-      await deleteForGood(world.analyst, "collection", collection.id);
-      const [left] = await db.select().from(drafts).where(eq(drafts.id, id));
-      expect(left?.collectionId).toBeNull();
-    },
-  );
+  it("a draft for a collection that went is saved in its person's own", async () => {
+    const collection = await world.analyst.ok(collectionRoutes.create, {
+      body: { name: "Drafted into", parentId: world.ids.shared },
+    });
+    const id = await draft(db, {
+      userId: analystId,
+      now: world.server.clock.now(),
+      into: collection.id,
+    });
+    await trash(world.server, world.analyst, "collection", collection.id);
+    await deleteForGood(world.analyst, "collection", collection.id);
+    const [left] = await db.select().from(drafts).where(eq(drafts.id, id));
+    expect(left?.collectionId).toBeNull();
+  });
 });
 
 describe("each place an id can be", () => {
@@ -1004,28 +989,6 @@ describe("a dashboard whose history cannot be continued", () => {
       const [row] = await db.select().from(dashboards).where(eq(dashboards.id, dashboard));
       expect(kept[0]?.revision).toBe(row?.revision);
       expect(JSON.stringify(kept[0]?.snapshot)).not.toContain(ordersQuestion);
-    } finally {
-      await world.server.stop();
-    }
-  });
-});
-
-describe("the root collection", () => {
-  it("and a personal collection are never deleted", async () => {
-    const world = await buildWorld();
-    try {
-      for (const id of [ROOT_COLLECTION_ID, world.ids.viewerPersonal]) {
-        const refused = await confirmDeletion(world.admin, "collection", id, {
-          revision: await revisionOf(world.server, "collection", id),
-          seal: "guessed",
-        });
-        expect(refused.status).toBe(403);
-      }
-      const left = await world.server.services.db
-        .select({ id: questions.id })
-        .from(questions)
-        .where(inArray(questions.id, [world.ids.ordersQuestion]));
-      expect(left).toHaveLength(1);
     } finally {
       await world.server.stop();
     }

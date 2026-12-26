@@ -9,7 +9,7 @@ import {
   subscriptionRoutes,
 } from "@novi/core";
 import { postgres } from "@novi/sql";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type Channel, createChannelRegistry } from "../src/channels/registry.ts";
 import { auditEvents, sendings } from "../src/db/schema.ts";
 import {
@@ -24,6 +24,7 @@ import { createFakeDriver, fakeState } from "./support/fake-driver.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
 import { confirmed } from "./support/subscribing.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * What a channel, a sign-in provider, or a driver throws, whoever wrote it,
@@ -107,7 +108,7 @@ describe("a channel that throws what it was given", () => {
     await admin.ok(subscriptionRoutes.test, {
       body: { id: "wire", revision: 0, value: { key: KEY } },
     });
-  }, 60_000);
+  });
   afterAll(() => world.stop());
 
   const retest = () =>
@@ -247,7 +248,7 @@ describe("a sign-in provider that throws what it was given", () => {
     browser = new Browser(server);
     const [name = "", value = ""] = (admin.cookie ?? "").split("=");
     browser.jar.set(name, { value, path: "/" });
-  }, 60_000);
+  });
   afterAll(() => server.stop());
   beforeEach(() => {
     where = null;
@@ -353,7 +354,7 @@ describe("a driver that throws what it was given", () => {
       const body = { name, engine: "vault", settings, access: "query" as const };
       ids.push((await admin.ok(datasourceRoutes.create, { body })).id);
     }
-  }, 60_000);
+  });
   afterAll(() => server.stop());
 
   it.each(["connect", "test"] as const)(
@@ -391,10 +392,9 @@ describe("a driver that throws what it was given", () => {
     where = "close";
     thrown = ordinary;
     await admin.ok(datasourceRoutes.test, { body: { engine: "vault", settings } });
-    await vi.waitFor(() =>
-      expect(server.logs.lines).toContainEqual(
-        expect.objectContaining({ msg: "Closing a tested connection failed." }),
-      ),
+    await waitFor(
+      () => server.logs.lines.some((line) => line.msg === "Closing a tested connection failed."),
+      "the word of the close that failed",
     );
     holdsNoKey(server.logs.lines);
   });

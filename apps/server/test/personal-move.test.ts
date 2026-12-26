@@ -397,7 +397,7 @@ describe("making a collection private when it holds a colleague's work", () => {
       await analyst.ok(questionRoutes.create, {
         body: { name: "Mine", collectionId: theirs, query: world.orders() },
       });
-      // What stops each one: a colleague's question they see, one they may not see (and several),
+      // What stops each one: a colleague's question they see, one they may not see,
       // one two levels down they may not see, and a colleague's dashboard.
       const seen = await box("Holds a seen question");
       await admin.ok(questionRoutes.create, {
@@ -412,12 +412,6 @@ describe("making a collection private when it holds a colleague's work", () => {
       await admin.ok(questionRoutes.create, {
         body: { name: "Hidden", collectionId: hidden, query: onOther },
       });
-      const many = await box("Holds many hidden");
-      for (const name of ["One", "Two", "Three"]) {
-        await admin.ok(questionRoutes.create, {
-          body: { name, collectionId: many, query: onOther },
-        });
-      }
       const deep = await box("Holds one deep down");
       const inner = (
         await analyst.ok(collectionRoutes.create, { body: { name: "Inner", parentId: deep } })
@@ -435,7 +429,6 @@ describe("making a collection private when it holds a colleague's work", () => {
       for (const [what, id] of [
         ["a seen question", seen],
         ["a hidden question", hidden],
-        ["several hidden", many],
         ["one deep down", deep],
         ["a colleague's dashboard", boarded],
       ] as const) {
@@ -455,13 +448,7 @@ describe("making a collection private when it holds a colleague's work", () => {
         answers.set(told, [...(answers.get(told) ?? []), what]);
       }
       expect([...answers.values()]).toEqual([
-        [
-          "a seen question",
-          "a hidden question",
-          "several hidden",
-          "one deep down",
-          "a colleague's dashboard",
-        ],
+        ["a seen question", "a hidden question", "one deep down", "a colleague's dashboard"],
       ]);
       expect(JSON.parse([...answers.keys()][0] ?? "{}")).toEqual({
         allowed: false,

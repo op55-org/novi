@@ -810,12 +810,13 @@ apt install postgresql          # Debian, Ubuntu
 `NOVI_TEST_POSTGRES_URL` (an administrator's `postgres://` address) makes
 the suites use that server instead, creating and dropping databases of
 their own on it. Without either, the PostgreSQL server cases are skipped
-and say so. `node scripts/postgres-test-server.mjs` starts one by hand and
+and say so; tests whose faults show on either database run on the embedded
+one instead. `node scripts/postgres-test-server.mjs` starts one by hand and
 prints its address, until Ctrl-C.
 
 | Suite | Runs on the server | Time it adds here |
 | --- | --- | --- |
-| `server` | The cluster tests of several servers (`shared-*.test.ts`), each on a database of its own; the multi-connection cases only a server shows (`shared-postgres.test.ts`) | About 30 seconds |
+| `server` | The tests of several servers, each on a database of its own; upgrading an older release's database (`migrations.test.ts`); the multi-connection cases only a server shows (`shared-postgres.test.ts`); a backup and its restores (`backup-postgres.test.ts`) | About 30 seconds |
 | `server`, project `engines` | A question over PostgreSQL and ClickHouse, and over PostgreSQL and MariaDB, answered combined and as one source answers it, value for value (`combined-engines.test.ts`); it starts ClickHouse and MariaDB as their own tests do, only when it runs, and skips a pair whose server is not here | About 25 seconds, starting both |
 | `sql` | Every engine case of PostgreSQL, a second time, on a database of PostgreSQL 17's built-in `C.UTF-8` | None measurable |
 | `connectors` | The driver conformance suite and the driver's specifics (TLS, stopping a statement, the pool) | About 2 seconds |

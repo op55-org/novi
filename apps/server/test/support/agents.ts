@@ -4,10 +4,13 @@ import {
   type AgentSettings,
   agentAdminRoutes,
   DEFAULT_AGENT_SETTINGS,
+  newId,
   type RouteInput,
   tokenRoutes,
 } from "@novi/core";
+import { eq } from "drizzle-orm";
 import type { NoviApp } from "../../src/app.ts";
+import { accessTokens } from "../../src/db/schema.ts";
 import { ORIGIN, type TestClient } from "./server.ts";
 
 /**
@@ -66,6 +69,19 @@ export async function makeToken(
     },
   });
   return { secret: made.secret, id: made.token.id };
+}
+
+/** Gives the person of `like`, a token of theirs, `count` more as live as it, whose texts nobody holds. */
+export async function moreTokens(
+  { services }: Pick<NoviApp, "services">,
+  like: { id: string },
+  count: number,
+): Promise<void> {
+  const [row] = await services.db.select().from(accessTokens).where(eq(accessTokens.id, like.id));
+  if (!row) throw new Error("There is no such token.");
+  await services.db
+    .insert(accessTokens)
+    .values(Array.from({ length: count }, () => ({ ...row, id: newId(), tokenHash: newId() })));
 }
 
 /** A `fetch` that reaches the app in process from `ip`, as the network would. */

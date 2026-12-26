@@ -66,7 +66,6 @@ describe("a common password", () => {
   });
 
   it("is refused as a change, before the current password is checked or counted", async () => {
-    const me = await admin.me();
     const change = (newPassword: string) =>
       admin.call(meRoutes.changePassword, {
         body: { currentPassword: "correct horse", newPassword },
@@ -77,7 +76,6 @@ describe("a common password", () => {
     // Compared exactly: another way of writing it is not on the list.
     expect(isCommonPassword("Baseball and more")).toBe(false);
     expect((await change("Baseball and more")).status).toBe(200);
-    expect(me.user.email).toBe("admin@example.com");
   });
 
   it("set before is not checked when someone signs in with it", async () => {

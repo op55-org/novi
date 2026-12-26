@@ -4,7 +4,7 @@ import type { AnyTool } from "./agents/registry.ts";
 import type { Channel } from "./channels/registry.ts";
 import type { EngineDefinition } from "./engines.ts";
 import type { SignInProvider } from "./identity/providers.ts";
-import { StartError } from "./starting.ts";
+import { StartError } from "./start-error.ts";
 
 /** What tells a part of one kind from the others: what it is called where a part is written, and it. */
 interface Told<T> {

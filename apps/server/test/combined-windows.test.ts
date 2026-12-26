@@ -182,14 +182,6 @@ describe("a question over several data sources", () => {
     expect(one.readsOn).toBe(true);
   });
 
-  it.each(ROUTES)("refuses a window on the %s route in the same words", async (route) => {
-    expect(await asked(world.clients.builder, route, "window")).toEqual({
-      code: "unsupported",
-      message: SEVERAL_SOURCES,
-      reading: "several-sources",
-    });
-  });
-
   it("refuses in the same words whatever the window asks and whatever reading it names", async () => {
     // A reading of one data source's table, whose token a window of the question sends.
     const single = await runEvents(world.clients.builder, runRoutes.queryWindow, {

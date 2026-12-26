@@ -32,7 +32,7 @@ const judged = vi.mocked(authorizeWire);
 let world: SampleWorld;
 beforeAll(async () => {
   world = await buildSampleWorld();
-}, 120_000);
+});
 afterAll(() => world?.stop());
 beforeEach(() => {
   judged.mockClear();

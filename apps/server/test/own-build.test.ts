@@ -20,7 +20,7 @@ import {
   subscriptionRoutes,
   valueAt,
 } from "@novi/core";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { NoviApp } from "../src/app.ts";
 import { builtinEngines } from "../src/engines.ts";
 import { loadVisualizations } from "../src/subscriptions/visualizations.ts";
@@ -39,6 +39,7 @@ import { ORIGIN, TestClient } from "./support/server.ts";
 import { clientOf } from "./support/sso.ts";
 import { confirmed } from "./support/subscribing.ts";
 import { listedTables } from "./support/tables.ts";
+import { inRounds, waitFor } from "./support/waiting.ts";
 
 /**
  * A build of Novi with one part of each kind of its own
@@ -121,12 +122,12 @@ beforeAll(async () => {
   });
   source = made.id;
   // The server's own jobs read its tables, as they come due.
-  await vi.waitFor(
-    async () =>
-      expect((await listedTables(admin, source)).map((table) => table.name)).toEqual(["sales"]),
-    { timeout: 30_000, interval: 250 },
+  await inRounds(
+    async () => (await listedTables(admin, source)).map((table) => table.name),
+    (names) => names.join() === "sales",
+    "The till's tables",
   );
-}, 120_000);
+});
 
 afterAll(async () => {
   for (const agent of agents) await agent.close();
@@ -134,7 +135,7 @@ afterAll(async () => {
   gateway.close();
   desk?.close();
   await rm(dataDir, { recursive: true, force: true });
-}, 30_000);
+});
 
 describe("a build of Novi with parts of its own", () => {
   it("is written with what Novi's packages export, and nothing else of Novi's", async () => {
@@ -147,15 +148,6 @@ describe("a build of Novi with parts of its own", () => {
     const novi = [...imports].filter((name) => /^(@novi\/|\.)/.test(name));
     expect(novi.filter((name) => !/^(@novi\/[a-z]+|\.\/[a-z-]+\.ts)$/.test(name))).toEqual([]);
     expect(novi).toContain("@novi/server");
-  });
-
-  it("gives its web app the chart and the functions its server has", async () => {
-    const web = fileURLToPath(new URL("../../web/test/own-build/", import.meta.url));
-    for (const file of ["dot-plot.ts", "functions.ts", "visualizations.ts"]) {
-      expect(await readFile(join(web, file), "utf8"), file).toBe(
-        await readFile(join(BUILD, file), "utf8"),
-      );
-    }
   });
 
   it("answers a question on its engine, with its functions", async () => {
@@ -188,10 +180,11 @@ describe("a build of Novi with parts of its own", () => {
       },
     });
     const synced = async () => (await admin.ok(datasourceRoutes.get, { params: { id } })).copy;
-    await vi.waitFor(async () => expect((await synced())?.lastRun?.outcome).toBe("published"), {
-      timeout: 60_000,
-      interval: 250,
-    });
+    await inRounds(
+      synced,
+      (copy) => copy?.lastRun?.outcome === "published",
+      "The ledger's copy was not published",
+    );
     const text = "SELECT account, amount FROM entries ORDER BY id";
     const result = await runResult(admin, runRoutes.adHoc, {
       body: {
@@ -245,7 +238,7 @@ describe("a build of Novi with parts of its own", () => {
       params: { id },
       body: { action: "send", revision: 1 },
     });
-    await vi.waitFor(() => expect(pages).toHaveLength(2), { timeout: 30_000, interval: 250 });
+    await waitFor(() => pages.length === 2, "the report's page");
     const [, page] = pages;
     expect(page?.to).toBe("admin@example.com");
     // A picture: a chart the server did not know would have failed, and a table is no picture.

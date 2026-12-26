@@ -23,6 +23,7 @@ import { startCluster } from "./support/cluster.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { buildSampleWorld, rawRequest, type SampleWorld } from "./support/sample-world.ts";
 import { ORIGIN, type TestClient } from "./support/server.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * How a download ended, which its file cannot say: whether it is all of
@@ -34,7 +35,7 @@ import { ORIGIN, type TestClient } from "./support/server.ts";
 let world: SampleWorld;
 beforeAll(async () => {
   world = await buildSampleWorld();
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 /** Runs `work` under other limits, and puts the world's back. */
@@ -179,7 +180,7 @@ describe("a download's outcome", () => {
       );
       await downloaded("SELECT 1 AS a");
       // Extensions hear of a run after its file has ended.
-      await vi.waitFor(() => expect(seen.size).toBe(4), { timeout: 30_000 });
+      await waitFor(() => seen.size === 4, "the runs' records");
     } finally {
       watching = false;
     }
@@ -239,14 +240,14 @@ describe("a download's outcome", () => {
     await reader.read();
     await analyst.fails(runRoutes.downloadOutcome, { params }, "not-found");
     await reader.cancel();
-    await vi.waitFor(
-      async () =>
-        expect(await outcomeOf(analyst, params.id)).toMatchObject({
-          state: "failed",
-          code: "query-cancelled",
-        }),
-      { timeout: 30_000, interval: 50 },
+    await waitFor(
+      async () => (await analyst.call(runRoutes.downloadOutcome, { params })).status === 200,
+      "the broken file's record",
     );
+    expect(await outcomeOf(analyst, params.id)).toMatchObject({
+      state: "failed",
+      code: "query-cancelled",
+    });
   });
 });
 
@@ -397,9 +398,6 @@ describe("a file that breaks", () => {
 
 it.each(["ends", "breaks"] as const)(
   "is recorded before its file %s, so whoever read to there can ask any server",
-  {
-    timeout: 60_000,
-  },
   async (way) => {
     const on = await startCluster({ servers: 2, statementLimit: 4 });
     try {
@@ -496,7 +494,7 @@ describe("a file's end", () => {
       await expect(broken.text()).rejects.toMatchObject({ code: "datasource-unavailable" });
       spy.mockRestore();
       expect(await outcomeOf(analyst, idOf(broken))).toMatchObject({ state: "failed" });
-      await vi.waitFor(() => expect(entered).toBe(2), { timeout: 30_000 });
+      await waitFor(() => entered === 2, "the hook to be entered twice");
     } finally {
       holding = false;
       release();
@@ -532,7 +530,7 @@ describe("a file's end", () => {
       vi.useRealTimers();
       await on.stop();
     }
-  }, 60_000);
+  });
 });
 
 describe("who is told how a download ended", () => {

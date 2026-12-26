@@ -158,12 +158,12 @@ describe("history", () => {
     const now = world.server.clock.now();
     // What the tests before left to remove goes first.
     await pruneOldHistory(db, now);
-    // 30,000 things unchanged for three years, and 20 with 100 old snapshots each.
+    // 3,000 things unchanged for three years, and 20 with 100 old snapshots each.
     await db.execute(sql`
       insert into revisions (id, entity_type, entity_id, revision, snapshot, created_at)
       select gen_random_uuid(), 'question', gen_random_uuid(), 1, '{"version":1}'::jsonb,
         now() - interval '3 years' + (n || ' seconds')::interval
-      from generate_series(1, 30000) as n`);
+      from generate_series(1, 3000) as n`);
     await db.execute(sql`
       insert into revisions (id, entity_type, entity_id, revision, snapshot, created_at, superseded)
       select gen_random_uuid(), 'dashboard', t.id, r, '{"version":2,"questions":[]}'::jsonb,

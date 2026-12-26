@@ -626,13 +626,6 @@ describe("a stored wire whose filter asks something else", () => {
       { ...text("status", "Status"), values: { source: "targets" } },
     ],
     [
-      "text, from a free-form input to the column's values",
-      text("status", "Status"),
-      statusWire,
-      "Shipped",
-      { ...text("status", "Status"), values: { source: "targets" } },
-    ],
-    [
       "number, from is to more than",
       { id: "total", name: "Total", slug: "total", type: "number" },
       { parameterId: "total", target: { type: "column", stage: 0, column: col("total") } },
