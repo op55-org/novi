@@ -196,7 +196,10 @@ export async function drawn(definition, tools) {
     );
   }
   if (accepted.length === SHAPES.length) return null;
-  return smallest.map((shape) => ({ words: shape.words, needs: needsOf(shape, fits, usual(shape)) }));
+  return smallest.map((shape) => ({
+    words: shape.words,
+    needs: needsOf(shape, fits, usual(shape)),
+  }));
 }
 
 /** What a chart needs of an answer of one shape, in words; `usual` is what it draws of that shape. */

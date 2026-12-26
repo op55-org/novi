@@ -233,7 +233,11 @@ describe("admin/permissions.md, SQL", () => {
       grants: () => [Object.keys(tables).map((name) => onTable(name, "view"))],
     },
     {
-      row: ["Two groups that give every table between them, and neither the whole source", "No", "No"],
+      row: [
+        "Two groups that give every table between them, and neither the whole source",
+        "No",
+        "No",
+      ],
       writes: false,
       sees: false,
       grants: () => [
