@@ -27,7 +27,8 @@
     "docs:pictures": "node scripts/docs-pictures.mjs",
     "walkthroughs": "node scripts/walkthroughs.mjs",
     "several-servers": "node scripts/several-servers.mjs",
-    "measure": "node scripts/measure.mjs"
+    "measure": "node scripts/measure.mjs",
+    "measure:statements": "node scripts/measure-statements.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

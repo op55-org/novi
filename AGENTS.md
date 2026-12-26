@@ -68,6 +68,7 @@ pnpm docs:pictures       # make the guide's pictures from the served app
 pnpm walkthroughs        # build, serve on an empty data directory, and walk every screen with --strict
 pnpm several-servers     # real server processes on one PostgreSQL: the limit, takeovers, a suspension, memory
 pnpm measure             # what each screen costs and how long it takes on a large installation, as one table
+pnpm measure:statements  # what the rules about values cost each engine's statements, beside plain ones
 pnpm vendor:herceg       # rebuild vendor/ from a Herceg checkout
 pnpm --filter @novi/query test    # one package's tests
 ```
