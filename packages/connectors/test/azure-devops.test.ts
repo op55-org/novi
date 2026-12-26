@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FormValue } from "@novi/core";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   azureDevOpsBoards,
   createConnectContext,
@@ -12,6 +12,11 @@ import {
 import { AnalyticsStandIn, Organization } from "./support/analytics-standin.ts";
 import { CopyHarness } from "./support/copy-harness.ts";
 import { closeNetwork, throughFetch } from "./support/no-network.ts";
+
+// Its many copies are written and read within this process (`support/hosts-within.ts`).
+vi.mock("node:child_process", async (original) =>
+  (await import("./support/hosts-within.ts")).withHostsWithin(await original()),
+);
 
 /**
  * Azure DevOps Boards against a stand-in for Analytics serving the

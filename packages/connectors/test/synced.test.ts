@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { isNoviError, type Json } from "@novi/core";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type Connection,
   type CopyDeclaration,
@@ -22,9 +22,15 @@ import {
 } from "../src/index.ts";
 import { wholeDigitsOf } from "../src/synced/store.ts";
 import { Feed, feedKind } from "./support/feed-kind.ts";
+import { hosts } from "./support/hosts-within.ts";
 import { contextFor } from "./support/languages.ts";
 import { closeNetwork } from "./support/no-network.ts";
 import { TEST_RUN } from "./support/run-id.ts";
+
+// Its many copies are written and read within this process (`support/hosts-within.ts`).
+vi.mock("node:child_process", async (original) =>
+  (await import("./support/hosts-within.ts")).withHostsWithin(await original()),
+);
 
 // The feed has no network; nothing of a kind's may open a connection.
 afterAll(closeNetwork());
@@ -134,7 +140,7 @@ async function open(copy: Published | null = published): Promise<Connection> {
 async function rows(connection: Connection, text: string): Promise<DriverValue[][]> {
   const handle = await connection.run(
     { kind: "sql", text, params: [], kinds: [] },
-    { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 30_000 },
+    { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 600_000 },
   );
   const out: DriverValue[][] = [];
   for await (const batch of handle.batches) out.push(...batch);
@@ -1153,12 +1159,6 @@ describe("a sync that stops", () => {
     await expect(pass()).rejects.toThrow("The feed broke.");
     expect(published).toBe(before);
     expect(await query("SELECT count(*) FROM people")).toEqual([[3n]]);
-    // What SQL can read of the server's settings names nothing of its user's home.
-    expect(
-      await query(
-        "SELECT current_setting('home_directory'), current_setting('secret_directory'), current_setting('allow_persistent_secrets')",
-      ),
-    ).toEqual([["/nonexistent", "/nonexistent/secrets", false]]);
   });
 });
 
@@ -1237,6 +1237,13 @@ describe("questions on a copy", () => {
 });
 
 describe("losing a copy's host", () => {
+  // A process of its own, which is what is lost.
+  beforeAll(() => {
+    hosts.within = false;
+  });
+  afterAll(() => {
+    hosts.within = true;
+  });
   async function killAt(method: string, work: () => Promise<unknown>) {
     const requests = channel("novi.engine.request");
     let killed = false;

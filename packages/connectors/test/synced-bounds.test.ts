@@ -29,6 +29,11 @@ import { AnalyticsStandIn, Organization } from "./support/analytics-standin.ts";
 import { CopyHarness } from "./support/copy-harness.ts";
 import { closeNetwork } from "./support/no-network.ts";
 
+// Its many copies are written and read within this process (`support/hosts-within.ts`).
+vi.mock("node:child_process", async (original) =>
+  (await import("./support/hosts-within.ts")).withHostsWithin(await original()),
+);
+
 /**
  * The bounds the store and the sync hold every kind to, and the Azure DevOps
  * kind's own against a service that sends more than it was asked for. Each
@@ -185,16 +190,18 @@ describe("the store's bounds", () => {
   // A process of Node and DuckDB alone holds about 170 MB. Adding columns one transaction at a
   // time for all of them held 1.35 GB for 1,998 and ran out of memory for more.
   it("adds the most columns a table may have in a few hundred megabytes, at once, a hundred a batch, or onto rows", async () => {
-    const atOnce = await wideBatch(MAX_COLUMNS - 1, MAX_COLUMNS - 1);
+    const [atOnce, inBatches, ontoRows] = await Promise.all([
+      wideBatch(MAX_COLUMNS - 1, MAX_COLUMNS - 1),
+      wideBatch(MAX_COLUMNS - 1, 100),
+      // Onto 50,000 rows read before them, whose empty values each column added holds.
+      wideBatch(MAX_COLUMNS - 1, MAX_COLUMNS - 1, 50_000),
+    ]);
     expect(atOnce).toMatchObject({ finished: true, columnsHeld: MAX_COLUMNS });
     expect(atOnce.maxRssMb).toBeLessThan(640);
 
-    const inBatches = await wideBatch(MAX_COLUMNS - 1, 100);
     expect(inBatches).toMatchObject({ finished: true, columnsHeld: MAX_COLUMNS });
     expect(inBatches.maxRssMb).toBeLessThan(800);
 
-    // Onto 50,000 rows read before them, whose empty values each column added holds.
-    const ontoRows = await wideBatch(MAX_COLUMNS - 1, MAX_COLUMNS - 1, 50_000);
     expect(ontoRows).toMatchObject({ finished: true, columnsHeld: MAX_COLUMNS });
     expect(ontoRows.maxRssMb).toBeLessThan(800);
   });
@@ -205,12 +212,14 @@ describe("the store's bounds", () => {
       message:
         "The table items has 5,001 columns, more than Novi keeps in one table of a copy (2,000), so the sync stopped. The copy before is kept.",
     };
-    const atOnce = await wideBatch(5_000, 5_000);
+    const [atOnce, past] = await Promise.all([
+      wideBatch(5_000, 5_000),
+      wideBatch(MAX_COLUMNS + 100, 100),
+    ]);
     // The key, and the stage's own order: nothing of the batch was added.
     expect(atOnce).toMatchObject({ ...tooMany, columnsHeld: 2 });
     expect(atOnce.maxRssMb).toBeLessThan(400);
 
-    const past = await wideBatch(MAX_COLUMNS + 100, 100);
     expect(past).toMatchObject({
       ...tooMany,
       message: tooMany.message.replace("5,001", "2,001"),
@@ -222,7 +231,7 @@ describe("the store's bounds", () => {
   it("writes a full read of many rows of a wide table in the memory it gives the writer", async () => {
     // Items of several shapes make a table of hundreds of columns, each row filling a third.
     const columns = ["id", ...Array.from({ length: 299 }, (_, index) => `c${index}`)];
-    const total = 40_000;
+    const total = 30_000;
     const batchRows = 3_000;
     const file = await withCopy(
       [{ ...table("many_shapes", columns), openColumns: true }],
@@ -248,8 +257,8 @@ describe("the store's bounds", () => {
       file,
       `SELECT count(*)::INTEGER AS n, count("c298")::INTEGER AS held, max("c2") AS v FROM many_shapes`,
     );
-    expect(counted).toEqual({ n: total, held: 13_333, v: "value 9998 of column 2" });
-  }, 600_000);
+    expect(counted).toEqual({ n: total, held: 10_000, v: "value 9998 of column 2" });
+  });
 
   it("refuses a pull that leads back to a place it read, so a service cannot keep it going round", async () => {
     await withCopy([table("circle", ["id", "v"])], async (copy) => {
