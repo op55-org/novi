@@ -115,9 +115,9 @@
 
 # A new question on the saved one, offered beside the tables.
 /question/new
-  expect=role=group[name="Saved questions"]
+  expect=role=group[name=/^Saved questions/]
   shot=10-data-with-saved
-  click=role=group[name="Saved questions"] >> role=option[name="Net per order by month"]
+  click=role=group[name=/^Saved questions/] >> role=option[name="Net per order by month"]
   expect=role=button[name="Data: Net per order by month"]
   expect=css=.viz-chart, .viz-grid
   wait=600

@@ -339,6 +339,7 @@ const WALKTHROUGHS = [
   },
   {
     name: "upload-small",
+    needs: ["upload-a-file"],
     script: "upload-small.steps",
     prepare: { script: "colleague-prepare.mjs", args: ["--people-only"] },
     sizes: "phone,zoomed",

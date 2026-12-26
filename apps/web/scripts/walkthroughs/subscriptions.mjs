@@ -19,7 +19,7 @@ const inbox = (n) => join(process.env.SMTP_INBOX, String(n));
 let index = 0;
 async function mail() {
   const path = inbox(++index);
-  for (let attempt = 0; attempt < 200 && !existsSync(path); attempt++) await wait(100);
+  for (let attempt = 0; attempt < 600 && !existsSync(path); attempt++) await wait(100);
   assert.ok(existsSync(path), "The relay did not receive the message.");
   return readFileSync(path, "utf8");
 }

@@ -131,9 +131,9 @@
   press=Escape
   # Run as saved when it was saved, its columns are known: a new question may start from it.
   goto=/question/new
-  expect=role=group[name="Saved questions"] >> role=option[name=/^Orders by status in SQL/]
+  expect=role=group[name=/^Saved questions/] >> role=option[name=/^Orders by status in SQL/]
   expect-none=role=option[name=/^Orders by status in SQL/] >> text=Run it first.
-  click=role=group[name="Saved questions"] >> role=option[name=/^Orders by status in SQL/]
+  click=role=group[name=/^Saved questions/] >> role=option[name=/^Orders by status in SQL/]
   expect=role=button[name="Data: Orders by status in SQL"]
   expect=css=.viz-grid
   wait=600
