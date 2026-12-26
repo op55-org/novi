@@ -9,7 +9,13 @@ import {
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { amountWriter, layoutAmounts } from "../../charts/amounts.ts";
-import { baseOptions, isSmall, requireColumn, valueNames } from "../../charts/common.ts";
+import {
+  baseOptions,
+  isSmall,
+  MOVABLE_VIEW,
+  requireColumn,
+  valueNames,
+} from "../../charts/common.ts";
 import {
   defaultMeasure,
   isNameGrouping,
@@ -226,18 +232,7 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
           ...(settings.sized ? { size: SIZE } : {}),
         }),
       ],
-      ...(context.mode === "interactive" && !isSmall(context)
-        ? {
-            // A finger drawn over it scrolls the page, as over any chart, and
-            // the buttons in its corner move and zoom it.
-            interaction: {
-              zoom: true,
-              bindings: [
-                { gesture: { type: "drag", pointer: "touch" }, action: { type: "pageScroll" } },
-              ],
-            },
-          }
-        : {}),
+      ...(context.mode === "interactive" && !isSmall(context) ? { interaction: MOVABLE_VIEW } : {}),
     };
     const stands = {
       dimensions: [source.name, target.name],
