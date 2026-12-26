@@ -186,7 +186,9 @@ forEachEngine(({ engines, descriptor, it: each }) => {
     expect(resolved.diagnostics).toEqual([]);
     let compiled: ReturnType<typeof compile>;
     try {
-      compiled = compile(resolved, engine.dialect, { reportTimeZone: "UTC", weekStart: 1 });
+      // With a limit: SQL Server takes no sort without one in a select another reads.
+      const options = { reportTimeZone: "UTC", weekStart: 1, maxRows: ROWS } as const;
+      compiled = compile(resolved, engine.dialect, options);
     } catch (error) {
       if (isNoviError(error)) return { refused: error.message };
       throw error;

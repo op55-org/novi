@@ -52,20 +52,26 @@ const literally = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The WHERE clause of a compiled filter on `times`. */
 function whereOf(descriptor: EngineDescriptor, name: string, filter: Expr): string {
+  const where = textOf(descriptor, filter)
+    .split("\n")
+    .find((line) => line.startsWith("WHERE "));
+  expect({ name, where }).not.toEqual({ name, where: undefined });
+  return where ?? "";
+}
+
+/** The statement of a filter on `times`. */
+function textOf(descriptor: EngineDescriptor, filter: Expr): string {
   const { dialect } = descriptor;
   const schema = descriptor.schema === null ? null : "shop";
   const metadata = metadataFrom([timesRelation(schema, descriptor.types)]);
   const query = resolveRelativeTimes(timesQuery(schema, filter), NOW, NY, 1);
   const resolved = resolve(query, metadata);
   expect(resolved.diagnostics).toEqual([]);
-  const text = compile(resolved, dialect, {
+  return compile(resolved, dialect, {
     reportTimeZone: NY,
     sourceTimeZone: NY,
     weekStart: 1,
   }).request.text;
-  const where = text.split("\n").find((line) => line.startsWith("WHERE "));
-  expect({ name, where }).not.toEqual({ name, where: undefined });
-  return where ?? "";
 }
 
 forEachDialect((descriptor) => {
@@ -157,8 +163,13 @@ forEachDialect((descriptor) => {
       expect(dialect.time.ordered.has("iso-text")).toBe(false);
       for (const spec of STORAGES) {
         if (dialect.time.ordered.has(spec.storage)) continue;
-        const where = whereOf(descriptor, spec.storage, filters(spec.name)[0]?.[1] as Expr);
-        expect(where).toContain(dialect.quoteIdentifier(spec.name));
+        const filter = filters(spec.name)[0]?.[1] as Expr;
+        // Read in the condition, or beside the table by a name the condition reads.
+        const read =
+          dialect.applies === true
+            ? textOf(descriptor, filter).split("CROSS APPLY").slice(1).join()
+            : whereOf(descriptor, spec.storage, filter);
+        expect(read).toContain(dialect.quoteIdentifier(spec.name));
       }
     });
   });

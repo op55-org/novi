@@ -776,6 +776,7 @@ written with no order, and which rows come is the engine's choice:
 | SQLite, PostgreSQL | The primary key, where it is one column (SQLite's rowid, or the key's index read in order, which stops at the limit) |
 | MariaDB, MySQL | The primary key, where it is one column (InnoDB keeps rows in its order) |
 | ClickHouse | The table's sort key (`ORDER BY`), read in order |
+| SQL Server | The primary key, where it is one column (clustered unless the table says otherwise; its index read in order, which stops at the limit) |
 | DuckDB, Redshift, Databricks, Snowflake, InfluxDB, Trino, Amazon Athena | None: every order is a sort of every row read |
 
 Groupings alone with no sort under a limit, as a value list asks, are
@@ -798,8 +799,9 @@ the table. Rows that differ only in a column that cannot be sorted, or in
 text a case-insensitive collation calls equal, still tie. It does not
 promise the order of text: text is ordered by the engine's collation for
 the column (byte order on SQLite, DuckDB, and ClickHouse by default; the
-database's or column's collation on PostgreSQL, Redshift, and MySQL),
-which Novi does not override. So where text decides the order, two
+database's or column's collation on PostgreSQL, Redshift, and MySQL;
+UTF-16 code units, under a binary collation the dialect names, on SQL
+Server), which Novi does not override. So where text decides the order, two
 engines may show rows in a different order, and a limit may keep
 different rows; numbers, times, and booleans order the same on every
 engine.
@@ -961,12 +963,12 @@ never infinite or not a number in an answer, and never so to a later step:
 it is missing, or the question fails with the message for a number too
 large. Which, depends on where it is computed:
 
-| Computed | Engines that hold infinity (SQLite, DuckDB, ClickHouse, Databricks, and Snowflake as far as its documentation says) | Engines that fail (PostgreSQL, Redshift, MySQL, MariaDB) |
+| Computed | Engines that hold infinity (SQLite, DuckDB, ClickHouse, Databricks, and Snowflake as far as its documentation says) | Engines that fail (PostgreSQL, Redshift, MySQL, MariaDB, SQL Server) |
 | --- | --- | --- |
-| For each row: `+`, `-`, `*`, `/` of doubles | The engine's own operator; past the range, missing; too near zero, zero | The engine's own operator; past the range, the question fails (`NUMBER_OVERFLOW`); too near zero, it fails on PostgreSQL and Redshift (`NUMBER_UNDERFLOW`) and is zero on MySQL and MariaDB |
+| For each row: `+`, `-`, `*`, `/` of doubles | The engine's own operator; past the range, missing; too near zero, zero | The engine's own operator; past the range, the question fails (`NUMBER_OVERFLOW`); too near zero, it fails on PostgreSQL and Redshift (`NUMBER_UNDERFLOW`) and is zero on MySQL and MariaDB; what SQL Server gives is not documented |
 | For each row: `to-number`, `power`, `exp`, `log`, `sqrt` | Missing past the range, zero below it | The same, never failing |
 | Once for each group: arithmetic on aggregates (a ratio, a margin, growth) | Missing past the range, zero below it | The same, never failing: guarded exactly (`guardedSum`, `guardedProduct`, `exactDivide` in `dialects/doubles.ts`) |
-| `sum`, `avg` of doubles | The engine's own; missing where a running total leaves the range | The engine's own; where a running total leaves the range, the question fails on PostgreSQL and Redshift, and the answer is missing on MySQL and MariaDB |
+| `sum`, `avg` of doubles | The engine's own; missing where a running total leaves the range | The engine's own; where a running total leaves the range, the question fails on PostgreSQL, Redshift, and SQL Server, and the answer is missing on MySQL and MariaDB |
 
 Dividing by zero, or by a divisor that is not finite, is missing. The
 edge of the per-group guards is where IEEE 754 rounding puts it: a result
@@ -1127,6 +1129,9 @@ is an edge, stated:
 | `median`, `percentile` | Not offered | Over the finite values | The same | The same | The same | Not offered |
 | `count-if`, `sum-if`, `share` | Over the finite values | The same | The same | The same | The same | |
 
+SQL Server stores neither, and fails where a running total leaves the
+range.
+
 **Stored values read as missing.** A dialect may read a stored column
 through an expression (`Dialect.storedRead`), on every path a column is
 read: a table's, a hand-written question's, a saved question's, a field
@@ -1212,6 +1217,7 @@ the widest type the dialect computes it in holds:
 | ClickHouse | `Int64` to `Int256` and `Decimal64` to `Decimal256`, chosen by the operands' digits | Refused before it runs, past 76 digits |
 | Databricks | `DECIMAL(38, 0)`, since its whole numbers wrap where `ANSI_MODE` is off, which a statement cannot ask | Fails with `NUMBER_OVERFLOW` past 38 digits, whichever way `ANSI_MODE` is set |
 | InfluxDB | `DECIMAL(38, 0)`, and sums `DECIMAL(76, 0)`, since DataFusion's whole numbers and sums wrap | Fails with `NUMBER_OVERFLOW` past 38 digits |
+| SQL Server | `bigint`; a total as `decimal(38, 0)`, and one of 32-bit numbers as `bigint` | Fails with `NUMBER_OVERFLOW` |
 | Snowflake | `NUMBER(38, 0)`, its widest | Fails with `NUMBER_OVERFLOW` past 38 digits; `DECFLOAT` columns are not added or multiplied |
 | MySQL, MariaDB | As their row in [Data sources](#data-sources) says | |
 
@@ -1288,7 +1294,11 @@ rows the stand-in takes 9.4 s for the latest instant moved once in a zone,
 71 s for twice, and 44 s for a wall-clock time moved once, where
 PostgreSQL takes 0.8, 3.0, and 1.0, since its planner copies each move
 into each of its uses. What a cluster's planner merges, and how
-far, is not known until one is run (`running.md`). DuckDB expands
+far, is not known until one is run (`running.md`). SQL Server has no
+fence either, and is held to the same limit: Microsoft does not say
+whether a value a `CROSS APPLY` names (below) is computed once or in each
+place that reads it, so each is counted as copied. That allows two moves
+of a time in a zone in a chain. DuckDB expands
 `NULLIF` into a `CASE` that copies its argument where the compiler cannot
 see it, so its dialect writes no `NULLIF` around a computed value.
 
@@ -1927,6 +1937,20 @@ type; shared code never does); the functions it needs registered
 on each connection (`session`, with the settings its SQL's meaning depends
 on); limits on list lengths; and how its errors map to Novi's error codes.
 
+**Engines whose SQL has another shape.** The compiler writes a select one
+way for most engines, and asks the dialect where its engine takes another.
+T-SQL is the one that needs all of these:
+
+| T-SQL | The dialect says | The compiler writes |
+| --- | --- | --- |
+| A predicate is not a value: neither `SELECT a = b` nor `WHERE flag` | `truth` | Each writer marks its predicates (`Compiled.condition`). A predicate read as a value is a `CASE` that gives a `bit`; a value read as a condition is compared with 1 |
+| A row limit is at the head of a select, or an `OFFSET … FETCH` that needs an order | `window` | `TOP (n)`, or `OFFSET … FETCH` where rows are skipped (`compile/window.ts`) |
+| `GROUP BY` takes neither a position nor an expression that reads no column | `applies` | Each grouping is named by a `CROSS APPLY (SELECT …)` after the step's tables, and grouped by that name (`compile/applied.ts`). A value a writer reads several times (`once` in `sql.ts`) is named the same way |
+| `ORDER BY` reads an output's name only where it stands alone, and takes no key twice | `orderByInputs: "always"` | A step that sorts does so in a select of its own, by names |
+| A subquery takes neither a `WITH` nor an order without a limit | `nativeColumns.plainSubqueries` | A SQL question's `WITH` is moved to the head of the statement, and its order ends in `OFFSET 0 ROWS` (`native/derived.ts`). Two such questions that name a part alike are refused |
+| Text is compared under the database's collation where a parameter stands alone | `textConstant` | Each text of a question built from parts carries the collation text is read under; a tag's value in a hand-written question stays bare |
+| `COUNT(*)` is a number of 32 bits, and fails past it | `countRows` | `COUNT_BIG(*)` |
+
 **How the SQL compiler keeps the time rules.** A time the compiler
 computes carries a marker of what kind of reading it is (`Compiled.reading`
 in `dialect.ts`): `shown`, a reading the zone's clock shows, never one it
@@ -1950,6 +1974,7 @@ Engine requirements the dialects rely on:
 | Snowflake | Its SQL API, and a user with a key pair; before a connection is used, and every ten minutes after, the driver asks what a statement's session is: any role, warehouse, or database but the ones the settings name is refused, and so is a user with `QUOTED_IDENTIFIERS_IGNORE_CASE` on, for whom `"c0"` and `"C0"` are one name. Every statement is sent with the session zone UTC (`session.settings`), the one parameter its meaning depends on; the others an administrator may set, and the API gives no way to override (`WEEK_START`, `TIMESTAMP_TYPE_MAPPING`, the formats of dates and times), are not relied on: weeks are counted from ISO days, types are named in full, and every format is written out. The times of a result are asked for in one form, which the API lets a statement set, and read in no other (`TIME_FORMATS`). A placeholder is `?`, cast to its type in the statement. An instant is a `TIMESTAMP_LTZ`; a `TIMESTAMP_NTZ` column is compared with readings, as stored; a `TIMESTAMP_TZ` is read as the instant it holds. `CONVERT_TIMEZONE` is used from UTC only, as on Redshift, since what it gives of a reading a clock change skips or repeats is not documented. Text compares, groups, and sorts by its UTF-8 bytes. A column's collation may set aside case, accents, or blanks, and `INFORMATION_SCHEMA` does not say which columns have one, so every text column is read without (`COLLATE(column, '')`): filters, row policies, keys, field filters, and a native question's columns alike. Case is mapped, and folded, by Unicode tables written into the statement (`TRANSLATE`). A product of decimals with more than 12 places between them, which Snowflake rounds, is computed as a `DECFLOAT` and refused past 37 places. A sum, a difference, a product, or a total of a `DECFLOAT` column is refused, since Snowflake rounds it past 38 digits without an error; “As a number” computes it in doubles. A division casts both its sides to doubles, constants included: of two `NUMBER`s Snowflake keeps six places more than the dividend has, up to 12. `AVG` is of doubles, medians and percentiles are `PERCENTILE_CONT` of doubles, and variance and standard deviation are not offered (Snowflake promises no stable computation). A double's text and its rounding work on its 15 significant digits. The dialect runs on DuckDB with stand-ins for Snowflake's functions (`packages/sql/test/engines/snowflake-stand-ins.ts`) and has not run against an account. |
 | Databricks | A SQL warehouse of any kind, over Unity Catalog, whose schemas are named by their catalog and themselves (`main.sales`, `NativeSyntax.catalogs`), through the Statement Execution API; written from Databricks' reference, and not run against a warehouse. The API takes no settings with a statement, and an administrator may have changed the two that would change its meaning (`TIMEZONE`, and `ANSI_MODE`, off in older accounts), so the SQL depends on neither: a `TIMESTAMP` (an instant) is compared and counted in microseconds since 1970 (`UNIX_MICROS`, `TIMESTAMP_MICROS`) and never converted, truncated, or taken apart, since those read the session's zone; every wall-clock time is a `TIMESTAMP_NTZ`, on which nothing reads one; text is cast with `TRY_CAST`; and a division by zero is made missing first. Times are handed over as text of UTC's clock, since how the API writes a `TIMESTAMP` is not documented. Values are typed named parameters (`:p1`, each with its type beside it), a decimal bound as text and cast where it stands to the digits it has; a fraction of a percentile is a literal, checked, since `PERCENTILE_CONT` takes no other. A decimal holds 38 digits, and the common type of two that need more drops places and rounds, without an error; what a sum or a product then keeps is not documented; whole numbers wrap where `ANSI_MODE` is off. So whole numbers are computed as decimals, and the operands of a sum, a difference, or a product of decimals with places whose type would pass 38 digits give up digits before the point until it does not, and never one after it (`dialects/databricks-exact.ts`). A sum's keep one digit less than the largest sum has; a product's share what its places leave, and it is refused before it runs, naming the column with the most places, where a factor would keep fewer than 8 (and fewer than its type has): `DECIMAL(38, 18)` times `DECIMAL(10, 2)` is computed, and times itself refused. A choice of decimals no one decimal holds is refused. A value that needs a digit given up, and a result that may pass 38 digits though its type has no places to lose (whole numbers, a total), fail with `NUMBER_OVERFLOW` whichever way the mode is set: what is then missing, the statement raises the error for (`RAISE_ERROR`). A stored number is compared as it is, never cast to a type it may not fit, with the digits a constant was written with: a constant with more places than the column is brought to the column's own (`> 10.5` on whole numbers is `> 10`), one past all the column holds is true of every value or of none, and numbers no decimal holds together in any other shape (two columns, a column among the numbers a constant is looked for in, constants alone) are refused, saying what to write instead. A decimal is put in bins of a whole width from its whole part. A conversion from a zone is not documented at a clock change, so a wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked). A `FLOAT` is read as the double that is exactly its value; not a number, which sorts above every number, and the infinities are missing where they are used. Text compares by its bytes; a column of another collation is read under `UTF8_BINARY`, and compared for one value as stored beside. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`); matching is `CONTAINS`, `STARTSWITH`, and `ENDSWITH`, which take no pattern. Medians and percentiles are `PERCENTILE_CONT` of doubles, an approximate distinct count `APPROX_COUNT_DISTINCT`. Variance and standard deviation are not offered (the reference promises no stable computation). Both quotes make strings, a backslash escaping in each but the raw ones (`r'…'`, `NativeSyntax.rawStrings`). Nothing but the account's grants keeps a statement from writing (`capabilities.readOnly` is `none`): the driver lets through statements that only read, a `WITH` judged by what follows its named queries. |
 | InfluxDB | InfluxDB 3 Core or Enterprise, whose SQL is Apache DataFusion's, over the HTTP query API; `test()` checks the product and version (`/ping`) and that the token reads the database. Values are `$n` parameters in the request's JSON body, each cast to its type in the statement. Rows arrive as JSON lines named by column, so a statement is first described (`DESCRIBE`) for its columns' types, and one with two columns of a name is refused. A table's `time` holds nanoseconds, from 1677-09-21 to 2262-04-11, and DataFusion's arithmetic on nanoseconds wraps past them without an error (`date_trunc`, `date_bin`, `AT TIME ZONE`, and a cast from milliseconds all go through them), so every time Novi computes is a `Timestamp(ms)`, which holds every instant stored and every bucket, move, and constant around them. `time` is read cut to its millisecond by dividing its nanoseconds toward the past, and compared as stored with a constant written in its own nanoseconds (`TimeDialect.storedInstant`), a constant past what it holds deciding the comparison outright; equality with a shown time is the range to the next millisecond (`TimeDialect.finerThanMilliseconds`), so a click on a shown time selects every row it stands for ([InfluxDB](running.md#influxdb)). A timestamp without a zone is an instant on UTC. A reading on a zone's clock is `to_local_time` of a millisecond timestamp marked with the zone; buckets are built from a time's parts and its date (`make_date`, `floor` of its seconds since 1970); a bound time is read from its text, years 1 to 9999 (one outside is refused), and so is text marked as a time, at the instant it names for every text of the grammar, an offset carrying it past year 1 or 9999 included. A zone's name is written into the statement as a literal, since no conversion takes one as a parameter (`AT TIME ZONE`, `from_unixtime`, and the type `arrow_cast` takes are literals; `tz()` is InfluxQL's): the name from Node's own list that the zone resolves to, never the text supplied, checked again against a grammar with no quote ([Security](#security)). InfluxDB's zone data (chrono-tz) holds each zone's rules through 2099 and reads a zone that changes its clocks as on standard time from 2100 on, where Node's reads its rules on (every one of Node's 418 zones agrees with Node from 1678 through 2099 but `America/Tijuana`'s history in 1965, a difference of zone data versions), so from 2100-01-01 a time is read on no zone's clock but UTC's: there its reading is missing, and so is its bucket and a move of it, as on MariaDB past its range (`TimeDialect.zoneRange`, `exact`, since every server has the same data); a filter on a bucket or a day that reaches past it keeps the range as bounds on `time`, and one wholly past it is false. InfluxDB refuses a statement whose conditions on `time` leave no time (from one day to an earlier one) rather than answer it with no rows, and Novi says so in the person's words. A wall-clock reading is read as an instant with conversions from UTC only (the offset a day before and a day after), since DataFusion's conversion from a zone fails on a reading a clock change skips or shows twice; an interval is read from text, since DataFusion multiplies none by a number. Whole-number arithmetic, rounding, and bins are computed as `DECIMAL(38, 0)` and sums of exact numbers as `DECIMAL(76, s)`, since DataFusion's whole numbers and sums wrap without an error. DataFusion compares, groups, and sorts doubles by IEEE 754's total order (`-0` below `0`, not a number equal to itself and above infinity): a double is made finite with zero's sign dropped where it is used (`finite`), a stored double is compared with a constant by its value and never compared as a key or with a list as stored, and a double beside a decimal in a comparison, `COALESCE`, or `CASE` is compared as a double (DataFusion makes both decimals there, and fails on a large double). Case is mapped one character to one around `UPPER` and `LOWER`, which apply Unicode's full mappings: `İ` and `Σ` are replaced by code point before `LOWER`, and the letters whose full uppercase is several are set aside before `UPPER` with `TRANSLATE`, which replaces grapheme clusters, so each is first fenced off as a cluster of its own, and the noncharacter its stand-ins begin with is escaped where the text holds it, so no stored text stands for anything. Matching that ignores case is one `regexp_like` of the needle's text, escaped in the statement and bound: Rust's `regex` matches without case by simple case folding one character at a time, as the shared tables do for every character with a case but the 56 whose case arrived in Unicode 17. Matching with case is `strpos`, `starts_with`, and `ends_with`, which take no pattern. A double is rounded through its shortest text, taken apart where DataFusion writes it with an exponent. Medians and percentiles are `median` and `percentile_cont` of doubles; an approximate distinct count is `approx_distinct`. Variance and standard deviation are not offered: DataFusion's `var_samp` loses digits far from zero (1e14 + 1, 2, and 4 give 2.3398 for 2.3333). `ORDER BY` keys that are not outputs are computed in a select of their own (`orderByInputs`), since DataFusion finds an output's name ambiguous beside an input column of that name. A statement is parsed at most 50 levels deep, so the time writers name a time once where they can and nest as little as they can. The query API plans reads only. InfluxDB has no time limit for a statement and cannot confirm a stop, so a stopped statement's place is held until the run's own time limit has passed (`capabilities.cancellation` is `disconnect`). Hand-written questions may also be InfluxQL (`influxql`, sent to `/api/v3/query_influxql`): `SELECT` and `SHOW` only, values as `$n` parameters (text, numbers, true or false, and times as ISO text; whole numbers from -2^63 to 2^64 - 1, the range its endpoint takes, those past 2^53 sent as JSON numbers, which InfluxDB reads as 64-bit integers, signed or not), and its columns' types from the plan's schema (`EXPLAIN VERBOSE`), since InfluxQL has no `DESCRIBE`; a column name that makes that list readable two ways is refused. A `SHOW` statement's columns are its answer's, which the driver holds for each class InfluxDB 3 answers (`SHOW MEASUREMENTS`, `FIELD KEYS`, `TAG KEYS`, `TAG VALUES`, and `RETENTION POLICIES`, whose plan names columns its answer does not have); `SHOW DATABASES` is refused, since it lists the server's other databases, and every other `SHOW` of InfluxQL's reference is refused before it is sent, naming the five. Regular expressions (`/…/`) are text no tag is found in. |
+| SQL Server | SQL Server 2017, 2019, 2022, and 2025, Azure SQL Database, and Azure SQL Managed Instance, over TDS; one dialect, which uses nothing that came after 2017 (no `DATETRUNC`, `GREATEST`, or regular expressions). `test()` reads the product's version, its edition, and the database's compatibility level (110 or later, which `TRY_CONVERT` needs), and refuses Azure Synapse's and Fabric's warehouses, whose SQL is another. Each run's session sets the seven options SQL Server's own clients set (`ANSI_NULLS`, `QUOTED_IDENTIFIER`, `ARITHABORT`, and the others), and a language and an order of dates, so nothing depends on the login's. Values are parameters of `sp_executesql` (at most 2,096 in a statement). Text is read as Unicode under `Latin1_General_100_BIN2`, so case, accents, and code pages do not decide what is equal (`xml` as its text); that collation is written once for each text, where it is read or bound, since SQL Server takes no `COLLATE` over an expression that has one, and what is made from the text keeps it; SQL Server compares every text without its trailing blanks, whatever the collation, so `a` and `a ` are one group and one choice of a filter, except as a key a join or a link matches, where their lengths are compared too. A filter for one value compares the column first under its own collation, with the value given that collation and then the column's own type, so that no code page but the column's cuts it and an index serves it, then the text. `LIKE` takes patterns of 8,000 bytes, so text to look for past 3,998 characters is refused before it is sent. Case is mapped and folded with Unicode's tables written into the statement (`TRANSLATE`), as on Redshift. Exact numbers follow the documented rules of precision and scale (`dialects/sqlserver-exact.ts`): SQL Server drops places without an error where a result needs more than 38 digits, so a calculation that would is refused before it runs. `money` is computed as `decimal(19, 4)` and `smallmoney` as `decimal(10, 4)`, the digits the rules count them with, since their own arithmetic keeps four places; the values of a `CASE` or a `COALESCE` are each given the type the whole has, so that none is rounded to another's places. A double is rounded and written as text by its 15 significant digits, as Redshift's is. A quotient of doubles, a `real` read as the double it is, and an average are computed in doubles. SQL Server reads Windows' time zones, by other names and with rules that change with its operating system, so the dialect asks it for none: a zone's changes come from the zone database of the Node that runs Novi (`clockChanges`), and are written into the statement as a `CASE`, or for a zone that changes every year as tables of some 8,000 bytes at most, each bound as one value (`dialects/sqlserver-zones.ts`): its changes as they came, and from the year on that it follows one rule, those of 400 years, after which the calendar repeats and the statement reads them again. So every time a `datetime2` holds is read by its zone's rule, `9999-12-31` like any other; only a time whose reading would be in year 10000 is read as if on UTC. Text is read as an instant with its offset as minutes, up to the 14:59 Novi's grammar takes, since `datetimeoffset` stops at 14:00; seconds since 1970 are read to the nearest microsecond, but never into the next second, so a group and a filter agree. `datetimeoffset` holds instants; `datetime2`, `datetime`, and `smalldatetime` wall-clock readings. `datetime` holds three-hundredths of a second, shown to the nearest millisecond, and a constant compared with one is the first of its own values that shows the constant or later (`TimeDialect.storedReading`). Variance, standard deviation, median, percentile, and the approximate distinct count are not offered: Microsoft promises no stable computation of the first two, percentiles are window functions there, and `APPROX_COUNT_DISTINCT` needs 2019. The dialect is tested on PostgreSQL with T-SQL rewritten and its functions imitated (`packages/sql/test/engines/sqlserver-stand-ins.ts`); what PostgreSQL would take and SQL Server would not, by Microsoft's documentation, is looked for in every statement first (`sqlserver-rules.ts`: collations, code pages, places cut, arithmetic of `money`, sorts in a nested select). It has not run against a server. |
 | Trino | Trino 418 or later (the first with `EXECUTE IMMEDIATE`), over its HTTP client protocol; `test()` checks the version (`/v1/info`), that the account may set the limits every statement carries, and that the catalog answers. One family module writes this dialect and the SQL of services built on Trino (`dialects/trino-family.ts`); each product's own file says what differs. A statement's `?`s are bound in order, each inside a cast to its type; Trino has no typed parameters, so the driver gives the values as constants beside the statement (`EXECUTE IMMEDIATE … USING`), written by one function (`trino-family/constants.ts`): text between single quotes with each quote doubled, the one escape such a string has, whole numbers as digits, doubles with an exponent. Sessions run in UTC (`X-Trino-Time-Zone`), which the driver sends itself. Times are held to the picosecond and a cast to fewer digits rounds, so a time is cut with `DATE_TRUNC('millisecond', …)` before every conversion. A wall-clock reading is read as an instant with conversions from UTC only (the offset a day before and a day after, checked), since Trino does not document what `with_timezone` gives for a reading a clock change skips or shows twice; an instant is sent as its reading on UTC. Whole-number arithmetic is computed in `bigint`, where Trino would compute two `tinyint`s in a `tinyint` and fail; a `real` is read as the double that is exactly its value; a stored double that is not finite is missing. `TRIM` takes away every kind of white space in Trino, so Novi's is a regular expression of spaces, whose ends are written `\A` and `\z`, since `$` also matches before a final line's end. A double as text is written plainly between 0.0001 and 10^15, where Trino writes an exponent (`1.5E0`). Text is compared by code point, an interval's as it is cast to `varchar`. A count since 1970 is added as hours and the milliseconds left, since `date_add` takes no more than 32 bits of a count before version 480. A statement longer than 1,000,000 characters as it is sent, with its values, is refused before it is sent. Median and percentiles are not offered: Trino only approximates them. Nor are variance and standard deviation: Trino's `var_samp` loses digits far from zero (1e14 + 1, 2, and 4 give 2.3398 for 2.3333). `OFFSET` comes before `LIMIT` (`Dialect.offsetFirst`), and a column Trino names itself (`_col0`) is read by its place (`NativeColumns.unnamed`). The dialect is tested on DuckDB with stand-ins for Trino's functions (`packages/sql/test/engines/trino-stand-ins.ts`) and has not run on a Trino server. |
 | Amazon Athena | A workgroup of engine version 3, over Athena's API; `test()` checks the workgroup (turned on, its engine, a place for results), that the catalog can be read, and that a query with a value runs. Its SQL is the Trino family's (`dialects/trino-family.ts`), whose statements it writes letter for letter but for a nested value, sent as `CAST(… AS json)`: Athena writes one as text that is not JSON. Values are its execution parameters, the same constants as Trino's beside the statement (`trino-family/constants.ts`), each of 1,024 characters at most; one longer is refused before it is sent, and so is a statement past 262,144 bytes. A query is started with a token of its own, so one sent twice starts once. Results are text; whole numbers and decimals are kept as written, and a value not written as its column's type is ends the run. What Athena does not say is not guessed at: a result whose statement's kind it does not tell is refused, since its first row may be a header or data, and bytes it does not tell are missing, not 0. An Iceberg table whose own columns Athena cannot give is listed as not read ([Sync](#sync)), rather than with AWS Glue's; where one of a page fails the query for all of them, the page is asked again by halves until that one is known. Requests are signed by Novi (`packages/connectors/src/aws/sigv4.ts`, Signature Version 4), with no SDK. |
 
@@ -1963,7 +1988,7 @@ and leave letters given a case after Unicode 9.0 (MySQL) and 5.2
 with `lowerUTF8` and with a table of Unicode's simple uppercase mappings
 that the dialect writes into the statement, built from the Unicode tables
 of the Node that runs Novi. Redshift maps case, and folds it, with
-such tables for both directions, and so does Snowflake.
+such tables for both directions, and so do Snowflake and SQL Server.
 
 ## Time
 
@@ -2012,7 +2037,7 @@ engines are held to it by tests over instants around clock changes.
 | --- | --- |
 | R1. An instant stays that instant | ISO text with `Z` or an offset names that instant, value by value, on every engine, in a column that mixes offsets and forms too. Text without one is a reading of the data source's clock. Text outside the grammar below, or naming a day the calendar does not have, is missing. |
 | R2. A local time has one reading | A reading the clock shows twice (when clocks go back) is the first of the two instants. A reading it skips (when clocks go forward) is read with the offset before the change, which lands after the jump: 02:30 on the night New York springs forward is 03:30 EDT. This holds for a change of any size (Troll's two hours, Lord Howe's half hour, Apia's skipped day). Every path agrees: reading a column, comparing it with a constant on the stored column or on its value, and core's `parseTime`. A reading a calculation makes (a time moved by days, the start of a bucket) is read the same way before anything else reads it. Times sort, and their least and greatest are taken, by their instants: readings near a skipped hour are not in their instants' order (02:30 that night is after 03:15). |
-| R3. Buckets are clock buckets | A bucket of an hour or longer holds the instants whose reading on the report zone's clock falls in it: the two 01:00 hours of the night New York's clocks go back are one bucket, and an hour the clock skips holds nothing and is stepped over. A bucket is its first moment: the first instant the clock reads its first reading or later, which where a change skips that reading is the change (Chatham's clock goes from 02:45 to 03:45, so its 03:00 hour that night starts at the change and holds 03:45 to 03:59). It is that moment wherever it is used: shown, compared, moved, taken apart, joined on, and read in a later step. No engine names a zone's changes, so a statement finds the change from how far into one the zone's buckets can start (`skippedLabelDistances`: 15 minutes in Chatham, none in most zones), read once per zone over 1800 to 2100. A bucket need not be one stretch of instants: where a change sends readings back across one of its edges, its readings come again after another bucket's (Chatham's clock going back from 03:45 to 02:45 crosses 03:00, so the 02:00 hour comes, then part of 03:00, then 02:00 again). A filter on a bucket, and a click on one, select exactly the rows the bucket holds. Minutes are exact spans of sixty seconds. `startOf`, `shiftBucket`, `bucketEnd`, `bucketIsSpan`, relative periods, bucket filters, and drills all use this one definition. |
+| R3. Buckets are clock buckets | A bucket of an hour or longer holds the instants whose reading on the report zone's clock falls in it: the two 01:00 hours of the night New York's clocks go back are one bucket, and an hour the clock skips holds nothing and is stepped over. A bucket is its first moment: the first instant the clock reads its first reading or later, which where a change skips that reading is the change (Chatham's clock goes from 02:45 to 03:45, so its 03:00 hour that night starts at the change and holds 03:45 to 03:59). It is that moment wherever it is used: shown, compared, moved, taken apart, joined on, and read in a later step. No engine names a zone's changes, so a statement finds the change from how far into one the zone's buckets can start (`skippedLabelDistances`: 15 minutes in Chatham, none in most zones), read once per zone over 1800 to 2128. A bucket need not be one stretch of instants: where a change sends readings back across one of its edges, its readings come again after another bucket's (Chatham's clock going back from 03:45 to 02:45 crosses 03:00, so the 02:00 hour comes, then part of 03:00, then 02:00 again). A filter on a bucket, and a click on one, select exactly the rows the bucket holds. Minutes are exact spans of sixty seconds. `startOf`, `shiftBucket`, `bucketEnd`, `bucketIsSpan`, relative periods, bucket filters, and drills all use this one definition. |
 | R4. A date and a time compare by day | A date and time compared with a date is compared with that day in the report zone: "created at is January 15" is the half-open range of instants of that day, "after January 15" starts at the next midnight. A date compared with an instant, a constant or one computed, is compared with the instant's day the same way: a day equals every instant in it. |
 
 **Times that show blank.** An engine can keep a time no result shows: a day
@@ -2128,13 +2153,13 @@ to comparisons of the column as it is stored with bound constants, with no
 function or cast around the column, for every way of storing time whose
 stored order is time order:
 
-| Storage | PostgreSQL | DuckDB | MySQL, MariaDB | SQLite | ClickHouse | Redshift | Databricks | Trino, Amazon Athena | Snowflake |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| instant | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column | range on the column | range on the column | range on the column |
-| local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column | range on the column | range on the column | range on the column |
-| date | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
-| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
-| ISO text | converted | converted | converted | converted | converted | converted | converted | converted | converted |
+| Storage | PostgreSQL | DuckDB | MySQL, MariaDB | SQLite | ClickHouse | Redshift | Databricks | Trino, Amazon Athena | Snowflake | SQL Server |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| instant | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
+| local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
+| date | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
+| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
+| ISO text | converted | converted | converted | converted | converted | converted | converted | converted | converted | converted |
 
 "Converted" storage kinds are text that may not sort as its time does
 (offsets and forms may be mixed), so no range on the raw text is correct:
@@ -2321,7 +2346,14 @@ written in, registered with the server as one entry
   Snowflake writes those after the rows, so its driver holds a partition's
   rows, counted in the room, until the partition was read to its end,
   whatever cut them short, and only then gives on the first
-  (`drivers/snowflake/rows.ts`). SQLite and DuckDB read in their
+  (`drivers/snowflake/rows.ts`). SQL Server's library hands
+  over a row whole, so the driver has the server cut long values at what
+  the run may read (`SET TEXTSIZE`), watches the bytes that arrive for
+  one row, and stops the statement where they pass the run's limit; it
+  stops reading while a batch is full, and stops the statement after the
+  rows it was asked for. What it reads for itself (a description, the
+  catalog) is held to a size too.
+  SQLite and DuckDB read in their
   [engine hosts](#engine-hosts), outside the server's memory: with each
   batch it asks for, the server says what room the run has left, the host
   hands over the rows that fit and keeps the rest, and the server counts
@@ -2371,9 +2403,14 @@ written in, registered with the server as one entry
   or done confirms the stop; "not found", "still running", or an answer of
   a proxy's does not. That a request may be sent again is another question:
   a statement not yet accepted is, and never once it was stopped.
+  SQL Server is sent TDS's
+  attention signal on the statement's own connection, the one stop that
+  protocol has, and answers it once the statement has ended; the driver
+  reads and drops what still arrives meanwhile, and cuts the connection
+  after 15 seconds without an answer.
   A stop not confirmed within 5 seconds (10 for Trino and Athena), or whose connection was cut,
   keeps the places until the engine's own time limit for the statement
-  has passed; where the engine has none (InfluxDB, Athena), or takes none with a
+  has passed; where the engine has none (InfluxDB, Athena, SQL Server), or takes none with a
   statement (Databricks), until the run's own
   time limit with its margin has passed (`RunControl.engineLimit`), the
   longest Novi would have let the statement run. Where servers share a
@@ -2417,7 +2454,8 @@ says how to add one.
 | `trino` | Trino 418 and later, one catalog a data source, over its HTTP client protocol | Written, not yet run against a Trino server |
 | `athena` | Amazon Athena with engine version 3, one data catalog a data source (AWS Glue's, with its Iceberg tables, a bucket of S3 Tables, or one registered in Athena), over its API with an access key | Written, not yet run against Athena |
 | `snowflake` | Snowflake, over its SQL API with key-pair sign-in | Written, not yet run against the service |
-| `bigquery`, `mssql` | | [Roadmap](roadmap.md) |
+| `sqlserver` | SQL Server 2017 and later, Azure SQL Database, and Azure SQL Managed Instance, over TDS (`tedious`, on a socket Novi opens and checks) | Written, not yet run against the service |
+| `bigquery` | | [Roadmap](roadmap.md) |
 
 #### Engine hosts
 
@@ -2638,18 +2676,22 @@ for people who may read the whole source; the operator chooses the sync
 folder's path knowing that it shows.
 
 **Hosts.** Connections, tests, sync, and provider discovery refuse
-link-local and cloud metadata addresses, checked on the resolved address.
-An operator may list the hosts and networks sources may use
-(`NOVI_ALLOWED_HOSTS`). Requests over HTTP (a sign-in provider's, a synced
-source's service's, those to the storage a data source's service leaves
-its results in) go through one module, `packages/connectors/src/outbound.ts`,
-which states each caller's rules in one table: what it reaches by default,
-what the operator adds, where plain `http` may go, and whether answers are
-decompressed and waits honoured. A client of another protocol (an email
-relay's, a directory's) is given a socket the same module opened to the
-address it checked (`outboundSocket`). Each reaches this machine only by
-`localhost` or a loopback address as written, never by a name that
-resolves to one ([running.md](running.md#who-may-reach-what)).
+link-local and cloud metadata addresses, checked on the resolved
+address. An operator may list the hosts and networks sources may use
+(`NOVI_ALLOWED_HOSTS`). How an entry names a host, a domain, or a
+network is read in one place, `packages/connectors/src/host-rules.ts`,
+for that list and for a data source's own setting of hosts (SQL
+Server's). Requests over HTTP (a sign-in provider's, a synced source's
+service's, those to the storage a data source's service leaves its
+results in) go through one module, `packages/connectors/src/outbound.ts`,
+which states each caller's rules in one table: what it reaches by
+default, what the operator adds, where plain `http` may go, and whether
+answers are decompressed and waits honoured. A client of another
+protocol (an email relay's, a directory's) is given a socket the same
+module opened to the address it checked (`outboundSocket`). Each reaches
+this machine only by `localhost` or a loopback address as written, never
+by a name that resolves to one
+([running.md](running.md#who-may-reach-what)).
 
 **Sample data.** A new installation starts with one data source, "Sample
 data": a SQLite database of a made-up online shop, written to the data
@@ -4073,7 +4115,7 @@ that source, and with it, where the engine names one, the place in the
 question's text it failed at (`details.position`, an index into the text
 as written, found from the engine's place in the statement it ran:
 PostgreSQL's and Redshift's character, ClickHouse's byte; SQLite, DuckDB,
-and MySQL name none). A problem Novi finds in a template is placed the
+and MySQL name none, and SQL Server a line, which is not shown). A problem Novi finds in a template is placed the
 same way (`text[N]`). Why a source could not be reached (its host, port, database,
 or file) is shown only to administrators; everyone else reads that Novi
 could not reach the data source and to ask an administrator. Diagnostics
@@ -4416,13 +4458,14 @@ match ignoring case) where either declares `case`:
 | --- | --- | --- |
 | PostgreSQL | `text-order`, `case` | Its database's collation and character tables |
 | Redshift | `text-order`, `text-equality`, `case` | Its collation: trailing spaces, `CASE_INSENSITIVE` databases |
+| SQL Server | `text-order`, `text-equality` | Trailing blanks are not compared; characters past U+FFFF sort by their UTF-16 halves |
 | Databricks | `text-order`, `text-equality` | A hand-written question's column may have a collation its result does not name |
 | MySQL, MariaDB | `case` | Unicode 9.0 and 5.2 case tables |
 | InfluxDB | `case` | The 56 letters whose case arrived in Unicode 17 |
 | SQLite, DuckDB, ClickHouse, Snowflake, Trino, Amazon Athena | None | |
 
 So a filter of equal text, the most common, moves on every engine but
-Redshift and Databricks. The tests of `plan.test.ts` hold every join kind with a filter
+Redshift, Databricks, and SQL Server. The tests of `plan.test.ts` hold every join kind with a filter
 on each side over rows on which moving it would change the answer, and
 show the filter moved exactly where the rows answer alike.
 
@@ -5171,7 +5214,7 @@ always one that was asked for (`readingOrder`):
   `PLACE_BYTES`): after the column where the person sorts by it, which
   still sorts as the database sorts it, and alone where it only breaks
   ties. ClickHouse's, InfluxDB's, Trino's, and Athena's text is its bytes already. Redshift's
-  dialect writes no comparison by bytes, so there a table without a key
+  dialect and SQL Server's write no comparison by bytes, so there a table without a key
   and with text does not read on. So a join and a question in SQL read on
   everywhere else.
 - Where a place stops at the first time (Redshift, Databricks, Snowflake, and InfluxDB, below),
@@ -9385,8 +9428,18 @@ packages named in configuration is on the [roadmap](roadmap.md).
   without console errors; two visualizations defined in a test file and
   registered, listed, configured, drawn, and clicked; browser tests of the
   main flows.
-- Engines without an embedded form (MySQL) need a database server;
-  MySQL's suites run against one named by `NOVI_TEST_MYSQL_URL`.
+- Engines without an embedded form (MySQL, SQL Server) need a database
+  server; their suites run against one named by `NOVI_TEST_MYSQL_URL` and
+  `NOVI_TEST_SQLSERVER_URL`. Without one, SQL Server's compiler suites run
+  on PGlite, its T-SQL rewritten and its functions imitated
+  (`packages/sql/test/engines/sqlserver-stand-ins.ts`), and its driver's
+  against a server of the tests' own that speaks TDS
+  (`packages/connectors/test/support/tds-standin.ts`): sign-in, TLS,
+  redirects, types, stops, and errors as the protocol's specification
+  says them, each statement's parameters held to what it declares, with
+  recorded answers and no SQL of its own. Questions compiled and sent by
+  its production driver run only on a real server
+  (`apps/server/test/sqlserver.live.test.ts`).
   PostgreSQL needs its programs (`NOVI_TEST_POSTGRES`, or Homebrew's or
   the system's), or a server named by `NOVI_TEST_POSTGRES_URL`
   ([Running Novi's tests against a server](running.md#postgresql)).

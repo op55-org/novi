@@ -165,7 +165,11 @@ forEachEngine(({ engines, it }) => {
           const resolved = resolve(query, metadataFrom([relation(engine)]));
           expect(resolved.diagnostics).toEqual([]);
           const settings = { reportTimeZone: "UTC", sourceTimeZone: "UTC", weekStart: 1 as const };
-          const compiled = compile(resolved, engine.dialect, settings);
+          const compiled = compile(resolved, engine.dialect, {
+            ...settings,
+            // Some engines take no sort without a limit in a select another reads.
+            ...(engine.dialect.nativeColumns.plainSubqueries ? { maxRows: ROWS.length } : {}),
+          });
           const decoded = await run(engine, compiled.request, compiled.decoding, settings);
           // Whole numbers as the engine writes them, every digit (a driver may read them as doubles).
           const rows = WHOLE.has(name)

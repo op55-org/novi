@@ -11,6 +11,7 @@ import { POSTGRES } from "./postgres.ts";
 import { REDSHIFT } from "./redshift.ts";
 import { SNOWFLAKE } from "./snowflake.ts";
 import { SQLITE } from "./sqlite.ts";
+import { SQLSERVER } from "./sqlserver.ts";
 import { TRINO } from "./trino.ts";
 
 /**
@@ -26,6 +27,7 @@ export const REGISTERED: readonly ConformanceDescriptor[] = [
   MYSQL,
   REDSHIFT,
   INFLUXDB,
+  SQLSERVER,
   SNOWFLAKE,
   DATABRICKS,
   TRINO,

@@ -2,6 +2,7 @@ import { type BaseType, NoviError, type QueryColumn } from "@novi/core";
 import { blankColumn, legacyFallback } from "@novi/query";
 import type { Dialect } from "../dialect.ts";
 import { ident, join, raw, render, type Sql, sql } from "../sql.ts";
+import { type DerivedTable, derivedTable, sharedName } from "./derived.ts";
 
 /** A reference to a SQL question, with the places used by the compiled select. */
 export interface NativeSource {
@@ -84,7 +85,9 @@ export function bindNative(
 ): { ctes: Sql[]; reads: NativeRead[] } {
   const rules = dialect.nativeColumns;
   const reads = new Map<string, NativeRead>();
-  const ctes = sources.map(({ id, cte, text: statement, columns, used, prefix, again }, source) => {
+  const derived = rules.plainSubqueries ? derivedTables(sources, dialect) : undefined;
+  const ctes = sources.map(({ id, cte, text: whole, columns, used, prefix, again }, source) => {
+    const statement = derived?.get(id)?.query ?? whole;
     const table = raw(`${prefix}d0`);
     const as = raw(again && rules.again !== undefined ? `AS ${rules.again}` : "AS");
     // A dynamic value can be read for its kind, its bytes and its
@@ -139,7 +142,7 @@ export function bindNative(
           prefix,
           columns,
           used: new Set(used),
-          text: statement,
+          text: whole,
           positional,
           sources: [source],
         });
@@ -164,7 +167,31 @@ export function bindNative(
     if (!select.length) select.push(sql`1 AS ${column(0)}`);
     return sql`${raw(cte)} ${as} (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS ${table})`;
   });
-  return { ctes, reads: [...reads.values()] };
+  const heads = [...(derived?.values() ?? [])].flatMap(({ parts }) =>
+    parts.map((part) => part.sql),
+  );
+  return { ctes: [...heads, ...ctes], reads: [...reads.values()] };
+}
+
+/**
+ * Each question's text as a subquery, by its id: a question joined to
+ * itself is read once, so the parts of its `WITH` are named once.
+ */
+function derivedTables(
+  sources: readonly NativeSource[],
+  dialect: Dialect,
+): ReadonlyMap<string, DerivedTable> {
+  const tables = new Map<string, DerivedTable>();
+  for (const { id, text } of sources) {
+    if (!tables.has(id)) tables.set(id, derivedTable(text, dialect));
+  }
+  for (const [id, { parts }] of tables) {
+    for (const [other, { names }] of tables) {
+      const shared = other === id ? undefined : parts.find((part) => names.has(part.key));
+      if (shared !== undefined) throw sharedName(shared.name, dialect.displayName);
+    }
+  }
+  return tables;
 }
 
 /** The very same rendered SQL and tags, numbered from the start of this question. */

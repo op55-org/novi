@@ -8,6 +8,7 @@ import {
   postgresDriver,
   redshiftDriver,
   sqliteDriver,
+  sqlserverDriver,
   trinoDriver,
 } from "../src/index.ts";
 
@@ -20,6 +21,7 @@ const drivers = [
   postgresDriver(),
   redshiftDriver(),
   sqliteDriver(),
+  sqlserverDriver(),
   trinoDriver(),
 ];
 
@@ -35,6 +37,7 @@ describe("a new data source's encryption", () => {
       "mysql",
       "postgres",
       "redshift",
+      "sqlserver",
       "trino",
     ]);
   });

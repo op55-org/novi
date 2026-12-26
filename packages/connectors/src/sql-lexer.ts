@@ -176,7 +176,9 @@ export function lex(text: string, syntax: NativeSyntax): Lexed {
       continue;
     }
     if (char === "[" && names.has("[")) {
-      const end = text.indexOf("]", i + 1);
+      let end = text.indexOf("]", i + 1);
+      while (syntax.identifierBracketDoubled === true && end >= 0 && text[end + 1] === "]")
+        end = text.indexOf("]", end + 2);
       if (end < 0) unterminated = true;
       const stop = end < 0 ? n : end + 1;
       push("name", text.slice(i, stop));

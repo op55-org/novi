@@ -7,9 +7,13 @@ import {
   type Dialect,
   describeNative,
   type NativeRead,
+  raw,
+  render,
 } from "../src/index.ts";
+import { derivedTable } from "../src/native/derived.ts";
 import { type Engine, forEachDialect, forEachEngine } from "./engines.ts";
 import { DATASOURCE } from "./fixtures.ts";
+import { selectLimited } from "./row-limit.ts";
 
 /** Give every result an independent builder name to make it impossible to pass by quoting that name. */
 function built(
@@ -57,6 +61,13 @@ function built(
       },
     },
   });
+}
+
+/** What a statement writes of the question's own text: the whole, or the parts a subquery takes (`plainSubqueries`). */
+function ownParts(dialect: Dialect, text: string): string[] {
+  if (!dialect.nativeColumns.plainSubqueries) return [text];
+  const { parts, query } = derivedTable(raw(text), dialect);
+  return [...parts.map((part) => part.sql), query].map((part) => render(part, dialect).text);
 }
 
 function reading(native: NativeRead[] | undefined): NativeRead {
@@ -124,7 +135,10 @@ forEachDialect(({ dialect }) => {
       compiled.aliases?.(new Map([["activity", ["unused", "orders"]]])),
     ]) {
       if (!statement) continue;
-      const outer = statement.text.replace(text, "");
+      const outer = [text, ...ownParts(dialect, text)].reduce(
+        (rest, own) => rest.replace(own, ""),
+        statement.text,
+      );
       for (const [name] of outer.matchAll(/\b[a-z][a-z0-9_]*\d+\b/gi)) {
         expect(text.toLowerCase(), statement.text).not.toContain(name.toLowerCase());
       }
@@ -261,7 +275,7 @@ forEachEngine(({ engines, descriptor, it }) => {
     for (const engine of engines) {
       const text = "WITH n3 AS (SELECT 300 AS c0) SELECT t0.c0 AS orders FROM n3 AS t0";
       const { request, native } = built(dialect, text, ["orders"]);
-      expect(request.text).toContain(text);
+      for (const own of ownParts(dialect, text)) expect(request.text).toContain(own);
       expect(await check(engine, reading(native))).toBeNull();
       expect((await engine.raw(request.text, request.params))[0]?.map(Number)).toEqual([300]);
     }
@@ -358,7 +372,8 @@ forEachEngine(({ engines, descriptor, it }) => {
   it("tells repeated names apart only after checking the exact names in order", async () => {
     for (const engine of engines) {
       const repeats = descriptor.differences.duplicateNames;
-      const text = `SELECT 10 AS x, ${repeats === "same" ? 10 : 20} AS x, 50 AS y`;
+      const columns = `10 AS x, ${repeats === "same" ? 10 : 20} AS x, 50 AS y`;
+      const text = `SELECT ${columns}`;
       if (repeats === "refused") {
         await expect(engine.names(text)).rejects.toThrow();
         return;
@@ -374,7 +389,9 @@ forEachEngine(({ engines, descriptor, it }) => {
       expect(
         (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
       ).toEqual([repeats === "same" ? 10 : 20]);
-      const limited = reading(built(dialect, `${text} LIMIT 1`, names, stage).native);
+      const limited = reading(
+        built(dialect, selectLimited(dialect, columns, 1), names, stage).native,
+      );
       expect(await check(engine, limited)).toBeNull();
       const moved = reading(
         built(dialect, "SELECT 10 AS x, 50 AS y, 10 AS x", names, stage).native,

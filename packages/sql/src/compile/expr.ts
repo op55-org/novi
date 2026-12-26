@@ -51,6 +51,7 @@ export function storedPresence(
   const read = dialect.time.read(value, storage, {
     type: field.baseType === "date" ? "date" : "datetime",
     sourceZone: settings.sourceTimeZone,
+    databaseType: field.databaseType ?? undefined,
   });
   if (storage === "iso-text") return sql`${read.sql} IS NOT NULL`;
   // An engine can have either a narrower clock than the result
@@ -305,6 +306,25 @@ export class ExprCompiler {
   }
 
   compile(expr: ResolvedExpr, use: Use = "value"): Compiled {
+    return this.used(this.written(expr, use), use);
+  }
+
+  /**
+   * `compiled` as `use` takes it, where the engine keeps predicates and
+   * values apart (`Dialect.truth`).
+   */
+  private used(compiled: Compiled, use: Use): Compiled {
+    const { truth } = this.statement.dialect;
+    if (truth === undefined) return compiled;
+    if (use === "condition") {
+      if (compiled.condition === true) return compiled;
+      return { sql: truth.condition(compiled.sql), type: "boolean", condition: true };
+    }
+    if (compiled.condition !== true) return compiled;
+    return { sql: truth.value(compiled.sql), type: "boolean", definite: true };
+  }
+
+  private written(expr: ResolvedExpr, use: Use): Compiled {
     switch (expr.kind) {
       case "column": {
         const value = this.reader.column(expr.column);
@@ -374,7 +394,9 @@ export class ExprCompiler {
     if (typeof value === "number") {
       return { sql: numberParam(value), type: expr.type, literal };
     }
-    return { sql: param(value, "text"), type: "string", literal };
+    const text = param(value, "text");
+    const { textConstant } = this.statement.dialect;
+    return { sql: textConstant?.(text) ?? text, type: "string", literal };
   }
 
   private call(call: ResolvedCall, use: Use): Compiled {
@@ -387,6 +409,7 @@ export class ExprCompiler {
       const right = y.keyValue ?? storedColumn(y);
       return {
         type: "boolean",
+        condition: true,
         sql: this.statement.match(field, key, left, right, call.path, a.column.field),
       };
     }
@@ -458,7 +481,9 @@ export class ExprCompiler {
       use === "value" &&
       call.fn.missing === "never" &&
       compiled.type === "boolean" &&
-      !compiled.definite
+      !compiled.definite &&
+      // Made a value where predicates are not (`used`), it is never missing.
+      dialect.truth === undefined
     ) {
       return { ...compiled, sql: affirmation(compiled.sql, dialect), definite: true };
     }

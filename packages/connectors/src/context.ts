@@ -3,12 +3,9 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { type NativeSyntax, NoviError, type SessionNeeds } from "@novi/core";
 import {
-  type AddressBlock,
   formatAddress,
-  inBlock,
   isPrivate,
   parseAddress,
-  parseBlock,
   refusedReason,
   unwrapAddress,
 } from "./addresses.ts";
@@ -20,6 +17,7 @@ import {
   placeOfFile,
   placeOfFolder,
 } from "./folders.ts";
+import { addressAllowed, type HostRule, nameAllowed, parseRule } from "./host-rules.ts";
 import type { ConnectContext } from "./types.ts";
 
 /** Resolves a host name to its addresses, as `dns.promises.lookup` with `all: true` does. */
@@ -28,11 +26,9 @@ export type HostLookup = (host: string) => Promise<{ address: string; family: nu
 /** The operator's limits on what data sources may reach, and the source's own zone. */
 export interface ConnectContextOptions {
   /**
-   * Hosts and networks sources may connect to (`NOVI_ALLOWED_HOSTS`): host
-   * names (`db.internal`), domains (`.example.com` for the domain and its
-   * subdomains, `*.example.com` for subdomains only), addresses, and CIDR
-   * blocks (`10.0.0.0/8`, `fd00::/8`). Absent or empty, any host is allowed
-   * except the addresses that are always refused.
+   * Hosts and networks sources may connect to (`NOVI_ALLOWED_HOSTS`), as
+   * `host-rules.ts` reads them. Absent or empty, any host is allowed except
+   * the addresses that are always refused.
    */
   allowedHosts?: readonly string[] | undefined;
   /**
@@ -84,39 +80,16 @@ export function splitList(value: string | undefined): string[] {
     .filter((entry) => entry.length > 0);
 }
 
-type HostRule =
-  | { kind: "name"; name: string }
-  | { kind: "domain"; suffix: string; includeSelf: boolean }
-  | { kind: "block"; block: AddressBlock };
-
-function parseRule(entry: string): HostRule {
-  const text = entry.trim().toLowerCase();
-  const block = parseBlock(text);
-  if (block !== null)
-    return { kind: "block", block: { ...block, bytes: unwrapAddress(block.bytes) } };
-  if (text.startsWith("*.")) return { kind: "domain", suffix: text.slice(1), includeSelf: false };
-  if (text.startsWith(".")) return { kind: "domain", suffix: text, includeSelf: true };
-  if (!/^[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?$/.test(text)) {
+/** An entry of `NOVI_ALLOWED_HOSTS` as the hosts it names. */
+function parseAllowed(entry: string): HostRule {
+  const rule = parseRule(entry);
+  if (rule === null) {
     throw new NoviError(
       "invalid-request",
       `NOVI_ALLOWED_HOSTS has an entry Novi cannot read: "${entry}". Use host names, .domains, addresses, or CIDR blocks such as 10.0.0.0/8.`,
     );
   }
-  return { kind: "name", name: text.replace(/\.$/, "") };
-}
-
-function nameAllowed(name: string, rules: readonly HostRule[]): boolean {
-  return rules.some((rule) => {
-    if (rule.kind === "name") return rule.name === name;
-    if (rule.kind === "domain") {
-      return name.endsWith(rule.suffix) || (rule.includeSelf && name === rule.suffix.slice(1));
-    }
-    return false;
-  });
-}
-
-function addressAllowed(address: Uint8Array, rules: readonly HostRule[]): boolean {
-  return rules.some((rule) => rule.kind === "block" && inBlock(address, rule.block));
+  return rule;
 }
 
 /**
@@ -125,7 +98,9 @@ function addressAllowed(address: Uint8Array, rules: readonly HostRule[]): boolea
  * time zone.
  */
 export function createConnectContext(options: ConnectContextOptions = {}): ConnectContext {
-  const rules = (options.allowedHosts ?? []).filter((entry) => entry.trim() !== "").map(parseRule);
+  const rules = (options.allowedHosts ?? [])
+    .filter((entry) => entry.trim() !== "")
+    .map(parseAllowed);
   const lookup: HostLookup =
     options.lookup ?? ((host) => dnsLookup(host, { all: true, verbatim: true }));
   const fileRoots = (options.fileRoots ?? []).filter((root) => root.trim() !== "");

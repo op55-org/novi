@@ -471,6 +471,8 @@ async function runStages(
     compiled = compile(resolved, engine.dialect, {
       reportTimeZone: "UTC",
       weekStart: 1,
+      // Some engines take no sort without a limit in a select another reads.
+      ...(engine.dialect.nativeColumns.plainSubqueries ? { maxRows: 2000 } : {}),
       questions: { [NATIVE]: { type: "native", query: nativeQuery(engine), values: {} } },
     });
   } catch (error) {
