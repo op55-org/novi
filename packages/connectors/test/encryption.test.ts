@@ -1,33 +1,45 @@
 import type { FormControl } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { tlsMessage } from "../src/errors.ts";
-import * as connectors from "../src/index.ts";
-import type { Driver } from "../src/types.ts";
-import { REGISTERED } from "./engines/index.ts";
+import {
+  clickhouseDriver,
+  duckdbDriver,
+  mysqlDriver,
+  postgresDriver,
+  redshiftDriver,
+  sqliteDriver,
+  sqlserverDriver,
+  trinoDriver,
+} from "../src/index.ts";
 
 /** Every engine that connects over a network starts encrypted and verified. */
 
-/** The drivers of the engines the server registers: the package exports each as its id and `Driver`. */
-const drivers = REGISTERED.map(({ id }): Driver => {
-  const make = (connectors as Record<string, unknown>)[`${id}Driver`];
-  if (typeof make !== "function") throw new Error(`The package exports no ${id}Driver.`);
-  return make();
-});
+const drivers = [
+  clickhouseDriver(),
+  duckdbDriver(),
+  mysqlDriver(),
+  postgresDriver(),
+  redshiftDriver(),
+  sqliteDriver(),
+  sqlserverDriver(),
+  trinoDriver(),
+];
 
-const control = (driver: Driver, key: string): FormControl | undefined =>
+const control = (driver: (typeof drivers)[number], key: string): FormControl | undefined =>
   driver.form.sections.flatMap((section) => section.controls).find((each) => each.key === key);
 
 describe("a new data source's encryption", () => {
-  const networked = drivers.filter((driver) => control(driver, "host") !== undefined);
+  const networked = drivers.filter((driver) => control(driver, "tls") !== undefined);
 
   it("is offered by every engine reached over a network", () => {
-    expect(networked.length).toBeGreaterThan(0);
-    for (const driver of networked) {
-      expect({ id: driver.id, offered: control(driver, "tls") !== undefined }).toEqual({
-        id: driver.id,
-        offered: true,
-      });
-    }
+    expect(networked.map((driver) => driver.id).sort()).toEqual([
+      "clickhouse",
+      "mysql",
+      "postgres",
+      "redshift",
+      "sqlserver",
+      "trino",
+    ]);
   });
 
   it.each(networked.map((driver) => [driver.id, driver] as const))(

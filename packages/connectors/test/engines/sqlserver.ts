@@ -91,6 +91,15 @@ const fixture = (schema: string): Fixture[] => [
     remove: `DROP VIEW IF EXISTS ${schema}.big_orders`,
   },
   {
+    create: `CREATE TABLE ${schema}.branches (region int NOT NULL, number int NOT NULL, PRIMARY KEY (region, number))`,
+    remove: `DROP TABLE IF EXISTS ${schema}.branches`,
+  },
+  {
+    create: `CREATE TABLE ${schema}.visits (id int NOT NULL PRIMARY KEY, region int NULL, branch int NULL,
+     FOREIGN KEY (region, branch) REFERENCES ${schema}.branches (region, number))`,
+    remove: `DROP TABLE IF EXISTS ${schema}.visits`,
+  },
+  {
     create: `CREATE TABLE ${schema}.types_demo (id int NOT NULL PRIMARY KEY, small_int smallint NULL, big_int bigint NULL,
      ratio float NULL, amount decimal(12, 2) NULL, wide decimal(38, 6) NULL, flag bit NULL, day date NULL,
      local_ts datetime2(3) NULL, instant datetimeoffset(3) NULL, clock time(0) NULL, bytes varbinary(10) NULL,
@@ -335,6 +344,33 @@ const TABLES: readonly StandInTable[] = [
       { name: "created_at", base: "datetime2", length: 7, precision: 23, scale: 3, nullable: true },
     ],
   },
+  {
+    schema: "sales",
+    name: "branches",
+    rows: 0,
+    columns: [
+      { name: "region", base: "int" },
+      { name: "number", base: "int" },
+    ],
+    key: { columns: ["region", "number"], clustered: true },
+  },
+  {
+    schema: "sales",
+    name: "visits",
+    rows: 0,
+    columns: [
+      { name: "id", base: "int" },
+      { name: "region", base: "int", nullable: true },
+      { name: "branch", base: "int", nullable: true },
+    ],
+    key: { columns: ["id"], clustered: true },
+    references: [
+      {
+        columns: ["region", "branch"],
+        to: { schema: "sales", table: "branches", columns: ["region", "number"] },
+      },
+    ],
+  },
   { schema: "sales", name: "digits", rows: 10, columns: [{ name: "d", base: "int" }] },
 ];
 
@@ -421,6 +457,13 @@ export function conformanceAnswers({ text, values }: TdsAsked): TdsAnswer | null
   switch (text) {
     case "SELECT * FROM types_demo ORDER BY id":
       return TYPES_DEMO;
+    case "SELECT id FROM customers WHERE id = 1":
+      return { columns: [{ name: "id", type: "int" }], rows: [[1]] };
+    case "SELECT id FROM customers WHERE name = @p1":
+      return {
+        columns: [{ name: "id", type: "int" }],
+        rows: CUSTOMERS.flatMap((name, index) => (name === values.get("p1") ? [[index + 1]] : [])),
+      };
     case "SELECT @p1 AS code":
       return {
         columns: [{ name: "code", type: "nvarchar(4000)" }],
