@@ -118,8 +118,8 @@
   |click=role=button[name="Limit the rows of Finance on Orders"]|expect=role=dialog[name="Limit rows"]
   |click=role=dialog >> role=combobox[name="Column"]|click=role=option[name="Created at"]
   |click=role=dialog >> role=combobox[name="Condition"]|click=role=option[name="is in" s]
-# The list gives focus back to its button a moment after it closes.
-  |expect-focus=role=dialog >> role=combobox[name="Condition"]
+# The list hands the keyboard on to what the condition needs, a moment after it closes.
+  |expect-focus=role=spinbutton[name="How many"]
   |fill=role=spinbutton[name="How many"]::|press=Enter
   |expect=role=dialog >> text=A number is needed.|expect-value=role=spinbutton[name="How many"]::
   |expect-none=role=region[name="Changes not saved"]|shot=number-needed

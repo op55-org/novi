@@ -358,6 +358,11 @@ export class ServiceStatement {
   async #start(constants: readonly string[]): Promise<ServiceColumn[]> {
     try {
       const text = withConstants(asDuckdb(this.text), constants);
+      // Trino reads a statement whole and has no word with this in it; DuckDB would run what is
+      // written before it.
+      if (text.includes("\0")) {
+        throw new ServiceFailure("SYNTAX_ERROR", "line 1:1: mismatched input '\\u0000'");
+      }
       const result = await this.#running(this.#connection.stream(text));
       this.#result = result;
       if (this.#cancelled) throw new Error("Interrupted");
