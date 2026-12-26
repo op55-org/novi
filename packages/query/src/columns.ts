@@ -1,5 +1,6 @@
 import type {
   BaseType,
+  ColumnDecoding,
   ColumnExpr,
   ColumnInfo,
   FieldDisplay,
@@ -10,8 +11,9 @@ import type {
   RelationInfo,
   TimeUnit,
 } from "@novi/core";
-import { typeFamily } from "@novi/core";
+import { keyClassification, typeFamily } from "@novi/core";
 import { columnLabel, exprText, humanize } from "./display.ts";
+import { fieldTransfer } from "./keys.ts";
 import type { Binning, From, ResolvedExpr, ResolvedNamed, ScopeColumn } from "./resolved.ts";
 import { columnType } from "./types.ts";
 
@@ -146,6 +148,9 @@ function withOptional(
     binning?: Binning | undefined;
     field?: FieldOrigin | undefined;
     display?: FieldDisplay | null | undefined;
+    exactGrouping?: true | undefined;
+    keyReading?: string | undefined;
+    keyForm?: QueryColumn["keyForm"];
     databaseType?: string | undefined;
     additive?: boolean | undefined;
     calculated?: boolean | undefined;
@@ -158,6 +163,9 @@ function withOptional(
   if (extra.binning) column.binning = extra.binning;
   if (extra.field) column.field = extra.field;
   if (extra.display) column.display = extra.display;
+  if (extra.exactGrouping) column.exactGrouping = extra.exactGrouping;
+  if (extra.keyReading) column.keyReading = extra.keyReading;
+  if (extra.keyForm) column.keyForm = extra.keyForm;
   if (extra.databaseType) column.databaseType = extra.databaseType;
   return column;
 }
@@ -183,6 +191,9 @@ export function describeBreakout(named: ResolvedNamed): QueryColumn {
       binning: binning ?? through?.binning,
       field: column?.field,
       display: column?.display,
+      exactGrouping: plain ? through?.exactGrouping : undefined,
+      keyReading: plain ? through?.keyReading : undefined,
+      keyForm: plain ? through?.keyForm : undefined,
       databaseType: plain ? through?.databaseType : undefined,
       calculated: !column || through?.calculated,
     },
@@ -258,7 +269,8 @@ export function describeField(
     return withOptional(
       {
         name,
-        displayName: displayName ?? columnLabel(column),
+        displayName:
+          displayName ?? columnLabel({ displayName: column.displayName, prefix: column.prefix }),
         baseType: column.baseType,
         kind: through?.kind ?? "raw",
         role: through?.role ?? rawRole(column.baseType, column.semanticType, info),
@@ -269,6 +281,9 @@ export function describeField(
         binning: through?.binning,
         field: column.field,
         display: column.display,
+        exactGrouping: through?.exactGrouping,
+        keyReading: through?.keyReading,
+        keyForm: through?.keyForm,
         databaseType: through?.databaseType,
         calculated: through?.calculated,
       },
@@ -312,11 +327,86 @@ export function foreignKeyOf(
   return table?.columns.find((info) => info.name === field.column)?.foreignKey ?? undefined;
 }
 
-/** Descriptions for the rest of a combined question. Keep display and
- * expression metadata, but compare the types the combiner loaded. */
+interface TransferSource extends Pick<MetadataProvider, "keyTypes" | "table"> {
+  checkedTransfer?: Partial<Record<BaseType, string>> | undefined;
+}
+
+/** What must hold for a column to serve as a key after loading.
+ * An undeclared SQL output needs a check of every value at the source. */
+function transferRule(column: QueryColumn, source: TransferSource): boolean | string | undefined {
+  const origin = column.field;
+  const field = origin && source.table(origin)?.columns.find((info) => info.name === origin.column);
+  const stored = field ?? { baseType: column.baseType, databaseType: column.databaseType ?? null };
+  const rule = keyClassification(stored, source.keyTypes);
+  if (rule) {
+    if (
+      column.kind === "breakout" &&
+      (rule.losesKeyOnGrouping || stored.baseType !== column.baseType)
+    )
+      return false;
+    return field ? fieldTransfer(field, column.baseType, rule) : rule.keepsKeyOnTransfer;
+  }
+  if (!origin && !column.databaseType && column.kind === "raw" && !column.calculated)
+    return source.checkedTransfer?.[column.baseType];
+}
+
+/** The name of the check an input needs, only for a key the rest compares. */
+export function transferChecks(
+  columns: readonly QueryColumn[],
+  keys: ReadonlySet<string>,
+  source: TransferSource,
+) {
+  if (keys.size === 0) return;
+  return columns.map((column) => {
+    if (!keys.has(column.name)) return undefined;
+    const rule = transferRule(column, source);
+    return typeof rule === "string" ? rule : undefined;
+  });
+}
+
+/** A loaded type is evidence for a key only if this column passed its
+ * source's check on this load. The estimate runs before any rows arrive. */
 export function loadedColumns(
   columns: readonly QueryColumn[],
-  loaded: readonly { databaseType: string }[],
+  loaded: readonly { databaseType: string; time?: ColumnDecoding["time"] }[],
+  source: TransferSource & {
+    exactTextGrouping?: true | undefined;
+    kept?:
+      | readonly { transferCheck?: string; spelling?: string; empty?: true; lossy?: boolean }[]
+      | "estimate"
+      | undefined;
+  },
 ): QueryColumn[] {
-  return columns.map((column, i) => ({ ...column, databaseType: loaded[i]?.databaseType }));
+  return columns.map((column, i) => {
+    const rule = transferRule(column, source);
+    const kept = source.kept === "estimate" ? undefined : source.kept?.[i];
+    const lost = kept?.lossy === true;
+    const exact =
+      !lost &&
+      (rule === true ||
+        (typeof rule === "string" && (source.kept === "estimate" || kept?.transferCheck === rule)));
+    // The same instant can have different stored encodings. Even two
+    // lossless readings must agree on that encoding before a join.
+    const keyReading =
+      (column.baseType === "datetime" || loaded[i]?.time === "instant") && typeof rule === "string"
+        ? rule
+        : undefined;
+    const origin = column.field;
+    const storage =
+      keyReading && origin
+        ? source.table(origin)?.columns.find((info) => info.name === origin.column)?.temporalStorage
+        : undefined;
+    const keyForm: NonNullable<QueryColumn["keyForm"]> = {};
+    if (storage) keyForm.storage = storage;
+    if (kept?.spelling !== undefined) keyForm.spelling = kept.spelling;
+    if (kept?.empty && rule) keyForm.empty = true;
+    if (lost) keyForm.lost = true;
+    return {
+      ...column,
+      ...(keyReading ? { keyReading } : {}),
+      ...(Object.keys(keyForm).length ? { keyForm } : {}),
+      exactGrouping: exact && column.baseType === "string" ? source.exactTextGrouping : undefined,
+      databaseType: exact ? loaded[i]?.databaseType : undefined,
+    };
+  });
 }

@@ -255,7 +255,7 @@ describe("a public page", () => {
       async (_, parameter, repair) => {
         const { target } = await board(parameter);
         const { omitted, repairs } = await world.clients.admin.ok(manage.preview, { body: target });
-        expect({ omitted, repairs }).toEqual({ omitted: ["Visits by amount"], repairs: [repair] });
+        expect({ omitted, repairs }).toEqual({ omitted: [{ text: "Visits by amount" }], repairs: [repair] });
       },
     );
 

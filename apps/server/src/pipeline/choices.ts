@@ -2,9 +2,9 @@ import { isNoviError, type Query, type QueryColumn } from "@novi/core";
 import { leavesChoices, outputColumns, requiredMetadata, withChoices } from "@novi/query";
 import type { AccessChecker } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
-import { knownColumns } from "../db/result-columns.ts";
 import type { Services } from "../services.ts";
 import { sourceOptions } from "./combine.ts";
+import { availableColumns } from "./native-names.ts";
 import { type QueryScope, scopeFor } from "./scope.ts";
 import { resolveSources, type SourceGraph } from "./sources.ts";
 
@@ -76,8 +76,8 @@ export async function columnsFor(
   /** Its id where it is read as it is now: it may not read itself. */
   question: Pick<QuestionRow, "query" | "resultColumns"> & { id?: string },
 ): Promise<QueryColumn[]> {
-  const kept = knownColumns(question.resultColumns);
-  const { id, query } = question;
+  const { id, query, resultColumns } = question;
+  const kept = availableColumns({ id: id ?? "", query, resultColumns });
   if (!leavesChoices(query) && requiredMetadata(query).questions.length === 0) return kept;
   try {
     const { graph, columns } = await described(

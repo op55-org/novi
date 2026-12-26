@@ -45,6 +45,8 @@ export interface ScopeColumn {
   /** Its name in an unaggregated stage's output: `name`, `alias__name`, or `fk__name`. */
   outputName: string;
   displayName: string;
+  /** The label with its position in a list of choices with repeated labels. */
+  choiceLabel?: string;
   /**
    * The words before its display name when it comes from a join or through
    * foreign keys ("Product" in "Product → Category"); absent otherwise.
@@ -165,6 +167,8 @@ export interface ResolvedAttribute extends Typed {
 export interface ResolvedInvalid extends Typed {
   kind: "invalid";
   expr: Expr | OutputRef;
+  /** The last label of a missing saved column, where known. */
+  displayName?: string;
 }
 
 export type ResolvedExpr =

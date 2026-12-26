@@ -352,7 +352,9 @@ function list(parts: SentencePart[], items: SentencePart[], last = "and"): void 
 
 /** The columns a stage lists: up to three by name, more by their count. */
 function fieldsText(stage: ResolvedStage, count: number): string {
-  const listed = stage.outputs.slice(0, count).map((output) => output.column.displayName);
+  const listed = stage.outputs
+    .slice(0, count)
+    .map(({ expr, column }) => (expr.kind === "column" ? exprText(expr) : column.displayName));
   if (listed.length === 0) return PLACEHOLDER;
   if (listed.length > 3) return `${formatNumber(listed.length)} columns`;
   if (listed.length === 1) return listed[0] ?? PLACEHOLDER;

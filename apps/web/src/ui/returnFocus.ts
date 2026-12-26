@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { upperLayer } from "./floating.tsx";
 
 /**
  * Where focus goes back to when a dialog closes. Radix returns focus to a
@@ -52,17 +53,25 @@ export function useReturnFocus(open: boolean): (event: Event) => void {
       event.preventDefault();
       return;
     }
-    // When the opener is gone (its row was moved to the trash), the page's
-    // main area takes focus, so the keyboard carries on from the page rather
-    // than from the top of the document.
-    const target = opener.current?.isConnected
-      ? opener.current
-      : document.querySelector<HTMLElement>("main[tabindex]");
+    const target = opener.current?.isConnected ? opener.current : withoutOpener();
     if (target) {
       event.preventDefault();
       target.focus({ preventScroll: true });
     }
   };
+}
+
+/**
+ * Where focus goes when the opener is gone (its row was moved to the trash):
+ * the page's main area, so the keyboard carries on from the page rather than
+ * from the top of the document. While a dialog is still open over the page,
+ * the main area is hidden from assistive technology and that dialog takes it.
+ */
+function withoutOpener(): HTMLElement | null {
+  const main = document.querySelector<HTMLElement>("main[tabindex]");
+  if (main && !main.closest('[aria-hidden="true"], [inert]')) return main;
+  const layer = upperLayer(document);
+  return layer instanceof HTMLElement ? layer : null;
 }
 
 /**

@@ -1,5 +1,6 @@
 import {
   newId,
+  type Parameter,
   REPORT_LIMITS,
   ROOT_COLLECTION_ID,
   subscriptionRoutes as routes,
@@ -40,7 +41,23 @@ function example() {
   if (!row) throw new Error();
   return { api, id, admin, reader, item, spec, row, user: userEvent.setup() };
 }
+const areaAndZone = (): Parameter[] =>
+  ["Area", "Zone"].map((name) => ({
+    name,
+    id: name,
+    slug: name.toLowerCase(),
+    type: "text",
+    values: { source: "targets" },
+  }));
 const button = (name: string) => screen.findByRole("button", { name });
+/** A button once it can be pressed: saving waits for what the preview says it leads to. */
+async function ready(name: string) {
+  const found = await button(name);
+  await waitFor(() => expect(found.hasAttribute("disabled")).toBe(false));
+  return found;
+}
+/** For a save that is refused before what it was expected to lead to is looked at. */
+const expected = { nextAt: "2030-01-01T08:00:00.000Z", due: false };
 it("a footer waits for confirmation and requires a click to stop", async () => {
   const { api, id, reader, row, user } = example();
   api.signedIn = null;
@@ -92,7 +109,7 @@ it("keeps an edit's revision through refetch and removes a deactivated choice", 
   const dialog = within(await screen.findByRole("dialog", { name: "Edit subscription" }));
   row.revision++;
   await tab.app.queryClient().invalidateQueries({ queryKey: apiKey(routes.list) });
-  await user.click(await dialog.findByRole("button", { name: "Save" }));
+  await user.click(await ready("Save"));
   expect(await dialog.findByText(/subscription changed/)).toBeTruthy();
   expect(api.callsTo("POST", /subscriptions$/).at(-1)?.body).toMatchObject({
     edit: { revision: 1 },
@@ -126,27 +143,140 @@ it("only shows the current name search and next delivery, even after a late answ
   await user.keyboard("{Escape}");
   expect(api.callsTo("POST", /subscriptions$/)).toHaveLength(0);
 });
-it("offers saved dashboard choices using the other draft values when editing", async () => {
-  const { api, user, item, row } = example();
-  api.reports.parameters.set(
-    item.id,
-    ["Area", "Zone"].map((name) => ({
-      name,
-      slug: name.toLowerCase(),
-      id: name,
+it("offers a fixed list by label without asking for dashboard or field values", async () => {
+  const { api, user, item } = example();
+  api.reports.item(item.id).parameters = [
+    {
+      name: "Status",
+      slug: "status",
+      id: "status",
       type: "text",
-      values: { source: "targets" },
-    })),
-  );
-  row.spec.parameters = { Area: "South", Zone: "North" };
+      values: { source: "list", options: [{ value: "Paid", label: "Paid orders" }] },
+    },
+  ];
   openTab(api, "/account");
   await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
-  await user.click(await screen.findByRole("button", { name: /Area/ }));
+  await user.click(await button("Status"));
+  await user.click(await screen.findByRole("radio", { name: "Paid orders" }));
+  await user.click(await button("Apply"));
+  expect(api.callsTo("POST", /\/values$/)).toHaveLength(0);
+  expect(api.callsTo("GET", /\/values/)).toHaveLength(0);
+});
+it("says when a person who sent ten reports by hand may send again", async () => {
+  const { api, user, row, admin } = example();
+  api.reports.byHand.set(
+    admin.id,
+    Array.from({ length: REPORT_LIMITS.byHandPerHour }, () => Date.now()),
+  );
+  openTab(api, "/account");
+  await user.click(await button("Send now · Sales · Daily at 08:00 · Ada"));
+  await screen.findByText(/10 reports an hour.*Try again in 60 minutes\./);
+  expect(row.running).toBe(false);
+});
+it("counts a person's hour from its first report by hand, as the server does", async () => {
+  const { api, id, admin } = example();
+  const pass = (minutes: number) => {
+    const times = api.reports.byHand.get(admin.id) ?? [];
+    const earlier = times.map((at) => at - minutes * 60_000);
+    api.reports.byHand.set(admin.id, earlier);
+  };
+  const send = async () => {
+    const answer = await api.fetch(`${routes.list.path}/${id}/change`, {
+      method: "POST",
+      body: JSON.stringify({ revision: 1, action: "send" }),
+    });
+    if (answer.status !== 200) return (await answer.json()).error;
+    api.reports.finish(id);
+    return "sent";
+  };
+  expect(await send()).toBe("sent");
+  pass(55);
+  for (let n = 1; n < REPORT_LIMITS.byHandPerHour; n++) expect(await send()).toBe("sent");
+  const refused = await send();
+  expect(refused.message).toMatch(/Try again in 5 minutes\.$/);
+  expect(refused.details.retryAfterSeconds).toBeGreaterThan(290);
+  expect(refused.details.retryAfterSeconds).toBeLessThanOrEqual(300);
+  // The hour is over for all ten together.
+  pass(6);
+  expect([await send(), await send()]).toEqual(["sent", "sent"]);
+});
+it("saves what it showed, and asks again when a report came due meanwhile", async () => {
+  const { api, user, row } = example();
+  row.nextAt = Date.now() + 60_000;
+  openTab(api, "/account");
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
+  await user.click(await screen.findByRole("combobox", { name: "Repeat" }));
+  await user.click(await screen.findByRole("option", { name: "Hourly" }));
+  await screen.findByText(/^Next delivery .*UTC/);
+  await ready("Save");
+  const before = structuredClone({ spec: row.spec, revision: row.revision });
+  // Due before the page asks again: the save is the first to hear of it.
+  row.nextAt = Date.now() - 1000;
+  const held = api.wire.hold("POST", /preview$/);
+  await user.click(await ready("Save"));
+  await screen.findByText("The next delivery changed. Check it and save again.");
+  await screen.findByText(/A report is due now and goes with the saved changes\. Next delivery/);
+  expect({ spec: row.spec, revision: row.revision }).toEqual(before);
+  expect(row.running).toBe(false);
+  await user.click(await ready("Save"));
+  await waitFor(() => expect(row.revision).toBe(2));
+  expect(row).toMatchObject({
+    running: true,
+    startedFrom: 2,
+    spec: { schedule: { frequency: "hourly" } },
+  });
+  const asked = api.callsTo("POST", /subscriptions$/).map((call) => call.body);
+  expect(asked).toMatchObject([{ expected: { due: false } }, { expected: { due: true } }]);
+  held.end();
+});
+it("saves only once it can say what saving leads to", async () => {
+  const { api, user, row } = example();
+  const held = api.wire.hold("POST", /preview$/);
+  openTab(api, "/account");
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
+  await screen.findByText(/Checking next delivery/);
+  expect((await button("Save")).hasAttribute("disabled")).toBe(true);
+  held.end();
+  await screen.findByText(/Next delivery .*UTC/);
+  await user.click(await ready("Save"));
+  await waitFor(() => expect(row.revision).toBe(2));
+});
+it("says that a report which is due goes with the saved changes, whatever the schedule becomes", async () => {
+  const { api, user, row, id } = example();
+  const due = /A report is due now and goes with the saved changes\. Next delivery .*UTC/;
+  row.nextAt = Date.now() - 5000;
+  const tab = openTab(api, "/account");
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
+  await screen.findByText(due);
+  await user.click(screen.getByRole("combobox", { name: "Repeat" }));
+  await user.click(await screen.findByRole("option", { name: "Hourly" }));
+  await screen.findByText(due);
   await waitFor(() =>
-    expect(api.callsTo("POST", /parameters\/Area\/values$/)[0]?.body).toMatchObject({
-      parameters: { Zone: "North" },
+    expect(api.callsTo("POST", /preview$/).at(-1)?.body).toMatchObject({
+      schedule: { frequency: "hourly" },
+      edit: id,
     }),
   );
+  // Sent meanwhile, it is due no more.
+  row.nextAt = Date.now() + 60_000;
+  await tab.app.queryClient().invalidateQueries({ queryKey: apiKey(routes.preview) });
+  await waitFor(() => expect(screen.queryByText(/due now/)).toBeNull());
+  expect(screen.getByText(/Next delivery .*UTC/)).toBeTruthy();
+});
+it("offers dashboard choices using only the other filters still available when editing", async () => {
+  const { api, user, item, row } = example();
+  api.reports.item(item.id).parameters = areaAndZone();
+  row.spec.parameters = { Area: "South", Zone: "North", Plan: "Free" };
+  openTab(api, "/account");
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
+  await screen.findByText(/Unavailable filter.*Plan.*Free/);
+  await user.click(await screen.findByRole("button", { name: /Area/ }));
+  await waitFor(() => expect(api.callsTo("POST", /parameters\/Area\/values$/)).toHaveLength(1));
+  expect(api.callsTo("POST", /parameters\/Area\/values$/)[0]?.body?.parameters).toEqual({
+    Zone: "North",
+  });
+  await screen.findByRole("radio", { name: "North" });
+  expect(row.spec.parameters).toEqual({ Area: "South", Zone: "North", Plan: "Free" });
 });
 it("says when delivery needs setup in the item menu", async () => {
   const { api, user, item } = example();
@@ -161,28 +291,19 @@ it("refuses naming another as a viewer, managing their subscription and going ov
   api.signedIn = reader.id;
   const post = async (path: string, body: unknown) =>
     api.fetch(path, { method: "POST", body: JSON.stringify(body) });
-  expect((await post(routes.save.path, { edit: null, spec })).status).toBe(403);
+  expect((await post(routes.save.path, { edit: null, spec, expected })).status).toBe(403);
   expect(
     (await post(`${routes.list.path}/${id}/change`, { revision: 1, action: "stop" })).status,
   ).toBe(404);
   const self = { ...spec, people: [reader.id] };
   for (let index = 0; index < REPORT_LIMITS.subscriptions; index++)
     api.reports.add(reader.id, self);
-  expect((await post(routes.save.path, { edit: null, spec: self })).status).toBe(400);
+  expect((await post(routes.save.path, { edit: null, spec: self, expected })).status).toBe(400);
 });
 
 it("edits the same dashboard filters in a new dialog without applying them to the dashboard", async () => {
   const { api, item, user } = example();
-  api.reports.parameters.set(
-    item.id,
-    ["Area", "Zone"].map((name) => ({
-      name,
-      id: name,
-      slug: name.toLowerCase(),
-      type: "text",
-      values: { source: "targets" },
-    })),
-  );
+  api.reports.item(item.id).parameters = areaAndZone();
   openTab(api, `/dashboard/${item.id}?zone=South`);
   const [more] = await screen.findAllByRole("button", { name: "More" });
   if (!more) throw new Error();
@@ -226,7 +347,7 @@ it("asks before dropping the last saved filter and can finish the edit", async (
   expect(row.spec.parameters).toEqual({ plan: "Free" });
   await user.click(await button("Remove filter"));
   await user.click(await button("Remove and continue"));
-  await user.click(await button("Save"));
+  await user.click(await ready("Save"));
   await waitFor(() => expect(row.spec.parameters).toEqual({}));
   expect(row.revision).toBe(2);
 });
@@ -236,7 +357,7 @@ it.each([true, false])(
     const { api, row, item, user } = example();
     row.spec.tabId = newId();
     const west = newId();
-    if (hasTabs) api.reports.tabs.set(item.id, [{ id: west, name: "West" }]);
+    if (hasTabs) api.reports.item(item.id).tabs = [{ id: west, name: "West" }];
     openTab(api, "/account");
     await user.click(await screen.findByRole("button", { name: /^Edit/ }));
     await screen.findByText(/Unavailable tab/);
@@ -244,7 +365,7 @@ it.each([true, false])(
       await user.click(await screen.findByRole("combobox", { name: "Dashboard tab" }));
       await user.click(await screen.findByRole("option", { name: "West" }));
     } else await user.click(await button("Use the dashboard"));
-    await user.click(await button("Save"));
+    await user.click(await ready("Save"));
     await waitFor(() => expect(row.spec.tabId).toBe(hasTabs ? west : null));
   },
 );
@@ -254,14 +375,142 @@ it("refuses unknown filters, a missing tab, a dashboard CSV and too many cards a
     (
       await api.fetch(routes.save.path, {
         method: "POST",
-        body: JSON.stringify({ edit: null, spec: { ...spec, ...patch } }),
+        body: JSON.stringify({ edit: null, spec: { ...spec, ...patch }, expected }),
       })
     ).status;
   for (const change of [{ parameters: { removed: "Free" } }, { tabId: newId() }, { csv: true }])
     expect(await post(change)).toBe(400);
-  api.reports.cardTabs.set(
-    item.id,
-    Array.from({ length: REPORT_LIMITS.cards + 1 }, () => null),
-  );
+  api.reports.item(item.id).cards = Array.from({ length: REPORT_LIMITS.cards + 1 }, (_, y) => ({
+    id: newId(),
+    kind: "text" as const,
+    tabId: null,
+    x: 0,
+    y,
+    w: 4,
+    h: 1,
+    text: "Note",
+  }));
   expect(await post({})).toBe(400);
+});
+
+it.each(["/account", "/admin/subscriptions"])(
+  "tells two tabs of one dashboard apart on %s, down to what is stopped",
+  async (path) => {
+    const { api, admin, row, item, spec, user } = example();
+    const [east, west] = [newId(), newId()];
+    api.reports.item(item.id).tabs = [
+      { id: east, name: "East" },
+      { id: west, name: "West" },
+    ];
+    row.spec.tabId = east;
+    api.reports.add(admin.id, { ...spec, tabId: west });
+    openTab(api, path);
+    for (const tab of ["East", "West"]) {
+      const article = await screen.findByRole("article", {
+        name: `Sales — ${tab} · Daily at 08:00 · Ada`,
+      });
+      expect(within(article).getByText(`Sales — ${tab}`)).toBeTruthy();
+      for (const action of ["Edit", "Pause", "Stop", "Send now", "Stop receiving"])
+        within(article).getByRole("button", {
+          name: `${action} · Sales — ${tab} · Daily at 08:00 · Ada`,
+        });
+    }
+    await user.click(await button("Stop · Sales — West · Daily at 08:00 · Ada"));
+    await screen.findByRole("alertdialog", { name: "Stop “Sales — West”?" });
+  },
+);
+
+/** Opens the editor of a subscription saved with Plan = Free and Region = North. */
+async function narrowed() {
+  const world = example();
+  const { api, row, item, user } = world;
+  api.reports.item(item.id).parameters = ["Plan", "Region"].map((name) => ({
+    id: name.toLowerCase(),
+    name,
+    slug: name.toLowerCase(),
+    type: "text",
+  }));
+  row.spec.parameters = { plan: "Free", region: "North" };
+  openTab(api, "/account");
+  await user.click(await screen.findByRole("button", { name: /^Edit/ }));
+  await screen.findByRole("button", { name: /Plan.*Free/ });
+  return world;
+}
+
+it("asks once, on saving, before saved filters are reset to nothing", async () => {
+  const { api, row, user } = await narrowed();
+  await user.click(await button("Reset filters"));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  await user.click(await ready("Save"));
+  const asked = within(await screen.findByRole("alertdialog"));
+  asked.getByText(/Plan and Region/);
+  asked.getByText(/may include more rows/);
+  // Changing one's mind leaves the draft and the subscription as they were.
+  await user.click(asked.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(row).toMatchObject({ revision: 1, spec: { parameters: { plan: "Free" } } });
+  expect(api.callsTo("POST", /subscriptions$/)).toHaveLength(0);
+
+  api.wire.interrupt("POST", /subscriptions$/, () => refuse(503, "unavailable", "Try that again."));
+  await user.click(await ready("Save"));
+  await user.click(await button("Save without them"));
+  await screen.findByText("Try that again.");
+  // It was answered: saving again after a failure does not ask again.
+  await user.click(await ready("Save"));
+  await waitFor(() => expect(row.revision).toBe(2));
+  expect(row.spec.parameters).toEqual({ plan: null, region: null });
+});
+
+it("asks nothing where a filter keeps a value, or had none when it was saved", async () => {
+  const { api, item, row, user } = await narrowed();
+  await user.keyboard("{Escape}");
+  const { parameters } = api.reports.item(item.id);
+  api.reports.item(item.id).parameters = parameters.map((p) =>
+    p.id === "plan" ? { ...p, default: "Paid" } : p,
+  );
+  row.spec.parameters = { plan: "Free", region: null };
+  await user.click(await screen.findByRole("button", { name: /^Edit/ }));
+  await screen.findByRole("button", { name: /Plan.*Free/ });
+  await user.click(await button("Reset filters"));
+  await user.click(await ready("Save"));
+  await waitFor(() => expect(row.revision).toBe(2));
+  expect(row.spec.parameters).toEqual({ plan: "Paid", region: null });
+});
+
+it("shows a sending in progress, then what became of it, in the item's menu too", async () => {
+  const { api, id, item, row, user } = example();
+  const tab = openTab(api, "/account");
+  await user.click(await button("Send now · Sales · Daily at 08:00 · Ada"));
+  await screen.findByText("Sending…");
+  const send = async () =>
+    (
+      await api.fetch(`${routes.list.path}/${id}/change`, {
+        method: "POST",
+        body: JSON.stringify({ revision: 1, action: "send" }),
+      })
+    ).status;
+  expect(await send()).toBe(409);
+  const words = "Not sent. This report has more than 100 recipients. Choose a smaller group.";
+  api.reports.finish(id, words, { failed: true });
+  await tab.app.queryClient().invalidateQueries({ queryKey: apiKey(routes.list) });
+  await screen.findByText(new RegExp(words));
+  await user.click(await screen.findByRole("button", { name: /^Edit/ }));
+  await screen.findByRole("alert");
+  await user.keyboard("{Escape}");
+  tab.view.unmount();
+  // An edit overtakes a sending, whose end then says nothing of the next one.
+  expect(await send()).toBe(200);
+  row.revision++;
+  api.reports.finish(id, words, { failed: true });
+  expect(row).toMatchObject({ failures: 1, paused: false });
+  row.revision = 1;
+  for (let n = 1; n < REPORT_LIMITS.failures; n++) {
+    expect(await send()).toBe(200);
+    api.reports.finish(id, words, { failed: true });
+  }
+  expect(row).toMatchObject({ paused: true, revision: 2 });
+  expect(await send()).toBe(409);
+  openTab(api, `/dashboard/${item.id}`);
+  await user.click((await screen.findAllByRole("button", { name: "More" }))[0] as HTMLElement);
+  await screen.findByRole("menuitem", { name: /Subscribe.*Needs attention/ });
 });

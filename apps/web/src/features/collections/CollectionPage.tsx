@@ -6,7 +6,7 @@ import {
   type Item,
   isNoviError,
 } from "@novi/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import {
   ChartColumnBig,
@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { apiQuery, call, useListParts, useMe } from "../../api/index.ts";
+import { useSaveMutation } from "../../app/saving.tsx";
 import { useShell } from "../../app/shell/context.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { useCanWriteSql } from "../../app/sql.ts";
@@ -197,18 +198,19 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
   // A collection cannot move into itself: the picker neither offers it nor opens it.
   const inside = useMemo(() => new Set([collection.id]), [collection.id]);
 
-  // Undo restores over the revision the trash answered with.
-  const restore = useMutation({
-    mutationFn: (revision: number) =>
-      call(collectionRoutes.restore, { params: { id: collection.id }, body: { revision } }),
-    onSuccess: () => invalidateContent(queryClient),
-    onError: (error) =>
+  // Undo belongs to the toast. Its click can come after the collection page has gone away.
+  const restore = async (revision: number) => {
+    try {
+      await call(collectionRoutes.restore, { params: { id: collection.id }, body: { revision } });
+      await invalidateContent(queryClient);
+    } catch (error) {
       toast({
         tone: "error",
         title: t("Novi could not restore it"),
         description: errorText(withWhoCanChange(error)),
-      }),
-  });
+      });
+    }
+  };
   const mounted = useMounted();
 
   // Offered exactly as the server says the person may.
@@ -346,7 +348,7 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
           toast({
             tone: "success",
             title: t("Moved “{name}” to the trash", { name }),
-            action: { label: t("Undo"), onAction: () => restore.mutate(trashed.revision) },
+            action: { label: t("Undo"), onAction: () => void restore(trashed.revision) },
           });
         }}
       />
@@ -357,7 +359,8 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
 function ArchivedNotice({ collection }: { collection: Collection }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const restore = useMutation({
+  const restore = useSaveMutation({
+    target: collection.id,
     mutationFn: () =>
       call(collectionRoutes.restore, {
         params: { id: collection.id },

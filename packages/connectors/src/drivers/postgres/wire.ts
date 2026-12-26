@@ -333,11 +333,26 @@ export class WirePool {
       }
       // The server's cursor position: characters from 1 into the statement it was sent.
       const at = Number(errorField(error, "position"));
-      return queryFailed(message, {
+      const failure = queryFailed(message, {
         secrets,
         code,
         ...(Number.isSafeInteger(at) && at >= 1 ? { position: { at, unit: "character" } } : {}),
       });
+      if (code === "22021")
+        return new NoviError(
+          "query-failed",
+          "The database found an invalid text encoding. Check the stored text and the data source’s encoding before running the query again.",
+          { details: failure.details },
+        );
+      // A stale type can invalidate a comparison or a collation. These
+      // codes can also mean a hand-written expression is ill-typed.
+      if (code === "42883" || code === "42804")
+        return new NoviError(
+          "query-failed",
+          "Check the types in this query. If a column changed, ask an administrator to sync this data source and check its links before running the query again.",
+          { details: failure.details },
+        );
+      return failure;
     }
     return unavailable(`Novi could not use the database: ${message}`, secrets);
   };

@@ -14,7 +14,6 @@ import {
   type RunRoom,
 } from "@novi/connectors";
 import {
-  type ColumnDecoding,
   type CombinedInputSize,
   combinedTooLargeMessage,
   isNoviError,
@@ -42,6 +41,7 @@ import {
   resolve,
   rowsOf,
   tooManyInputs,
+  transferChecks,
   withBinsTaken,
 } from "@novi/query";
 import { compile, type Dialect, type InputColumn, type NestedQuestion } from "@novi/sql";
@@ -389,6 +389,12 @@ export async function compileCombined(context: RunContext): Promise<void> {
     const width = described.length + (position === null ? 0 : 1);
     const bound = Math.max(1, Math.floor(cap / width));
     const compiled = compile(resolved, input.dialect, {
+      transferChecks: transferChecks(described, input.planned.keys, {
+        keyTypes: input.dialect.keyTypes,
+        checkedTransfer: input.dialect.nativeColumns.checkedTransfer,
+        table: (ref) => source.metadata.get(ref)?.relation,
+      }),
+      transferred: true,
       reportTimeZone: input.zones.report,
       sourceTimeZone: input.zones.source,
       weekStart: input.zones.weekStart,
@@ -431,7 +437,13 @@ export async function compileCombined(context: RunContext): Promise<void> {
           ];
   }
   const zones = need(context.zones, "load");
-  context.statement = compileRest(context, combined, zones.source, guessedTypes(combined));
+  context.statement = compileRest(
+    context,
+    combined,
+    zones.source,
+    guessedTypes(combined),
+    "estimate",
+  );
 }
 
 /** The questions an input's statement may read: those of its own source, none combined. */
@@ -474,30 +486,12 @@ function guessedTypes(combined: CombinedRun): InputColumn[][] {
   return combined.inputs.map((input) =>
     input.columns.map((column, index) => {
       const time = input.statement?.decoding?.[index]?.time;
-      return { databaseType: guessedType(column, time), ...(time !== undefined ? { time } : {}) };
+      return {
+        databaseType: combined.combining.combiner.inputType(column.baseType, time),
+        ...(time !== undefined ? { time } : {}),
+      };
     }),
   );
-}
-
-function guessedType(column: QueryColumn, time: ColumnDecoding["time"]): string {
-  switch (column.baseType) {
-    case "integer":
-      return "BIGINT";
-    case "decimal":
-      return "DECIMAL(38, 9)";
-    case "float":
-      return "DOUBLE";
-    case "boolean":
-      return "BOOLEAN";
-    case "date":
-      return "DATE";
-    case "datetime":
-      return time === "date" ? "DATE" : time === "instant" ? "TIMESTAMPTZ" : "TIMESTAMP";
-    case "time":
-      return "TIME";
-    default:
-      return "VARCHAR";
-  }
 }
 
 /**
@@ -509,6 +503,7 @@ function compileRest(
   combined: CombinedRun,
   sourceZone: string,
   loaded: readonly (readonly InputColumn[])[],
+  kept: readonly Kept[] | "estimate",
 ): CompiledStatement {
   const prepared = need(context.prepared, "prepare");
   const zones = need(context.zones, "load");
@@ -519,7 +514,14 @@ function compileRest(
     const physical = loaded[input.index - 1] ?? [];
     infos[input.planned.id] = {
       name: input.name,
-      columns: loadedColumns(input.columns, physical),
+      columns: loadedColumns(input.columns, physical, {
+        exactTextGrouping: combined.combining.combiner.exactTextGrouping,
+        keyTypes: input.dialect.keyTypes,
+        checkedTransfer: input.dialect.nativeColumns.checkedTransfer,
+        kept: kept === "estimate" ? "estimate" : kept[input.index - 1]?.columns,
+        table: (ref) =>
+          context.graph?.sources.get(input.planned.datasourceId)?.metadata.get(ref)?.relation,
+      }),
     };
     nested[input.planned.id] = {
       type: "input",
@@ -642,7 +644,7 @@ export function combinedKey(context: RunContext): string {
   const limits = context.env.services.pipeline.limits;
   const never = new AbortController().signal;
   return statementKey(context, {
-    combining: combined.combining.id,
+    combining: [combined.combining.id, combined.combining.reading],
     inputs: combined.inputs.map((input) =>
       statementKey(inputContext(context, input, never, () => true, unstopped(context))),
     ),
@@ -992,7 +994,7 @@ async function startCombining(
       );
     }
     read.release();
-    const statement = compileRest(context, combined, times.sourceZone, loaded);
+    const statement = compileRest(context, combined, times.sourceZone, loaded, read.kept);
     return {
       statement,
       sourceZone: times.sourceZone,

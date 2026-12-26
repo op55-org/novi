@@ -4,6 +4,7 @@ import type {
   ParameterValue,
   Question,
   ResultColumn,
+  TemplateTag,
   TimeUnit,
 } from "@novi/core";
 import { describe, expect, it } from "vitest";
@@ -26,6 +27,7 @@ import {
   type CardTargets,
   clickFilters,
   columnName,
+  startFilter,
   targetFor,
   targetsFor,
 } from "../../src/features/dashboards/wiring.ts";
@@ -90,10 +92,11 @@ describe("filters in the address", () => {
   it("keeps every digit of a number a double would change, through the address and back", () => {
     const large = "9007199254740993";
     const long = "0.12345678901234567891";
+    const several = { ...total, multiple: true };
     expect(decodeValue(total, large)).toBe(large);
-    expect(decodeValue(total, [long, 3])).toEqual([long, 3]);
+    expect(decodeValue(several, [long, 3])).toEqual([long, 3]);
     for (const value of [large, long, [large, long]] as ParameterValue[]) {
-      expect(readValues([total], writeValue({}, total, value))).toEqual({ [total.id]: value });
+      expect(readValues([several], writeValue({}, several, value))).toEqual({ [total.id]: value });
     }
     // One a double holds is written as a number, so the address stays plain.
     expect(writeValue({}, total, "250")).toEqual({ total: 250 });
@@ -112,13 +115,17 @@ describe("filters in the address", () => {
     expect(decodeValue(created, "~")).toBeUndefined();
     expect(decodeValue(gift, "maybe")).toBeUndefined();
     expect(readValues([total], { total: "many" })).toEqual({});
+    // More values than its comparison takes, which its cards would refuse.
+    expect(decodeValue(total, [1, 2])).toBeUndefined();
   });
 
-  it("clears a filter that has a default, and drops one that has none", () => {
+  it("keeps a filter that was cleared as cleared, and leaves one out only for its default", () => {
     const withDefault = parameter("Status", "text", { default: "Paid" });
     expect(writeValue({}, withDefault, null)).toEqual({ status: "" });
     expect(readValues([withDefault], { status: "" })).toEqual({ [withDefault.id]: null });
-    expect(writeValue({ status: "Paid" }, status, null)).toEqual({});
+    // A card's SQL may have a default where the filter has none.
+    expect(writeValue({ status: "Paid" }, status, null)).toEqual({ status: "" });
+    expect(readValues([status], { status: "" })).toEqual({ [status.id]: null });
     expect(writeValue({ status: "Paid" }, withDefault, undefined)).toEqual({});
   });
 
@@ -221,7 +228,7 @@ const question = (query: Question["query"]): Question => ({
 
 describe("wiring a filter", () => {
   it("offers a question's columns of the filter's type, from the query library", () => {
-    const choices = targetsFor(question(ordersQuery()), metadata, "text");
+    const choices = targetsFor(question(ordersQuery()), metadata, { type: "text" });
     const labels = choices.map((choice) => choice.label);
     expect(labels).toContain("Status");
     expect(labels).toContain("Customer → Name");
@@ -242,7 +249,7 @@ describe("wiring a filter", () => {
         { name: "least", type: "number" },
       ],
     } as Question["query"];
-    expect(targetsFor(question(sql), undefined, "text")).toEqual([
+    expect(targetsFor(question(sql), undefined, { type: "text" })).toEqual([
       {
         target: { type: "tag", name: "status" },
         label: "Status",
@@ -250,9 +257,64 @@ describe("wiring a filter", () => {
         rank: 1,
       },
     ]);
-    expect(targetsFor(question(sql), undefined, "number").map((choice) => choice.label)).toEqual([
-      "{{least}}",
-    ]);
+    expect(
+      targetsFor(question(sql), undefined, { type: "number" }).map((choice) => choice.label),
+    ).toEqual(["{{least}}"]);
+  });
+
+  it("offers only SQL field filters with the dashboard comparison", () => {
+    const sql: Question["query"] = {
+      type: "native",
+      version: 1,
+      language: "sql",
+      datasourceId: DATASOURCE,
+      text: "select * from orders where {{status}}",
+      tags: [
+        {
+          name: "status",
+          type: "text",
+          kind: "field-filter",
+          operator: "not-equals",
+          field: { schema: null, table: "orders", column: "status" },
+        },
+      ],
+    };
+    expect(targetsFor(question(sql), undefined, { type: "text" })).toEqual([]);
+    expect(
+      targetsFor(question(sql), undefined, { type: "text", operator: "not-equals" }),
+    ).toHaveLength(1);
+  });
+
+  it("starts a filter of text with several values, or with one where every card takes one", () => {
+    const taking = (cardId: string, tag: Partial<TemplateTag>) => ({
+      cardId,
+      query: {
+        type: "native",
+        version: 1,
+        language: "sql",
+        datasourceId: DATASOURCE,
+        text: "select * from orders where status in ({{status}})",
+        tags: [{ name: "status", type: "text", kind: "value", ...tag }],
+      } satisfies Question["query"],
+    });
+    const start = (cards: ReturnType<typeof taking>[]) => {
+      const { start, wiring } = startFilter(
+        "text",
+        (asks) =>
+          cards.map(({ cardId, query }) => ({
+            cardId,
+            targets: targetsFor(question(query), undefined, asks),
+          })),
+        "Category",
+      );
+      return { several: start.multiple === true, wired: [...wiring.keys()] };
+    };
+    const [one, many] = [taking("one", {}), taking("many", { multiple: true })];
+    expect(start([many])).toEqual({ several: true, wired: ["many"] });
+    expect(start([one])).toEqual({ several: false, wired: ["one"] });
+    // Never wired to a card that would refuse it.
+    expect(start([one, many])).toEqual({ several: true, wired: ["many"] });
+    expect(start([taking("number", { type: "number" })])).toEqual({ several: true, wired: [] });
   });
 
   it("wires a filter on a field to a SQL field filter on that field, as to its column", () => {
@@ -265,7 +327,7 @@ describe("wiring a filter", () => {
       text: "select count(*) from orders where {{when}}",
       tags: [{ name: "when", kind: "field-filter", type: "date-range", field: created }],
     };
-    const choices = targetsFor(question(sql), undefined, "date-range");
+    const choices = targetsFor(question(sql), undefined, { type: "date-range" });
     expect(choices).toEqual([
       {
         target: { type: "tag", name: "when" },

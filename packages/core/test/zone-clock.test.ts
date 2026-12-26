@@ -132,6 +132,8 @@ describe("the other SQLite functions", () => {
     for (const functions of [SQLITE_FUNCTIONS, functionsFromSource()]) {
       const check = functions.scalar.novi_checked as (...args: unknown[]) => unknown;
       expect(check(null, "integer", 2n, 3n)).toBeNull();
+      expect(check(2.0, "integer", 2n, 3n)).toBe(2n);
+      expect(check(2.0, "float", 2n, 3n)).toBe(2.0);
       expect(check(9007199254740993n, "integer", 2n, 3n)).toBe(9007199254740993n);
       expect(check(5n, "float", 2n, 3n)).toBe(5n);
       expect(check("0008", "string", 2n, 3n)).toBe("0008");

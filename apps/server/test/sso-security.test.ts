@@ -1,6 +1,7 @@
 import {
   ADMIN_GROUP_ID,
   authRoutes,
+  type FormValue,
   groupRoutes,
   meRoutes,
   signInProviderRoutes,
@@ -362,9 +363,11 @@ describe("whose subjects a provider's identities are", () => {
     });
     try {
       const settings = { issuer: world.idp.issuer, clientId: CLIENT_ID };
-      // Before anyone signs in, it may point anywhere.
-      await world.change({ settings: { ...settings, issuer: second.issuer } });
-      await world.change({ settings });
+      // Before anyone signs in, it may point anywhere, for a secret entered for there.
+      await world.change({
+        settings: { ...settings, issuer: second.issuer, clientSecret: CLIENT_SECRET },
+      });
+      await world.change({ settings: { ...settings, clientSecret: CLIENT_SECRET } });
       await world.signIn(person("1001", { email: "dee@example.com", email_verified: true }));
       const update = (changed: Record<string, string>) =>
         world.admin.call(signInProviderRoutes.update, {
@@ -389,6 +392,65 @@ describe("whose subjects a provider's identities are", () => {
       expect(new URL(redirectUrl).origin).toBe(new URL(world.idp.issuer).origin);
     } finally {
       await second.close();
+      await world.stop();
+    }
+  });
+});
+
+describe("where a client secret goes", () => {
+  it("is where it was entered for: another issuer asks for it again, and is never sent the stored one", async () => {
+    const world = await ssoWorld({ admission: { newPeople: "anyone" } });
+    const other = await startTestProvider({
+      clients: [
+        {
+          clientId: CLIENT_ID,
+          clientSecret: "for the other issuer",
+          redirectUris: [`${ORIGIN}/auth/oidc/callback`],
+        },
+      ],
+    });
+    other.approveAs(person("2001", { email: "dee@example.com", email_verified: true }));
+    try {
+      const settings = { issuer: other.issuer, clientId: CLIENT_ID };
+      const { id, revision } = world.provider;
+      const save = (changed: FormValue) =>
+        world.admin.call(signInProviderRoutes.update, {
+          params: { id },
+          body: { revision, settings: { ...settings, ...changed } },
+        });
+      const check = (changed: FormValue) =>
+        world.admin.ok(signInProviderRoutes.check, {
+          body: { type: "oidc", settings: { ...settings, ...changed }, saved: { id, revision } },
+        });
+
+      const refused = await save({});
+      expect(refused.status).toBe(400);
+      expect(JSON.stringify(refused.body)).toMatch(
+        /The issuer changed\. Enter the client secret again/,
+      );
+      expect(await check({})).toEqual({
+        ok: false,
+        problem: expect.stringMatching(/Enter the client secret again/),
+      });
+      expect(other.requests).toEqual([]);
+      const kept = await world.admin.ok(signInProviderRoutes.get, { params: { id } });
+      expect(kept.settings.issuer).toBe(world.idp.issuer);
+
+      // Entered again, it goes there, and the stored one never did.
+      expect(await check({ clientSecret: "for the other issuer" })).toEqual({ ok: true });
+      expect((await save({ clientSecret: "for the other issuer" })).status).toBe(200);
+      const browser = new Browser(world.server);
+      const { redirectUrl } = await browser.ok(authRoutes.startProvider, {
+        params: { id },
+        body: {},
+      });
+      expect(new URL(redirectUrl).origin).toBe(new URL(other.issuer).origin);
+      await browser.follow(redirectUrl);
+      expect((await browser.ok(meRoutes.get, {})).user.email).toBe("dee@example.com");
+      expect(other.exchanges).toEqual({ ok: 1, refused: 0 });
+      expect(other.secrets).toEqual(["for the other issuer"]);
+    } finally {
+      await other.close();
       await world.stop();
     }
   });

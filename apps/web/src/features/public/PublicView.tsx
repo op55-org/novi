@@ -2,7 +2,6 @@ import "../dashboards/dashboard.css";
 import "./public.css";
 import {
   CLOSED_LINK,
-  col,
   isNoviError,
   NoviError,
   type ParameterValues,
@@ -10,7 +9,7 @@ import {
   type ResultSet,
   visitorRoutes,
 } from "@novi/core";
-import { parameterFilter } from "@novi/query";
+import { visitorMayAsk } from "@novi/query";
 import { builtinVisualizations, createVisualizationRegistry } from "@novi/viz";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -154,12 +153,10 @@ function Page({
       </main>
     );
   const page = query.data;
-  // A removed filter must not return with its old value on a later publication.
+  // A removed filter or choice must not return with its old value on a later publication.
   const choices = Object.entries(values).filter(([id, value]) => {
     const parameter = page.parameters.find((p) => p.id === id);
-    if (!parameter) return false;
-    const filter = parameterFilter(parameter, col("value"), value);
-    return !filter || !("error" in filter);
+    return parameter !== undefined && visitorMayAsk(parameter, value);
   });
   if (choices.length !== Object.keys(values).length) {
     setValues(Object.fromEntries(choices));

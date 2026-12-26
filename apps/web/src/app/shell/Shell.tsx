@@ -16,6 +16,7 @@ import {
   Skeleton,
   SkeletonText,
   useCommandPaletteShortcut,
+  useEscape,
   useReturnFocus,
   useToast,
 } from "../../ui/index.ts";
@@ -43,6 +44,7 @@ export function Shell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const returnFromDrawer = useReturnFocus(drawerOpen && phone);
+  const drawer = useEscape(() => setDrawerOpen(false));
   const [creating, setCreating] = useState<{
     kind: "collection" | "dashboard";
     in: string | null;
@@ -122,6 +124,7 @@ export function Shell() {
         <DialogPrimitive.Portal>
           <DialogPrimitive.Overlay className="ui-dialog__overlay" />
           <DialogPrimitive.Content
+            ref={drawer}
             className="app-drawer"
             aria-describedby={undefined}
             onCloseAutoFocus={returnFromDrawer}

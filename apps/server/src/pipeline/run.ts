@@ -16,11 +16,14 @@ import {
   type RunOptions,
   type RunRead,
   type RunRoom,
+  type StrayValue,
   stoppedError,
+  transportBytes,
 } from "@novi/connectors";
 import {
   type BaseType,
   baseTypeSchema,
+  type ColumnData,
   type ColumnDecoding,
   type Expr,
   isNoviError,
@@ -48,7 +51,9 @@ import {
   type WeekStart,
 } from "@novi/core";
 import {
+  blankColumn,
   choicesTaken,
+  generatedName,
   isViewRefusal,
   type Listing,
   listingQuery,
@@ -87,18 +92,20 @@ import {
   viewEngine,
 } from "@novi/sql";
 import { and, eq } from "drizzle-orm";
+import { z } from "zod";
 import { unseen, unseenSource } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
 import {
-  knownColumns,
-  reservations,
+  currentLayout,
+  type Reservations,
   type StoredColumns,
   withReservations,
 } from "../db/result-columns.ts";
 import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
-import { languageNames, queryLanguage } from "../engines.ts";
+import { transaction } from "../db/transactions.ts";
+import { languageNames, queryLanguage, readingRevision } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
 import type { Subject, UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
@@ -142,8 +149,15 @@ import {
   type RunView,
 } from "./hooks.ts";
 import { type MemoryPerson, MemoryRefusal } from "./memory.ts";
-import { readKey } from "./metadata.ts";
-import { generatedName, nativeNames } from "./native-names.ts";
+import { type QuestionColumns, readKey } from "./metadata.ts";
+import {
+  availableColumns,
+  builderConflict,
+  columnsAfterEdit,
+  columnsSeen,
+  nativeNames,
+  sqlSignature,
+} from "./native-names.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
@@ -241,8 +255,13 @@ export type RunSource = { type: "question"; questionId: string } | { type: "quer
 
 /** One run, as an operation describes it. */
 export interface RunSpec {
-  /** A publication observes fresh SQL. Use the saved keys solely to prevent assigning one to another output. */
-  reviewKeys?: StoredColumns;
+  /**
+   * For SQL that is read for a saved question without being a run of it (a
+   * draft of it, a publication's review): the question whose history names
+   * the outputs, with its columns, and its chart where the SQL is the
+   * question's own. Nothing is written to it.
+   */
+  namedAs?: { id: string; columns: StoredColumns; settings?: Json | undefined } | undefined;
   /** Only a public card sets this. SQL is sent intact, then projected before sharing the result. */
   confirmed?: readonly string[];
   kind: RunKind;
@@ -261,6 +280,13 @@ export interface RunSpec {
   values?: ParameterValues | undefined;
   /** At most this many rows, within the limits. */
   rowLimit?: number | undefined;
+  /**
+   * Only the columns are wanted. One row tells them where the engine
+   * declares their kinds. Where it reads a kind from the values
+   * (`NativeColumns.checkValue`) the run is an ordinary one, so it learns
+   * as much of a column as a run of the question does.
+   */
+  describes?: true | undefined;
   /** The run's id, when the caller has already announced it (a `started` event). */
   runId?: string | undefined;
   /** A shorter time limit than the server's, in milliseconds. */
@@ -339,7 +365,14 @@ export interface RunDatasource {
 /** A statement ready for the driver, and how to read its rows. */
 export interface CompiledStatement {
   /** `kind` is the language's id: `sql` for the engine's SQL. */
-  request: { kind: string; text: string; params: SqlParam[]; kinds: ParamKind[] };
+  request: {
+    kind: string;
+    text: string;
+    params: SqlParam[];
+    kinds: ParamKind[];
+    /** Set for a question written by hand run on its own (`RunRequest`). */
+    byHand?: true;
+  };
   /**
    * For a question written by hand run on its own: where each piece of its
    * text landed in `request.text`, to find in the text a place the engine
@@ -423,7 +456,7 @@ export interface RunContext {
   fromCache: boolean;
   result: ResultSet | null;
   /** Names that must not be reassigned on the next run of this SQL revision. */
-  retiredNames?: string[];
+  reservations?: Reservations;
   /** For a download: the rows written. */
   downloaded: number | null;
   /**
@@ -1114,6 +1147,10 @@ async function authorize(context: RunContext): Promise<void> {
   context.access = await authorized(context, graph, bound, (access) =>
     openWindowReading(context, access),
   );
+  if (context.question && graph.root.resolved) {
+    const conflict = builderConflict(context.question, outputColumns(graph.root.resolved));
+    if (conflict) throw new NoviError("invalid-query", conflict);
+  }
   // A listing reads what its query reads and its column, which may be of another table (through
   // foreign keys): both are decided, and the tables of both are authorized for the run.
   const listing = context.spec.listing;
@@ -1237,13 +1274,15 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
   if (!errors) return null;
   const filter = errors.questionId === null ? filterOf(bound, errors.diagnostics) : null;
   if (filter) return staleWire(filter);
-  const missing = errors.diagnostics.find((d) => d.missingColumn)?.missingColumn;
-  if (missing) {
-    const node = graph.questions.get(missing.questionId);
+  const missing = errors.diagnostics.find((d) => d.missingColumn);
+  if (missing?.missingColumn) {
+    const { questionId } = missing.missingColumn;
+    const node = graph.questions.get(questionId);
     if (node?.row.query.type === "native")
-      return columnRefusal(
-        node.row,
-        generatedName(missing.name) ? "shape" : { displayName: missing.name },
+      return new NoviError(
+        "invalid-query",
+        `“${node.row.name}” has changed. ${missing.message} Run this question again after your edit.`,
+        { details: { questionId } },
       );
   }
   if (errors.questionId !== null) {
@@ -1257,7 +1296,13 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
     "invalid-query",
     errors.diagnostics[0]?.message ?? "The query is not valid.",
     {
-      details: { diagnostics: errors.diagnostics as unknown as Json },
+      details: {
+        diagnostics: errors.diagnostics.map(({ missingColumn, ...diagnostic }) =>
+          missingColumn && !generatedName(missingColumn.name)
+            ? { ...diagnostic, missingColumn }
+            : diagnostic,
+        ) as unknown as Json,
+      },
     },
   );
 }
@@ -1321,6 +1366,7 @@ async function prepare(context: RunContext): Promise<void> {
     if (last && !last.grouped && last.limit === undefined) maxRows = limits.defaultRows;
   }
   if (spec.rowLimit !== undefined) maxRows = Math.max(1, Math.min(maxRows, spec.rowLimit));
+  if (spec.describes && !context.dialect?.nativeColumns.checkValue) maxRows = 1;
   // A window holds what it asks for, within the server's limit; totals are one row.
   if (window !== undefined)
     maxRows = window.window.part === "totals" ? 1 : Math.min(limits.maxRows, window.window.limit);
@@ -1383,6 +1429,7 @@ async function compileStatement(context: RunContext): Promise<void> {
         text: rendered.text,
         params: rendered.params,
         kinds: rendered.kinds,
+        byHand: true,
       },
       ...(rendered.marks ? { marks: rendered.marks } : {}),
       columns: null,
@@ -1519,7 +1566,7 @@ function writtenColumns(
     sent.columns === null
       ? null
       : openColumns(context.env.services.secrets, sent.reader, statementOf(context), sent.columns);
-  const saved = context.question ? knownColumns(context.question.resultColumns) : null;
+  const saved = context.question ? availableColumns(context.question) : null;
   const columns = sealed ?? (saved !== null && saved.length > 0 ? saved : null);
   if (columns === null) {
     throw new NoviError(
@@ -1574,7 +1621,7 @@ function compileWindow(
   context: RunContext,
   own: NestedQuestion,
   nested: Record<string, NestedQuestion>,
-  options: Omit<Parameters<typeof compile>[2], "maxRows" | "offset" | "questions">,
+  options: Omit<Parameters<typeof compile>[2], "maxRows" | "offset" | "questions" | "reads">,
 ): void {
   const { services } = context.env;
   const run = context.spec.window as WindowRun;
@@ -1651,6 +1698,7 @@ function compileWindow(
     ...options,
     maxRows: prepared.maxRows + 1,
     offset: built.offset,
+    reads: run.view.pivot ? "pivot" : undefined,
   });
   context.window = { built, columns, list, place };
   context.statement = {
@@ -1744,6 +1792,7 @@ export function statementKey(context: RunContext, combined?: Json): string {
     datasourceId: source.id,
     settingsVersion: source.settingsVersion,
     metadataGeneration: source.metadataGeneration,
+    reading: readingRevision(need(context.driver, "load")),
     kind: statement.request.kind,
     text: statement.request.text,
     params: statement.request.params,
@@ -2449,7 +2498,10 @@ async function executeStatement(
               place: release,
               // One more than kept, so a result cut by the limit is known to be.
               maxRows: statement.maxRows + 1,
-              maxBytes: limits.maxResultBytes,
+              maxBytes:
+                context.input === null
+                  ? limits.maxResultBytes
+                  : transportBytes(inputLimits(context)),
               room,
               reportRead: readReporter(context),
               lingering: linger,
@@ -2571,12 +2623,14 @@ const mayBeColumns = (error: unknown): boolean =>
 
 function columnRefusal(
   row: Pick<QuestionRow, "name" | "id"> | undefined,
-  changed: Pick<QueryColumn, "displayName"> | ChangedKind | "shape" | "during",
+  changed: Pick<QueryColumn, "displayName"> | ChangedKind | "shape" | "during" | "distinct",
 ): NoviError {
   const question = row ? `“${row.name}”` : "the SQL question this is built on";
   let problem: string;
   if (changed === "shape")
     problem = `The columns of ${question} no longer match the ones this question uses.`;
+  else if (changed === "distinct")
+    problem = `Give the columns in ${question} distinct names in the SQL.`;
   else if (changed === "during") problem = `The columns of ${question} changed while this ran.`;
   else if ("column" in changed) {
     const { column, now } = changed;
@@ -2591,6 +2645,37 @@ function columnRefusal(
     "invalid-query",
     `${problem} Run ${question} again, or ask the person who maintains it to check its columns.`,
     row ? { details: { questionId: row.id } } : undefined,
+  );
+}
+
+/** Something is computed from an output whose values are of no one kind known. Running the SQL again as it is may not help. */
+function mixedRefusal(
+  row: Pick<QuestionRow, "name" | "id"> | undefined,
+  column: Pick<QueryColumn, "displayName">,
+): NoviError {
+  const name = row && `“${row.name}”`;
+  return new NoviError(
+    "invalid-query",
+    `${name ? `In ${name}, ` : ""}“${column.displayName}” holds values of more than one kind, or held none when its SQL last ran, so nothing can be computed from it. Convert it to one kind in the SQL and run ${name ?? "it"} again.`,
+    row ? { details: { questionId: row.id } } : undefined,
+  );
+}
+
+const strayValueSchema = z.object({
+  column: z.number().int().nonnegative(),
+  label: z.string(),
+  declared: baseTypeSchema,
+  found: baseTypeSchema,
+}) satisfies z.ZodType<StrayValue>;
+
+/** An answer of a person's own SQL refused for a value that is not of its column's type, which the SQL can convert. */
+function strayRefusal(context: RunContext, stray: StrayValue): NoviError {
+  const { column, label, declared, found } = stray;
+  const { question } = context;
+  return new NoviError(
+    "invalid-query",
+    `${question ? `In “${question.name}”, ` : ""}“${nativeName(label, column)}” holds ${kindWords[found]} where its type is ${kindWords[declared]}. In the SQL, convert it to text to show the values as they are stored, or to a number, then run it again.`,
+    question ? { details: { questionId: question.id } } : undefined,
   );
 }
 
@@ -2645,6 +2730,9 @@ async function runStatement(
     const found = await describe(read);
     const changed = changedColumn(read, found, dialect, context.env.scope.confirmed(read.id));
     if (changed) {
+      // Refreshing an initial window cannot make duplicate names usable.
+      if (read.id === VIEW_SOURCE && changed === "distinct" && !context.spec.window?.token)
+        throw columnRefusal(context.question ?? undefined, changed);
       if (read.id === VIEW_SOURCE) throw expired();
       throw columnRefusal(context.graph?.questions.get(read.id)?.row, changed);
     }
@@ -2681,8 +2769,10 @@ async function runStatement(
   }
 }
 
-/** An expression with no declared type can reveal a change only as the engine reads a value. */
+/** A value of another kind than its column's is found only as the engine reads it. */
 function dynamicColumnError(context: RunContext, error: NoviError): NoviError {
+  const stray = strayValueSchema.safeParse(error.details?.strayValue);
+  if (stray.success) return strayRefusal(context, stray.data);
   const source = error.details?.nativeSource;
   const index = error.details?.nativeColumn;
   if (typeof source !== "number" || typeof index !== "number") return error;
@@ -2690,8 +2780,23 @@ function dynamicColumnError(context: RunContext, error: NoviError): NoviError {
   const column = read?.columns[index];
   const now = baseTypeSchema.safeParse(error.details?.nativeType);
   if (!read || !column || !now.success) return error;
+  if (column.baseType === "unknown") {
+    const row = context.graph?.questions.get(read.id)?.row ?? context.question ?? undefined;
+    return mixedRefusal(row, column);
+  }
   if (read.id === VIEW_SOURCE) return expired();
   return columnRefusal(context.graph?.questions.get(read.id)?.row, { column, now: now.data });
+}
+
+/** What an input is held to, and how its values are read and checked as they are kept. */
+function inputLimits(context: RunContext) {
+  const statement = need(context.statement, "compile");
+  return {
+    transferChecks: context.dialect?.transferChecks,
+    maxRows: statement.maxRows,
+    maxBytes: context.env.services.pipeline.limits.maxResultBytes,
+    decodings: statement.decoding ?? [],
+  };
 }
 
 /**
@@ -2711,9 +2816,7 @@ async function keepInput(
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
   const kept = await keepValues(handle, {
-    maxRows: statement.maxRows,
-    maxBytes: context.env.services.pipeline.limits.maxResultBytes,
-    decodings: statement.decoding ?? [],
+    ...inputLimits(context),
     labels: statement.columns?.map((column) => column.displayName),
     zones: { report: zones.report, source: zones.source },
     take: (rows) => input.take(rows),
@@ -2800,6 +2903,7 @@ async function normalize(context: RunContext): Promise<void> {
   const zones = need(context.zones, "load");
   const collected = executed.collected;
   let columns: ResultColumn[];
+  let data = collected.columns.map((column) => column.data);
   if (statement.columns) {
     if (statement.columns.length !== collected.columns.length) {
       throw new NoviError(
@@ -2811,14 +2915,14 @@ async function normalize(context: RunContext): Promise<void> {
       withEncoding(column, collected.columns[index] as CollectedColumn),
     );
   } else {
-    columns = nativeColumns(collected, context);
+    ({ columns, data } = nativeColumns(collected, context));
   }
   context.result = {
     version: RESULT_VERSION,
     runId: context.runId,
     timeZone: zones.report,
     columns,
-    data: collected.columns.map((column) => column.data),
+    data,
     rowCount: collected.rowCount,
     truncated: collected.truncated,
     ...(statement.someRows === undefined ? {} : { someRows: statement.someRows }),
@@ -2907,18 +3011,76 @@ function withEncoding(column: QueryColumn, collected: CollectedColumn): ResultCo
 
 /** A native query's column as a run names it before names are made unique: a blank one by its place. */
 function nativeName(name: string, index: number): string {
-  return name.trim() === "" ? `column_${index + 1}` : name;
+  return blankColumn(name) ? `column_${index + 1}` : name;
 }
 
-/** Names used in a result are the same ones a saved question will remember. */
-function nativeColumns(collected: Collected, context: RunContext): ResultColumn[] {
-  const { keys, retired } = nativeNames(
+/** An output with the kind it is known by. */
+interface KnownColumn extends CollectedColumn {
+  /** Whether it is known to hold values of more than one kind. */
+  mixed: boolean;
+}
+
+/**
+ * An output as this run read it, or with the kind already known of the
+ * same output of the same SQL where this run saw less. No value to read a
+ * kind from says nothing. An answer cut short says nothing of the rows
+ * after it, so the kinds of its values join the one seen before: which
+ * rows come first does not decide what the column holds.
+ */
+function withKnownKind(
+  column: CollectedColumn,
+  known: QueryColumn | undefined,
+  truncated: boolean,
+): KnownColumn {
+  const seen = column.inferredFrom ?? 0;
+  const read = { ...column, mixed: seen > 0 && column.baseType === "unknown" };
+  if (column.inferredFrom === undefined || !known || known.databaseType) return read;
+  const { baseType, mixed = false } = known;
+  if (seen === 0) {
+    const encoding = baseType === "integer" || baseType === "float" ? "f64" : column.encoding;
+    return { ...column, baseType, encoding, mixed };
+  }
+  if (!truncated || baseType === column.baseType || (baseType === "unknown" && !mixed)) return read;
+  const numeric = (kind: BaseType) => kind === "integer" || kind === "float";
+  // Numbers that travel as text hold one too wide to stand beside a fraction.
+  if (numeric(baseType) && numeric(column.baseType) && column.encoding === "f64")
+    return { ...read, baseType: "float" };
+  return asText({ ...read, baseType: "unknown", mixed: true });
+}
+
+/** A column of numbers as a column of more than one kind travels. */
+function asText(column: KnownColumn): KnownColumn {
+  if (column.encoding !== "f64") return column;
+  const data = (column.data as (number | null)[]).map((n) => (n === null ? null : String(n)));
+  return { ...column, encoding: "string", data };
+}
+
+/** Whether this run gave a native question's tags a value. Its columns can be others than the question's own. */
+const hasTagValues = (context: RunContext): boolean =>
+  Object.keys(context.bound?.tagValues ?? {}).length > 0;
+
+/** SQL's columns and their values. Names used in a result are the same ones a saved question will remember. */
+function nativeColumns(
+  collected: Collected,
+  context: RunContext,
+): { columns: ResultColumn[]; data: ColumnData[] } {
+  const { namedAs } = context.spec;
+  const before = context.question?.resultColumns ?? namedAs?.columns ?? [];
+  const known = new Map(currentLayout(before).map((column) => [column.name, column]));
+  const { keys, state } = nativeNames(
     collected.columns.map((c) => c.name),
-    context.question?.resultColumns ?? context.spec.reviewKeys ?? [],
+    before,
     context.dialect,
+    context.question?.id ?? namedAs?.id ?? "",
+    () => sqlSignature(context.env.services.secrets, need(context.bound, "load").query),
+    context.question?.visualization.settings ?? namedAs?.settings,
+    hasTagValues(context),
   );
-  if (retired.length) context.retiredNames = retired;
-  return collected.columns.map((column, index) => {
+  context.reservations = state;
+  const read = collected.columns.map((column, index) =>
+    withKnownKind(column, known.get(keys[index] ?? ""), collected.truncated),
+  );
+  const columns = read.map((column, index) => {
     const name = keys[index];
     if (name === undefined) throw Error("Missing native column name");
     const base = nativeName(column.name, index);
@@ -2930,9 +3092,11 @@ function nativeColumns(collected: Collected, context: RunContext): ResultColumn[
       kind: "raw",
       role: rawRole(column.baseType, null),
     };
+    if (column.mixed) description.mixed = true;
     if (column.databaseType !== "") description.databaseType = column.databaseType;
     return withEncoding(description, column);
   });
+  return { columns, data: read.map((column) => column.data) };
 }
 
 // ---------------------------------------------------------------------------
@@ -3220,40 +3384,75 @@ function recordedView(context: RunContext): RecordedView {
  * they differ from those stored: a native question's columns as the driver
  * reported them with stable builder names, a structured
  * one's as `describe()` gives them now (a sync may have changed them). Only a
- * run of the question itself counts, with no values for a native question's
- * tags, and only for the revision it ran: a query changed meanwhile keeps
- * its own (cleared) columns. What Novi chose for this reader, or for a
- * dashboard's filters, is not kept (`unchosenColumns`).
+ * whole answer of the question itself counts, with no values for a native
+ * question's tags. Any other good run shows people columns of the builder's
+ * questions it reads: names those have not given before are kept beside the
+ * ones they hold (`columnsSeen`), so a later loss of one is known. What Novi
+ * chose for this reader, or for a dashboard's filters, is kept of none of
+ * them (`unchosenColumns`).
  */
 async function rememberColumns(context: RunContext): Promise<void> {
-  const question = context.question;
-  const result = context.result;
-  if (!question || !result || context.error) return;
-  if (context.spec.source.type !== "question" || context.spec.window !== undefined) return;
-  if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
-  const returned = result.columns.map(
+  const { graph, question, result, spec } = context;
+  if (context.error) return;
+  const { services, scope } = context.env;
+  /** Columns the run read of a question, with nothing in them chosen for this reader. */
+  const unchosen = async (row: QuestionRow, columns: QueryColumn[]) => {
+    const kept = graph && (await unchosenColumns(services, scope, graph, row.query, row.id));
+    return kept ? withChoices(columns, kept) : columns;
+  };
+  const keepSeen = async (row: QuestionRow, columns: QueryColumn[]) => {
+    // Most runs show no name that is new: only one that does asks what is chosen in it.
+    if (columnsSeen(row, columns) === row.resultColumns) return;
+    await keepColumns(context, row, columnsSeen(row, await unchosen(row, columns)));
+  };
+  for (const { row, resolved, columns } of graph?.questions.values() ?? [])
+    if (resolved) await keepSeen(row, columns);
+  if (!question) return;
+  if (!result || spec.window !== undefined) {
+    const root = graph?.root.resolved;
+    if (root) await keepSeen(question, outputColumns(root));
+    return;
+  }
+  if (hasTagValues(context)) return;
+  const described = result.columns.map(
     ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
   );
-  const { services, scope } = context.env;
-  const kept = context.graph
-    ? await unchosenColumns(services, scope, context.graph, question.query, question.id)
-    : null;
-  const columns = withReservations(
-    kept === null ? returned : withChoices(returned, kept),
-    context.retiredNames ?? reservations(question.resultColumns),
-  );
+  const columns =
+    question.query.type === "native"
+      ? withReservations(
+          described,
+          need(context.reservations ?? null, "normalize"),
+          Array.isArray(question.resultColumns) ? "known" : "saved",
+        )
+      : columnsAfterEdit(question, await unchosen(question, described), "run");
+  await keepColumns(context, question, columns);
+}
+
+/**
+ * Stores a question's columns as a run read them, only for the revision and
+ * the columns it read: a query changed meanwhile keeps its own (cleared) ones,
+ * and two runs of one revision may have learned different names.
+ */
+async function keepColumns(
+  context: RunContext,
+  question: QuestionRow,
+  columns: StoredColumns,
+): Promise<void> {
   if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;
-  await context.env.services.db
-    .update(questions)
-    .set({ resultColumns: columns })
-    // Two runs of the same revision may have learned different names.
-    .where(
-      and(
-        eq(questions.id, question.id),
-        eq(questions.revision, question.revision),
-        eq(questions.resultColumns, question.resultColumns),
-      ),
-    );
+  // Take the database release fence too. A migration can start while
+  // the source is answering, before this request learns the layout.
+  await transaction(context.env.services.db, async (tx) => {
+    await tx
+      .update(questions)
+      .set({ resultColumns: columns })
+      .where(
+        and(
+          eq(questions.id, question.id),
+          eq(questions.revision, question.revision),
+          eq(questions.resultColumns, question.resultColumns),
+        ),
+      );
+  });
 }
 
 /** Detail keys anyone may receive; the rest (the database's own words) only people who may write SQL. */

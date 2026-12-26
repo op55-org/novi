@@ -1,3 +1,5 @@
+import type { EngineDescriptor } from "./descriptor.ts";
+
 /** Helpers the engines' files share. */
 
 /** A name quoted with double quotes, as standard SQL quotes one. */
@@ -12,6 +14,18 @@ export const qualified = (
 
 /** A schema or database of this test process's own: test files run side by side on one server. */
 export const OWN_SCHEMA = `novi_test_${process.pid}`;
+
+/** Types of time that keep both infinities, which no result shows (`keys.blankEnds`). */
+export const infinities = (
+  types: readonly [type: string, storage: "date" | "local" | "instant"][],
+): NonNullable<EngineDescriptor["keys"]["blankEnds"]> =>
+  types.map(([type, storage]) => ({
+    name: `ends_${type.toLowerCase()}`,
+    base: storage === "date" ? "date" : "datetime",
+    type,
+    storage,
+    blanks: ["infinity", "-infinity"],
+  }));
 
 /** UUIDs, rows 1 to 4, out of their text's order. */
 export const UUIDS = [
