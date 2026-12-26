@@ -1,7 +1,8 @@
 import { type Item, trashRoutes } from "@novi/core";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore } from "lucide-react";
 import { useListParts } from "../../api/index.ts";
+import { useSaveMutation } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
@@ -21,9 +22,11 @@ import { itemIcon, itemKind } from "./items.tsx";
 
 /** What was moved to the trash, and the way back. */
 export function TrashPage() {
-  const trash = useListParts(trashRoutes.list, { query: {} }, (answer) => answer.items);
+  const trash = useListParts(trashRoutes.list, { query: {} }, (answer) => answer.items, {
+    keep: true,
+  });
   return (
-    <Page title={t("Trash")}>
+    <Page title={t("Trash")} unread={trash.unread}>
       <PageHeader title={t("Trash")} />
       {trash.isPending ? (
         <Loading>
@@ -95,7 +98,8 @@ export function TrashPage() {
 function RestoreButton({ item }: { item: Item }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const restore = useMutation({
+  const restore = useSaveMutation({
+    target: item.id,
     mutationFn: () => restoreItem(item),
     onSuccess: async () => {
       await invalidateContent(queryClient);

@@ -6,14 +6,19 @@ import type {
   JoinSource,
   Json,
   MetadataProvider,
+  NamedExpr,
   OrderBy,
   QueryColumn,
   RelationInfo,
   Source,
   Stage,
   StructuredQuery,
+  TimeUnit,
+  WeekStart,
 } from "@novi/core";
-import { nameSchema } from "@novi/core";
+import { AUTOMATIC_UNIT, nameSchema } from "@novi/core";
+import type { z } from "zod";
+import { fittingRange, fittingUnit, isCertain, knownTimes, profileOf } from "./automatic.ts";
 import {
   describeAggregation,
   describeBreakout,
@@ -22,13 +27,21 @@ import {
   foreignKeyOf,
   tableColumn,
 } from "./columns.ts";
+import type { Calendar } from "./conditions.ts";
 import {
   type Diagnostic,
   type DiagnosticCode,
   formatPath,
   type PathSegment,
 } from "./diagnostics.ts";
-import { columnLabel, foreignKeyLabel } from "./display.ts";
+import {
+  columnLabel,
+  distinguishChoices,
+  foreignKeyLabel,
+  humanize,
+  missingChoice,
+  optionText,
+} from "./display.ts";
 import { builtinFunctions } from "./functions/index.ts";
 import {
   arity,
@@ -38,7 +51,9 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
-import { joinColumn, joinFits, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
+import { heldPeriod, heldRange, isAutomatic, NOT_HELD } from "./held.ts";
+import { joinColumn, joinFits, joinRefusal, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
+import { generatedName, joinedName, missingLabel } from "./names.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
   Binning,
@@ -54,6 +69,7 @@ import type {
   StageOutput,
   ViaJoin,
 } from "./resolved.ts";
+import { mixedTypes, typeRefusal } from "./type-words.ts";
 import { commonType, familyOf, literalProblem, literalType, ordered } from "./types.ts";
 
 export interface ResolveOptions {
@@ -82,7 +98,32 @@ export interface ResolveOptions {
    * did not read before is refused. Resolving itself never depends on it.
    */
   buildableOnly?: boolean | undefined;
+  /**
+   * The report's time zone, whose clock an automatic grouping's points are
+   * counted on. Absent, the one the query names, else UTC.
+   */
+  timeZone?: string | undefined;
+  /** The day the report's weeks start on, for the same. Absent, the query's, else Monday. */
+  weekStart?: WeekStart | undefined;
+  /**
+   * Leaves out what Novi would choose (`leavesChoices`): an automatic
+   * grouping says no unit, and a number of bins no width. What is chosen
+   * follows what its reader may know, so what is kept of a question for
+   * everyone who reads it is described this way. Such a query is described,
+   * never compiled.
+   */
+  unchosen?: boolean | undefined;
+  /**
+   * Whether another question reads this one, as its source or a join. What
+   * its last step returns is then read, and not only shown: a number of
+   * bins divides the column's own range, whatever the question is filtered
+   * to, so what is built on it selects the same rows.
+   */
+  asSource?: boolean | undefined;
 }
+
+/** What `resolve` chooses by, and for whom. */
+type Choosing = Pick<ResolveOptions, "timeZone" | "weekStart" | "unchosen" | "asSource">;
 
 /**
  * Binds every reference of a structured query to the column it means, types
@@ -100,6 +141,7 @@ export function resolve(
     options.functions ?? builtinFunctions(),
     options.supports,
     options.combines,
+    options,
   );
   return resolver.query(query);
 }
@@ -156,18 +198,24 @@ class Resolver {
   checking: ReadonlySet<string> | undefined;
   /** The query's own data source; empty for an expression resolved alone. */
   own = "";
+  /** The query, and its steps resolved so far; none for an expression resolved alone. */
+  asked: StructuredQuery | undefined;
+  stages: ResolvedStage[] = [];
+  readonly choosing: Choosing;
 
   constructor(
     metadata: MetadataProvider,
     functions: FunctionRegistry,
     supports: ReadonlySet<string> | undefined,
     combines?: ReadonlySet<string> | undefined,
+    choosing: Choosing = {},
   ) {
     this.metadata = metadata;
     this.functions = functions;
     this.supports = supports;
     this.combines = combines;
     this.checking = supports;
+    this.choosing = choosing;
   }
 
   report(path: readonly PathSegment[], code: DiagnosticCode, message: string): void {
@@ -176,6 +224,7 @@ class Resolver {
 
   query(query: StructuredQuery): ResolvedQuery {
     this.own = query.datasourceId;
+    this.asked = query;
     const source = this.relation(query.source, ["source"]);
     if (source.type === "question" && source.datasource !== undefined) {
       this.report(
@@ -185,7 +234,7 @@ class Resolver {
       );
     }
     const split = this.combinedFrom(query, source);
-    const stages: ResolvedStage[] = [];
+    const stages = this.stages;
     query.stages.forEach((stage, index) => {
       const previous = stages[index - 1];
       const input: ResolvedRelation = previous ? { type: "stage", index: index - 1 } : source;
@@ -323,7 +372,8 @@ class Resolver {
     from: ScopeColumn["from"],
     prefix?: string,
   ): ScopeColumn[] {
-    const outputName = (name: string) => (from.kind === "join" ? `${from.alias}__${name}` : name);
+    const outputName = (name: string) =>
+      from.kind === "join" ? joinedName(from.alias, name) : name;
     const ref = (name: string): ColumnExpr =>
       from.kind === "join" ? { type: "column", name, join: from.alias } : { type: "column", name };
     if (relation.type === "table") {
@@ -340,7 +390,7 @@ class Resolver {
       );
     }
     if (relation.type === "question") {
-      return relation.columns.map((column, index) =>
+      const columns = relation.columns.map((column, index) =>
         describedColumn(
           column,
           index,
@@ -351,6 +401,8 @@ class Resolver {
           this.fieldFrom(column.field, relation.datasource?.id),
         ),
       );
+      distinguishChoices(columns);
+      return columns;
     }
     return [];
   }
@@ -382,6 +434,7 @@ class Resolver {
       this.checking = combined && this.combines !== undefined ? this.combines : this.supports;
       return combined;
     };
+    if (input.type === "stage") distinguishChoices(inputColumns);
     const via = first ? new ViaResolver(this, inputColumns) : undefined;
     const scope = this.scope(index, inputColumns, input.type === "missing", via);
     if (input.type === "question") scope.questionId = input.questionId;
@@ -656,7 +709,7 @@ class Resolver {
         this.diagnostics.push({
           path: output.path || formatPath(at()),
           code: "duplicate-name",
-          message: `This step would return two columns named ${output.name}.`,
+          message: `This step would return two columns named ${generatedName(output.name) ? output.column.displayName : output.name}.`,
           severity: ERROR,
         });
       }
@@ -757,7 +810,19 @@ class Resolver {
     switch (expr.type) {
       case "column": {
         const column = this.column(expr, path, scope);
-        if (!column) return { kind: "invalid", type: "unknown", path: at, expr };
+        if (!column) {
+          const saved =
+            expr.join === undefined
+              ? scope.questionId !== undefined
+              : scope.joins.some((j) => j.alias === expr.join && j.source.type === "question");
+          return {
+            kind: "invalid",
+            type: "unknown",
+            path: at,
+            expr,
+            ...(saved ? { displayName: missingLabel(expr.name) } : {}),
+          };
+        }
         if (aggregates === "allowed") {
           this.report(
             path,
@@ -849,7 +914,9 @@ class Resolver {
       const column = join.columns.find((candidate) => candidate.name === expr.name);
       if (!column && join.source.type !== "missing") {
         missing(
-          `${expr.name} is not a column of ${join.alias}.`,
+          join.source.type === "question" || generatedName(expr.name)
+            ? missingChoice(expr.name, join.columns)
+            : `${expr.name} is not a column of ${join.alias}.`,
           join.source.type === "question" ? join.source.questionId : undefined,
         );
       }
@@ -868,7 +935,12 @@ class Resolver {
     }
     const column = scope.input.get(expr.name);
     if (!column && !scope.inputMissing) {
-      missing(`There is no column named ${expr.name} here.`, scope.questionId);
+      missing(
+        scope.questionId || generatedName(expr.name)
+          ? missingChoice(expr.name, scope.input.values())
+          : `There is no column named ${expr.name} here.`,
+        scope.questionId,
+      );
     }
     return column;
   }
@@ -908,7 +980,14 @@ class Resolver {
           : `This data source cannot compute ${fn.displayName}.`,
       );
     }
-    const options = this.options(fn, expr.options, path);
+    const taken = isAutomatic(expr)
+      ? this.automaticUnit(expr, args[0], path, scope.stage)
+      : undefined;
+    const options = this.options(
+      fn,
+      taken === undefined ? expr.options : { ...expr.options, unit: taken.unit },
+      path,
+    );
     // A join compares two stored columns in their original types. A conversion
     // chosen in a formula is an expression, with the ordinary typing rules.
     const [a, b] = args;
@@ -933,14 +1012,15 @@ class Resolver {
           this.report(
             path,
             "type-mismatch",
-            `${columnLabel(a.column)} and ${columnLabel(b.column)} cannot be matched exactly. Convert one side in a custom column before joining.`,
+            joinRefusal(left, right, columnLabel(a.column), columnLabel(b.column)),
           );
         }
         keyPair = [left, right];
       }
     }
     if (!keyPair) this.checkArguments(fn, args, path, options);
-    const binning = fn.name === "bin" ? this.binning(args[0], options, path) : undefined;
+    const binning =
+      fn.name === "bin" ? this.binning(expr, args[0], options, path, scope.stage) : undefined;
     const info: CallInfo = {
       args,
       options: binning ? { ...options, width: binning.width, origin: binning.origin } : options,
@@ -956,7 +1036,39 @@ class Resolver {
       aggregate: isAggregate || args.some((arg) => arg.kind === "call" && arg.aggregate),
     };
     if (binning) resolved.binning = binning;
+    if (taken !== undefined) resolved.automatic = { certain: taken.certain };
     return resolved;
+  }
+
+  /**
+   * The unit a grouping set to `auto` takes (`fittingUnit`), and whether all
+   * that decides it was at hand (`isCertain`). Undefined for
+   * a call that is not a step's grouping itself: a unit that follows the
+   * period shown belongs to a chart's axis, never to a condition or to a
+   * column computed from it, so `auto` is no unit there.
+   */
+  automaticUnit(
+    call: Extract<Expr, { type: "call" }>,
+    time: ResolvedExpr | undefined,
+    path: readonly PathSegment[],
+    stage: number,
+  ): { unit: TimeUnit; certain: boolean } | undefined {
+    const query = this.asked;
+    const [expr] = call.args;
+    const grouping = this.groupingAt(path);
+    if (!query || !expr || !time || !grouping) return undefined;
+    const { timeZone, weekStart, unchosen } = this.choosing;
+    const calendar: Calendar = {
+      timeZone: timeZone ?? query.options?.timeZone ?? "UTC",
+      weekStart: weekStart ?? (query.options?.weekStart as WeekStart | undefined) ?? 1,
+    };
+    const of = time.type === "date" ? "date" : "datetime";
+    const held = heldPeriod({ query, stage, expr }, of, grouping.name, this.metadata, calendar);
+    const known = knownTimes(time, this.stages, this.metadata);
+    return {
+      unit: fittingUnit(held, known, calendar),
+      certain: unchosen !== true && isCertain(held, known),
+    };
   }
 
   options(
@@ -972,12 +1084,10 @@ class Resolver {
     }
     const parsed = fn.options.safeParse(given ?? {});
     if (parsed.success) return parsed.data;
-    const issue = parsed.error.issues[0];
-    const where = issue && issue.path.length > 0 ? ` (${issue.path.join(".")})` : "";
     this.report(
       [...path, "options"],
       "invalid-option",
-      `${fn.displayName} has an invalid option${where}: ${issue?.message ?? "check its options"}.`,
+      optionProblem(fn, given ?? {}, parsed.error),
     );
     return given ?? {};
   }
@@ -1003,8 +1113,9 @@ class Resolver {
       );
       return;
     }
-    // The first argument and those of `same` parameters must have one type.
+    // The first argument and those of `same` parameters must have one type: the first known.
     let same: ResolvedExpr["type"] = args[0]?.type ?? "unknown";
+    let first = args[0];
     args.forEach((arg, index) => {
       const param = paramAt(fn, index);
       if (!param) return;
@@ -1019,45 +1130,84 @@ class Resolver {
       if (param.type === "same") {
         const common = commonType(same, arg.type);
         if (common === undefined) {
-          this.report(argPath, "type-mismatch", `${fn.displayName} needs values of one type.`);
+          this.report(argPath, "type-mismatch", mixedTypes(fn.displayName, first ?? arg, arg));
           return;
         }
+        if (same === "unknown") first = arg;
         same = common;
         return;
       }
-      const problem = typeProblem(param.type, arg);
-      if (problem) {
-        this.report(argPath, "type-mismatch", `${fn.displayName} needs ${problem}.`);
+      const need = unmetNeed(param.type, arg);
+      if (need) {
+        this.report(argPath, "type-mismatch", typeRefusal(fn.displayName, need, arg));
       }
     });
     const problem = fn.check?.({ args, options });
     if (problem) this.report(path, "wrong-arguments", problem);
   }
 
-  /** A `bin` call's width and origin, worked out from the field's range when it gives a count. */
+  /**
+   * A `bin` call's width and origin, worked out from a range when it gives
+   * a count. A grouping of what a question shows, its last step's where no
+   * other question reads it (`asSource`), divides the range the question
+   * holds the column to. Anywhere else the bins are read, by a condition, a
+   * formula, a later step, or another question, and divide the column's own
+   * range alone: what is selected by them stays the same rows whatever the
+   * question is filtered to.
+   */
   binning(
+    call: Extract<Expr, { type: "call" }>,
     arg: ResolvedExpr | undefined,
     options: Record<string, Json>,
     path: readonly PathSegment[],
+    stage: number,
   ): Binning | undefined {
     const width = options.width;
     const origin = typeof options.origin === "number" ? options.origin : 0;
     if (typeof width === "number" && width > 0) return { width, origin };
     const count = options.count;
-    if (typeof count !== "number") return undefined;
-    const fingerprint =
-      arg?.kind === "column" && arg.column.read.type === "table"
-        ? arg.column.read.info.fingerprint
-        : null;
-    if (!fingerprint || fingerprint.min === null || fingerprint.max === null) {
+    if (typeof count !== "number" || this.choosing.unchosen) return undefined;
+    const query = this.asked;
+    const [expr] = call.args;
+    const shown =
+      query !== undefined &&
+      expr !== undefined &&
+      stage === query.stages.length - 1 &&
+      this.choosing.asSource !== true &&
+      this.groupingAt(path) !== undefined;
+    const held = shown ? heldRange({ query, stage, expr }, this.metadata) : NOT_HELD;
+    const profile = arg ? profileOf(arg, this.stages, this.metadata) : null;
+    const range = fittingRange(held, profile);
+    // What says the range is not all at hand here; where the question runs it is, and is judged.
+    const unread = held.unread === true || profile === undefined;
+    if (range === null && unread) return undefined;
+    if (range === null) {
       this.report(
         [...path, "options"],
-        "invalid-option",
-        "The range of this column is not known yet: give a bin width.",
+        "unknown-range",
+        shown
+          ? "The range of this column is not known: filter it to a range, or give a bin width."
+          : "The range of this column is not known: give a bin width.",
       );
       return undefined;
     }
-    return binsFor(fingerprint.min, fingerprint.max, count);
+    if (!range.known && !unread && shown) {
+      this.diagnostics.push({
+        path: formatPath(path),
+        code: "bins-may-not-fit",
+        message: `There may be many more than ${count} bins: Novi has seen only some of this column's values. Filter it to a range for about ${count}.`,
+        severity: "warning",
+      });
+    }
+    return binsFor(range.min, range.max, count);
+  }
+
+  /** The grouping whose whole expression is at `path`, `stages[s].breakouts[b].expr`; undefined anywhere else. */
+  groupingAt(path: readonly PathSegment[]): NamedExpr | undefined {
+    const [, stage, clause, index, ...within] = path;
+    if (clause !== "breakouts" || within.length !== 1) return undefined;
+    if (typeof stage !== "number" || typeof index !== "number") return undefined;
+    return this.asked?.stages[stage]?.breakouts?.[index];
   }
 }
 
@@ -1097,6 +1247,26 @@ export function expandCall(
   return call.fn.expand?.(call, expansionBuilder(functions, call.path));
 }
 
+/** What to choose instead of an option a function does not take, in words for the person. */
+function optionProblem(
+  fn: FunctionDef,
+  given: Record<string, Json>,
+  { issues: [issue] }: Pick<z.ZodError, "issues">,
+): string {
+  const key = String(issue?.path[0] ?? "");
+  const value = given[key];
+  const name = humanize(key).toLowerCase();
+  if (fn.name === "time-bucket" && value === AUTOMATIC_UNIT)
+    return "Automatic is for grouping by a time. Choose a unit here, such as Day or Month.";
+  if (issue?.code === "invalid_value")
+    return `Choose the ${name} of ${fn.displayName}: ${issue.values.join(", ")}.`;
+  // A rule over several options says what it wants itself.
+  if (issue?.code === "custom") return issue.message;
+  if (key === "" || issue?.code === "unrecognized_keys")
+    return `${fn.displayName} does not take these options. Choose it again.`;
+  return `The ${name} of ${fn.displayName} cannot be ${optionText(value) || "missing"}. Choose another.`;
+}
+
 /** A readable bin width (1, 2, 2.5, or 5 times a power of ten) giving about `count` bins. */
 export function binsFor(min: number, max: number, count: number): Binning {
   const span = max - min;
@@ -1124,8 +1294,8 @@ function returnType(fn: FunctionDef, call: CallInfo): ResolvedExpr["type"] {
   return rule;
 }
 
-/** What an argument of the given type needs, or undefined when it fits. */
-function typeProblem(type: string, arg: ResolvedExpr): string | undefined {
+/** What a parameter of the given type needs that the argument is not, or undefined when it fits. */
+function unmetNeed(type: string, arg: ResolvedExpr): string | undefined {
   const family = familyOf(arg.type);
   if (family === "any") return undefined;
   switch (type) {
@@ -1213,7 +1383,7 @@ class ViaResolver {
       join.relation,
       { kind: "via", path },
       ref,
-      [...path, info.name].join("__"),
+      joinedName(...path, info.name),
       foreignKeyLabel(join.key.displayName),
     );
   }
@@ -1256,7 +1426,9 @@ class ViaResolver {
       this.resolver.report(
         at,
         "type-mismatch",
-        `${key.displayName} points to ${relation.displayName} → ${targetColumn.displayName}. Their stored values cannot be matched exactly. Ask an administrator to fix the link in the data model.`,
+        !field && key.read.type === "position" && key.read.description.kind === "breakout"
+          ? `Grouping ${key.displayName} can combine different keys. To match them exactly, look up the column from ${relation.displayName} before grouping.`
+          : `${key.displayName} points to ${relation.displayName} → ${targetColumn.displayName}. Their stored values cannot be matched exactly. Ask an administrator to fix the link in the data model.`,
       );
       return undefined;
     }

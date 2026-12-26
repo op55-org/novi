@@ -8,7 +8,8 @@ import { type MysqlFamilyServer, mysqlFamilyDriver } from "../mysql-family/drive
  */
 export const MYSQL_SERVER: MysqlFamilyServer = {
   id: "mysql",
-  displayName: "MySQL (experimental)",
+  displayName: "MySQL",
+  experimental: true,
   product: "MySQL",
   // 8.0.28 on a 64-bit server, which converts times between zones past
   // 2038: its probe asks the server for that (`PROBES`), whatever its

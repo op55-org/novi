@@ -479,17 +479,24 @@ export async function touchAccessToken(
     .where(eq(accessTokens.id, row.id));
 }
 
-/** A client's name as it gave it, made fit to keep and show: printable, trimmed, bounded. */
+/**
+ * A client's name as it is shown: printable, trimmed, bounded. One the
+ * database cannot hold is refused before this (`agents/mcp.ts`): what is
+ * made here is a shorter form of a name that could be kept, never another
+ * text in place of one that could not.
+ */
 export function clientName(name: unknown, version: unknown): string | null {
   if (typeof name !== "string") return null;
-  const clean = (text: string) =>
+  const clean = (text: string, atMost: number) =>
     text
       .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
       .trim()
-      .slice(0, 80);
-  const base = clean(name);
+      .slice(0, atMost)
+      // The cut may have gone through a character.
+      .replace(/\p{Cs}$/u, "");
+  const base = clean(name, 80);
   if (base === "") return null;
-  const suffix = typeof version === "string" ? clean(version).slice(0, 30) : "";
+  const suffix = typeof version === "string" ? clean(version, 30) : "";
   return suffix === "" ? base : `${base} ${suffix}`;
 }
 

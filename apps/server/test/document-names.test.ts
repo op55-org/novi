@@ -317,7 +317,7 @@ describe("a table's and a field's name", () => {
     const table = await refusal(
       world.admin.call(metadataRoutes.updateTable, {
         params: { id: world.ids.orders },
-        body: { displayName: `Or${OVERRIDE}ders` },
+        body: { expected: tables, displayName: `Or${OVERRIDE}ders` },
       }),
     );
     expect(table.status).toBe(400);

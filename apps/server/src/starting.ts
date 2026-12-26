@@ -53,9 +53,18 @@ const codeOf = (error: unknown): string | null =>
     ? error.code
     : null;
 
-/** The error's own words, as a sentence. */
+/**
+ * The error's own words, as a sentence. The file system's end with the call
+ * and the path it failed at, which may be a part of a folder that is not to
+ * be shown; the step names the folder.
+ */
 export function ownWords(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+  const said = error instanceof Error ? error.message : String(error);
+  const at =
+    error instanceof Error && "path" in error && "syscall" in error
+      ? said.lastIndexOf(`, ${String(error.syscall)}`)
+      : -1;
+  const message = at < 0 ? said : said.slice(0, at);
   return `${message}.`.replace(/\.\.$/, ".");
 }
 
@@ -86,6 +95,10 @@ export function listenFailure(error: unknown): string {
       return "this user may not listen on that port: ports below 1024 need extra rights. Set NOVI_PORT to 1024 or higher.";
     case "EADDRNOTAVAIL":
       return "this machine has no such address. Set NOVI_HOST to one of its addresses, or to 0.0.0.0 for all of them.";
+    // The error's own words repeat the name.
+    case "ENOTFOUND":
+    case "EAI_AGAIN":
+      return "the name could not be looked up. Set NOVI_HOST to one of this machine's addresses, or to 0.0.0.0 for all of them.";
     default:
       return ownWords(error);
   }

@@ -10,7 +10,12 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
 import type { StopStep } from "../platform/stopping.ts";
-import { applicationDatabaseError, CommitUnknown, isConnectionLost } from "./errors.ts";
+import {
+  applicationDatabaseError,
+  CommitUnknown,
+  isConnectionLost,
+  isUnreachable,
+} from "./errors.ts";
 import { DATABASE_LIMITS } from "./limits.ts";
 import { fillQuestionDepths, fillQuestionReads } from "./question-reads.ts";
 import * as schema from "./schema.ts";
@@ -59,14 +64,25 @@ export interface DatabaseHandle {
 }
 
 /**
+ * What a database a newer build of Novi has upgraded says of that build:
+ * its release (null when the database does not say), and its newest
+ * migration, which tells two builds of one release apart.
+ */
+export interface NeededRelease {
+  release: string | null;
+  migration?: string | undefined;
+}
+
+/**
  * Whether a server may serve its database, and when not, why, for its
  * operator. `needs` is set when a newer release has upgraded the database:
- * the release it names (null when it does not say), so the server can tell
- * the people it refuses what to ask for.
+ * `reason` then names releases and schemas, so it is for the log, and
+ * people are answered with `OLDER_SERVER_MESSAGE`. `unreachable` is set
+ * when the database gave no answer, which says nothing of its schema.
  */
 export type Readiness =
   | { ok: true }
-  | { ok: false; reason: string; needs?: { release: string | null } };
+  | { ok: false; reason: string; needs?: NeededRelease; unreachable?: true };
 
 /** Thrown when the database's schema is not one this release may use; the message says what to do. */
 export class SchemaError extends Error {
@@ -95,7 +111,11 @@ const MIGRATIONS_FOLDER = fileURLToPath(new URL("../../drizzle", import.meta.url
  */
 const MIGRATION_LOCK = 7_366_840_111;
 
-/** This server's release, from its package. */
+/**
+ * This server's release: the `version` of its package, the one place it is
+ * kept. Said in the log at every start, by what an older server refuses, and
+ * to administrators in Admin, Settings.
+ */
 export const RELEASE: string = (() => {
   const text = readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8");
   const version = (JSON.parse(text) as { version?: unknown }).version;
@@ -109,13 +129,21 @@ export const RELEASE: string = (() => {
  */
 const SCHEMA_RELEASE_KEY = "schema-release";
 
-/** The newest migration this release ships: its tag, and its time, which the database records. */
+let newestMigration: { tag: string; when: number } | null = null;
+
+/**
+ * The newest migration this release ships: its tag, and its time, which the
+ * database records. Read from its file once: a release's do not change.
+ */
 function expectedMigration(): { tag: string; when: number } {
-  const journal = JSON.parse(readFileSync(`${MIGRATIONS_FOLDER}/meta/_journal.json`, "utf8")) as {
-    entries: { tag: string; when: number }[];
-  };
-  const last = journal.entries.at(-1);
-  return { tag: last?.tag ?? "none", when: last?.when ?? 0 };
+  if (newestMigration === null) {
+    const journal = JSON.parse(readFileSync(`${MIGRATIONS_FOLDER}/meta/_journal.json`, "utf8")) as {
+      entries: { tag: string; when: number }[];
+    };
+    const last = journal.entries.at(-1);
+    newestMigration = { tag: last?.tag ?? "none", when: last?.when ?? 0 };
+  }
+  return newestMigration;
 }
 
 /** Rows of a raw statement's result, whichever driver ran it. */
@@ -172,9 +200,17 @@ async function inspectSchema(db: Executor): Promise<SchemaState> {
   return { state: "newer", upgradedBy };
 }
 
-/** What to tell the operator of a server whose database a newer release has upgraded. */
+/**
+ * What to tell the operator of a server whose database a newer release has
+ * upgraded. Two builds of one release (images made from different commits)
+ * have the same number, so there the schemas are what is said to differ.
+ */
 function newerSchemaMessage(upgradedBy: { release: string; migration: string } | null): string {
-  const ours = `Novi ${RELEASE}, whose newest database schema is ${expectedMigration().tag}`;
+  const newest = expectedMigration().tag;
+  if (upgradedBy?.release === RELEASE) {
+    return `The database was upgraded by a newer build of Novi ${RELEASE}, whose newest database schema is ${upgradedBy.migration}; this server is an older build of Novi ${RELEASE}, whose newest is ${newest}. Start the build that upgraded it, or a later one. To go back to this build, restore the backup taken before the upgrade.`;
+  }
+  const ours = `Novi ${RELEASE}, whose newest database schema is ${newest}`;
   const theirs =
     upgradedBy === null
       ? "a newer release of Novi"
@@ -184,22 +220,23 @@ function newerSchemaMessage(upgradedBy: { release: string; migration: string } |
 }
 
 /**
- * What a person a server refuses reads when a newer release has upgraded
- * its database: in words they can pass to whoever runs Novi.
+ * What a server answers everyone with once a newer release has upgraded its
+ * database. It is said before anyone is known, so it names neither release
+ * nor schema: the server's log has both (`newerSchemaMessage`).
  */
-export function olderServerMessage(needs: { release: string | null }): string {
-  const release = needs.release === null ? "a newer release of Novi" : `Novi ${needs.release}`;
-  const replacement =
-    needs.release === null ? "the newer release" : `Novi ${needs.release} or later`;
-  return `This Novi server is older than its database, which ${release} has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with ${replacement}.`;
-}
+export const OLDER_SERVER_MESSAGE =
+  "This Novi server is waiting to be replaced and serves nothing until then. Try again in a few minutes. If it still says this, tell whoever runs Novi: the server's log says what it needs.";
 
 async function schemaState(db: Database): Promise<Readiness> {
   let found: SchemaState;
   try {
     found = await inspectSchema(db);
   } catch (error) {
-    return { ok: false, reason: `The database could not be read: ${databaseFailure(error)}` };
+    return {
+      ok: false,
+      reason: `The database could not be read: ${databaseFailure(error)}`,
+      ...(isUnreachable(error) ? { unreachable: true as const } : {}),
+    };
   }
   switch (found.state) {
     case "current":
@@ -215,7 +252,7 @@ async function schemaState(db: Database): Promise<Readiness> {
       return {
         ok: false,
         reason: newerSchemaMessage(found.upgradedBy),
-        needs: { release: found.upgradedBy?.release ?? null },
+        needs: found.upgradedBy ?? { release: null },
       };
   }
 }
@@ -385,12 +422,9 @@ function fenced(db: Database): Database {
           );
           const value = row?.value;
           if (typeof value === "object" && value !== null) {
-            const { release, migration } = value as Record<string, unknown>;
+            const { migration } = value as Record<string, unknown>;
             if (typeof migration === "string" && migration !== expected) {
-              throw new NoviError(
-                "unavailable",
-                olderServerMessage({ release: typeof release === "string" ? release : null }),
-              );
+              throw new NoviError("unavailable", OLDER_SERVER_MESSAGE);
             }
           }
         }

@@ -207,6 +207,42 @@
     ]
   },
   {
+    "id": "databricks",
+    "dialect": "databricks",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": true }, { "quote": "\"", "backslash": true }],
+          "escapeStrings": false,
+          "rawStrings": true,
+          "dollarQuotes": false,
+          "identifierCase": "insensitive",
+          "identifiers": ["`"],
+          "catalogs": true,
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": true,
+          "executableComments": false,
+          "placeholders": {
+            "question": true,
+            "dollarNumber": false,
+            "named": [":"],
+            "numbered": ":p",
+            "paths": true
+          }
+        }
+      }
+    ],
+    "nativeTimes": [
+      { "pattern": "^TIMESTAMP_NTZ\\b", "flags": "i", "time": "source-local" },
+      { "pattern": "^TIMESTAMP(?:_LTZ)?\\b", "flags": "i", "time": "instant" }
+    ]
+  },
+  {
     "id": "influxdb",
     "dialect": "influxdb",
     "synced": false,
@@ -268,6 +304,62 @@
       }
     ],
     "nativeTimes": [{ "pattern": "^Timestamp\\b", "flags": "", "time": "instant" }]
+  },
+  {
+    "id": "trino",
+    "dialect": "trino",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": false }],
+          "escapeStrings": false,
+          "dollarQuotes": true,
+          "identifierCase": "insensitive",
+          "identifiers": ["\""],
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": false,
+          "executableComments": false,
+          "placeholders": { "question": true, "dollarNumber": false, "named": [] }
+        }
+      }
+    ],
+    "nativeTimes": [
+      { "pattern": "^timestamp(?:\\(\\d+\\))? with time zone$", "flags": "i", "time": "instant" },
+      { "pattern": "^timestamp(?:\\(\\d+\\))?$", "flags": "i", "time": "source-local" }
+    ]
+  },
+  {
+    "id": "athena",
+    "dialect": "athena",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": false }],
+          "escapeStrings": false,
+          "dollarQuotes": false,
+          "identifierCase": "insensitive",
+          "identifiers": ["\""],
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": false,
+          "executableComments": false,
+          "placeholders": { "question": true, "dollarNumber": false, "named": [] }
+        }
+      }
+    ],
+    "nativeTimes": [
+      { "pattern": "^timestamp(?:\\(\\d+\\))? with time zone$", "flags": "i", "time": "instant" },
+      { "pattern": "^timestamp(?:\\(\\d+\\))?$", "flags": "i", "time": "source-local" }
+    ]
   },
   {
     "id": "azure-devops-boards",

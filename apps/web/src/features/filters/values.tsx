@@ -25,8 +25,10 @@ import { Button, Checkbox, ListFailure, matches, Skeleton } from "../../ui/index
 /** A value chosen or typed. */
 export type ChosenValue = string | number | boolean;
 
-/** Where the values come from: a field's values route, or a dashboard filter's. */
-export interface ValuesSource {
+/** A complete fixed list, or a field's or dashboard filter's values route. */
+export type ValuesSource = RemoteValues | { source: "list"; options: readonly ListedValue[] };
+
+interface RemoteValues {
   /** Names the list for the cache: the same key gives the same values. */
   key: readonly unknown[];
   /** Asks for the values containing `search` (all when absent), at most `limit`. */
@@ -54,7 +56,7 @@ export function fewValues(field: Field | undefined): boolean {
 }
 
 /** A field's values, from the field values route (needs `query` on its table). */
-export function fieldValuesSource(field: Field | undefined): ValuesSource | null {
+export function fieldValuesSource(field: Field | undefined): RemoteValues | null {
   if (field === undefined) return null;
   return {
     key: ["field-values", field.id],
@@ -83,22 +85,55 @@ export interface ValuesProps {
   label: string;
   /** One value at most: choosing one replaces the one before. */
   single?: boolean | undefined;
+  /** The filter's comparison key, shared by typed and listed choices. */
+  valueKey?: (value: ChosenValue) => string;
+  /** What to type, where it is neither plain text nor a number: "Type a day, such as …". */
+  placeholder?: string | undefined;
 }
 
 /** The values chosen or typed for a list ("is one of", "is none of"), or the one value of a filter that takes one. */
 export function ValuesEditor(props: ValuesProps) {
   const { source } = props;
-  const listed = source?.whole === true;
-  const all = useQuery({
+  if (source && "options" in source) {
+    return <Checklist {...props} options={source.options} someFailed={false} />;
+  }
+  return <RequestedValues {...props} source={source} />;
+}
+
+type RequestedProps = Omit<ValuesProps, "source"> & { source: RemoteValues | null };
+
+/** The whole list of a source worth asking for whole; asked once for everything that shows it. */
+function useWhole(source: RemoteValues | null) {
+  return useQuery({
     queryKey: [...(source?.key ?? []), "whole", CHECKLIST_LIMIT],
     queryFn: ({ signal }) => {
       if (!source) throw new Error("There is no list to ask for.");
       return source.list(undefined, CHECKLIST_LIMIT, signal);
     },
-    enabled: listed,
+    enabled: source?.whole === true,
     staleTime: 60_000,
     retry: false,
   });
+}
+
+/**
+ * Every value a source holds, once it is known to be all of them;
+ * undefined while it is asked for, when only some could be listed, and
+ * without a source.
+ */
+export function useEveryValue(source: ValuesSource | null): readonly ListedValue[] | undefined {
+  const remote = source && !("options" in source) ? source : null;
+  const { data } = useWhole(remote);
+  if (source && "options" in source) return source.options;
+  return remote?.whole && data && isCompleteValueList(data) && !data.someFailed
+    ? data.values
+    : undefined;
+}
+
+function RequestedValues(props: RequestedProps) {
+  const { source } = props;
+  const listed = source?.whole === true;
+  const all = useWhole(source);
   if (listed && all.isPending) {
     return (
       <div className="filter-values__loading" role="status" aria-busy="true">
@@ -139,10 +174,11 @@ function Checklist({
   options,
   single,
   someFailed,
+  valueKey = String,
 }: ValuesProps & { options: readonly ListedValue[]; someFailed: boolean }) {
   const [search, setSearch] = useState("");
   const name = useId();
-  const chosen = new Set(values.map(String));
+  const chosen = new Set(values.map(valueKey));
   const shown = search.trim()
     ? options.filter((option) => matches(option.label ?? String(option.value), search))
     : options;
@@ -152,7 +188,7 @@ function Checklist({
       return;
     }
     onChange(
-      on ? [...values, value] : values.filter((existing) => String(existing) !== String(value)),
+      on ? [...values, value] : values.filter((existing) => valueKey(existing) !== valueKey(value)),
     );
   };
   return (
@@ -179,7 +215,7 @@ function Checklist({
                 <input
                   type="radio"
                   name={name}
-                  checked={chosen.has(String(option.value))}
+                  checked={chosen.has(valueKey(option.value))}
                   onChange={() => toggle(option.value, true)}
                 />
                 <span className="ui-radio__dot" aria-hidden />
@@ -189,7 +225,7 @@ function Checklist({
           ) : (
             <Checkbox
               key={String(option.value)}
-              checked={chosen.has(String(option.value))}
+              checked={chosen.has(valueKey(option.value))}
               onCheckedChange={(on) => toggle(option.value, on)}
             >
               {option.label ?? String(option.value)}
@@ -221,7 +257,9 @@ function TypedValues({
   single,
   why,
   retry,
-}: ValuesProps & {
+  valueKey = String,
+  placeholder = numeric ? t("Type a number, then Enter") : t("Type a value, then Enter"),
+}: RequestedProps & {
   why: string | undefined;
   retry?: { run: () => void; busy: boolean } | undefined;
 }) {
@@ -244,14 +282,14 @@ function TypedValues({
     retry: false,
   });
   const offered = useMemo(() => {
-    const taken = new Set(values.map(String));
+    const taken = new Set(values.map(valueKey));
     return (text.trim() === "" ? [] : (suggestions.data?.values ?? [])).filter(
-      (option) => !taken.has(String(option.value)),
+      (option) => !taken.has(valueKey(option.value)),
     );
-  }, [suggestions.data, values, text]);
+  }, [suggestions.data, values, text, valueKey]);
 
   const add = (value: ChosenValue) => {
-    if (values.some((existing) => String(existing) === String(value))) return;
+    if (values.some((existing) => valueKey(existing) === valueKey(value))) return;
     onChange(single ? [value] : [...values, value]);
     setText("");
     setActive(-1);
@@ -275,7 +313,6 @@ function TypedValues({
     }
   };
 
-  const placeholder = numeric ? t("Type a number, then Enter") : t("Type a value, then Enter");
   return (
     <div className="filter-values">
       {why && retry ? (

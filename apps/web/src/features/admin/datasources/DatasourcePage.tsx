@@ -1,9 +1,10 @@
 import { type CopyState, type DatasourceDetail, datasourceRoutes } from "@novi/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, RefreshCw, Square } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { apiQuery, call } from "../../../api/index.ts";
+import { allUnread, apiQuery, call, keptRead } from "../../../api/index.ts";
+import { useSaveMutation } from "../../../app/saving.tsx";
 import { dataAsOf, formatAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -14,7 +15,6 @@ import {
   DialogFooter,
   EmptyState,
   ErrorState,
-  errorMessage,
   Field,
   IconButton,
   Link,
@@ -36,8 +36,6 @@ import {
   enginesQuery,
   invalidateDatasources,
   isFollowing,
-  isForbidden,
-  isNotFound,
   useSyncEnd,
 } from "./data.ts";
 import { SyncSummary, syncWords } from "./SyncStatus.tsx";
@@ -53,6 +51,8 @@ export function DatasourcePage() {
   const source = useQuery(datasourceQuery(id));
   const engines = useQuery(enginesQuery());
   useSyncEnd(id, source.data?.sync);
+  const kept = keptRead(source);
+  const keptEngines = keptRead(engines);
 
   const title = source.data?.name ?? t("Data source");
   const crumbs = [
@@ -62,7 +62,7 @@ export function DatasourcePage() {
     title,
   ];
 
-  if (source.isPending || (source.data && engines.isPending)) {
+  if (kept.state === "pending" || (kept.state === "shown" && keptEngines.state === "pending")) {
     return (
       <AdminDataPage title={title} crumbs={crumbs}>
         <Loading label={t("Loading the data source")}>
@@ -73,17 +73,12 @@ export function DatasourcePage() {
       </AdminDataPage>
     );
   }
-  // A read that fails once the source is shown leaves it shown, with what is typed in its
-  // form: only an answer that the source is gone, or not theirs to see, takes the page.
-  const lost =
-    source.isError &&
-    (source.data === undefined || isForbidden(source.error) || isNotFound(source.error));
-  if (lost) {
+  if (kept.state === "lost") {
     return (
       <AdminDataPage title={title} crumbs={crumbs}>
-        {isForbidden(source.error) ? (
+        {kept.why === "forbidden" ? (
           <DataNoAccess />
-        ) : isNotFound(source.error) ? (
+        ) : kept.why === "not-found" ? (
           <EmptyState
             title={t("This data source does not exist")}
             description={t("It may have been removed, or the link is mistyped.")}
@@ -97,9 +92,9 @@ export function DatasourcePage() {
         ) : (
           <ErrorState
             title={t("Novi could not load this data source")}
-            error={source.error}
-            onRetry={() => void source.refetch()}
-            retrying={source.isRefetching}
+            error={kept.error}
+            onRetry={kept.retry}
+            retrying={kept.retrying}
             headingLevel={1}
           />
         )}
@@ -107,20 +102,25 @@ export function DatasourcePage() {
     );
   }
 
-  const detail = source.data;
+  const detail = kept.data;
   const engine = engines.data?.engines.find((candidate) => candidate.id === detail.engine);
   return (
-    <AdminDataPage title={title} crumbs={crumbs}>
-      <DatasourceHeader
-        managed={!!engine?.synced?.managedFiles}
-        detail={detail}
-        unread={source.isError ? source.error : null}
-      />
+    <AdminDataPage
+      title={title}
+      crumbs={crumbs}
+      unread={allUnread(kept.unread, keptEngines.unread)}
+    >
+      <DatasourceHeader managed={!!engine?.synced?.managedFiles} detail={detail} />
       <div className="ds-page">
         {syncWords(detail.sync).tone === "danger" ? (
           <Notice tone="danger" role="status" title={syncWords(detail.sync).title}>
             {syncWords(detail.sync).detail}{" "}
             {t("Check the settings below and test the connection, then sync again.")}
+          </Notice>
+        ) : null}
+        {detail.sync.status === "ok" && detail.sync.lastError !== null ? (
+          <Notice role="status" title={t("Some of this data source could not be read")}>
+            {detail.sync.lastError}
           </Notice>
         ) : null}
         {engine ? (
@@ -155,19 +155,9 @@ export function DatasourcePage() {
 /**
  * The source's name, its engine and where its sync stands (announced as it
  * changes), and its actions: once its tables are read, a question about it
- * first, then describing its tables, a sync, and removing it. `unread`
- * is why the latest read of the source failed, when it did: what is shown
- * may then be behind, and the row says why.
+ * first, then describing its tables, a sync, and removing it.
  */
-function DatasourceHeader({
-  detail,
-  unread,
-  managed,
-}: {
-  managed: boolean;
-  detail: DatasourceDetail;
-  unread: unknown;
-}) {
+function DatasourceHeader({ detail, managed }: { managed: boolean; detail: DatasourceDetail }) {
   const [removing, setRemoving] = useState(false);
   const [startingOver, setStartingOver] = useState(false);
   const words = syncWords(detail.sync, detail.tableCount, undefined, detail.schemas);
@@ -188,7 +178,6 @@ function DatasourceHeader({
             {detail.copy?.asOf ? (
               <span>{dataAsOf({ asOf: detail.copy.asOf, timeZone: reportZone })}</span>
             ) : null}
-            {unread === null ? null : <span role="status">{errorMessage(unread)}</span>}
           </span>
         }
         actions={
@@ -286,7 +275,8 @@ function StartOverDialog({
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const startOver = useMutation({
+  const startOver = useSaveMutation({
+    target: detail.id,
     mutationFn: () => call(datasourceRoutes.startCopyOver, { params: { id: detail.id } }),
     onSuccess: async () => {
       onOpenChange(false);
@@ -330,7 +320,8 @@ function StartOverDialog({
 function StopSyncButton({ detail }: { detail: DatasourceDetail }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const stop = useMutation({
+  const stop = useSaveMutation({
+    target: detail.id,
     mutationFn: () => call(datasourceRoutes.stopSync, { params: { id: detail.id } }),
     onSuccess: async () => {
       await invalidateDatasources(queryClient);
@@ -359,7 +350,8 @@ function StopSyncButton({ detail }: { detail: DatasourceDetail }) {
 function SyncNowButton({ detail }: { detail: DatasourceDetail }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const sync = useMutation({
+  const sync = useSaveMutation({
+    target: detail.id,
     mutationFn: () => call(datasourceRoutes.sync, { params: { id: detail.id } }),
     onSuccess: async () => {
       await invalidateDatasources(queryClient);
@@ -393,7 +385,8 @@ function RemoveDialog({
   const navigate = useNavigate();
   const toast = useToast();
   const [typed, setTyped] = useState("");
-  const remove = useMutation({
+  const remove = useSaveMutation({
+    target: detail.id,
     mutationFn: () => call(datasourceRoutes.delete, { params: { id: detail.id } }),
     onSuccess: async () => {
       onOpenChange(false);

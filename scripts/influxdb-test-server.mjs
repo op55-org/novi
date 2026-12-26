@@ -3,7 +3,7 @@
 // configurations name this file as a global setup. It starts `influxdb3
 // serve` from the binary in NOVI_TEST_INFLUXDB (or tmp/engines/influxdb3 of
 // this checkout, or of the main checkout when this one is a worktree of it)
-// on a port of its own between 8191 and 8199, with its data in a folder
+// on a port of its own between 8191 and 8230, with its data in a folder
 // under this checkout's `tmp/` and an admin token made for the run, hands
 // the tests its address and token, and stops it by its process id and
 // deletes the folder when they end.
@@ -19,8 +19,8 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-/** The ports the tests' servers may take; each run takes the first that is free. */
-const PORTS = [8191, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199];
+/** The ports the tests' servers may take; each server takes the first that is free, and a run may start two. */
+const PORTS = Array.from({ length: 40 }, (_, at) => 8191 + at);
 
 /**
  * Where the binary is looked for when NOVI_TEST_INFLUXDB is not set: this

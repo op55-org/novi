@@ -1,5 +1,6 @@
 import {
   isNoviError,
+  isStorable,
   NoviError,
   newId,
   type SignInFailure,
@@ -9,7 +10,7 @@ import {
 import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
-import { olderServerMessage } from "../db/database.ts";
+import { OLDER_SERVER_MESSAGE } from "../db/database.ts";
 import { DB_NOW, interval } from "../db/now.ts";
 import { type SignInPurpose, signInProviders, signInTransactions } from "../db/schema.ts";
 import { BodyTooLarge, bodyText, checkBodyLength } from "../http/body.ts";
@@ -47,9 +48,11 @@ import {
   findProvider,
   type ProviderRow,
   publishedMetadata,
+  secretsLost,
 } from "./sign-in-providers.ts";
 import type { UserSubject } from "./subject.ts";
 import {
+  believable,
   changedSinceRead,
   describeTrial,
   failedTrial,
@@ -151,6 +154,13 @@ export async function beginAttempt(
   }
   const cannot = implementation.cannotUse?.(services, row.settings);
   if (cannot) throw new NoviError("conflict", cannot);
+  if (secretsLost(services, row)) {
+    services.logger.warn(
+      "A sign-in through a provider could not begin: its saved secret cannot be read with this server's secret key.",
+      { requestId: input.request.requestId, providerId: row.id },
+    );
+    throw notSetUp(row.name);
+  }
   const state = newToken();
   const nonce = newToken();
   // 43 characters of the unreserved set: a PKCE verifier as RFC 7636 asks.
@@ -279,13 +289,16 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
 
   // Nothing is counted until this browser's cookie matches a live attempt: before that, a
   // callback costs a lookup, and one a page elsewhere sends counts nowhere it could fill.
-  const [found] = await services.db
-    .select({
-      provider: signInProviders,
-      now: sql<Date>`${DB_NOW}`.mapWith(signInProviders.createdAt),
-    })
-    .from(signInProviders)
-    .where(eq(signInProviders.slug, slug));
+  // No provider has a name the database cannot hold; anyone may ask for one.
+  const [found] = isStorable(slug)
+    ? await services.db
+        .select({
+          provider: signInProviders,
+          now: sql<Date>`${DB_NOW}`.mapWith(signInProviders.createdAt),
+        })
+        .from(signInProviders)
+        .where(eq(signInProviders.slug, slug))
+    : [];
   const fail: Fail = (failure, problem, to) => {
     services.logger.info("A sign-in through a provider did not sign anyone in.", {
       requestId: request.requestId,
@@ -460,12 +473,13 @@ async function finish(
   const failTo = (failure: SignInFailure) => failedAt(failure, provider.id, returnTo);
   let signedIn: SignedIn | Refused;
   try {
-    const identity = await implementation.complete(
+    const said = await implementation.complete(
       services,
       configOf(services, provider),
       arrival.answer,
       attempt,
     );
+    const identity = believable(said);
     if (attempt === null && !identity.once) {
       throw new Error("A kind took an answer nobody asked for and did not say how it is used up.");
     }
@@ -480,8 +494,7 @@ async function finish(
       // to this server gets once it has looked, not as a sign-in to start again here.
       if (error.code === "unavailable") {
         await services.schema.refresh();
-        const needs = services.schema.needs();
-        if (needs !== null) return c.text(olderServerMessage(needs), 503);
+        if (services.schema.needs() !== null) return c.text(OLDER_SERVER_MESSAGE, 503);
       }
       services.logger.warn("A sign-in through a provider could not be completed.", {
         requestId: request.requestId,
@@ -573,7 +586,7 @@ export async function completeTrial(
   let identity: ExternalIdentity;
   try {
     const config = configOf(services, row);
-    identity = await implementation.complete(
+    const said = await implementation.complete(
       services,
       config,
       {
@@ -583,6 +596,7 @@ export async function completeTrial(
       },
       attemptOf(services, attempt, state),
     );
+    identity = believable(said);
   } catch (error) {
     if (error instanceof SignInError) {
       services.logger.info("A trial of a sign-in provider did not sign anyone in.", {

@@ -16,6 +16,7 @@ import {
 import { endSession, type LiveSession } from "./sessions.ts";
 import type { ProviderRow } from "./sign-in-providers.ts";
 import {
+  believable,
   describeTrial,
   failedTrial,
   notOffered,
@@ -50,6 +51,16 @@ const arrivalOf = (c: Context<AppEnv>): Arrival => ({
   header: (name) => headerValues(c.env, c.req.raw.headers, name),
 });
 
+/** Who a provider says this request is from; null when it names no one. */
+function named(
+  kind: PerRequestProvider,
+  row: ProviderRow,
+  c: Context<AppEnv>,
+): ExternalIdentity | null {
+  const said = kind.read(row.settings, arrivalOf(c));
+  return said === null ? null : believable(said);
+}
+
 /** What the first provider that recognizes a request makes of it. */
 interface Recognized {
   row: ProviderRow;
@@ -66,7 +77,7 @@ async function recognize(
     const kind = services.signIn.perRequest(row.type);
     if (!kind || (providerId !== undefined && row.id !== providerId)) continue;
     try {
-      const read = kind.read(row.settings, arrivalOf(c));
+      const read = named(kind, row, c);
       if (read !== null) return { row, read };
     } catch (error) {
       if (!(error instanceof SignInError)) throw error;
@@ -188,7 +199,7 @@ export async function tryArrival(
     entityId: row.id,
   });
   try {
-    const identity = kind.read(row.settings, arrivalOf(c));
+    const identity = named(kind, row, c);
     if (identity !== null) return await describeTrial(services, row, identity);
     return {
       status: "failed",

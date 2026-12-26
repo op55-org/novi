@@ -2,6 +2,7 @@ import {
   type AccessToken,
   AUDIENCE_NAMES,
   authRoutes,
+  type ChannelSettings,
   type Collection,
   type CollectionAudience,
   type CollectionNode,
@@ -23,6 +24,7 @@ import {
   type TokenPolicy,
   tokenRoutes,
 } from "@novi/core";
+import { tableSearchAnswer } from "../tables.ts";
 import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
 import { FakeReports } from "./report-fake.ts";
 
@@ -133,7 +135,9 @@ export class FakeBrowserNovi {
   /** Content grants: a collection's id, then each person's level there. */
   grants = new Map<string, Map<string, Level>>();
   /** Whose the browser's session cookie is; null when no one is signed in. */
-  reports = new FakeReports();
+  reports = new FakeReports(this);
+  /** The channels an administrator sets up, as the server describes them. */
+  channels: ChannelSettings[] = [];
   signedIn: string | null = null;
   /** What each person opened, newest first. */
   recents = new Map<string, string[]>();
@@ -156,6 +160,10 @@ export class FakeBrowserNovi {
   signedOutHere = false;
   /** Invitation and password reset links not used yet, by token: whom each is for. */
   links = new Map<string, { kind: "invitation" | "password-reset"; personId: string }>();
+  /** The setup link's token, until the first administrator is made with it; null once Novi is set up. */
+  setupToken: string | null = null;
+  /** What the server calls its own email and password among the ways to sign in. */
+  ownMethod = { id: "password", name: "Password" };
   /** Whether single sign-on is required: the sign-in page offers providers only. */
   ssoRequired = false;
   /** Sign-ins begun through a provider, oldest first: whose, and where they return to. */
@@ -562,9 +570,9 @@ export class FakeBrowserNovi {
       name: row.name,
       description: null,
       collectionId: row.collectionId,
-      parameters: this.reports.parameters.get(row.id) ?? [],
-      tabs: this.reports.tabs.get(row.id) ?? [],
-      cards: [],
+      parameters: this.reports.item(row.id).parameters,
+      tabs: this.reports.item(row.id).tabs,
+      cards: this.reports.item(row.id).cards,
       questions: [],
       revision: row.revision,
       archived: row.archived,
@@ -574,6 +582,7 @@ export class FakeBrowserNovi {
       updatedAt: NOW,
       actions: this.thingActions(personId, row),
       audience: this.audience(row.collectionId),
+      copyLeavesOut: 0,
     };
   }
 
@@ -597,7 +606,7 @@ export class FakeBrowserNovi {
         datasourceId: SOURCE_ID,
         language: "sql",
         text: "select 1",
-        tags: [],
+        tags: this.reports.item(row.id).tags,
       },
       visualization: { type: "table", settings: {} },
       resultColumns: [],
@@ -709,16 +718,18 @@ export class FakeBrowserNovi {
       return this.reports.answer(this, { method, path, query, body });
     if (path === "/api/v1/channels" && method === "GET")
       return this.people.get(this.signedIn ?? "")?.isAdmin
-        ? ok([])
+        ? ok(this.channels)
         : refuse(403, "forbidden", "Admin only.");
     const route = `${method} ${path}`;
     if (this.carriedAtFirstOnly && !path.startsWith("/api/v1/auth/")) this.signedIn = null;
     if (route === "GET /api/v1/auth/status") {
+      const here = this.people.get(this.signedIn ?? "");
       // It reads, and signs no one in: the page goes on with the provider it names.
       const offered = this.signedIn === null ? this.reader() : undefined;
       return ok({
-        setupRequired: false,
+        setupRequired: this.setupToken !== null,
         signedIn: this.signedIn !== null,
+        ...(here ? { me: this.me(here) } : {}),
         siteName: "Novi",
         methods: [
           ...(offered
@@ -731,9 +742,7 @@ export class FakeBrowserNovi {
                 },
               ]
             : []),
-          ...(this.ssoRequired
-            ? []
-            : [{ id: "password", name: "Password", shape: "credentials" as const }]),
+          ...(this.ssoRequired ? [] : [{ ...this.ownMethod, shape: "credentials" as const }]),
           ...this.providers
             .filter((provider) => provider.enabled && provider.shape !== "per-request")
             .map(({ id, name, shape = "redirect" }) => ({
@@ -786,7 +795,11 @@ export class FakeBrowserNovi {
         (each) => each.email === String(body.email).trim().toLowerCase(),
       );
       if (!person || person.password !== body.password) {
-        return refuse(401, "invalid-credentials", "That email and password do not match.");
+        return refuse(
+          401,
+          "unauthenticated",
+          "That email and password do not match an active account. Check them and try again.",
+        );
       }
       this.signedIn = person.id;
       this.signedInRecently = true;
@@ -797,7 +810,37 @@ export class FakeBrowserNovi {
       this.signedOutHere = this.reader() !== undefined;
       return ok({ ok: true });
     }
+    if (route === "POST /api/v1/setup") {
+      const parsed = authRoutes.setup.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
+      const { token, name, email, password } = parsed.data;
+      const common = this.refuseCommon(password, "password");
+      if (common) return common;
+      if (this.setupToken === null) {
+        return refuse(409, "conflict", "Novi is already set up. Sign in instead.");
+      }
+      if (token !== this.setupToken) {
+        return refuse(
+          404,
+          "not-found",
+          "This setup link is not valid. Use the newest link the server printed.",
+        );
+      }
+      this.setupToken = null;
+      const person = this.addPerson(name, { isAdmin: true, password });
+      person.email = email;
+      this.signedIn = person.id;
+      this.signedInRecently = true;
+      return ok(this.me(person));
+    }
     if (route === "POST /api/v1/auth/link" || route === "POST /api/v1/auth/link/complete") {
+      const parsed = authRoutes.completeLink.body?.safeParse(body);
+      // A password it refuses uses up no link: it is refused before the link is looked at.
+      const common =
+        route.endsWith("/complete") && parsed?.success
+          ? this.refuseCommon(parsed.data.password, "password")
+          : null;
+      if (common) return common;
       const link = this.links.get(String(body.token));
       const person = link ? this.people.get(link.personId) : undefined;
       if (!link || !person) {
@@ -816,12 +859,9 @@ export class FakeBrowserNovi {
           liveTokens: this.liveTokens(person).length,
         });
       }
-      const parsed = authRoutes.completeLink.body?.safeParse(body);
       if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
       // Used once: the person has the password and a session, and the link is gone.
       this.links.delete(parsed.data.token);
-      const common = this.refuseCommon(parsed.data.password, "password");
-      if (common) return common;
       person.password = parsed.data.password;
       // As a change of password does: their tokens go unless they say not to.
       if (parsed.data.revokeTokens) this.revokeTokens(person);
@@ -872,6 +912,12 @@ export class FakeBrowserNovi {
       }
       const token = this.addToken(person, parsed.data.name);
       token.createdAt = NOW;
+      // A collection is named to someone who may see it.
+      token.collections =
+        parsed.data.collectionIds?.map((id) => {
+          const seen = this.level(person.id, id) !== "none";
+          return { id, name: (seen && this.collections.get(id)?.name) || null };
+        }) ?? null;
       return ok({ token, secret: `novi_pat_${token.id}` });
     }
     const revoke = /^\/api\/v1\/me\/tokens\/([^/]+)\/revoke$/.exec(path);
@@ -929,6 +975,10 @@ export class FakeBrowserNovi {
       return ok({ items });
     }
     if (route === "GET /api/v1/search") return this.part([], query);
+    // No data source here has a table to find.
+    if (route === "GET /api/v1/search/tables") {
+      return tableSearchAnswer(who, [], { method, path, query, body });
+    }
     if (route === "GET /api/v1/search/collections") {
       const words = query?.get("q")?.trim().toLowerCase() ?? "";
       if (words === "") return refuse(400, "invalid-request", "Say what to search for.");
@@ -1003,10 +1053,19 @@ export class FakeBrowserNovi {
       return this.onCollection(who, method, collection[1], collection[2], body, query);
     const read = /^\/api\/v1\/(questions|dashboards)\/([^/]+)$/.exec(path);
     if (read?.[2] && method === "GET") {
-      const row = this.things.get(read[2]);
-      if (!row || read[1] !== `${row.type}s` || this.level(who, row.collectionId) === "none")
-        return refuse(404, "not-found", "There is no such item.");
-      return ok(row.type === "dashboard" ? this.dashboard(who, row) : this.question(who, row));
+      const answer = this.readThing(who, read[1] ?? "", read[2]);
+      if (answer.status === 200) this.opened(who, read[2]);
+      return answer;
+    }
+    // As the server: each decided and answered as reading it alone is, and none of them opened.
+    if (route === "POST /api/v1/questions/read") {
+      const questions = (body.ids as string[]).map((id) => {
+        const answer = this.readThing(who, "questions", id);
+        return answer.status === 200
+          ? { question: answer.body }
+          : { id, ...(answer.body as Record<string, unknown>) };
+      });
+      return ok({ questions });
     }
     const thing = /^\/api\/v1\/(questions|dashboards)\/([^/]+)\/([a-z]+)$/.exec(path);
     if (thing?.[2]) return this.onThing(who, thing[2], thing[3], body);
@@ -1075,7 +1134,7 @@ export class FakeBrowserNovi {
     if (method === "GET") {
       if (level === "none") return this.refusal(level, "collection");
       if (action === undefined) {
-        this.recents.set(who, [id, ...(this.recents.get(who) ?? []).filter((each) => each !== id)]);
+        this.opened(who, id);
         return ok(this.describe(who, id));
       }
       if (action === "children") {
@@ -1224,6 +1283,18 @@ export class FakeBrowserNovi {
         : null,
       questions: [],
     });
+  }
+
+  private readThing(who: string, kind: string, id: string): Answer {
+    const row = this.things.get(id);
+    if (!row || kind !== `${row.type}s` || this.level(who, row.collectionId) === "none")
+      return refuse(404, "not-found", "There is no such item.");
+    return ok(row.type === "dashboard" ? this.dashboard(who, row) : this.question(who, row));
+  }
+
+  /** Puts what someone opened first among their recent items. */
+  private opened(who: string, id: string): void {
+    this.recents.set(who, [id, ...(this.recents.get(who) ?? []).filter((each) => each !== id)]);
   }
 
   private onThing(

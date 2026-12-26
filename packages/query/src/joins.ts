@@ -83,6 +83,17 @@ export function joinSides(
   join: { source: JoinSource } | { index: number },
   context: EditContext,
 ): JoinSides | undefined {
+  const result = tryJoinSides(query, stage, join, context);
+  return typeof result === "string" ? undefined : result;
+}
+
+/** The picker hides refused choices. An edit needs the trial's reason. */
+export function tryJoinSides(
+  query: StructuredQuery,
+  stage: number,
+  join: { source: JoinSource } | { index: number },
+  context: EditContext,
+): JoinSides | string | undefined {
   let at = query;
   let index: number;
   if ("source" in join) {
@@ -93,7 +104,7 @@ export function joinSides(
       { source: join.source, strategy: "left", on: () => ({ type: "literal", value: true }) },
       context,
     );
-    if (trial.refused !== undefined) return undefined;
+    if (trial.refused !== undefined) return trial.refused;
     at = trial.query;
     index = (at.stages[stage]?.joins?.length ?? 0) - 1;
   } else {

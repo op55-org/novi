@@ -35,15 +35,16 @@ import served from "../sign-in-kinds.json" with { type: "json" };
  * (`strandsAdministrators`); what says whose its subjects are does not
  * change while anyone signs in through it; a stored secret is asked for
  * again where the settings that say where it goes change, saving and
- * checking alike; a kind this server cannot use (`cannotUse`) is no way in,
- * and is neither turned on nor tried; a trial completes once, for the
- * administrator who began it, and one that sends the browser nowhere is
- * answered where it is asked, never for a password that is missing. Only
- * administrators get answers. The kinds, their forms, what each registers,
- * and which settings identify people or say where secrets go are the
- * server's own (`sign-in-kinds.json`, written by `pnpm fixtures`); how a
- * kind tidies its settings (`TIDIES`) is written here as its `normalize`
- * does it.
+ * checking alike; the password of an account Novi has at a provider is one
+ * the provider could check, unless the settings say it has no account; a
+ * kind this server cannot use (`cannotUse`) is no way in, and is neither
+ * turned on nor tried; a trial completes once, for the administrator who
+ * began it, and one that sends the browser nowhere is answered where it is
+ * asked, never for a password that is missing. Only administrators get
+ * answers. The kinds, their forms, what each registers, and which settings
+ * identify people or say where secrets go are the server's own
+ * (`sign-in-kinds.json`, written by `pnpm fixtures`); how a kind tidies its
+ * settings (`TIDIES`) is written here as its `normalize` does it.
  */
 
 export const ADMIN_ID = "01a24000-0000-7000-8000-000000000a01";
@@ -211,6 +212,17 @@ export interface StoredProvider {
   /** Which of turning it off and deleting it would leave no administrator who can sign in. */
   strandsAdministrators: { turnOff: boolean; delete: boolean };
 }
+
+/** What is saved of a provider that its new settings are judged against. */
+type Stored = Pick<StoredProvider, "type" | "settings" | "secrets">;
+
+/** The password of Novi's own account at a provider, by kind, and the setting that says there is none. */
+const ACCOUNTS: Record<
+  string,
+  { password: string; without: readonly [string, FormValue[string]] }
+> = {
+  ldap: { password: "bindPassword", without: ["bindAs", "anonymous"] },
+};
 
 /** What a contract found wrong with a body. */
 interface Issues {
@@ -444,8 +456,8 @@ export class FakeSignInNovi {
     const tidied = tidy(provider.type, settings);
     if ("refused" in tidied) return tidied.refused;
     const secrets = this.secretKeys(provider.type);
-    const moved = this.moved(provider, settings);
-    if (moved) return moved;
+    const refused = this.secretsRefused(provider, settings);
+    if (refused) return refused;
     const kept: Record<string, FormValue[string]> = {};
     for (const [key, value] of Object.entries(tidied.settings)) {
       if (secrets.includes(key)) {
@@ -455,18 +467,57 @@ export class FakeSignInNovi {
         kept[key] = value;
       }
     }
+    provider.secrets = this.secretsKept(provider, settings);
     provider.settings = kept;
     return null;
   }
 
+  /** Whether settings say that Novi has no account at the provider. */
+  private withoutAccount(type: string, settings: FormValue): boolean {
+    const account = ACCOUNTS[type];
+    return account !== undefined && settings[account.without[0]] === account.without[1];
+  }
+
+  /** The stored secrets that stand beside settings: an account's password goes with the account. */
+  private secretsKept({ type, secrets }: Stored, settings: FormValue) {
+    const account = ACCOUNTS[type];
+    return account && this.withoutAccount(type, settings)
+      ? { ...secrets, [account.password]: false }
+      : secrets;
+  }
+
+  /** Why settings are refused for a secret, saving and checking alike, over what is stored. */
+  private secretsRefused(stored: Stored, settings: FormValue): Answer | null {
+    return this.accountRefused(stored, settings) ?? this.moved(stored, settings);
+  }
+
+  /** The refusal of an account whose password, given or stored, no provider could check. */
+  private accountRefused({ type, secrets }: Stored, settings: FormValue): Answer | null {
+    const account = ACCOUNTS[type];
+    if (!account || this.withoutAccount(type, settings)) return null;
+    const given = settings[account.password];
+    const usable =
+      given === undefined
+        ? secrets[account.password] === true
+        : typeof given === "string" && canSendPassword(given);
+    if (usable) return null;
+    return refuse(
+      400,
+      "invalid-request",
+      "Enter the account's password. One that is blank, or shows nothing, a directory takes for no one. To find people without an account, choose No one (anonymous).",
+      { field: account.password },
+    );
+  }
+
   /** The refusal of settings that would take a stored secret somewhere it was not entered for. */
-  private moved(provider: StoredProvider, settings: FormValue): Answer | null {
-    const left = this.secretKeys(provider.type).find(
-      (key) => provider.secrets[key] && settings[key] === undefined,
+  private moved(stored: Stored, settings: FormValue): Answer | null {
+    const secrets = this.secretsKept(stored, settings);
+    const left = this.secretKeys(stored.type).find(
+      (key) => secrets[key] && settings[key] === undefined,
     );
     const changed = changedAmong(
-      this.kindOf(provider.type)?.resetOn ?? [],
-      provider.settings,
+      this.kindOf(stored.type)?.resetOn ?? [],
+      stored.settings,
       settings,
     );
     if (left === undefined || changed.length === 0) return null;
@@ -543,8 +594,9 @@ export class FakeSignInNovi {
       }
       const tidied = tidy(type, settings);
       if ("refused" in tidied) return ok({ ok: false, problem: messageOf(tidied.refused) });
-      const moved = from ? this.moved(from, settings) : null;
-      if (moved) return ok({ ok: false, problem: messageOf(moved) });
+      // One not saved yet has nothing stored.
+      const refused = this.secretsRefused(from ?? { type, settings: {}, secrets: {} }, settings);
+      if (refused) return ok({ ok: false, problem: messageOf(refused) });
       const cannot = this.cannotUse.get(type);
       if (cannot) return ok({ ok: false, problem: cannot });
       return ok(this.check(settings));

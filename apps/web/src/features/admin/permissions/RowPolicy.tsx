@@ -2,6 +2,7 @@ import type { Expr, Field, RelationInfo } from "@novi/core";
 import { filterText, resolveTableExpression } from "@novi/query";
 import { t } from "../../../i18n/index.ts";
 import { Phrase, PhraseAdd } from "../../../ui/index.ts";
+import { useReportZone } from "../../filters/index.ts";
 import { ConditionEditor, readAttributeCondition } from "./ConditionEditor.tsx";
 
 /**
@@ -24,8 +25,11 @@ export function policyOf(conditions: readonly Expr[]): Expr | undefined {
   return { type: "call", fn: "and", args: [...conditions] };
 }
 
-/** A condition in words: "Region is the person's region", "Status is Paid". */
-export function conditionText(condition: Expr, relation: RelationInfo): string {
+/**
+ * A condition in words: "Region is the person's region", "Status is Paid",
+ * its times said on `timeZone`'s clock, the one they are edited on.
+ */
+export function conditionText(condition: Expr, relation: RelationInfo, timeZone: string): string {
   const attribute = readAttributeCondition(condition);
   if (attribute) {
     const name = attribute.column;
@@ -37,7 +41,7 @@ export function conditionText(condition: Expr, relation: RelationInfo): string {
           attribute: attribute.name,
         });
   }
-  return filterText(resolveTableExpression(condition, relation).expr);
+  return filterText(resolveTableExpression(condition, relation).expr, timeZone);
 }
 
 export interface RowPolicyProps {
@@ -62,6 +66,7 @@ export function RowPolicy({
   onChange,
 }: RowPolicyProps) {
   const conditions = conditionsOf(policy);
+  const timeZone = useReportZone(undefined);
   const replace = (index: number, next: Expr | null) => {
     const list = [...conditions];
     if (next === null) list.splice(index, 1);
@@ -93,9 +98,10 @@ export function RowPolicy({
     <p className="perm-policy">
       <span>{t("only rows where")}</span>{" "}
       {conditions.map((condition, index) => {
-        const text = conditionText(condition, relation);
+        const text = conditionText(condition, relation, timeZone);
         return (
-          <span key={`${index}:${text}`}>
+          // By what it holds, not its words, which the report's zone, once known, may change.
+          <span key={`${index}:${JSON.stringify(condition)}`}>
             {index > 0 ? <span> {t("and")} </span> : null}
             <Phrase
               kind={t("Row condition")}

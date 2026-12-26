@@ -14,6 +14,7 @@ import { columnNamed, family, type VizColumn } from "../columns.ts";
 import type { BuildInput, Drawing, VizContext } from "../contracts.ts";
 import { formatOf, missingText, timeFormat, valueWriter } from "../fields.ts";
 import { IssueList } from "../issues.ts";
+import { ownValue, recordByName } from "../records.ts";
 import type { ResultStats } from "../stats.ts";
 import { statsOf } from "../stats.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
@@ -21,6 +22,18 @@ import { themeFor } from "../theme.ts";
 import { wordsOf } from "../words.ts";
 
 /** Helpers every chart's build shares. */
+
+/**
+ * The interaction of a chart whose view a person moves (a street map's): a
+ * mouse drags it, and the wheel zooms it with Control or Command. A finger
+ * drawn over it scrolls the page, as over any other chart, and the buttons
+ * Herceg draws in its corner move and zoom it. Every chart that zooms or
+ * pans takes this one, or a finger that lands on it holds the page still.
+ */
+export const MOVABLE_VIEW = {
+  zoom: true,
+  bindings: [{ gesture: { type: "drag", pointer: "touch" }, action: { type: "pageScroll" } }],
+} as const satisfies ChartConfig["interaction"];
 
 /** The column a resolved setting names; throws when a definition's own resolve let a gap through. */
 export function requireColumn(
@@ -116,7 +129,7 @@ export function valueAxisFormat(
   const chosen = measures.some(
     (column) =>
       (column.display !== undefined && column.display.format !== undefined) ||
-      settingsColumns[column.name]?.display?.format !== undefined,
+      ownValue(settingsColumns, column.name)?.display?.format !== undefined,
   );
   if (chosen) return undefined;
   if (measures.some((column) => column.semanticType === "percentage")) return undefined;
@@ -531,7 +544,7 @@ export function withNames(
   column: VizColumn,
 ): { table: HercegTable; fields: FieldRule[]; titles: Record<string, string> } {
   if (source.kind(column.name) === "category") {
-    return { table: source, fields: [...input.fields], titles: {} };
+    return { table: source, fields: [...input.fields], titles: recordByName() };
   }
   const values = source.numbers(column.name);
   const write = valueWriter(input.fields, column, {
@@ -540,7 +553,7 @@ export function withNames(
   });
   const dictionary: string[] = [];
   const index = new Map<string, number>();
-  const titles: Record<string, string> = {};
+  const titles = recordByName<string>();
   const codes = new Int32Array(source.length);
   let empty = false;
   for (let row = 0; row < source.length; row++) {
@@ -565,7 +578,7 @@ export function withNames(
     dictionary.push(EMPTY);
     for (let row = 0; row < codes.length; row++) if (codes[row] === -2) codes[row] = code;
   }
-  const columns: Record<string, ColumnInput> = {};
+  const columns = recordByName<ColumnInput>();
   for (const { name } of input.result.columns) {
     if (name === column.name) {
       columns[name] = encodedCategory(codes, dictionary);

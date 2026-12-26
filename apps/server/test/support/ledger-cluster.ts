@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -44,6 +44,7 @@ export const ledgerService = {
 export const ledger: SyncedKind = {
   id: "ledger",
   displayName: "Ledger",
+  experimental: false,
   form: {
     sections: [{ controls: [{ key: "book", kind: "text", label: "Book", required: true }] }],
   },
@@ -94,6 +95,8 @@ export interface LedgerWorld {
   syncDir: string;
   /** The source's folder of copies. */
   folder: string;
+  /** Each server's own disk for working copies, where the world has them. */
+  disks: string[];
   ask(server: number): Promise<{ n: unknown; total: unknown }>;
   row(): Promise<typeof syncedCopies.$inferSelect>;
   /** The source's sync status and progress. */
@@ -106,8 +109,15 @@ export interface LedgerWorld {
   stop(): Promise<void>;
 }
 
-/** Two servers sharing a folder of copies, a ledger source synced once by server 0. */
-export async function ledgerWorld(database: ClusterDatabaseKind): Promise<LedgerWorld> {
+/**
+ * Two servers sharing a folder of copies, a ledger source synced once by
+ * server 0; with `ownDisks`, each server writes its working copies on a
+ * disk of its own (`NOVI_SYNC_WORK_DIR`).
+ */
+export async function ledgerWorld(
+  database: ClusterDatabaseKind,
+  options: { ownDisks?: boolean } = {},
+): Promise<LedgerWorld> {
   resetLedger();
   const syncDir = mkdtempSync(join(tmpdir(), "novi-ledger-cluster-"));
   const on = await startCluster({
@@ -117,6 +127,16 @@ export async function ledgerWorld(database: ClusterDatabaseKind): Promise<Ledger
     engines: [syncedEngine(ledger)],
     env: { NOVI_SYNC_DIR: syncDir },
   });
+  const disks: string[] = [];
+  if (options.ownDisks) {
+    // The servers of a cluster are made with one configuration: here each gets its own.
+    for (const [index, { novi }] of on.servers.entries()) {
+      const syncWorkDir = `${syncDir}-disk-${index}`;
+      mkdirSync(syncWorkDir);
+      disks.push(syncWorkDir);
+      novi.services.config = { ...novi.services.config, syncWorkDir };
+    }
+  }
   const created = await on.client(0, "admin").ok(datasourceRoutes.create, {
     body: { name: "Ledger", engine: "ledger", settings: { book: "main" }, access: "query" },
   });
@@ -137,6 +157,7 @@ export async function ledgerWorld(database: ClusterDatabaseKind): Promise<Ledger
     id: created.id,
     syncDir,
     folder: join(syncDir, created.id),
+    disks,
     async ask(server) {
       const answer = await run(on, server, "admin", native(TOTAL), true);
       if (!answer.result) throw new Error(`The question failed: ${answer.error?.message}`);
@@ -166,7 +187,7 @@ export async function ledgerWorld(database: ClusterDatabaseKind): Promise<Ledger
     },
     async stop() {
       await on.stop();
-      rmSync(syncDir, { recursive: true, force: true });
+      for (const dir of [syncDir, ...disks]) rmSync(dir, { recursive: true, force: true });
     },
   };
 }

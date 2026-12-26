@@ -8,6 +8,7 @@ import {
   postgresDriver,
   redshiftDriver,
   sqliteDriver,
+  trinoDriver,
 } from "../src/index.ts";
 
 /** Every engine that connects over a network starts encrypted and verified. */
@@ -19,6 +20,7 @@ const drivers = [
   postgresDriver(),
   redshiftDriver(),
   sqliteDriver(),
+  trinoDriver(),
 ];
 
 const control = (driver: (typeof drivers)[number], key: string): FormControl | undefined =>
@@ -33,6 +35,7 @@ describe("a new data source's encryption", () => {
       "mysql",
       "postgres",
       "redshift",
+      "trino",
     ]);
   });
 

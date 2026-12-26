@@ -9,10 +9,11 @@ import { apiKey, apiQuery, useListParts } from "../../../api/index.ts";
  * `memberships.ts`.
  */
 
-/** People matching the search and the count over all the parts, where known. */
-export function usePeople(search: string) {
+/** People matching the search and the count over all the parts, where known; `keep` as a list's. */
+export function usePeople(search: string, { keep = false }: { keep?: boolean } = {}) {
   const list = useListParts(userRoutes.list, { query: { limit: 50 } }, (part) => part.users, {
     search,
+    keep,
   });
   return { ...list, total: list.first?.total };
 }

@@ -13,15 +13,19 @@ import {
   type Me,
   offeredFormList,
   sameFieldState,
+  sameTableState,
   secretKeys,
+  settingsForEveryone,
   TABLE_EDITS,
   type TableMetadata,
+  tableStateSchema,
 } from "@novi/core";
-import { keyMatch } from "@novi/query";
+import { holdsTimes, keyMatch } from "@novi/query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
+import { LIMITS } from "../files.ts";
 import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { type Answer, type Call, ok, refuse, Wire } from "../wire.ts";
 import { ENGINES } from "./engines.ts";
@@ -113,7 +117,9 @@ export function table(
     rowEstimate: null,
     partitionKey: [],
     sortKey: [],
+    mainTime: null,
     fields: fields.map((each, position) => ({ ...each, position })),
+    large: false,
     accessKey: "all",
     access: { level: "query", rowsLimited: false },
     edited: [],
@@ -241,12 +247,14 @@ export class FakeNovi {
     }
     if (route === "GET /api/v1/me") return ok(me(this.isAdmin));
     if (route === "GET /api/v1/settings") {
-      return ok({
-        ...DEFAULT_INSTANCE_SETTINGS,
-        reportTimeZone: this.reportTimeZone,
-        revision: 0,
-        limits: { downloadRows: 1_000_000, combineValues: 100_000 },
-      });
+      return ok(
+        settingsForEveryone({
+          ...DEFAULT_INSTANCE_SETTINGS,
+          reportTimeZone: this.reportTimeZone,
+          revision: 0,
+          limits: LIMITS,
+        }),
+      );
     }
     const adminOnly = () => refuse(403, "forbidden", "Only administrators can do this.");
     if (route === "GET /api/v1/engines")
@@ -304,10 +312,11 @@ export class FakeNovi {
           "Only the sync of a data source Novi copies can be stopped.",
         );
       }
-      if (detail.sync.status === "pending" || detail.sync.status === "running") {
+      const { job, ...sync } = detail.sync;
+      if (sync.status === "pending" || sync.status === "running" || job !== undefined) {
         this.syncSteps = [
           {
-            ...detail.sync,
+            ...sync,
             status: "incomplete",
             progress: {
               tables: 0,
@@ -358,8 +367,8 @@ export class FakeNovi {
       }
       if (method === "POST" && source[2] === "/sync") {
         this.syncSteps = ["running", "ok"];
-        const next = { ...detail, sync: { ...detail.sync, status: "pending" as const } };
-        this.sources.set(id, next);
+        // Where the source stands is the last sync's until a server begins this one.
+        this.sources.set(id, { ...detail, sync: { ...detail.sync, job: "queued" } });
         return ok({ jobId: newId(), status: "queued" });
       }
     }
@@ -377,6 +386,8 @@ export class FakeNovi {
   private create(body: Record<string, unknown>): Answer {
     const engine = this.engines.find((candidate) => candidate.id === body.engine);
     if (!engine) return refuse(400, "invalid-request", "No such engine.", { field: "engine" });
+    const invalid = refusedBody(datasourceRoutes.create.body?.safeParse(body));
+    if (invalid) return invalid;
     const least = engine.synced?.minIntervalMinutes;
     if (
       least !== undefined &&
@@ -422,7 +433,7 @@ export class FakeNovi {
       profiling: body.profiling !== false,
       schemas: Array.isArray(body.schemas) ? (body.schemas as string[]) : null,
       statementLimit: typeof body.statementLimit === "number" ? body.statementLimit : null,
-      defaultStatementLimit: 16,
+      defaultStatementLimit: engine.defaultStatementLimit,
       cacheTtlSeconds: typeof body.cacheTtlSeconds === "number" ? body.cacheTtlSeconds : null,
       copyLimitGb: engine.synced
         ? typeof body.copyLimitGb === "number"
@@ -446,11 +457,12 @@ export class FakeNovi {
    * continued by the server, it moves one step each time it is read.
    */
   private advanceSync(detail: DatasourceDetail): DatasourceDetail {
-    const { status, progress } = detail.sync;
+    const { status, progress, job } = detail.sync;
     const continues =
       status === "incomplete" &&
       (progress?.stoppedBy === "time-limit" || progress?.stoppedBy === "stopped");
-    if (status !== "pending" && status !== "running" && !continues) return detail;
+    if (status !== "pending" && status !== "running" && !continues && job === undefined)
+      return detail;
     const step = this.syncSteps.shift() ?? "ok";
     const sync: DatasourceDetail["sync"] =
       typeof step === "string"
@@ -460,9 +472,10 @@ export class FakeNovi {
             lastSyncedAt: step === "ok" ? NOW : detail.sync.lastSyncedAt,
             lastError: step === "failed" ? "The database refused the connection." : null,
             progress: step === "ok" || step === "failed" ? null : detail.sync.progress,
+            ...(step === "running" ? { job: "running" } : {}),
           }
         : step;
-    const ended = sync.status !== "pending" && sync.status !== "running";
+    const ended = sync.status !== "pending" && sync.status !== "running" && sync.job === undefined;
     const next: DatasourceDetail = {
       ...detail,
       sync,
@@ -490,19 +503,8 @@ export class FakeNovi {
   private change(detail: DatasourceDetail, body: Record<string, unknown>): Answer {
     const engine = this.engines.find((candidate) => candidate.id === detail.engine);
     if (!engine) return refuse(400, "invalid-request", "No such engine.");
-    // Refused as the server refuses it: by the route's own contract.
-    const parsed = datasourceRoutes.update.body?.safeParse(body);
-    if (parsed && !parsed.success) {
-      const issue = parsed.error.issues[0];
-      return refuse(
-        400,
-        "invalid-request",
-        `The request is not valid: ${issue?.message ?? "see the contract"} (body.${issue?.path.join(".") ?? ""}).`,
-        {
-          issues: [{ path: `body.${issue?.path.join(".") ?? ""}`, message: issue?.message ?? "" }],
-        },
-      );
-    }
+    const invalid = refusedBody(datasourceRoutes.update.body?.safeParse(body));
+    if (invalid) return invalid;
     const settings = body.settings as FormValue | undefined;
     const timeZoneChanged = body.timeZone !== undefined && body.timeZone !== detail.timeZone;
     const changesConnection = settings !== undefined || timeZoneChanged;
@@ -618,10 +620,44 @@ export class FakeNovi {
     );
   }
 
+  /** Another administrator's save of a table, as the server would take it. */
+  changeTableElsewhere(id: string, body: Record<string, unknown>): Answer {
+    return this.updateTable(id, {
+      ...body,
+      expected: tableStateSchema.parse(this.findTable(id)),
+    });
+  }
+
   private updateTable(id: string, body: Record<string, unknown>): Answer {
     const current = this.findTable(id);
     const found = this.found.get(id) as TableMetadata | undefined;
     if (!current || !found) return refuse(404, "not-found", "There is no such table.");
+    const expected = tableStateSchema.safeParse(body.expected);
+    if (!expected.success) return refuse(400, "invalid-request", "Include the table you read.");
+    if (!sameTableState(tableStateSchema.parse(current), expected.data))
+      return refuse(
+        409,
+        "conflict",
+        "This table changed. Check the saved values before saving again.",
+        { current: tableStateSchema.parse(current) },
+      );
+    if (typeof body.mainTime === "string") {
+      const time = current.fields.find((each) => each.name === body.mainTime && each.active);
+      if (!time) {
+        return refuse(
+          400,
+          "invalid-request",
+          `${current.displayName} has no field ${body.mainTime}. Choose a field that holds dates or times.`,
+        );
+      }
+      if (!holdsTimes(time)) {
+        return refuse(
+          400,
+          "invalid-request",
+          `${time.displayName} does not hold dates or times. Choose a field that does, or say how this one stores times first.`,
+        );
+      }
+    }
     const reset = (body.reset as string[] | undefined) ?? [];
     const next: TableMetadata = { ...current };
     const edited = new Set(current.edited ?? []);
@@ -705,6 +741,24 @@ export class FakeNovi {
   }
 }
 
+/** A body the route's own contract refuses, refused as the server refuses it; null for one it takes. */
+function refusedBody(
+  parsed:
+    | { success: true }
+    | { success: false; error: { issues: { message: string; path: PropertyKey[] }[] } }
+    | undefined,
+): Answer | null {
+  if (parsed === undefined || parsed.success) return null;
+  const issue = parsed.error.issues[0];
+  const path = `body.${issue?.path.join(".") ?? ""}`;
+  return refuse(
+    400,
+    "invalid-request",
+    `The request is not valid: ${issue?.message ?? "see the contract"} (${path}).`,
+    { issues: [{ path, message: issue?.message ?? "" }] },
+  );
+}
+
 /** A data source's properties under its `revision`, as the server has them: all but the connection. */
 const DATASOURCE_PROPERTIES = [
   "name",
@@ -723,7 +777,6 @@ function summary(detail: DatasourceDetail, isAdmin: boolean) {
     settingsVersion,
     revision,
     secrets,
-    timeZone,
     syncIntervalMinutes,
     profiling,
     schemas,
@@ -731,6 +784,7 @@ function summary(detail: DatasourceDetail, isAdmin: boolean) {
     defaultStatementLimit,
     cacheTtlSeconds,
     copyLimitGb,
+    copy,
     createdAt,
     updatedAt,
     tableCount,
@@ -764,7 +818,7 @@ export function savedSource(
     profiling: true,
     schemas: null,
     statementLimit: null,
-    defaultStatementLimit: 16,
+    defaultStatementLimit: engine.defaultStatementLimit,
     cacheTtlSeconds: null,
     copyLimitGb: engine.synced ? DEFAULT_COPY_LIMIT_GB : null,
     copy: null,

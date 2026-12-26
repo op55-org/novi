@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Outlet, useMatchRoute, useNavigate, useRouterState } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { apiQuery, useMe } from "../../api/index.ts";
 import { NewCollectionDialog } from "../../features/collections/dialogs.tsx";
 import { collectionIdFromParam, collectionParam } from "../../features/collections/items.tsx";
@@ -16,6 +16,7 @@ import {
   Skeleton,
   SkeletonText,
   useCommandPaletteShortcut,
+  useEscape,
   useReturnFocus,
   useToast,
 } from "../../ui/index.ts";
@@ -23,6 +24,7 @@ import { NARROW, PHONE, useMediaQuery } from "../media.ts";
 import { AdminSidebar } from "./AdminSidebar.tsx";
 import { ShellContext, type ShellContextValue } from "./context.ts";
 import { Header } from "./Header.tsx";
+import { useKeyboard } from "./keyboard.ts";
 import { SearchPalette } from "./SearchPalette.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 
@@ -43,6 +45,7 @@ export function Shell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const returnFromDrawer = useReturnFocus(drawerOpen && phone);
+  const drawer = useEscape(() => setDrawerOpen(false));
   const [creating, setCreating] = useState<{
     kind: "collection" | "dashboard";
     in: string | null;
@@ -52,20 +55,32 @@ export function Shell() {
   // Where something new goes by default: the collection being viewed, if the
   // person may add to it, else their own.
   const viewing = matchRoute({ to: "/collection/$id", fuzzy: false });
-  const defaultPlace = useCallback(() => {
-    if (viewing) {
-      const id = collectionIdFromParam(viewing.id);
-      const collection = queryClient.getQueryData(
-        apiQuery(collectionRoutes.get, { params: { id } }).queryKey,
-      );
-      if (collection?.actions.edit) return id;
-    }
-    return me.user.personalCollectionId;
-  }, [viewing, queryClient, me]);
+  const viewedPlace = useCallback(() => {
+    if (!viewing) return undefined;
+    const id = collectionIdFromParam(viewing.id);
+    const collection = queryClient.getQueryData(
+      apiQuery(collectionRoutes.get, { params: { id } }).queryKey,
+    );
+    return collection?.actions.edit ? id : undefined;
+  }, [viewing, queryClient]);
+  const defaultPlace = useCallback(
+    () => viewedPlace() ?? me.user.personalCollectionId,
+    [viewedPlace, me],
+  );
+
+  const main = useRef<HTMLElement>(null);
+  // The phone's menu holds focus until it is gone. Closed by going somewhere, it hands focus to
+  // the page; by the person, to the button that opened it.
+  const wentFromDrawer = useRef(false);
+  const keyboard = useKeyboard(main, () => {
+    wentFromDrawer.current = drawerOpen && phone;
+    setDrawerOpen(false);
+  });
 
   const value = useMemo<ShellContextValue>(
     () => ({
       crumbsTarget,
+      keyboard,
       collapsed: narrow && !phone,
       uploadStart,
       newUpload: () => {
@@ -78,22 +93,14 @@ export function Shell() {
         setCreating({ kind: "collection", in: parentId ?? defaultPlace() }),
       newDashboard: (collectionId) =>
         setCreating({ kind: "dashboard", in: collectionId ?? defaultPlace() }),
+      newQuestion: ({ mode, q, collectionId } = {}) =>
+        void navigate({
+          to: "/question/new",
+          search: { mode, q, collection: collectionId ?? viewedPlace() },
+        }),
     }),
-    [crumbsTarget, narrow, phone, defaultPlace, navigate, uploadStart],
+    [crumbsTarget, keyboard, narrow, phone, defaultPlace, viewedPlace, navigate, uploadStart],
   );
-
-  // A new page: close the drawer, and move focus to the page so assistive
-  // technology starts reading there (not on the first load).
-  const main = useRef<HTMLElement>(null);
-  const first = useRef(true);
-  useEffect(() => {
-    setDrawerOpen(false);
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    main.current?.focus({ preventScroll: true });
-  }, [pathname]);
 
   const sidebar = admin ? <AdminSidebar /> : <Sidebar />;
 
@@ -122,9 +129,15 @@ export function Shell() {
         <DialogPrimitive.Portal>
           <DialogPrimitive.Overlay className="ui-dialog__overlay" />
           <DialogPrimitive.Content
+            ref={drawer}
             className="app-drawer"
             aria-describedby={undefined}
-            onCloseAutoFocus={returnFromDrawer}
+            onCloseAutoFocus={(event) => {
+              if (!wentFromDrawer.current) return returnFromDrawer(event);
+              wentFromDrawer.current = false;
+              event.preventDefault();
+              main.current?.focus({ preventScroll: true });
+            }}
             // Start on the drawer itself, not its close button, whose tooltip would open.
             onOpenAutoFocus={(event) => {
               event.preventDefault();

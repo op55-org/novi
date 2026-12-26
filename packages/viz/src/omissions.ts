@@ -56,17 +56,20 @@ export function omissionNotices(
     });
   }
   for (const axis of report.omittedAxes ?? []) {
-    const source = SIDES[axis] ?? "The {axis} axis does not fit. Its values are still shown.";
+    const source = SIDES.get(axis) ?? "The {axis} axis does not fit. Its values are still shown.";
     notices.push({ kind: "drawn-otherwise", source, text: say(source, { axis }) });
   }
   return notices;
 }
 
-/** An axis that is not a series' own is reported by its side, in Herceg's word for it. */
-const SIDES: Record<string, string> = {
-  left: "The left axis does not fit. Its values are still shown.",
-  right: "The right axis does not fit. Its values are still shown.",
-};
+/**
+ * An axis that is not a series' own is reported by its side, in Herceg's
+ * word for it; a series' own, by the series' name, which can be any text.
+ */
+const SIDES: ReadonlyMap<string, string> = new Map([
+  ["left", "The left axis does not fit. Its values are still shown."],
+  ["right", "The right axis does not fit. Its values are still shown."],
+]);
 
 const UNITS: Record<Omission["unit"], string> = {
   row: "{count} rows",

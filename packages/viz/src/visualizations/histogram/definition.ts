@@ -20,8 +20,10 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
     if (!shape.measures.some(isAdditive)) return misfit(NEEDS_ADDITIVE);
     return fit(shape.dimensions.length === 1 ? 0.85 : 0.3);
   }
-  if (!shape.summary && shape.numbers.length > 0 && shape.rows >= 10) return fit(0.4);
-  return misfit("Needs numbers grouped into bins, or rows with a number to bin.");
+  if (shape.summary || shape.numbers.length === 0) {
+    return misfit("Needs numbers grouped into bins, or rows with a number to bin.");
+  }
+  return shape.rows >= 10 ? fit(0.4) : misfit("Needs at least ten rows to bin.");
 }
 
 /** Histogram. Its icon is Lucide's "chart-column-big" (ISC License; see ../ICONS-LICENSE.txt). */

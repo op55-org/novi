@@ -7,6 +7,7 @@ import {
   userRoutes,
 } from "@novi/core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { createSecretBox } from "../src/platform/secret-box.ts";
 import { Browser } from "./support/browser.ts";
 import {
   BASE,
@@ -224,6 +225,30 @@ describe("signing in", () => {
     } finally {
       await other.stop();
     }
+  });
+});
+
+describe("a stored password the server's key does not read", () => {
+  it("signs no one in, and is asked for again by Check, which opens no other", async () => {
+    await withWorld([ada], {}, async (other) => {
+      const { services } = other.server;
+      const ours = services.secrets;
+      services.secrets = createSecretBox([Buffer.alloc(32, 9)]);
+      expect((await other.signIn("ada", "ada's password")).status).toBe(503);
+      expect(other.directory.connections).toBe(0);
+      const { settings, id, revision } = other.provider;
+      const ask = (more: FormValue) =>
+        other.admin.ok(signInProviderRoutes.check, {
+          body: { type: "ldap", settings: { ...settings, ...more }, saved: { id, revision } },
+        });
+      expect(await ask({})).toEqual({
+        ok: false,
+        problem: expect.stringMatching(/cannot be read with this server's secret key/),
+      });
+      expect(await ask({ bindPassword: SERVICE.password })).toEqual({ ok: true });
+      services.secrets = ours;
+      expect((await other.signIn("ada", "ada's password")).status).toBe(200);
+    });
   });
 });
 

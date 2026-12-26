@@ -1,10 +1,13 @@
 import {
+  addressProblem,
   type BaseMap,
+  invalidRequest,
   type Json,
   NoviError,
   type RouteContract,
   type RouteRequest,
   type RouteResponse,
+  textProblems,
   uploadRoutes,
 } from "@novi/core";
 import type { Context, Hono } from "hono";
@@ -26,6 +29,7 @@ import {
   checkUnusedBody,
   declaredLength,
 } from "./body.ts";
+import { loggedPath } from "./logged-path.ts";
 
 /**
  * Mounting route contracts. A contract from `@novi/core/api` says a
@@ -33,8 +37,10 @@ import {
  * `publicRoute` bind a handler to it. Before the handler runs, the helper
  * enforces its `access` (a route for signed-in people checks the session
  * before reading the body) and parses params, query, and body with the
- * contract's schemas; with `validateResponses` on (tests) it checks the
- * answer too. Public routes take bodies of at most `PUBLIC_BODY_LIMIT_BYTES`.
+ * contract's schemas, refusing first any text Novi's database cannot hold
+ * and any address that is not text (`textProblems` and `addressProblem` in
+ * `@novi/core`): no contract and no route says that of itself. With `validateResponses` on (tests) it checks the answer too.
+ * Public routes take bodies of at most `PUBLIC_BODY_LIMIT_BYTES`.
  */
 
 /** Largest body a public route (signing in, setup, invitations) reads: anyone may send one. */
@@ -123,7 +129,7 @@ function guardedStream(response: Response, c: Context<AppEnv>, services: Service
         } catch (error) {
           services.logger.warn("A streamed answer ended before it was complete.", {
             requestId: c.get("request")?.requestId,
-            path: c.req.path,
+            path: loggedPath(c.req),
             error,
           });
           const outgoing = nodeOutgoing(c.env);
@@ -154,32 +160,19 @@ function nodeOutgoing(env: unknown): { destroy(): void } | null {
   return typeof destroy === "function" ? { destroy: () => destroy.call(outgoing) } : null;
 }
 
-/** Turns zod issues into the `invalid-request` error clients show beside each field. */
-export function invalidRequest(error: z.ZodError, where: string): NoviError {
-  const issues = error.issues.slice(0, 20).map((issue) => ({
-    path: [where, ...issue.path.map(String)].join("."),
-    message: issue.message,
-  }));
-  const first = issues[0];
-  return new NoviError(
-    "invalid-request",
-    first
-      ? `The request is not valid: ${first.message} (${first.path}).`
-      : "The request is not valid.",
-    { details: { issues: issues as Json } },
-  );
-}
-
 function parse<T extends z.ZodType>(schema: T, value: unknown, where: string): z.output<T> {
+  // Before the schema, whose own refusals can repeat what was sent (a key it does not know).
+  const unstorable = textProblems(value, schema);
+  if (unstorable.length > 0) throw invalidRequest({ issues: unstorable }, where);
   const result = schema.safeParse(value);
   if (!result.success) throw invalidRequest(result.error, where);
   return result.data;
 }
 
 /** The query string as an object: one value as a string, repeated keys as a list. */
-function queryObject(url: string): Record<string, string | string[]> {
+function queryObject(query: URLSearchParams): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
-  for (const [key, value] of new URL(url).searchParams) {
+  for (const [key, value] of query) {
     const existing = out[key];
     out[key] =
       existing === undefined
@@ -260,9 +253,15 @@ async function parseInput<R extends RouteContract>(
   ) {
     await checkUnusedBody(c, limit);
   }
+  // Before any of it is decoded: what bytes that are not text would become was not sent.
+  const url = new URL(c.req.url);
+  const notText = addressProblem(url.pathname, contract.query ? url.search : "", contract.path);
+  if (notText !== null) throw invalidRequest({ issues: [notText] });
   return {
     params: contract.params ? parse(contract.params, c.req.param(), "params") : undefined,
-    query: contract.query ? parse(contract.query, queryObject(c.req.url), "query") : undefined,
+    query: contract.query
+      ? parse(contract.query, queryObject(url.searchParams), "query")
+      : undefined,
     body: contract.body ? parse(contract.body, await readJson(c, limit), "body") : undefined,
   } as RouteRequest<R>;
 }

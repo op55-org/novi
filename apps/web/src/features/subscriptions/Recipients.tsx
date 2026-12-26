@@ -7,7 +7,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiKey, call, useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { Button, Checkbox, DialogError, Field, TextField } from "../../ui/index.ts";
+import { Button, Checkbox, DialogError, Field, SearchField } from "../../ui/index.ts";
 
 type Kind = "people" | "groups";
 interface Props {
@@ -23,11 +23,10 @@ export function Recipients(props: Props) {
     <>
       {props.others ? (
         <Field label={t("People and groups")}>
-          <TextField
-            type="search"
+          <SearchField
             placeholder={t("Start typing a name")}
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onValueChange={setSearch}
             maxLength={255}
           />
         </Field>

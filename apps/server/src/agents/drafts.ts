@@ -13,13 +13,14 @@ import {
   tabSchema,
   visualizationSchema,
 } from "@novi/core";
-import { and, eq, getTableColumns, gt, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, gt, isNull, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
 import { draftCards } from "../content/dashboards.ts";
 import type { QuestionRow } from "../content/items.ts";
 import { listedColumns, visibleItems } from "../content/items.ts";
-import { canSeeQuestion, type WithinChange } from "../content/questions.ts";
+import { canSeeQuestion } from "../content/questions.ts";
+import type { DraftSave } from "../content/save.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
@@ -260,63 +261,50 @@ function openable(userId: string, now: Date) {
 /** That a draft is not done: no save has finished it (`finishDraft`). */
 const notDone = () => isNull(drafts.publishedAt);
 
-/**
- * Finishes a draft with the save `changed` is, inside that save's
- * transaction: an agent's publish of it (`tools/publish-draft.ts`), or its
- * person's save on the page it opened on (`finishedByPage`). The one rule
- * of a draft done, whoever saved it: it is listed no more, opens no more,
- * counts toward no bound, and publishing it again answers with what this
- * save saved. Whether this call finished it: false when a save did first,
- * or `only` does not hold.
- */
+/** Records the save that finished a draft, under the lock taken before the save. */
 export async function finishDraft(
   tx: Executor,
   id: string,
   changed: { id: string; revision: number },
   at: Date,
-  only?: SQL,
-): Promise<boolean> {
-  const finished = await tx
+): Promise<void> {
+  await tx
     .update(drafts)
     .set({ publishedAt: at, publishedId: changed.id, publishedRevision: changed.revision })
-    .where(and(eq(drafts.id, id), notDone(), only))
-    .returning({ id: drafts.id });
-  return finished.length > 0;
+    .where(eq(drafts.id, id));
 }
 
 /**
- * What a save through the page does, in its transaction, for the draft the
- * page opened it from (the save's `draftId`): finishes it, when it is the
- * person's own, of the kind saved, and neither expired nor done. One of
- * theirs that another save already finished as something else (their
- * agent's publish of a new one, or another page's save) is saved once:
- * this save is refused, undone with its transaction, saying so
- * (`draftSavedAlready`); the save that finished it, made again, is taken
- * as before. Any other id changes nothing and the save answers the same,
- * so a save tells nothing of drafts that are not the person's.
+ * Locks the person's draft before touching the content. A second writer
+ * sees the first one's result. Saving that same item again is an ordinary
+ * edit, including its revision check. An id outside this person's drafts
+ * of this kind has exactly the effect of omitting it.
  */
 export function finishedByPage(
   services: Pick<Services, "clock">,
   subject: UserSubject,
   kind: DraftRow["kind"],
   draftId: string | undefined,
-): WithinChange | undefined {
+): DraftSave | undefined {
   if (draftId === undefined) return undefined;
-  return async (tx, changed) => {
+  return async (tx, id) => {
     const now = services.clock.now();
-    const theirs = and(
-      eq(drafts.userId, subject.userId),
-      eq(drafts.kind, kind),
-      gt(drafts.expiresAt, now),
-    );
-    if (await finishDraft(tx, draftId, changed, now, theirs)) return;
-    // Read after the update, which waited for any save finishing it at once to end.
-    const [done] = await tx
-      .select({ publishedId: drafts.publishedId })
+    const [row] = await tx
+      .select({ publishedAt: drafts.publishedAt, publishedId: drafts.publishedId })
       .from(drafts)
-      .where(and(eq(drafts.id, draftId), theirs, isNotNull(drafts.publishedAt)));
-    if (!done?.publishedId || done.publishedId === changed.id) return;
-    throw await draftSavedAlready(tx, subject, kind, done.publishedId);
+      .where(
+        and(
+          eq(drafts.id, draftId),
+          eq(drafts.userId, subject.userId),
+          eq(drafts.kind, kind),
+          gt(drafts.expiresAt, now),
+        ),
+      )
+      .for("update");
+    if (!row) return;
+    if (row.publishedAt === null) return (tx, changed) => finishDraft(tx, draftId, changed, now);
+    if (row.publishedId && row.publishedId !== id)
+      throw await draftSavedAlready(tx, subject, kind, row.publishedId);
   };
 }
 
@@ -474,7 +462,7 @@ export async function discardDraft(
   if (gone.length === 0) throw noDraft();
 }
 
-/** The draft one token made for its person, locked for the rest of the transaction when `tx` is one. */
+/** The draft one token made for its person, read before preparing its publication. */
 export async function ownDraft(
   executor: Executor,
   who: { userId: string; tokenId: string },

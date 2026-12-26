@@ -14,9 +14,10 @@
          for the app to give the libraries that add <style> elements
          (ui/styleNonce.ts). On no other tag: scripts take none. -->
     <meta name="novi-style-nonce" nonce="NOVI_STYLE_NONCE" />
-    <!-- Applies the chosen theme before the first paint. A file, not inline:
+    <!-- Applies the chosen theme before the first paint, and asks who is
+         signed in while the app's code is on its way. A file, not inline:
          the content security policy forbids inline scripts. -->
-    <script src="/theme.js"></script>
+    <script src="/first.js"></script>
   </head>
   <body>
     <div id="root"></div>

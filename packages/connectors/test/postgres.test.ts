@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { type FormValue, valueAt } from "@novi/core";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   BATCH_BYTES,
   type Connection,
@@ -25,6 +25,7 @@ import {
 } from "./engines/postgres.ts";
 import { contextFor } from "./support/languages.ts";
 import { holdingRelay, watchOverlaps } from "./support/pg-statements.ts";
+import { startPglite } from "./support/pglite.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
@@ -229,6 +230,42 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
       }
     });
 
+    it("names the setting to raise when every connection stays in use", async () => {
+      const pool = new WirePool(
+        readServerSettings({ ...fixture.settings(), maxConnections: 1 }, { port: 5432 }),
+        contextFor("postgres"),
+        POSTGRES_WIRE,
+      );
+      let take = () => {};
+      const taken = new Promise<void>((resolve) => {
+        take = resolve;
+      });
+      let free = () => {};
+      const freed = new Promise<void>((resolve) => {
+        free = resolve;
+      });
+      const first = pool.session(60_000, () => {
+        take();
+        return freed;
+      });
+      try {
+        await taken;
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const refused = expect(pool.session(60_000, async () => {})).rejects.toMatchObject({
+          code: "datasource-unavailable",
+          message: expect.stringContaining("raise “Connections at most”"),
+        });
+        // Longer than the pool lets anything but a run wait.
+        await vi.advanceTimersByTimeAsync(60_000);
+        await refused;
+      } finally {
+        vi.useRealTimers();
+        free();
+        await first;
+        await pool.close();
+      }
+    });
+
     it("reuses the connection after a long error and keeps its SQLSTATE", async () => {
       const pid = await value("SELECT pg_backend_pid()");
       await expect(value("SELECT repeat('x',100000)::int")).rejects.toMatchObject({
@@ -304,6 +341,24 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
         3.4028234663852886e38,
       );
       expect(await value("SELECT CAST(0.1 AS double precision)")).toBe(0.1);
+    });
+
+    it("gives a numeric no double holds as missing, and says so", async () => {
+      const handle = await connection.run(
+        {
+          kind: "sql",
+          text: "SELECT given.n::numeric AS n FROM (VALUES (1, '1e999'), (2, '-1e999'), (3, '1.5')) AS given (id, n) ORDER BY id",
+          params: [],
+        },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
+      );
+      const [column] = (await collect(handle, limits)).columns;
+      expect(column).toMatchObject({
+        baseType: "decimal",
+        data: [null, null, 1.5],
+        nonFinite: true,
+      });
+      expect(column?.lossy).toBeUndefined();
     });
 
     it("takes errors from the protocol only, never from the data", async () => {
@@ -521,10 +576,105 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
   });
 }
 
+/**
+ * Partitioned tables, whose main time and rows are in their partitions'
+ * statistics: a month's partitions, one of them partitioned again, and one
+ * never counted.
+ */
+const PARTITIONED = `
+CREATE SCHEMA parts;
+CREATE TABLE parts.events (id integer, at timestamptz, kind text) PARTITION BY RANGE (at);
+CREATE TABLE parts.events_1 PARTITION OF parts.events
+  FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');
+CREATE TABLE parts.events_2 PARTITION OF parts.events
+  FOR VALUES FROM ('2026-02-01') TO ('2026-03-01') PARTITION BY LIST (kind);
+CREATE TABLE parts.events_2_view PARTITION OF parts.events_2 FOR VALUES IN ('view');
+CREATE TABLE parts.events_3 PARTITION OF parts.events
+  FOR VALUES FROM ('2026-03-01') TO ('2026-04-01');
+INSERT INTO parts.events SELECT g, '2026-01-10', 'view' FROM generate_series(1, 300) AS g;
+INSERT INTO parts.events SELECT g, '2026-02-10', 'view' FROM generate_series(1, 200) AS g;
+ANALYZE parts.events_1;
+ANALYZE parts.events_2_view;
+CREATE TABLE parts.uncounted (id integer, day date) PARTITION BY RANGE (day);
+CREATE TABLE parts.uncounted_1 PARTITION OF parts.uncounted
+  FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');
+CREATE TABLE parts.by_place (id integer, place text) PARTITION BY LIST (place);
+CREATE TABLE parts.by_month (id integer, at timestamp)
+  PARTITION BY RANGE (date_trunc('month', at));
+CREATE TABLE parts.plain (id integer, at timestamptz);
+`;
+
+/** What the driver lists of `PARTITIONED`, made on a database `open` gives. */
+function describePartitions(
+  name: string,
+  open: () => Promise<{ config: FormValue; stop: () => Promise<void> }>,
+): void {
+  it(`reports a partitioned table's time and rows from its catalog, on ${name}`, async () => {
+    const { config, stop } = await open();
+    try {
+      const connection = await postgresDriver().connect(config, contextFor("postgres"));
+      try {
+        const tables = [];
+        for await (const page of connection.introspect({ schemas: ["parts"] })) {
+          tables.push(...page);
+        }
+        expect(
+          Object.fromEntries(
+            tables.map((table) => [
+              table.name,
+              { by: table.partitionKey, time: table.mainTime, rows: table.rowEstimate },
+            ]),
+          ),
+        ).toEqual({
+          // Its partitions' rows together, one of them a level down; the one never counted is left out.
+          events: { by: ["at"], time: "at", rows: 500 },
+          uncounted: { by: ["day"], time: "day", rows: null },
+          by_place: { by: ["place"], time: null, rows: null },
+          // A key that is an expression names no column.
+          by_month: { by: [], time: null, rows: null },
+          plain: { by: [], time: null, rows: null },
+        });
+      } finally {
+        await connection.close();
+      }
+    } finally {
+      await stop();
+    }
+  }, 60_000);
+}
+
+describePartitions("PostgreSQL", async () => {
+  const { port, child } = await startPglite(PARTITIONED);
+  return {
+    config: settings(port),
+    stop: async () => {
+      child.kill("SIGTERM");
+    },
+  };
+});
+
 describeSpecifics("PostgreSQL", pgliteFixture, false);
 if (provided.url !== null) {
   const url = provided.url;
   describeSpecifics("PostgreSQL server", () => serverFixture(url), true);
+
+  describePartitions("a PostgreSQL server", async () => {
+    // Beside the fixture's own tables, in the database made for them.
+    const fixture = await serverFixture(url);
+    const reads = fixture.settings();
+    const address = new URL(url);
+    address.pathname = `/${String(reads.database)}`;
+    const owner = new pg.Client({ connectionString: address.toString() });
+    await owner.connect();
+    try {
+      await owner.query(PARTITIONED);
+      await owner.query(`GRANT USAGE ON SCHEMA parts TO "${String(reads.user)}"`);
+      await owner.query(`GRANT SELECT ON ALL TABLES IN SCHEMA parts TO "${String(reads.user)}"`);
+    } finally {
+      await owner.end();
+    }
+    return { config: reads, stop: () => fixture.stop() };
+  });
 
   describe("PostgreSQL server, a statement past what it gives one", { timeout: 60_000 }, () => {
     it("is declared a statement past its resources, with the server's own words in its details", async () => {

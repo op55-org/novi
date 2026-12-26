@@ -1,5 +1,5 @@
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
-import type { NativeSyntax, TableSummary } from "@novi/core";
+import { type NativeSyntax, storedName, type TableSummary } from "@novi/core";
 import { sqlCompletion } from "@novi/query";
 import type { SqlCatalog } from "./source.ts";
 import { nameInSql, tableInSql } from "./syntax.ts";
@@ -24,13 +24,16 @@ const tableOption = (table: TableSummary, syntax: NativeSyntax): Completion => (
 /** The completion source of a data source's catalog, for CodeMirror's SQL language data. */
 export function catalogCompletion(catalog: SqlCatalog, syntax: NativeSyntax) {
   const fieldOptions = async (table: TableSummary): Promise<Completion[]> =>
-    (await catalog.fields(table)).map((field) => ({
-      label: field.name,
-      detail: table.name,
-      info: field.displayName === field.name ? undefined : field.displayName,
-      type: "property",
-      apply: nameInSql(field.name, syntax),
-    }));
+    (await catalog.fields(table)).map((field) => {
+      const name = storedName(field);
+      return {
+        label: name,
+        detail: table.name,
+        info: field.displayName === name ? undefined : field.displayName,
+        type: "property",
+        apply: nameInSql(name, syntax),
+      };
+    });
 
   return async (context: CompletionContext): Promise<CompletionResult | null> => {
     const word = context.matchBefore(/[A-Za-z_][\w$]*$/);

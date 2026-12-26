@@ -2,7 +2,7 @@ import "./home.css";
 import { datasourceRoutes, type Item, searchRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactElement, ReactNode } from "react";
-import { apiQuery, useMe } from "../../api/index.ts";
+import { apiQuery, keptRead, useMe } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
@@ -23,12 +23,13 @@ import { collectionParam, itemIcon, itemKind } from "../collections/items.tsx";
 export function HomePage() {
   const me = useMe();
   const recents = useQuery(apiQuery(searchRoutes.recents));
+  const kept = keptRead(recents);
   const firstName = me.user.name.split(/\s+/)[0] ?? me.user.name;
 
   return (
-    <Page title={t("Home")}>
+    <Page title={t("Home")} unread={kept.unread}>
       <PageHeader title={t("Hello, {name}", { name: firstName })} />
-      {recents.isPending ? (
+      {kept.state === "pending" ? (
         <Loading label={t("Loading recent items")}>
           <div className="app-list-skeleton">
             {[48, 36, 42].map((width) => (
@@ -39,14 +40,14 @@ export function HomePage() {
             ))}
           </div>
         </Loading>
-      ) : recents.isError ? (
+      ) : kept.state === "lost" ? (
         <ErrorState
           title={t("Novi could not load what you opened recently")}
-          error={recents.error}
-          onRetry={() => void recents.refetch()}
-          retrying={recents.isRefetching}
+          error={kept.error}
+          onRetry={kept.retry}
+          retrying={kept.retrying}
         />
-      ) : recents.data.items.length === 0 ? (
+      ) : kept.data.items.length === 0 ? (
         <GettingStarted />
       ) : (
         <section className="home__recents" aria-labelledby="home-recents">
@@ -54,7 +55,7 @@ export function HomePage() {
             {t("Recently opened")}
           </h2>
           <LinkList label={t("Recently opened")}>
-            {recents.data.items.map((item) => (
+            {kept.data.items.map((item) => (
               <LinkListItem
                 key={`${item.type}:${item.id}`}
                 link={itemLink(item)}

@@ -315,7 +315,15 @@ it("offers the right kind of SQL name through the editor and its paged catalog",
   }));
   tables.push(
     { ...orders, schema: "orders", name: "items" },
-    { ...customers, schema: "d001", name: "CaseName" },
+    {
+      ...customers,
+      schema: "d001",
+      name: "CaseName",
+      // A replaced file spells one column in other letters than its field.
+      fields: customers.fields.map((field) =>
+        field.name === "country" ? { ...field, storedAs: "Country" } : field,
+      ),
+    },
   );
   const wire = new Wire((call) =>
     call.method === "POST" ? tableFieldsAnswer(tables, call.body) : tableListAnswer(tables, call),
@@ -337,6 +345,8 @@ it("offers the right kind of SQL name through the editor and its paged catalog",
     "only_111_id",
   );
   expect(await offered("select * from D111.ORDERS o where o.")).toContain("only_111_id");
-  expect(await offered("select * from d001.casename x where x.")).toContain("id");
+  const cased = await offered("select * from d001.casename x where x.");
+  expect(cased).toEqual(expect.arrayContaining(["id", "Country"]));
+  expect(cased).not.toContain("country");
   expect(await offered("select * from orders o where o.")).toEqual([]);
 });

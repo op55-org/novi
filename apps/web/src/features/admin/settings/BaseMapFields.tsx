@@ -56,7 +56,9 @@ export function BaseMapFields({
   const set = (changes: Partial<MapDraft["source"]>) =>
     change({ ...draft, source: { ...source, ...changes } });
   const original = useRef("");
-  const cancelEdit = (value: string, write: (text: string) => void) => ({
+  const edit = (value: string, write: (text: string) => void) => ({
+    value,
+    onChange: (event: ChangeEvent<HTMLInputElement>) => write(event.target.value),
     onFocus: () => {
       original.current = value;
     },
@@ -65,11 +67,6 @@ export function BaseMapFields({
       event.preventDefault();
       write(original.current);
     },
-  });
-  const edit = (value: string, write: (text: string) => void) => ({
-    value,
-    onChange: (event: ChangeEvent<HTMLInputElement>) => write(event.target.value),
-    ...cancelEdit(value, write),
   });
   const checked = attempts > 0 && enabled ? baseMapSchema.safeParse(mapOf(draft)) : undefined;
   const issues = checked?.error?.issues ?? [];
@@ -148,9 +145,6 @@ export function BaseMapFields({
               </Field>
               <Field label={t("Deepest zoom")} error={problem("maxZoom")}>
                 <NumberField
-                  {...cancelEdit(String(source.maxZoom ?? ""), (text) =>
-                    set({ maxZoom: text === "" ? undefined : Number(text) }),
-                  )}
                   integer
                   min={0}
                   max={30}

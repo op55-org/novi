@@ -2,18 +2,20 @@ import {
   ADMIN_GROUP_ID,
   authRoutes,
   DEFAULT_ADMISSION,
+  type FormValue,
   meRoutes,
   signInProviderRoutes,
   signInSettingsRoutes,
   userRoutes,
 } from "@novi/core";
 import { sql } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { recoveryLink } from "../src/identity/accounts.ts";
+import { createSecretBox } from "../src/platform/secret-box.ts";
 import { Browser } from "./support/browser.ts";
 import { startTestProvider, type TestPerson } from "./support/oidc-provider.ts";
-import { createTestServer, ORIGIN, type TestClient } from "./support/server.ts";
+import { createTestServer, ORIGIN, TEST_KEY, type TestClient } from "./support/server.ts";
 import { CLIENT_ID, CLIENT_SECRET, person, type SsoWorld, ssoWorld } from "./support/sso.ts";
 
 /**
@@ -482,6 +484,60 @@ describe("requiring single sign-on", () => {
     // Setting a password ended her other sessions; she goes on in the recovered one.
     expect((await ada.call(meRoutes.get, {})).status).toBe(401);
     ada = anyone;
+  });
+
+  it("takes the provider's secret again from who came back so, after the server's key was replaced", async () => {
+    const { services } = required.server;
+    const [id, replaced] = [required.provider.id, createSecretBox([Buffer.alloc(32, 9)])];
+    services.secrets = replaced;
+    const read = await ada.ok(signInProviderRoutes.get, { params: { id } });
+    // Not its value, nor an error: a secret to enter again.
+    expect(read.secrets).toEqual({ clientSecret: { set: true, lost: true } });
+    const start = await new Browser(required.server).fails(authRoutes.startProvider, {
+      params: { id },
+      body: {},
+    });
+    expect(start).toMatchObject({ code: "unavailable" });
+    expect(start.message).toMatch(/is not set up so that Novi can sign people in/);
+
+    const settings = { issuer: required.idp.issuer, clientId: CLIENT_ID };
+    const update = (body: { revision: number; name?: string; settings?: FormValue }) => ({
+      params: { id },
+      body,
+    });
+    const kept = await ada.fails(
+      signInProviderRoutes.update,
+      update({ revision: read.revision, settings }),
+    );
+    expect(kept).toMatchObject({ code: "invalid-request", details: { field: "clientSecret" } });
+    expect(kept.message).toBe(
+      "The saved Client secret cannot be read with this server's secret key. Enter it again, or remove it.",
+    );
+    // What says nothing of the settings needs no secret.
+    const renamed = await ada.ok(
+      signInProviderRoutes.update,
+      update({ revision: read.revision, name: "Acme again" }),
+    );
+    expect(renamed.secrets).toEqual({ clientSecret: { set: true, lost: true } });
+
+    const opened = vi.spyOn(replaced, "open");
+    const whole = { ...settings, clientSecret: CLIENT_SECRET };
+    const stale = await ada.fails(
+      signInProviderRoutes.update,
+      update({ revision: read.revision, settings: whole }),
+    );
+    expect(stale.code).toBe("conflict");
+    expect(opened).not.toHaveBeenCalled();
+    const saved = await ada.ok(
+      signInProviderRoutes.update,
+      update({ revision: renamed.revision, settings: whole }),
+    );
+    expect(saved.secrets).toEqual({ clientSecret: { set: true } });
+    const again = await required.signIn(
+      person("before-at-acme", { email: "before@example.com", email_verified: true }),
+    );
+    expect(again.failed).toBeNull();
+    services.secrets = createSecretBox([Buffer.alloc(32, 9), TEST_KEY]);
   });
 
   it("refuses to turn off or delete the last enabled provider while it is required", async () => {

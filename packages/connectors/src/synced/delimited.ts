@@ -8,6 +8,7 @@ import {
   isNoviError,
   NoviError,
 } from "@novi/core/engine";
+import { jsonRows } from "../drivers/duckdb/text.ts";
 import { allowedName, NAME_MAX } from "./names.ts";
 import type { SyncedColumn } from "./types.ts";
 
@@ -273,19 +274,16 @@ export async function sampleFile({
   maxBytes,
 }: SampleOptions): Promise<FileSample> {
   return read(file, async (db) => {
-    const [sniff] = (
-      await db
-        .runAndReadAll(
-          `select Delimiter,HasHeader from sniff_csv($1,sample_size=1024,compression='none',comment='',quote='"',escape='"',null_padding=true)`,
-          [file],
-        )
-        .catch(async (error) => {
-          // Even when no dialect was detected, report invalid bytes and
-          // unfinished quotes without guessing which separator was used.
-          await recordWidth(file, undefined, false);
-          throw error;
-        })
-    ).getRowsJson();
+    const [sniff] = await jsonRows(
+      db,
+      `select Delimiter,HasHeader from sniff_csv($1,sample_size=1024,compression='none',comment='',quote='"',escape='"',null_padding=true)`,
+      [file],
+    ).catch(async (error) => {
+      // Even when no dialect was detected, report invalid bytes and
+      // unfinished quotes without guessing which separator was used.
+      await recordWidth(file, undefined, false);
+      throw error;
+    });
     const delimiter = sniff?.[0];
     if (delimiter !== "," && delimiter !== ";" && delimiter !== "\t" && delimiter !== "|")
       throw invalid(format);
@@ -296,8 +294,7 @@ export async function sampleFile({
         `A file can have at most ${maxColumns.toLocaleString("en-US")} columns. Remove columns or ask the operator about the column limit.`,
       );
     if (!width) throw invalid(format);
-    const query = async (sql: string) =>
-      (await db.runAndReadAll(sql, [file, delimiter])).getRowsJson();
+    const query = (sql: string) => jsonRows(db, sql, [file, delimiter]);
     const first = (await query(`select * from ${source(width, false)} limit 1`))[0];
     if (!first) throw invalid("This file has no rows. Choose another file.");
     const labels = names(header ? first : first.map(() => null), choices);

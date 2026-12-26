@@ -39,6 +39,7 @@ const CODES = {
   referral: 10,
   confidentiality: 13,
   noSuchObject: 32,
+  invalidCredentials: 49,
   insufficientAccess: 50,
   busy: 51,
   unavailable: 52,
@@ -171,6 +172,8 @@ interface Bound {
   code: number;
   /** Whether it marked the password as one that must be changed before anything else. */
   mustChange: boolean;
+  /** Whether it marked the account as locked, which it says whatever the password. */
+  locked: boolean;
 }
 
 /**
@@ -179,8 +182,8 @@ interface Bound {
  * answer passes over the question, which is not marked critical (RFC 4511,
  * 4.1.11). One that has it says of a password set by someone else, or past
  * its time, that it must be changed: often with success, for a session
- * that may do nothing but change it. Warnings of a password still good are
- * not read.
+ * that may do nothing but change it; and of an account it locked, that it
+ * did. Warnings of a password still good are not read.
  */
 async function bind(client: Client, dn: string, password: string): Promise<Bound> {
   const policy = new PasswordPolicyControl();
@@ -200,6 +203,7 @@ async function bind(client: Client, dn: string, password: string): Promise<Bound
       marked === PasswordPolicyError.PasswordExpired ||
       // Let in this time with a password that has expired, one of a few times it will be.
       grace !== undefined,
+    locked: marked === PasswordPolicyError.AccountLocked,
   };
 }
 
@@ -238,28 +242,37 @@ function notNow(code: number): SignInError | null {
   }
 }
 
-/** What a guess at a person's password came to, by how the directory answered. */
-function judged({ code, mustChange }: Bound): GuessAnswer {
+/**
+ * What a guess at a person's password came to, by how the directory
+ * answered. One result alone says that a password is wrong. Any other is of
+ * something else (a locked account, a rule, a failure, another server), and
+ * so is that one where the directory marks the account as locked. Marked as
+ * expired, the password was looked at and is likely right, but a directory
+ * might say so before it looks. Where it says nothing beside that result,
+ * a locked account and a wrong password are the same answer, and count.
+ */
+function judged({ code, mustChange, locked }: Bound): GuessAnswer {
+  if (locked) return "not-judged";
   if (code === 0) return "right";
-  // Sent elsewhere, or not now: it did not look at the password. One refused as expired was looked
-  // at and is likely right, but a directory might say so before it looks.
-  return mustChange || code === CODES.referral || notNow(code) ? "not-judged" : "wrong";
+  return code === CODES.invalidCredentials && !mustChange ? "wrong" : "not-judged";
 }
 
 /**
- * Whether the directory takes a password as an entry's. Any refusal but
- * its being busy is a no. What became of it is said to `guess` at once,
+ * Tries a password as an entry's, and says what the directory made of it:
+ * only `right` signs anyone in. Throws where it takes no one's now, or
+ * wants this one changed. What became of it is said to `guess` at once,
  * before anything else is asked: a guess the connection broke under is
  * left as one that may have been counted.
  */
-async function takes(
+async function tryPassword(
   client: Client,
   dn: string,
   password: string,
   guess: PendingGuess | null,
-): Promise<boolean> {
+): Promise<GuessAnswer> {
   const bound = await bind(client, dn, password);
-  await guess?.answered(judged(bound));
+  const answer = judged(bound);
+  await guess?.answered(answer);
   if (bound.mustChange) {
     throw new SignInError(
       "change-password",
@@ -269,7 +282,7 @@ async function takes(
   }
   const problem = notNow(bound.code);
   if (problem) throw problem;
-  return bound.code === 0;
+  return answer;
 }
 
 /** Whether text a person typed can be a name: every character is one, and none ends it early. */
@@ -322,12 +335,12 @@ export interface Person {
  *
  * A password the directory wants changed first is `change-password`: right
  * or not far from it, and signing no one in. Nobody, more than one, an
- * entry whose password may not be tried, and a wrong password are all
- * `refused`, and all ask the directory the same:
- * one search and one bind. Where there is no one to try the password on,
- * the bind is to a random name nobody has, with a random password, so no
- * one's failures are counted for it. `said` tells them apart for an
- * administrator's trial alone.
+ * entry whose password may not be tried, one the directory refuses whatever
+ * its password, and a wrong password are all `refused`, and all ask the
+ * directory the same: one search and one bind. Where there is no one to
+ * try the password on, the bind is to a random name nobody has, with a
+ * random password, so no one's failures are counted for it. `said` tells
+ * them apart for an administrator's trial alone.
  */
 export async function authenticate(
   client: Client,
@@ -345,7 +358,7 @@ export async function authenticate(
       : null;
   const guess = person && (await guessAt(person.id ?? person.dn));
   if (person === null || guess === null) {
-    await takes(client, `cn=${random()},${settings.base}`, random(), null);
+    await tryPassword(client, `cn=${random()},${settings.base}`, random(), null);
     throw refused(
       person
         ? "Too many wrong passwords in a row for this person. Wait half an hour."
@@ -354,8 +367,13 @@ export async function authenticate(
           : "One entry must have that name, and none does, or the directory gives too many.",
     );
   }
-  if (!(await takes(client, person.dn, typed.password, guess))) {
-    throw refused("The directory did not take the password.");
+  const answer = await tryPassword(client, person.dn, typed.password, guess);
+  if (answer !== "right") {
+    throw refused(
+      answer === "wrong"
+        ? "The directory did not take the password."
+        : "The directory refused them without judging the password. Their account may be locked there, or kept out by one of its rules.",
+    );
   }
   const { dn, id } = person;
   if (id === null) {

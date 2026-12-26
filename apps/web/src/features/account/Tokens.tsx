@@ -14,8 +14,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Copy, KeyRound, LogIn } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { apiKey, apiQuery, authStatusQuery, call, useMe } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { apiKey, apiQuery, authStatusQuery, call, keptRead, useMe } from "../../api/index.ts";
+import { useSayFailed, useSubmit } from "../../app/saving.tsx";
+import { useUnread } from "../../app/shell/Page.tsx";
 import { formatDate, formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
 import {
@@ -92,6 +93,9 @@ export function RevokeTokensChoice({
  */
 export function Tokens() {
   const list = useQuery(apiQuery(tokenRoutes.list));
+  // A token just made is shown once, in a dialog of this section: it stays through a failed read.
+  const kept = keptRead(list);
+  useUnread(kept.unread);
   const [making, setMaking] = useState(false);
   const [revoking, setRevoking] = useState<AccessToken | null>(null);
   const queryClient = useQueryClient();
@@ -106,7 +110,7 @@ export function Tokens() {
     void navigate({ to: "/account", search: {}, replace: true });
   }, [search.token, list.data, enabled]);
 
-  if (list.isPending) {
+  if (kept.state === "pending") {
     return (
       <section className="account__group" aria-label={t("Tokens")}>
         <Loading label={t("Loading your tokens")}>
@@ -115,22 +119,22 @@ export function Tokens() {
       </section>
     );
   }
-  if (list.isError) {
+  if (kept.state === "lost") {
     return (
       <section className="account__group" aria-label={t("Tokens")}>
         <ErrorState
           size="compact"
           align="start"
           title={t("Novi could not load your tokens")}
-          error={list.error}
-          onRetry={() => void list.refetch()}
-          retrying={list.isRefetching}
+          error={kept.error}
+          onRetry={kept.retry}
+          retrying={kept.retrying}
           headingLevel={2}
         />
       </section>
     );
   }
-  const { policy, tokens } = list.data;
+  const { policy, tokens } = kept.data;
   if (!policy.enabled && tokens.length === 0) return null;
   return (
     <section className="account__group" aria-label={t("Tokens")}>
@@ -187,7 +191,10 @@ export function abilitiesOf(scopes: readonly AgentScope[]): string[] {
   return abilities.length > 0 ? abilities : [t("Reads")];
 }
 
-/** What a token is limited to, by the names the person may still see. */
+/**
+ * What a token is limited to, by the names the person may still see. A
+ * limit to a collection reaches every collection inside it.
+ */
 export function limitsOf(token: AccessToken): string[] {
   const named = (limits: AccessToken["dataSources"]) =>
     (limits ?? []).map((limit) => limit.name ?? t("a data source you no longer see"));
@@ -200,7 +207,7 @@ export function limitsOf(token: AccessToken): string[] {
       : [t("Only {names}", { names: named(token.dataSources).join(", ") })]),
     ...(token.collections === null
       ? []
-      : [t("Only in {names}", { names: collections.join(", ") })]),
+      : [t("Only in {names}, and collections inside", { names: collections.join(", ") })]),
   ];
 }
 
@@ -254,6 +261,9 @@ function lifetimes(policy: TokenPolicy): number[] {
   return [...new Set(days)].filter((day) => day <= policy.tokenMaxDays).sort((a, b) => a - b);
 }
 
+/** The choice of no one data source. Not empty, which a select shows as nothing chosen. */
+const EVERY_SOURCE = "every";
+
 /** The scopes a person chooses among; reading is every token's. */
 const CHOSEN: { scope: AgentScope; label: () => string; needs?: AgentScope; rows?: true }[] = [
   { scope: "data:read", label: () => t("Run queries and see rows"), rows: true },
@@ -286,6 +296,7 @@ function NewTokenDialog({
 }) {
   const toast = useToast();
   const me = useMe();
+  const sayFailed = useSayFailed();
   const make = useSubmit();
   /** Signing in again, whatever the provider's way: one at a time, ended with the dialog. */
   const again = useSubmit();
@@ -298,7 +309,7 @@ function NewTokenDialog({
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [scopes, setScopes] = useState<ReadonlySet<AgentScope>>(new Set());
-  const [sourceId, setSourceId] = useState<string>("");
+  const [sourceId, setSourceId] = useState<string>(EVERY_SOURCE);
   const [oneCollection, setOneCollection] = useState(false);
   const [collectionId, setCollectionId] = useState<string | null>(null);
   const [days, setDays] = useState(policy.tokenDefaultDays);
@@ -312,7 +323,7 @@ function NewTokenDialog({
     setName("");
     setPassword("");
     setScopes(new Set());
-    setSourceId("");
+    setSourceId(EVERY_SOURCE);
     setOneCollection(false);
     setCollectionId(null);
     setDays(policy.tokenDefaultDays);
@@ -359,13 +370,14 @@ function NewTokenDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (make.busy) return;
     setTried(true);
     if (name.trim() === "" || (oneCollection && collectionId === null)) return;
     if (needsPassword && password === "") return;
     const body = {
       name: name.trim(),
       scopes: CHOSEN.map((each) => each.scope).filter((scope) => scopes.has(scope)),
-      dataSourceIds: sourceId === "" ? null : [sourceId],
+      dataSourceIds: sourceId === EVERY_SOURCE ? null : [sourceId],
       collectionIds: oneCollection && collectionId !== null ? [collectionId] : null,
       expiresInDays: days,
       ...(needsPassword ? { password } : {}),
@@ -375,15 +387,20 @@ function NewTokenDialog({
         setMade({ secret: answer.secret, name: answer.token.name });
         onMade();
       },
-      doneAfterLeaving: (answer) => {
-        onMade();
-        toast({
-          tone: "error",
-          title: t("“{name}” was made but not shown", { name: answer.token.name }),
-          description: t("Revoke it and make another."),
-        });
+      left: (end) => {
+        if ("result" in end) {
+          onMade();
+          toast({
+            tone: "error",
+            title: t("“{name}” was made but not shown", { name: end.result.token.name }),
+            description: t("Revoke it and make another."),
+          });
+        } else sayFailed(t("Novi could not make “{name}”", { name: body.name }), end.error);
       },
     });
+    // The field's until it is sent: refused, it is typed again.
+    setPassword("");
+    setTried(false);
   };
 
   /** Signed in again: the form is as they left it, to be sent once more. */
@@ -419,7 +436,7 @@ function NewTokenDialog({
 
   const offered = CHOSEN.filter((each) => policy.results === "rows" || !each.rows);
   const sourceOptions = [
-    { value: "", label: t("Every data source") },
+    { value: EVERY_SOURCE, label: t("Every data source") },
     ...(sources.data?.datasources ?? []).map((source) => ({
       value: source.id,
       label: source.name,
@@ -535,7 +552,7 @@ function NewTokenDialog({
               <Select value={sourceId} onValueChange={setSourceId} options={sourceOptions} />
             </Field>
             <Checkbox checked={oneCollection} onCheckedChange={setOneCollection}>
-              {t("Only one collection, and what it holds")}
+              {t("Only one collection, and those inside it")}
             </Checkbox>
             {oneCollection ? (
               <Field label={t("Collection")} error={collectionError}>

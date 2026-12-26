@@ -1,4 +1,4 @@
-import { authRoutes, type FormValue, meRoutes, signInProviderRoutes } from "@novi/core";
+import { authRoutes, type FormValue, isStorable, meRoutes, signInProviderRoutes } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
@@ -111,8 +111,29 @@ describe("a name typed", () => {
   it.each([
     ["a NUL", "ada\0"],
     ["a NUL and more", "ada\0)(uid=*"],
-    ["a line's end", "a\nda"],
     ["half a character", "ada\ud800"],
+  ])("with %s is refused as the request is read, and nothing is asked", async (_name, name) => {
+    const { id } = world.provider;
+    const body = { name, password: "ada's password" };
+    const typed = await world.admin.fails(
+      authRoutes.signInThrough,
+      { params: { id }, body },
+      "invalid-request",
+    );
+    const tried = await world.admin.fails(
+      signInProviderRoutes.tryHere,
+      { params: { id }, body: { revision: world.provider.revision, ...body } },
+      "invalid-request",
+    );
+    for (const { details } of [typed, tried])
+      expect(details?.issues).toEqual([
+        { path: "body.name", message: expect.stringMatching(/cannot be saved/) },
+      ]);
+    expect(world.directory.connections).toBe(0);
+  });
+
+  it.each([
+    ["a line's end", "a\nda"],
     ["what stands for text not in UTF-8", "ada�"],
   ])("with %s is no one's, and never sent", async (_name, name) => {
     expect(await world.signIn(name, "ada's password")).toMatchObject({ status: 401 });
@@ -198,10 +219,19 @@ describe("a password a directory could take for none", () => {
         "invalid-request",
       );
       expect(JSON.stringify(saved.details)).toContain("bindPassword");
-      const checked = await world.admin.ok(signInProviderRoutes.check, {
-        body: { type: "ldap", settings, saved: { id, revision } },
-      });
-      expect(checked.ok).toBe(false);
+      const check = { body: { type: "ldap", settings, saved: { id, revision } } };
+      if (isStorable(bindPassword ?? "")) {
+        expect((await world.admin.ok(signInProviderRoutes.check, check)).ok).toBe(false);
+      } else {
+        const refused = await world.admin.fails(
+          signInProviderRoutes.check,
+          check,
+          "invalid-request",
+        );
+        expect(refused.details?.issues).toEqual([
+          { path: "body.settings.bindPassword", message: expect.any(String) },
+        ]);
+      }
       // One that is stored already is not tried either.
       const ldap = createLdapProvider();
       expect(
@@ -417,6 +447,81 @@ describe("guessing", () => {
       }
     },
   );
+
+  describe("while the directory refuses someone without judging their password", () => {
+    const refusals: [string, { policy: PasswordPolicy } | { bindCode: number }][] = [
+      ["their account is marked locked", { policy: { error: 1, refuses: true } }],
+      ["their account is marked locked, beside a success", { policy: { error: 1 } }],
+      ["a rule it holds passwords to (19)", { bindCode: 19 }],
+      ["it is not willing (53)", { bindCode: 53 }],
+      ["the operation failed (1)", { bindCode: 1 }],
+      ["something else failed (80)", { bindCode: 80 }],
+    ];
+
+    it.each(refusals)(
+      "counts nothing, says no more than to a wrong password, and lets them in at once afterwards: %s",
+      async (_why, refusal) => {
+        const other = await ldapWorld({ entries: [ada, bo], settings: { wrongPasswords: 1 } });
+        try {
+          const { browser: _wrong, ...wrong } = await other.signIn("bo", "wrong");
+          expect(wrong).toMatchObject({ status: 401, code: "unauthenticated" });
+          if ("policy" in refusal) {
+            other.directory.policies.set(ada.dn.toLowerCase(), refusal.policy);
+          } else other.directory.misbehave = refusal;
+          for (let round = 0; round < 3; round++) {
+            const { browser, ...answer } = await other.signIn("ada", "ada's password");
+            expect(answer).toEqual(wrong);
+            expect(browser.jar.size).toBe(0);
+          }
+          // An administrator who tries hears that it is not the password.
+          expect(await other.try("ada", "ada's password")).toEqual({
+            status: "failed",
+            failure: "refused",
+            problem: null,
+            said: expect.stringMatching(/without judging the password.*locked/),
+          });
+          // Unlocked there, or let in again: the right password signs in at once.
+          other.directory.policies.clear();
+          other.directory.misbehave = {};
+          expect((await other.signIn("ada", "ada's password")).status).toBe(200);
+        } finally {
+          await other.stop();
+        }
+      },
+    );
+
+    it("gives back that guess alone: wrong ones answered before it still count", async () => {
+      const other = await ldapWorld({ entries: [ada], settings: { wrongPasswords: 2 } });
+      try {
+        await other.signIn("ada", "wrong");
+        other.directory.policies.set(ada.dn.toLowerCase(), { error: 1, refuses: true });
+        for (let round = 0; round < 3; round++) await other.signIn("ada", "wrong");
+        other.directory.policies.clear();
+        // Two are let through in all, the one before the lock and one after it.
+        for (let round = 0; round < 3; round++) await other.signIn("ada", "wrong");
+        expect(other.directory.failures.get(ada.dn.toLowerCase())).toBe(2);
+      } finally {
+        await other.stop();
+      }
+    });
+
+    it("counts one it answers as a wrong password, which nothing tells apart from one", async () => {
+      const other = await ldapWorld({ entries: [ada], settings: { wrongPasswords: 1 } });
+      try {
+        // Locked from elsewhere, by a directory that says only that name and password do not match.
+        other.directory.lockAfter = 1;
+        other.directory.failures.set(ada.dn.toLowerCase(), 1);
+        expect((await other.signIn("ada", "ada's password")).status).toBe(401);
+        // Unlocked there, they wait out Novi's half hour.
+        other.directory.failures.clear();
+        expect((await other.signIn("ada", "ada's password")).status).toBe(401);
+        await elapse(other.server, 31 * 60_000);
+        expect((await other.signIn("ada", "ada's password")).status).toBe(200);
+      } finally {
+        await other.stop();
+      }
+    });
+  });
 
   it("counts one the connection broke under: the directory may have", async () => {
     const other = await ldapWorld({ entries: [ada], settings: { wrongPasswords: 1 } });

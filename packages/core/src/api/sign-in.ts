@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { formSpecSchema, formValueSchema } from "../form.ts";
+import { formSpecSchema, formValueSchema, secretStateSchema } from "../form.ts";
 import { idSchema } from "../ids.ts";
 import { defineRoute } from "../route.ts";
 import { hasControlCharacters } from "../sort-key.ts";
@@ -359,8 +359,8 @@ export const signInProviderSchema = z.strictObject({
   registration: registrationSchema,
   /** Its kind's form's value, without the secret ones. */
   settings: formValueSchema,
-  /** Whether each secret setting of its kind's form has a value. */
-  secrets: z.record(z.string(), z.strictObject({ set: z.boolean() })),
+  /** Whether each secret setting of its kind's form has a value, and can be read. */
+  secrets: z.record(z.string(), secretStateSchema),
   admission: admissionSchema,
   /** Each mapping with its group's name; null when the group no longer exists. */
   groupMappings: z.array(groupMappingSchema.extend({ groupName: z.string().nullable() })),

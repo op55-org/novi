@@ -1,6 +1,4 @@
 import type { BaseType, TemporalStorage } from "@novi/core";
-import { SQLITE_FUNCTIONS } from "@novi/core/engine";
-import type { DriverValue } from "../../types.ts";
 
 /**
  * The base type of a SQLite column from its declared type. Dates, times,
@@ -28,24 +26,27 @@ export function sqliteColumnType(declared: string | null | undefined): {
   return { baseType: "decimal", temporalStorage: null };
 }
 
+const INTEGER_NAME = /\b(?:U|TINY|SMALL|MEDIUM|BIG|LONG|HUGE)?INT(?:EGER)?\d*\b/i;
+const NUMBER_NAME = /\b(?:NUMERIC|NUMBER|DECIMAL|DEC|MONEY)\b/i;
+
 /**
- * The base type of an expression column, which SQLite gives no type, from
- * the values in the first rows: integers, numbers, text, or bytes when all
- * agree; `unknown` when they are mixed or all missing.
+ * Whether a declared type says what kind of values its column holds. SQLite
+ * gives a number's affinity to every name it does not know (`UUID`,
+ * `STRING`) and to any with INT in it (`POINT`), and stores text there as
+ * it is. Only a name that is a number's own promises numbers.
  */
-export function inferredType(values: readonly DriverValue[]): BaseType {
-  let type: BaseType | null = null;
-  for (const value of values) {
-    if (value === null) continue;
-    const own = SQLITE_FUNCTIONS.valueType(value);
-    if (type === null) type = own;
-    else if (type !== own) {
-      if ((type === "integer" && own === "float") || (type === "float" && own === "integer")) {
-        type = "float";
-      } else {
-        return "unknown";
-      }
-    }
-  }
-  return type ?? "unknown";
+export function declaresKind(declared: string): boolean {
+  const { baseType } = sqliteColumnType(declared);
+  if (baseType === "unknown") return false;
+  if (baseType === "integer") return INTEGER_NAME.test(declared);
+  if (baseType === "decimal") return NUMBER_NAME.test(declared);
+  return true;
 }
+
+/**
+ * Whether a table's column has a declared type that says nothing of its
+ * values, which SQLite takes for a number's. One with no declared type at
+ * all is of an unknown type, and shows whatever it holds.
+ */
+export const saysNothing = (declared: string): boolean =>
+  sqliteColumnType(declared).baseType !== "unknown" && !declaresKind(declared);

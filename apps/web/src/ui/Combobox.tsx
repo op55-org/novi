@@ -6,6 +6,7 @@ import { Popover as Primitive } from "radix-ui";
 import { type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../i18n/index.ts";
 import { cx } from "./cx.ts";
+import { useEscape } from "./escape.ts";
 import { useFieldControl, useFieldLabel } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
 import { matches, useListNavigation } from "./listbox.ts";
@@ -159,6 +160,11 @@ export function Combobox({
     setSearch(text);
     onSearch?.(text);
   };
+  const change = (next: boolean) => {
+    setOpen(next);
+    if (!next) searchFor("");
+  };
+  const content = useEscape(() => change(false));
   const openWith = (text: string) => {
     searchFor(text);
     setOpen(true);
@@ -172,15 +178,9 @@ export function Combobox({
   }, [open]);
 
   let index = -1;
-  const container = useFloatingContainer();
+  const container = useFloatingContainer(open);
   return (
-    <Primitive.Root
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) searchFor("");
-      }}
-    >
+    <Primitive.Root open={open} onOpenChange={change}>
       {/*
         A select-only combobox (WAI-ARIA APG), as the app's select is: named by
         its label, its value the chosen option's label or the placeholder (its
@@ -226,6 +226,7 @@ export function Combobox({
       </Primitive.Trigger>
       <Primitive.Portal container={container}>
         <Primitive.Content
+          ref={content}
           // Named as its trigger is, so assistive technology says what is being chosen.
           {...naming}
           className="ui-floating ui-combobox__content"

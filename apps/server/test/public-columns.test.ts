@@ -19,6 +19,12 @@ import { documentOf } from "./support/dashboards.ts";
 import { answer, makeLink, refuseRepeatedLink, sharing } from "./support/public-links.ts";
 import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
 
+/** A change of a review that names this column. */
+const showing = (name: string) => ({
+  text: expect.any(String),
+  names: expect.arrayContaining([name]),
+});
+
 describe("a published dashboard built on saved SQL", () => {
   let world: SampleWorld;
   let database: DatabaseSync;
@@ -217,7 +223,7 @@ describe("a published dashboard built on saved SQL", () => {
     const { target } = await publish();
     view("SELECT orders, returns, 'extra' AS internal_note FROM daily");
     const link = await makeLink(world.clients.admin, target);
-    expect(link.preview.changes.join(" ")).toContain("internal_note");
+    expect(link.preview.changes).toContainEqual(showing("internal_note"));
     const visitor = world.server.client();
     const page = await visitor.ok(visitorRoutes.page, {}, link.options);
     expect(await answer(visitor, link, page.publicationId, page.cards[0]?.id ?? "")).toMatchObject({
@@ -286,7 +292,7 @@ describe("a published dashboard built on saved SQL", () => {
       const review = await admin.ok(publicLinkRoutes.preview, {
         body: { ...target, linkId: link.id },
       });
-      expect(review.changes.join(" ")).toContain("internal_note");
+      expect(review.changes).toContainEqual(showing("internal_note"));
       const other = await makeLink(admin, target);
       const next = await visitor.ok(visitorRoutes.page, {}, other.options);
       expect(
@@ -333,7 +339,10 @@ describe("a published dashboard built on saved SQL", () => {
     const duplicate = await admin.ok(publicLinkRoutes.preview, {
       body: { kind: "question", id, linkId: link.id },
     });
-    expect(duplicate.changes.join(" ")).toMatch(/repeats.*units/);
+    expect(duplicate.changes).toContainEqual({
+      text: expect.stringMatching(/repeats$/),
+      names: ["units"],
+    });
     await admin.fails(
       publicLinkRoutes.publish,
       {
@@ -481,7 +490,10 @@ describe("a published dashboard built on saved SQL", () => {
     const review = await admin.ok(publicLinkRoutes.preview, {
       body: { ...target, linkId: link.id },
     });
-    expect(review.changes.join(" ")).toMatch(/Orders.*internal_note/);
+    expect(review.changes).toContainEqual({
+      ...showing("internal_note"),
+      text: expect.stringContaining("Orders"),
+    });
     await admin.ok(publicLinkRoutes.publish, {
       params: { id: link.id },
       body: { target, seal: review.seal, revision: review.revision, linkRevision: 1 },
@@ -535,7 +547,7 @@ describe("a published dashboard built on saved SQL", () => {
     const review = await admin.ok(publicLinkRoutes.preview, {
       body: { ...target, linkId: link.id },
     });
-    expect(review.changes.join(" ")).toContain("orders");
+    expect(review.changes).toContainEqual(showing("orders"));
     await admin.ok(publicLinkRoutes.publish, {
       params: { id: link.id },
       body: { target, seal: review.seal, revision: review.revision, linkRevision: 1 },
@@ -560,6 +572,16 @@ describe("a published dashboard built on saved SQL", () => {
     expect((await admin.ok(questionRoutes.get, { params: { id } })).resultColumns).toEqual([]);
   });
 
+  it("refuses a published report when an edit retires its source name", async () => {
+    const { params, run, revision, guest } = await publish(true);
+    await world.clients.admin.ok(questionRoutes.update, {
+      params,
+      body: { revision, query: world.native("select 0 as private_value") },
+    });
+    await run();
+    expect(await guest()).toBe("This question cannot be shown.");
+  });
+
   it.each(["edited", "trashed", "deleted"])(
     "keeps the published SQL when the source question is %s",
     async (action) => {
@@ -568,7 +590,7 @@ describe("a published dashboard built on saved SQL", () => {
       if (action === "edited") {
         await admin.ok(questionRoutes.update, {
           params,
-          body: { revision, query: world.native("select 0 as private_value") },
+          body: { revision, query: world.native("select 0 as orders") },
         });
         await run();
       } else if (action === "trashed") {

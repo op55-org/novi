@@ -255,6 +255,8 @@ export function redshiftDriver(): Driver {
   return {
     id: "redshift",
     displayName: "Amazon Redshift",
+    // Its suites have run on PostgreSQL with stand-ins for its functions, never on a cluster.
+    experimental: true,
     form: serverForm(FORM_OPTIONS),
     // A cluster, which queues statements past its own slots (WLM).
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,

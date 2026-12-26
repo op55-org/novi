@@ -8,6 +8,7 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { call } from "./api.ts";
 import type { CallArgs } from "./client.ts";
+import { allUnread, type ReadAgain, whyLost } from "./kept-read.ts";
 import { apiKey } from "./queries.ts";
 
 const searchLimit = metadataRoutes.tableList.query?.shape.q.unwrap().maxLength;
@@ -24,6 +25,12 @@ interface ListOptions {
   enabled?: boolean;
   /** Text in the field now. Previous answers are withdrawn on the first keystroke. */
   search?: string;
+  /**
+   * What was read stays when reading it again fails, as a page does
+   * (`keptRead`), and `unread` says so: for a list whose page shows it.
+   * Without it, a part that fails is withdrawn with those after it.
+   */
+  keep?: boolean;
 }
 
 /** Only an explicit Retry may ask for a failed part. */
@@ -42,6 +49,8 @@ export interface ListParts<T, Page = unknown> {
   boundary: PartBoundary | null;
   refetch: () => void;
   refetching: boolean;
+  /** Parts kept on screen could not be read again. */
+  unread: ReadAgain | undefined;
 }
 
 /** One list follows the same cursor and failure rules as each group of a picker. */
@@ -137,10 +146,12 @@ export function useListsParts<R extends RouteContract, T>(
         boundary: null,
         refetch: () => {},
         refetching: false,
+        unread: undefined,
       };
     const answers: RouteResponse<R>[] = [];
     for (const part of parts) {
-      if (part.isError || part.data === undefined) break;
+      if (part.data === undefined) break;
+      if (part.isError && !(options.keep && whyLost(part.error) === undefined)) break;
       answers.push(part.data);
     }
     const items = answers.flatMap(itemsOf);
@@ -176,6 +187,16 @@ export function useListsParts<R extends RouteContract, T>(
             for (const part of parts) void part.refetch({ cancelRefetch: false });
           },
       refetching: parts.some((part) => part.isFetching),
+      unread: allUnread(
+        ...parts.slice(0, answers.length).map((part) =>
+          part.isError
+            ? {
+                retrying: part.isFetching,
+                retry: () => void part.refetch({ cancelRefetch: false }),
+              }
+            : undefined,
+        ),
+      ),
     };
   });
   useEffect(() => {

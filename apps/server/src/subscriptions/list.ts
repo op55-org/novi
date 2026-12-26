@@ -6,13 +6,15 @@ import {
   scheduleSchema,
 } from "@novi/core";
 import { and, desc, eq, or, sql } from "drizzle-orm";
-import { accessFor } from "../access/checker.ts";
+import { type AccessChecker, accessFor } from "../access/checker.ts";
+import { onSteadyAccess } from "../access/steady.ts";
 import { addressed, maySubscribe } from "../access/subscriptions.ts";
 import { judgeRows, listedSource, placeAllows, readsAllow } from "../content/items.ts";
 import { inIds } from "../db/arrays.ts";
 import { after, cursorSeal, judgedPart, type KeyPart } from "../db/pages.ts";
 import {
   dashboards,
+  dashboardTabs,
   deliveries,
   memberships,
   questions,
@@ -40,8 +42,24 @@ const count = sql<number>`(select count(*)::int from ${users} u where u.active a
 ))`;
 
 /** Decide access before paging, then apply the same final query judgment as content lists. */
-export async function listSubscriptions(
+export function listSubscriptions(
   services: Services,
+  subject: UserSubject,
+  all: boolean,
+  query: { limit?: number; cursor?: string },
+  ready: readonly string[],
+) {
+  const checker = accessFor(services, subject);
+  return onSteadyAccess(checker, () => {
+    // Begun again, the person is in the groups they are in then.
+    const now = checker.subject;
+    return listOnce(services, checker, now.type === "user" ? now : subject, all, query, ready);
+  });
+}
+
+async function listOnce(
+  services: Services,
+  checker: AccessChecker,
   subject: UserSubject,
   all: boolean,
   query: { limit?: number; cursor?: string },
@@ -50,7 +68,6 @@ export async function listSubscriptions(
   if (!maySubscribe(subject, all ? "admin" : "list"))
     throw new NoviError("forbidden", "You cannot list subscriptions.");
   const { db, secrets } = services;
-  const checker = accessFor(services, subject);
   const own = eq(s.ownerId, subject.userId);
   const member = addressed(subject);
   const dashboard = await placeAllows(checker, "dashboard", "view");
@@ -68,6 +85,7 @@ export async function listSubscriptions(
         id: s.id,
         revision: s.revision,
         item: targetItem,
+        tab: dashboardTabs.name,
         schedule: sql`${s.spec}->'schedule'`.mapWith((value) => scheduleSchema.parse(value)),
         channel: sql<string>`${s.spec}->>'channel'`,
         owner: { id: users.id, name: users.name },
@@ -80,6 +98,13 @@ export async function listSubscriptions(
       })
       .from(s)
       .innerJoin(users, eq(users.id, s.ownerId))
+      .leftJoin(
+        dashboardTabs,
+        and(
+          eq(dashboardTabs.dashboardId, id),
+          sql`${dashboardTabs.id}=(${s.spec}->>'tabId')::uuid`,
+        ),
+      )
       .leftJoin(
         subscriptionStops,
         and(
@@ -129,6 +154,7 @@ export async function listSubscriptions(
               ...row,
               manage,
               name: item?.name ?? "Unavailable item",
+              tab: item ? row.tab : null,
               editable: manage && !!item && !item.archived,
             };
       });
@@ -155,13 +181,14 @@ export async function listSubscriptions(
   const latest = new Map(receipts.map((r) => [r.id, r]));
   const pauses = await pauseReasons(db, [...managed, ...mine]);
   const subscriptions = page.items.map((row): SubscriptionRow => {
-    const { id, revision, item, name, owner, schedule, manage, editable } = row;
+    const { id, revision, item, name, tab, owner, schedule, manage, editable } = row;
     const receipt = latest.get(id);
     return {
       id,
       revision,
       item,
       name,
+      tab,
       owner,
       schedule,
       manage,

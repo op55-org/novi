@@ -1,4 +1,10 @@
-import { NoviError, type SignInFailure, type TrialAnswer, type TrialProblem } from "@novi/core";
+import {
+  isStorable,
+  NoviError,
+  type SignInFailure,
+  type TrialAnswer,
+  type TrialProblem,
+} from "@novi/core";
 import { and, eq, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
@@ -12,7 +18,7 @@ import type { SignedIn } from "./accounts.ts";
 import { applyPlan, describePlan, planSignIn } from "./admission.ts";
 import { cookieSeconds } from "./cookies.ts";
 import { confirmDeliveryAddress } from "./delivery.ts";
-import type { ExternalIdentity, SignInError } from "./providers.ts";
+import { type ExternalIdentity, SignInError } from "./providers.ts";
 import { createSession } from "./sessions.ts";
 import { type ProviderRow, rulesOf } from "./sign-in-providers.ts";
 import { isWayIn } from "./ways-in.ts";
@@ -22,6 +28,18 @@ import { isWayIn } from "./ways-in.ts";
  * the rules of who gets in, the account, the session, and what the person
  * is told when there is none.
  */
+
+/**
+ * Who a provider said someone is, whatever its shape and kind: every
+ * identity goes through here before anything is done with it. One whose
+ * subject Novi's database cannot hold is not one to look up or keep, and is
+ * refused as any other answer that is malformed. A name or a claim that
+ * cannot be held is passed over where it would be saved (`admission.ts`).
+ */
+export function believable(identity: ExternalIdentity): ExternalIdentity {
+  if (!isStorable(identity.subject)) throw new SignInError("invalid-response", "malformed");
+  return identity;
+}
 
 /** A sign-in its provider's rules refused, and whether the refusal turned on an account found by address. */
 export interface Refused {
@@ -139,10 +157,15 @@ export async function signInThrough(
   }
 }
 
+/** The problems named here (`believable`), for a kind that has no words of its own for them. */
+const PROBLEMS: Readonly<Record<string, string>> = {
+  malformed: "The provider said someone's id is text Novi cannot keep.",
+};
+
 /** A name its kind gave a problem, with the words the kind says it in. */
 const inWords = (services: Services, row: ProviderRow, name: string): TrialProblem => ({
   name,
-  words: services.signIn.kind(row.type)?.problems?.[name] ?? name,
+  words: services.signIn.kind(row.type)?.problems?.[name] ?? PROBLEMS[name] ?? name,
 });
 
 /** What a trial shows of a sign-in the provider, or what it said, failed. */

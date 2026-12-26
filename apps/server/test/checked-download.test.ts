@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname } from "node:path";
@@ -16,6 +16,7 @@ const held = vi.hoisted(() => ({
   path: "",
   file: null as FileHandle | null,
   full: false,
+  failUnlink: false,
   bytes: 0,
   closed: null as Promise<void> | null,
 }));
@@ -23,6 +24,13 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...fs,
+    async unlink(path: Parameters<typeof fs.unlink>[0]) {
+      if (held.failUnlink && path === held.path) {
+        held.failUnlink = false;
+        throw Object.assign(new Error("still open"), { code: "EBUSY" });
+      }
+      return fs.unlink(path);
+    },
     async open(...args: Parameters<typeof fs.open>) {
       const file = await fs.open(...args);
       const path = String(args[0]);
@@ -83,7 +91,14 @@ afterAll(async () => {
   if (!stopped) await world?.stop();
 });
 beforeEach(() => {
-  Object.assign(held, { path: "", file: null, full: false, bytes: 0, closed: null });
+  Object.assign(held, {
+    path: "",
+    file: null,
+    full: false,
+    failUnlink: false,
+    bytes: 0,
+    closed: null,
+  });
 });
 
 const download = (id: string) =>
@@ -120,6 +135,19 @@ it("bounds the sealed bytes, including overhead, before writing or sending the f
     await gone();
   } finally {
     limits.downloadMaxBytes = old;
+  }
+});
+
+it("removes the empty entry after close when the first unlink fails", async () => {
+  held.failUnlink = true;
+  try {
+    const response = await download(small);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: "unavailable" } });
+    expect(held.bytes).toBe(0);
+    await gone();
+  } finally {
+    if (held.path) rmSync(held.path, { force: true });
   }
 });
 

@@ -6,11 +6,13 @@ import {
   attributeValueSchema,
   EVERYONE_GROUP_ID,
   entityNameSchema,
+  isStorable,
   type Json,
   NoviError,
   newId,
   type SignInFailure,
   type TrialDecision,
+  textProblems,
   type UserAttributes,
   userAttributesSchema,
   withoutHiddenCharacters,
@@ -83,11 +85,14 @@ export function holds(value: Json | undefined, wanted: string): boolean {
   return String(value) === wanted;
 }
 
-/** A claim's value as a person's attribute, or null when it cannot be one. */
+/**
+ * A claim's value as a person's attribute, or null when it cannot be one:
+ * text Novi's database cannot hold is none, and no row policy matches it.
+ */
 export function attributeOf(value: Json | undefined): AttributeValue | null {
   if (value === undefined || value === null) return null;
   const parsed = attributeValueSchema.safeParse(value);
-  if (!parsed.success) return null;
+  if (!parsed.success || textProblems(parsed.data).length > 0) return null;
   if (typeof parsed.data === "number" && !Number.isFinite(parsed.data)) return null;
   return parsed.data;
 }
@@ -97,13 +102,13 @@ export function attributeOf(value: Json | undefined): AttributeValue | null {
  * characters a name cannot hold (`core`'s `names.ts`: control characters,
  * the marks that change the direction text is drawn in, which would let a
  * name show as other text, and characters that are not shown), else the
- * address before its `@`.
+ * address before its `@`. A name Novi's database cannot hold is none, as an
+ * attribute's value is (`attributeOf`), not a name made of what is left.
  */
 export function newName(identity: Pick<ExternalIdentity, "name">, email: string): string {
+  const said = identity.name !== null && isStorable(identity.name) ? identity.name : "";
   const parsed = entityNameSchema.safeParse(
-    withoutHiddenCharacters(identity.name ?? "")
-      .replace(/\s+/g, " ")
-      .slice(0, 255),
+    withoutHiddenCharacters(said).replace(/\s+/g, " ").slice(0, 255),
   );
   if (parsed.success) return parsed.data;
   return email.split("@")[0] || email;
@@ -205,11 +210,29 @@ export async function planSignIn(
   const standing = domain === null ? null : addressStanding(rules, domain, identity.emailVerified);
   const verifiedEmail = standing?.verified ? email : null;
 
+  /** The account this very identity signs in to. */
+  const itsAccount = async () => {
+    const [row] = await executor
+      .select({ userId: identities.userId })
+      .from(identities)
+      .where(and(eq(identities.providerId, provider.id), eq(identities.subject, identity.subject)));
+    return row;
+  };
+
   let account: PlannedAccount;
-  const [known] = await executor
-    .select({ userId: identities.userId })
-    .from(identities)
-    .where(and(eq(identities.providerId, provider.id), eq(identities.subject, identity.subject)));
+  let known = await itsAccount();
+  let owner: Account | null = null;
+  if (!known && verifiedEmail !== null) {
+    // Only a verified address finds an account: the account whose address it is, verified too.
+    const [byEmail] = await executor
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.email, verifiedEmail), eq(users.emailVerified, true)));
+    owner = byEmail ? await accountById(executor, byEmail.id, options.lock) : null;
+    // Another first sign-in of this identity, at the same time, may have made or joined that
+    // account since the first read: then it is known, and none of the rules for an address apply.
+    if (owner) known = await itsAccount();
+  }
   if (known) {
     const user = await accountById(executor, known.userId, options.lock);
     if (!user) return refused("expired");
@@ -217,17 +240,9 @@ export async function planSignIn(
     if (!claimHolds) return refused("not-admitted", user);
     account = { kind: "existing", user: ref(user) };
   } else {
-    // Only a verified address finds an account: the account whose address it is, verified too.
-    const [byEmail] =
-      verifiedEmail === null
-        ? []
-        : await executor
-            .select({ id: users.id })
-            .from(users)
-            .where(and(eq(users.email, verifiedEmail), eq(users.emailVerified, true)));
-    const owner = byEmail ? await accountById(executor, byEmail.id, options.lock) : null;
     if (owner) {
-      const byAddress = (failure: SignInFailure) => refused(failure, owner, true);
+      const found = owner;
+      const byAddress = (failure: SignInFailure) => refused(failure, found, true);
       if (standing?.refusal) return byAddress(standing.refusal);
       const [other] = await executor
         .select({ id: identities.id })
