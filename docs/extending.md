@@ -1587,7 +1587,7 @@ covers. What most often needs care:
   must then refuse every value present. Bind the expected kind and identify the source and column
   by compiler indices. Check the engine's own `names` in the compiler
   tests and exercise changed names and kinds in the server's table of
-  paths (`sql-columns-engines.test.ts`).
+  paths (`support/sql-columns.ts`, run by `sql-columns-others.test.ts`).
 - **Time types of hand-written questions** (`nativeTimes`): every
   date-and-time type the driver reports for a column of a statement's
   result, as a pattern of its name, and whether it holds instants or

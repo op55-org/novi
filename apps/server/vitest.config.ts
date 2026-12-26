@@ -5,7 +5,10 @@ const ENGINES = [
   "test/combined-engines.test.ts",
   "test/pivot-engines.test.ts",
   "test/windows-engines.test.ts",
+  "test/sql-columns-changes.test.ts",
   "test/sql-columns-engines.test.ts",
+  "test/sql-columns-files.test.ts",
+  "test/sql-columns-others.test.ts",
 ];
 
 export default defineConfig({
