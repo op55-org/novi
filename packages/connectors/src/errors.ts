@@ -63,7 +63,10 @@ export function databaseDetails(
   const details: Record<string, Json> = {
     databaseMessage: engineText(message, options.secrets, options.bytes),
   };
-  if (options.code !== undefined) details.databaseCode = String(options.code);
+  // The engine's own text too, whatever it calls a code.
+  if (options.code !== undefined) {
+    details.databaseCode = engineText(String(options.code), options.secrets);
+  }
   return details;
 }
 
@@ -114,6 +117,18 @@ export function queryFailed(
     "query-failed",
     "The data source could not run this query. Check the query, or ask someone who can see the database's own error.",
     { details },
+  );
+}
+
+/**
+ * A statement that computed a number past what the data source holds, in the
+ * words the dialects have for it.
+ */
+export function numberOverflow(databaseMessage: string, options: MessageOptions = {}): NoviError {
+  return new NoviError(
+    "query-failed",
+    "A number this question computes is past the largest the database holds. Leave out the largest values, or compute with smaller ones.",
+    { details: databaseDetails(databaseMessage, options) },
   );
 }
 

@@ -89,6 +89,19 @@ describe("lex", () => {
     expect(lex("SELECT /*! 1 */ 2", POSTGRES).executableComment).toBe(false);
   });
 
+  it("ends a raw string at its first quote, where a language has them", () => {
+    const raw = { ...MYSQL, rawStrings: true };
+    const text = "SELECT r'\\'; DROP TABLE t --'";
+    expect(lex(text, raw).statements).toHaveLength(2);
+    expect(lex(text, MYSQL).statements).toHaveLength(1);
+    expect(lex('SELECT R"\\"; SELECT 2', raw).statements).toHaveLength(2);
+    // The string after it is an ordinary one, whose backslash escapes.
+    expect(lex("SELECT r'a''\\'; b'", raw).statements).toHaveLength(1);
+    // A word that ends in r is no prefix.
+    expect(lex("SELECT 1 AS chr'\\'; b'", raw).statements).toHaveLength(1);
+    expect(lex("SELECT r'a", raw).unterminated).toBe(true);
+  });
+
   it("reports unterminated strings and comments", () => {
     expect(lex("SELECT 'abc", SQLITE).unterminated).toBe(true);
     expect(lex("SELECT 1 /* open", SQLITE).unterminated).toBe(true);

@@ -773,6 +773,13 @@ export interface Dialect extends RenderTarget {
   intDivide(dividend: Sql, divisor: Sql): Sql;
   /** A number rounded toward zero to a whole number. */
   truncate(value: Sql): Sql;
+  /**
+   * A double rounded down to a whole number, as a double, where the
+   * engine's `FLOOR` of one gives a whole-number type instead, which a
+   * large double does not fit and arithmetic on would overflow. `FLOOR`
+   * where absent.
+   */
+  floor?: ((value: Sql) => Sql) | undefined;
   /** A number as a whole number of the type the engine's functions take for counts and positions. */
   toInteger(value: Sql): Sql;
   /**

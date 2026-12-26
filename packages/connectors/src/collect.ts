@@ -6,13 +6,13 @@ import {
   type ColumnEncoding,
   clockStart,
   NoviError,
+  plainDecimal,
   RESULT_READERS,
   valueKind,
   zonedParts,
   zonedToEpoch,
 } from "@novi/core";
 import { binaryText, isOversize, valueBytes } from "./batch-bytes.ts";
-import { plainDecimal } from "./keep.ts";
 import type { RunRoom } from "./room.ts";
 import { stoppedError } from "./run-control.ts";
 import type { DriverValue, RunColumn, RunHandle } from "./types.ts";

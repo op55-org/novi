@@ -118,7 +118,9 @@ export type Cancellation = "confirmed" | "disconnect" | "abandon";
  * (`limits.time` false) that cannot confirm a stop settles it, not
  * confirmed, once the run's own time limit with its margin has passed
  * (`RunControl.engineLimit`): the longest Novi would have let the
- * statement run. The run's place is held until then.
+ * statement run. The run's place is held until then. The server writes
+ * `reason` into its log, so it is a sentence of the driver's own for each
+ * cause and never holds what the engine said.
  */
 export type StopOutcome = { confirmed: true } | { confirmed: false; reason: string };
 

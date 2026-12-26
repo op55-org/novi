@@ -1,5 +1,5 @@
 import type { ColumnDecoding } from "@novi/core";
-import { isNoviError } from "@novi/core";
+import { isNoviError, plainDecimal } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { ByteMeter } from "../src/batch-bytes.ts";
 import {
@@ -13,7 +13,6 @@ import {
   type KeptColumn,
   keep,
   keptInstant,
-  plainDecimal,
   type RunColumn,
   type RunEnd,
   type RunHandle,
@@ -129,9 +128,6 @@ describe("keeping an input", () => {
       null,
     ]);
     expect(column.lossy).toBe(true);
-    expect(plainDecimal("-12.500e1")).toBe("-125");
-    expect(plainDecimal("0012.0100")).toBe("12.01");
-    expect(plainDecimal("e5")).toBeUndefined();
   });
 
   it("keeps a decimal of a database's longest at the cost of its length, zeroes inside or not", () => {
