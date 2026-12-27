@@ -14,8 +14,9 @@ import { cellsFor, cutOf, roundWidth } from "../../src/visualizations/density/ce
 import { density } from "../../src/visualizations/density/definition.ts";
 import { levelsOf } from "../../src/visualizations/density/field.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
+import { readDrawing } from "../drawn.ts";
 import { handed } from "../handed.ts";
-import { draw, itemClick, registry, staticContext } from "../helpers.ts";
+import { draw, itemClick, registry, render, staticContext } from "../helpers.ts";
 import { reported } from "../omissions.ts";
 
 describeVisualization(density, {
@@ -85,6 +86,38 @@ describe("cells cut from rows", () => {
       "Items: 2 | Price: 2 – 4 | Rows: 1",
       "Items: 3 | Price: 8 – 10 | Rows: 3",
     ]);
+  });
+
+  it("say edges their format writes alike as they are, under the pointer and in the description", async () => {
+    const bins = (name: string, width: number, semanticType?: "currency") => ({
+      name,
+      displayName: name.toUpperCase(),
+      baseType: "decimal" as const,
+      binning: { width, origin: 0 },
+      ...(semanticType ? { semanticType } : {}),
+    });
+    const result = fixtures.makeResult(
+      [
+        bins("x", 0.001, "currency"),
+        bins("y", 1),
+        { name: "n", baseType: "decimal", kind: "aggregation", additive: true },
+      ],
+      [
+        [0, 0, 3],
+        [0.001, 0, 2],
+        // Written apart, these are written in the format.
+        [0.004, 0, 2.5],
+      ],
+    );
+    const { drawing } = await chart(result);
+    expect(said(drawing).map((text) => text.split(" | ")[0])).toEqual([
+      "X: 0 – 0.001",
+      "X: 0.001 – 0.002",
+      "X: 0.00 – 0.01",
+    ]);
+    const { description } = readDrawing(render(drawing, result));
+    expect(description).toContain("lowest 2 at X 0.001 – 0.002, Y 0 – 1");
+    expect(description).toContain("highest 3 at X 0 – 0.001, Y 0 – 1");
   });
 
   it("add up a measure in decimals where one is chosen", async () => {

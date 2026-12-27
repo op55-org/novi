@@ -42,7 +42,7 @@ import {
   sumDigits,
   writeDigits,
 } from "../../exact.ts";
-import { formatOf, labelOf, valueWriter } from "../../fields.ts";
+import { formatOf, labelOf, mappingsOf, valueWriter } from "../../fields.ts";
 import { columnsOf, countKept, IssueList, type Needed, rowsMeeting } from "../../issues.ts";
 import { recordByName } from "../../records.ts";
 import {
@@ -381,6 +381,37 @@ function range({ from, to }: Span, write: (digits: string) => string): string {
   return low === high ? `${from} – ${to}` : `${low} – ${high}`;
 }
 
+/**
+ * The rules that write a cell's two edges in the description, each a field
+ * of its own there, as its tooltip does (`range`).
+ */
+function edgeRules(
+  { fields, context }: BuildInput<DensitySettings>,
+  column: VizColumn,
+  end: string,
+  spans: readonly Span[],
+): FieldRule[] {
+  const format = formatOf(fields, column.name);
+  const written = amountWriter(fields, column, context);
+  const alike = spans.filter(({ from, to }) => written(from) === written(to));
+  const lows = new Map(alike.map(({ low, from }) => [low, from]));
+  const highs = new Map(alike.map(({ high, to }) => [high, to]));
+  const mapped = (texts: ReadonlyMap<number, string>) =>
+    [...texts].map(([value, text]) => ({ value, text }));
+  return [
+    ...(format === undefined ? [] : [{ match: end, format }]),
+    ...(alike.length === 0
+      ? []
+      : [
+          {
+            match: column.name,
+            mappings: [...mappingsOf(fields, column.name), ...mapped(lows)],
+          },
+          { match: end, mappings: mapped(highs) },
+        ]),
+  ];
+}
+
 /** What contours are of. */
 const smoothedLabel = (input: BuildInput<DensitySettings>, value: VizColumn | undefined): string =>
   wordsOf(input.context)("{name}, smoothed", { name: amountLabel(input, value) });
@@ -609,14 +640,8 @@ function squares(
   return {
     marks,
     rules: [
-      // The description names a cell by its edges, each written in its own field's format.
-      ...[
-        { from: x.name, to: X_END },
-        { from: y.name, to: Y_END },
-      ].flatMap(({ from, to }) => {
-        const format = formatOf(fields, from);
-        return format === undefined ? [] : [{ match: to, format }];
-      }),
+      ...edgeRules(input, x, X_END, across),
+      ...edgeRules(input, y, Y_END, up),
       // The scale's ends and the description write an amount no double holds by its digits.
       ...(value === undefined ? [] : digitRules(value, sums)),
     ],
