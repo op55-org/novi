@@ -55,6 +55,58 @@ jobs:
           engines: true
       - run: pnpm exec vitest run --shard=${{ matrix.part }}/6
 
+  # The engines no test starts itself, on servers of their own.
+  servers:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: MySQL 8.0, mysql: "mysql:8.0.28" }
+          - { name: MySQL 8.4, mysql: "mysql:8.4.13" }
+          - { name: SQL Server 2017, sqlserver: "mcr.microsoft.com/mssql/server:2017-CU31-GDR21-ubuntu-18.04" }
+          - { name: SQL Server 2019, sqlserver: "mcr.microsoft.com/mssql/server:2019-CU32-GDR14-ubuntu-20.04" }
+          - { name: SQL Server 2022, sqlserver: "mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04" }
+          - { name: SQL Server 2025, sqlserver: "mcr.microsoft.com/mssql/server:2025-CU11-GDR1-ubuntu-24.04" }
+    name: ${{ matrix.name }}
+    # One whose image is empty is not started.
+    services:
+      mysql:
+        image: ${{ matrix.mysql }}
+        env:
+          MYSQL_ROOT_PASSWORD: novi-test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping --host 127.0.0.1 --password=novi-test"
+          --health-interval 5s --health-timeout 5s --health-retries 60
+      sqlserver:
+        image: ${{ matrix.sqlserver }}
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_PID: Developer
+          MSSQL_SA_PASSWORD: Novi-test-1
+        ports: ["1433:1433"]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/setup
+      - if: matrix.mysql
+        run: echo "NOVI_TEST_MYSQL_URL=mysql://root:novi-test@127.0.0.1:3306" >> "$GITHUB_ENV"
+      - if: matrix.sqlserver
+        run: |
+          # Its image has no health check: ask until it answers, two minutes at most.
+          for _ in $(seq 60); do
+            if docker exec "$SERVER" bash -c '"$(ls -d /opt/mssql-tools*/bin/sqlcmd | tail -1)" -C -b -l 2 -S 127.0.0.1 -U sa -P "$MSSQL_SA_PASSWORD" -Q "CREATE DATABASE novi_test; SELECT @@VERSION"'; then break; fi
+            sleep 2
+          done
+          echo "NOVI_TEST_SQLSERVER_URL=mssql://sa:Novi-test-1@127.0.0.1:1433/novi_test?trust=1" >> "$GITHUB_ENV"
+        env:
+          SERVER: ${{ job.services.sqlserver.id }}
+      - run: pnpm exec vitest run --project @novi/sql --project @novi/connectors
+      - if: ${{ matrix.sqlserver && !cancelled() }}
+        run: pnpm --filter @novi/server exec vitest run test/sqlserver.live.test.ts
+
   walkthroughs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-24.04
