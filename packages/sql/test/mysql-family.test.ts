@@ -587,8 +587,7 @@ forEachDialect(
       it("writes a summary", () => {
         const compiled = compile(resolve(summary("mysql", "shop"), metadata), mysql, WRITTEN);
         // A named zone converts only within the server's range; outside it, missing.
-        const convertible = (value: string) =>
-          `(FROM_UNIXTIME(NULLIF(UNIX_TIMESTAMP(FROM_UNIXTIME(NULLIF(UNIX_TIMESTAMP(${value}), 0)) + INTERVAL '3:14:08' HOUR_SECOND), 0)) - INTERVAL '3:14:08' HOUR_SECOND)`;
+        const convertible = (value: string) => `FROM_UNIXTIME(NULLIF(UNIX_TIMESTAMP(${value}), 0))`;
         // A date that names no day is missing, read and filtered alike.
         const month = `CAST(DATE_FORMAT(CONVERT_TZ(${convertible(dated("t0.`created_at`"))}, '+00:00', ?), '%Y-%m-01') AS DATETIME(6))`;
         // Text by code point, whatever the column's collation.
