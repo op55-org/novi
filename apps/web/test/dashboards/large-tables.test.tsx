@@ -339,6 +339,7 @@ describe("a dashboard card's table the row limit cut", () => {
     const grid = within(dialog).getByRole("grid");
     grid.focus();
     fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowUp" });
     const notice = await within(dialog).findByText("These rows are out of date.", {
       selector: ".hg-status-text",
     });
@@ -383,6 +384,7 @@ describe("a dashboard card's table the row limit cut", () => {
     const grid = within(dialog).getByRole("grid");
     grid.focus();
     fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowUp" });
     const large = /^Showing the first 2,000 rows\. This pivot is too large for the database\./;
     await within(dialog).findByText(large, { selector: ".viz__notice" });
     await waitFor(() => {

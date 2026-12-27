@@ -139,7 +139,8 @@ describe("a pivot the row limit cut", () => {
       for (const key of keys) fireEvent.keyDown(grid, key);
     };
     const toTheTop = () => go({ key: "Home", ctrlKey: true }, { key: "ArrowDown" });
-    const toTheEnd = () => go({ key: "End", ctrlKey: true });
+    // Past the totals row, which reads none of the rows it stands under, to the last of them.
+    const toTheEnd = () => go({ key: "End", ctrlKey: true }, { key: "ArrowUp" });
     const lost = async () => {
       const notice = await noticeShown();
       expect(notice.words).toBe("These rows are out of date.");
@@ -453,6 +454,7 @@ describe("a pivot the row limit cut", () => {
     const grid = within(await answerRegion()).getByRole("grid");
     grid.focus();
     fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowUp" });
     const expired = await noticeShown();
     expect(expired.words).toContain("These rows are out of date.");
     expect(expired.button?.textContent).toBe("Refresh");

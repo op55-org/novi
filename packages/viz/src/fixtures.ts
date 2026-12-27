@@ -988,6 +988,7 @@ export function revenueByMonthSortedByRevenue(): ResultSet {
 
 export {
   type AskedWindow,
+  blockAcross,
   type FixtureRow,
   type FixtureTarget,
   WindowsFixture,
