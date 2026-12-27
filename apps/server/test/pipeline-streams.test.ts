@@ -83,10 +83,10 @@ async function readUntil(
 
 describe("identical statements, with one place per person", () => {
   let world: SampleWorld;
+  // One person's runs are prepared one after another, and one that waits its whole time for that
+  // turn is refused: here each has the usual time, which no line of twenty-five takes.
   beforeAll(async () => {
-    world = await sampleWorld({
-      runLimits: { perUser: 1, queueWaitMs: 300, heartbeatMs: 50, maxWaiters: 25 },
-    });
+    world = await sampleWorld({ runLimits: { perUser: 1, heartbeatMs: 50, maxWaiters: 25 } });
   });
   afterAll(() => world?.stop());
 
@@ -147,7 +147,7 @@ describe("identical statements, with one place per person", () => {
       });
       open.push((await readUntil(response, (events) => events.length > 0)).reader);
     }
-    // A stream's first event can come before its run waits on the statement: one still on its way
+    // A stream's first event comes before its run waits on the statement: one still on its way
     // would be refused in place of the next.
     await waitFor(() => pipeline.executions.waiters === 25);
     expect(pipeline.executions.size).toBe(1);
@@ -159,10 +159,16 @@ describe("identical statements, with one place per person", () => {
     for (const reader of open) await reader.cancel();
     await waitFor(() => pipeline.executions.size === 0);
   });
+});
 
-  it("say in heartbeats whether a run waits for a place or runs", async () => {
-    const pipeline = world.server.services.pipeline;
-    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0);
+describe("a run past its person's one place", () => {
+  let world: SampleWorld;
+  beforeAll(async () => {
+    world = await sampleWorld({ runLimits: { perUser: 1, queueWaitMs: 300, heartbeatMs: 50 } });
+  });
+  afterAll(() => world?.stop());
+
+  it("says in heartbeats that it waits, and the one before it that it runs", async () => {
     const holding = await rawRequest(world.server, world.clients.analyst, runRoutes.adHoc, {
       body: { query: world.native(`${ENDLESS} AND x > 4`) },
     });
