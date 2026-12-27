@@ -5826,12 +5826,11 @@ reasons, is left out of the answer. So is a key a sort names: it orders
 the rows as one without records. If a limit cuts the list of keys before
 the bound the server also seals the place to continue from. A row sort
 keeps this reading and its totals. Each place still binds the full
-order, so changing the order discards places and loaded blocks. Only a
-sort by the key down reads a block of rows ahead. A cell or total sort
-waits for a block of rows to come into view or receive focus, and a
-block across of rows already read does not wait behind it: the grid may
-have more requests than the two statements the model has under way at a
-time. Refresh starts over with the headings and totals.
+order, so changing the order discards places and loaded blocks. A block
+is read once it comes into view or receives focus, never ahead, two at a
+time: a sort by a cell or a total orders the whole input for each block
+of rows, and the grid is told once, for every sort, whether it reads
+ahead. Refresh starts over with the headings and totals.
 
 The grid holds the values. What it has no place for is whether a cell
 stands for one record, which a click opens, and the rows as they were
