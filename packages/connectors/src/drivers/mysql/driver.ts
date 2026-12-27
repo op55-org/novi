@@ -19,6 +19,7 @@ export const MYSQL_SERVER: MysqlFamilyServer = {
   timeLimit: (ms) => ["max_execution_time", Math.max(1, Math.floor(ms))],
   // ER_QUERY_TIMEOUT
   timeoutErrors: [3024],
+  unsignedFlags: false,
   loadZones: "mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -u root -p mysql",
 };
 

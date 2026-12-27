@@ -96,6 +96,11 @@ export interface MysqlFamilyServer {
   minimum: { version: readonly [number, number, number]; because: string } | null;
   /** The session setting that limits a statement's time, and its value for `ms` milliseconds. */
   timeLimit(ms: number): [name: string, value: number];
+  /**
+   * Whether the catalog keeps the one digit of an unsigned `TINYINT(1)`, and so
+   * names its column true or false: MySQL calls it `tinyint unsigned`.
+   */
+  unsignedFlags: boolean;
   /** The error numbers of a statement its time limit stopped. */
   timeoutErrors: readonly number[];
   /** The command an administrator runs to load the named time zones. */
@@ -736,6 +741,7 @@ class MysqlFamilyConnection implements Connection {
       gate.unwatch();
       await finish(connection);
     };
+    const fieldType = (field: MysqlField) => mysqlFieldType(field, this.#server.unsignedFlags);
     try {
       const limit = control.engineLimit();
       deadline = Date.now() + limit;
@@ -761,7 +767,7 @@ class MysqlFamilyConnection implements Connection {
       // in the same read, so what converting a row needs is set as they do.
       const fieldsReady = new Promise<MysqlField[]>((resolve, reject) => {
         command.on("fields", (received: MysqlField[]) => {
-          readings = (received ?? []).map((field) => mysqlFieldType(field).reading);
+          readings = (received ?? []).map((field) => fieldType(field).reading);
           resolve(received ?? []);
         });
         command.on("end", () => resolve([]));
@@ -779,7 +785,7 @@ class MysqlFamilyConnection implements Connection {
       throw control.settle(this.#translate(error));
     }
     const columns: RunColumn[] = fields.map((field, index) => {
-      const type = mysqlFieldType(field);
+      const type = fieldType(field);
       const name = (field as { name?: unknown }).name;
       return {
         name: typeof name === "string" ? name : `column ${index + 1}`,
