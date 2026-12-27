@@ -452,6 +452,11 @@ class MysqlFamilyConnection implements Connection {
     const tls = tlsMessage(error) ?? handshakeMessage(error);
     if (tls !== undefined) return unavailable(tls);
     const code = errorField(error, "code");
+    if (code === "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED") {
+      return new NoviError("datasource-unavailable", KEY_IN_THE_CLEAR, {
+        details: { field: "tls" },
+      });
+    }
     const errno = errorField(error, "errno");
     const message = String(errorField(error, "sqlMessage") ?? messageOf(error));
     if (typeof errno === "number" && this.#server.timeoutErrors.includes(errno)) {
@@ -817,6 +822,16 @@ class MysqlFamilyConnection implements Connection {
     if (killers !== null) await new Promise<void>((resolve) => killers.end(() => resolve()));
   }
 }
+
+/**
+ * Shown where a server asks for the password of an account that signs in with
+ * `caching_sha2_password` (MySQL's own choice for every account since 8.0) or
+ * `sha256_password` over a connection without TLS. The client could ask the
+ * server for a key to encrypt the password with, but anyone on the way could
+ * answer with their own and read it, so it never does.
+ */
+const KEY_IN_THE_CLEAR =
+  "This account's password can only be sent over an encrypted connection. Choose “Encrypted, certificate not checked”, which works with the certificate every MySQL server makes for itself, or “Encrypted and verified”.";
 
 /**
  * The message for a failed TLS handshake: `mysql2` puts its own code on

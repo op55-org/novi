@@ -196,11 +196,10 @@ describe("the session", () => {
 
   /**
    * What servers answer to the connection test's probes (`PROBES`):
-   * MariaDB's as MariaDB 10.6 answered here, MySQL's as its manual gives
-   * them. A probe the server refuses (a function or collation it lacks) is
-   * missing.
+   * MariaDB's as MariaDB 10.6 answered here, MySQL's as 8.4.13 answered. A
+   * probe the server refuses (a function or collation it lacks) is missing.
    */
-  const MYSQL_ANSWER = ["73.2", 0, "2999-01-01 01:00:00"];
+  const MYSQL_ANSWER = ["77.1", 0, "2999-01-01 01:00:00"];
   /** Before 8.0.28, or on a 32-bit server, CONVERT_TZ leaves a time past 2038 as it is. */
   const OLD_MYSQL_ANSWER = ["69.1", 0, "2999-01-01 00:00:00"];
   const MARIADB_ANSWER = ['{"a":1}', 0];

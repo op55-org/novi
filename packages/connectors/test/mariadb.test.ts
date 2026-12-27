@@ -606,6 +606,29 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       }
     });
 
+    it.runIf(target.tls === "require")(
+      "says to choose an encryption where a password would need a key asked for in the clear",
+      async () => {
+        // An account of its own: one that has signed in is let in without the key until the server forgets.
+        const own = await fixture(target, "clear");
+        try {
+          const source = await target
+            .driver()
+            .connect(settings(target, own.database, own.user, { tls: "disable" }), context());
+          await expect(source.test()).rejects.toMatchObject({
+            code: "datasource-unavailable",
+            message: expect.stringMatching(
+              /encrypted connection.*“Encrypted, certificate not checked”/,
+            ),
+            details: { field: "tls" },
+          });
+          await source.close();
+        } finally {
+          await own.drop();
+        }
+      },
+    );
+
     it.runIf(target.ca !== null)(
       "encrypts, and verifies the server against an authority",
       async () => {
