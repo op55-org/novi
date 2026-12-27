@@ -792,6 +792,10 @@ forEachEngine(
       }
     });
 
+    /** `number` times 1 or 1000 as plain digits: SQL Server reads no exponent as a decimal. */
+    const times = (number: string, scale: 1 | 1000): string =>
+      scale === 1 ? number : (Number(number) * scale).toFixed(9);
+
     it("groups seconds and milliseconds of any fraction where a filter finds them", async () => {
       const SECONDS = ["59.9999999", "60", "-0.0000001", "0", "1700000000.9999997", "119.99999951"];
       for (const [type, storage, scale] of [
@@ -813,7 +817,7 @@ forEachEngine(
           await engine.create(
             "ticks",
             [["at", type]],
-            SECONDS.map((seconds) => [String(Number(seconds) * scale)]),
+            SECONDS.map((seconds) => [times(seconds, scale)]),
           );
           const minute = call("time-bucket", [col("at")], { unit: "minute" });
           const grouped = asked({

@@ -186,6 +186,7 @@ class Reader {
     const [first] = own;
     if (first?.kind === "group") {
       const inner = tight(first.nodes);
+      if (isWord(inner[0], "WITH")) this.broken.push("WITH in a select another reads");
       const alias = nameOf(own[1]) ?? "";
       if (isWord(inner[0], "SELECT")) {
         const columns = this.select(first.nodes, scope, true);

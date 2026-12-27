@@ -9,7 +9,8 @@ import type {
 import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { beforeAll, describe, expect } from "vitest";
-import { compile, type SqlParam } from "../src/index.ts";
+import { compile, raw, render, type Sql, type SqlParam } from "../src/index.ts";
+import { derivedTable } from "../src/native/derived.ts";
 import {
   FLOAT32,
   FLOAT64,
@@ -428,6 +429,20 @@ function nativeQuery(engine: Engine): NativeQuery {
   };
 }
 
+/**
+ * A compiled statement as another select reads it: whole, or, where the
+ * engine's subqueries take no `WITH`, with its parts at the head of the
+ * statement around it, as the compiler writes a SQL question's.
+ */
+function readable(engine: Engine, text: string): { head: string; body: string } {
+  if (!engine.dialect.nativeColumns.plainSubqueries) return { head: "", body: text };
+  const written = (part: Sql) => render(part, engine.dialect).text;
+  const { parts, query } = derivedTable(raw(text), engine.dialect);
+  const head =
+    parts.length === 0 ? "" : `WITH ${parts.map((part) => written(part.sql)).join(", ")} `;
+  return { head, body: written(query) };
+}
+
 /** Runs `stages` over the test table: each row's id and value, and the value's text. */
 async function runStages(
   engine: Engine,
@@ -468,7 +483,8 @@ async function runStages(
   const last = `${prefix}c${compiled.columns.length - 1}`;
   // In the order of the rows' ids where the step has them: an engine need not keep a subquery's order.
   const order = compiled.columns.length > 1 ? ` ORDER BY ${prefix}c0` : "";
-  const text = `SELECT ${last}, ${engine.descriptor.asText(last)} AS shown FROM (${compiled.request.text}) AS typed_vector${order}`;
+  const { head, body } = readable(engine, compiled.request.text);
+  const text = `${head}SELECT ${last}, ${engine.descriptor.asText(last)} AS shown FROM (${body}) AS typed_vector${order}`;
   try {
     const rows = await engine.raw(text, compiled.request.params, compiled.request.kinds);
     return rows.map(([value, written]) => ({ value, text: written }));

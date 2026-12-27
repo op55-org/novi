@@ -92,6 +92,18 @@ async function standIn(): Promise<Session> {
   };
 }
 
+/**
+ * What a statement failed with, as one error: the server may send several
+ * for one statement, which its client gives as an `AggregateError` of no
+ * words. All of their words, and the number of the first.
+ */
+function failure(error: unknown): unknown {
+  if (!(error instanceof AggregateError)) return error;
+  const errors = error.errors as (Error & { number?: number })[];
+  const said = new Error(errors.map((each) => each.message).join(" "), { cause: error });
+  return Object.assign(said, { number: errors[0]?.number });
+}
+
 /** The lengths the driver declares text and bytes with: what is not `max`, and `max`. */
 const MOST = { text: 4_000, bytes: 8_000, max: 65_535 } as const;
 
@@ -162,7 +174,7 @@ async function server(address: string): Promise<Session> {
       const rows: unknown[][] = [];
       let names: string[] = [];
       const request = new Request(text, (error) =>
-        error ? reject(error) : resolve({ rows, names }),
+        error ? reject(failure(error)) : resolve({ rows, names }),
       );
       request.on("columnMetadata", (columns) => {
         names = (columns as { colName: string }[]).map((column) => column.colName);
@@ -210,7 +222,6 @@ const LIVE = ADDRESS !== undefined && ADDRESS !== "";
 async function open(): Promise<Engine> {
   const session = LIVE ? await server(ADDRESS) : await standIn();
   const schema = name(OWN_SCHEMA);
-  const tables = new Set<string>();
   await session.query(`CREATE SCHEMA ${schema}`, []);
   // ISO 8601 with an offset is read by each of its types of time; a column with no zone takes
   // the reading alone.
@@ -224,7 +235,6 @@ async function open(): Promise<Engine> {
     inProcess: !LIVE,
     async create(table, columns, rows) {
       const full = `${schema}.${name(table)}`;
-      tables.add(full);
       declared.set(table, columns);
       await session.query(
         `CREATE TABLE ${full} (${columns.map(([column, type]) => `${name(column)} ${type} NULL`).join(", ")})`,
@@ -261,9 +271,14 @@ async function open(): Promise<Engine> {
     async close() {
       // Each whatever became of the others, and what is left is named.
       const left: string[] = [];
-      for (const removal of LIVE
-        ? [...[...tables].map((table) => `DROP TABLE IF EXISTS ${table}`), `DROP SCHEMA ${schema}`]
-        : []) {
+      // A test may make a table by a statement of its own, so the server says which there are.
+      const made = LIVE
+        ? await session.query("SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID(@p1)", [
+            OWN_SCHEMA,
+          ])
+        : { rows: [] };
+      const tables = made.rows.map(([table]) => `DROP TABLE ${schema}.${name(String(table))}`);
+      for (const removal of LIVE ? [...tables, `DROP SCHEMA ${schema}`] : []) {
         await session.query(removal, []).catch(() => left.push(removal));
       }
       await session.close();

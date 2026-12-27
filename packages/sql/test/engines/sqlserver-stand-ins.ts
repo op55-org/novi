@@ -121,7 +121,11 @@ CREATE FUNCTION tsql_digits(numeric) RETURNS numeric LANGUAGE sql IMMUTABLE AS $
 CREATE FUNCTION tsql_digits(bigint) RETURNS numeric LANGUAGE sql IMMUTABLE AS $$ SELECT $1::numeric $$;
 CREATE FUNCTION tsql_digits(integer) RETURNS numeric LANGUAGE sql IMMUTABLE AS $$ SELECT $1::numeric $$;
 CREATE FUNCTION tsql_digits(smallint) RETURNS numeric LANGUAGE sql IMMUTABLE AS $$ SELECT $1::numeric $$;
-CREATE FUNCTION tsql_digits(text) RETURNS numeric LANGUAGE sql IMMUTABLE AS $$ SELECT $1::numeric $$;
+CREATE FUNCTION tsql_digits(text) RETURNS numeric LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+BEGIN
+  IF $1 ~* 'e' THEN RAISE 'Error converting data type nvarchar to numeric.' USING ERRCODE = '22P02'; END IF;
+  RETURN $1::numeric;
+END $$;
 
 CREATE FUNCTION tsql_dateadd(part text, n bigint, t timestamp) RETURNS timestamp LANGUAGE plpgsql IMMUTABLE STRICT AS $$
 DECLARE result timestamp;
