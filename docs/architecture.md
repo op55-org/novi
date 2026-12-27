@@ -1977,7 +1977,10 @@ MySQL takes the expression a statement groups by in `ORDER BY` only where it
 stands alone and holds no bound value (`only_full_group_by`, error 1055), so
 its dialect writes a grouping's sort key by the output's name, and whether it
 is missing with `ANY_VALUE` (`Dialect.groupingKey`). An index that serves the
-grouping still serves the order. The mode stays on: it refuses a statement
+grouping serves the order too where it is descending, or the column is `NOT
+NULL`: MySQL then leaves the test for missing values out by itself. Ascending
+on a column that may be missing, the groups are sorted once more, so that
+missing ones come last. The mode stays on: it refuses a statement
 that would answer with any row of a group.
 
 **How the SQL compiler keeps the time rules.** A time the compiler
