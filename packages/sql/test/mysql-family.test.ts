@@ -374,7 +374,9 @@ describe("MySQL's text", () => {
     ).toContain(`(t0.\`v\` = ? AND ${text} = ?)`);
     expect(
       where(mysql, "varchar(20) character set latin1 collate latin1_swedish_ci", "="),
-    ).toContain(`(t0.\`v\` = (CONVERT(? USING latin1) COLLATE latin1_swedish_ci) AND ${text} = ?)`);
+    ).toContain(
+      `(t0.\`v\` = (CONVERT(CONVERT(? USING utf8mb4) USING latin1) COLLATE latin1_swedish_ci) AND ${text} = ?)`,
+    );
     expect(where(mysql, "int", "<")).not.toContain("CONVERT");
   });
 });

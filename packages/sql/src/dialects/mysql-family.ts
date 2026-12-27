@@ -147,10 +147,12 @@ const zone = (name: string): Sql => param(name, "zone");
 /** The first instant either product converts with a named zone (`CONVERT_TZ`). */
 const FIRST_CONVERTIBLE = raw("CAST('1970-01-01 00:00:01' AS DATETIME(6))");
 const datetime = (value: Sql): Sql => sql`CAST(${value} AS DATETIME(6))`;
+/** The first instant of year 1 in milliseconds: MySQL gives the zero date for one of year 0. */
+const YEAR_ONE = -62_135_596_800_000;
 const EPOCH = raw("CAST('1970-01-01 00:00:00' AS DATETIME(6))");
 
-const PARTS: Record<Exclude<ClockPart, "dow">, string> = {
-  year: "YEAR",
+/** Every part but the year, which MySQL gives unsigned: a difference below zero would fail. */
+const PARTS: Record<Exclude<ClockPart, "dow" | "year">, string> = {
   quarter: "QUARTER",
   month: "MONTH",
   day: "DAY",
@@ -502,10 +504,12 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     const text = asText(column);
     const [, charset, collation] = found;
     if (charset === undefined || collation === undefined) return { sql: text, column };
+    // Converted from utf8mb4 by the statement: MySQL takes a bound value for one of the
+    // character set around it, and refuses text that set cannot hold.
     const stored = (value: Sql) =>
       charset.toLowerCase() === "utf8mb4"
         ? value
-        : sql`(CONVERT(${value} USING ${raw(charset)}) COLLATE ${raw(collation)})`;
+        : sql`(CONVERT(CONVERT(${value} USING utf8mb4) USING ${raw(charset)}) COLLATE ${raw(collation)})`;
     return {
       sql: text,
       column,
@@ -653,12 +657,12 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
           }
           case "epoch-seconds":
             return {
-              sql: sql`TIMESTAMPADD(MICROSECOND, ROUND(${column} * 1000000), ${EPOCH})`,
+              sql: sql`(CASE WHEN ${column} >= ${raw(String(YEAR_ONE / 1000))} THEN TIMESTAMPADD(MICROSECOND, ROUND(${column} * 1000000), ${EPOCH}) END)`,
               time: "instant",
             };
           case "epoch-ms":
             return {
-              sql: sql`TIMESTAMPADD(MICROSECOND, ROUND(${column} * 1000), ${EPOCH})`,
+              sql: sql`(CASE WHEN ${column} >= ${raw(String(YEAR_ONE))} THEN TIMESTAMPADD(MICROSECOND, ROUND(${column} * 1000), ${EPOCH}) END)`,
               time: "instant",
             };
         }
@@ -708,8 +712,11 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
             );
         }
       },
-      part: (local, part) =>
-        part === "dow" ? sql`(DAYOFWEEK(${local}) - 1)` : sql`${word(PARTS, part)}(${local})`,
+      part: (local, part) => {
+        if (part === "dow") return sql`(DAYOFWEEK(${local}) - 1)`;
+        if (part === "year") return sql`CAST(YEAR(${local}) AS SIGNED)`;
+        return sql`${word(PARTS, part)}(${local})`;
+      },
       addLocal: (local, amount, unit) =>
         sql`DATE_ADD(${local}, INTERVAL ${amount} ${raw(unit === "day" ? "DAY" : "MONTH")})`,
       addMinutes: (instant, minutes) => sql`DATE_ADD(${instant}, INTERVAL ${minutes} MINUTE)`,
