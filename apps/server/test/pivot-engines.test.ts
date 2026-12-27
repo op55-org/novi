@@ -11,10 +11,12 @@ import {
   type Json,
   lit,
   NoviError,
+  PIVOT_KEYS_TOO_LONG,
   type RunEvent,
   runRoutes,
   type StructuredQuery,
   type TableView,
+  VIEW_PIVOT_KEY_TEXT,
   type ViewWindow,
   type ViewWindowAnswer,
 } from "@novi/core";
@@ -397,11 +399,18 @@ async function reading(
     },
   });
   const listed = new Map<string, PivotWindow["across"]>();
-  const page = async (snapshot: string | null, offset: number, limit: number, asked = pivot) => {
-    if (!source.pivot) throw new Error("No pivot");
-    const window = await source.pivot(
+  const rows = new Map<string, Awaited<ReturnType<typeof source.pivotBlock>>["rows"]>();
+  /** A window of rows, or of those it read before under a later block of the keys across. */
+  const page = async (
+    snapshot: string | null,
+    offset: number,
+    limit: number,
+    asked = pivot,
+    across = 0,
+  ) => {
+    const { window, rows: read } = await source.pivotBlock(
       {
-        ...blockAcross(snapshot === null ? null : (listed.get(snapshot) ?? null)),
+        ...blockAcross(snapshot === null ? null : (listed.get(snapshot) ?? null), across),
         query: { version: 1, source: "answer", pivot: asked },
         schemaVersion: source.schema.version,
         revision: 1,
@@ -410,8 +419,10 @@ async function reading(
         limit,
       },
       new AbortController().signal,
+      across > 0 ? rows.get(`${snapshot} ${offset}`) : undefined,
     );
     listed.set(window.snapshot, window.across);
+    rows.set(`${window.snapshot} ${offset}`, read);
     return window;
   };
   return { source, page, parts };
@@ -440,7 +451,7 @@ for (const engine of Object.keys(STORES)) {
         },
       });
       await expect(page(null, 0, 2)).rejects.toBeInstanceOf(PivotHeadingMismatch);
-      expect(parts).toEqual(["across", "totals"]);
+      expect(parts).toEqual(["across", "totals", "pivot"]);
       change = false;
       const next = await page(null, 0, 2);
       expect(next.across).toEqual(["East", "North"]);
@@ -465,6 +476,56 @@ for (const engine of Object.keys(STORES)) {
       expect(bounded).toMatchObject({ acrossCount: 4, truncated: true });
       expect(bounded.columnTotals).toEqual([[1], [null]]);
       expect(bounded.grandTotal).toEqual([8]);
+    });
+
+    it("reads keys past the first block under themselves, for the same rows, and tells a change between two", async () => {
+      const store = storeOf(engine);
+      const keys = [
+        ...Array.from({ length: 70 }, (_, i) => `k${String(i).padStart(3, "0")}`),
+        null,
+      ];
+      // B holds the most under a key of the second block, which orders the rows; A lacks every third.
+      const records = (last: Cell[][] = []): Cell[][] => [
+        ...keys.flatMap((key, i): Cell[][] => [
+          ...(i % 3 ? [["A", key, i] as Cell[]] : []),
+          ["B", key, 1000 + i],
+        ]),
+        ["C", "k001", 7],
+        ...last,
+      ];
+      await store.write("changing", records());
+      const pivot: Pivot = {
+        ...totalled,
+        maxKeys: 100,
+        sort: [{ across: "k068", aggregate: "n", order: "descending" }],
+      };
+      const { page, parts } = await reading(engine, "changing", pivot);
+      const first = await page(null, 0, 3);
+      expect(first.across).toEqual(keys);
+      const second = await page(first.snapshot, 0, 3, pivot, 64);
+      expect(second.rows.map(({ key }) => key[0])).toEqual(["B", "A", "C"]);
+      expect(second.rows.map(({ rowTotals }) => rowTotals)).toEqual(
+        first.rows.map(({ rowTotals }) => rowTotals),
+      );
+      const places = keys.map((_, i) => i).slice(64);
+      expect(second.rows.map(({ cells }) => cells)).toEqual([
+        places.map((i) => [1000 + i]),
+        places.map((i) => (i % 3 ? [i] : null)),
+        places.map(() => null),
+      ]);
+      expect(second.columnTotals).toEqual(places.map((i) => [1000 + i + (i % 3 ? i : 0)]));
+      expect(second.grandTotal).toEqual(first.grandTotal);
+      expect(parts.filter((part) => part !== "across")).toEqual(["totals", "pivot", "cells"]);
+      // As many records as before on each row and in all: one of B's is under a key between two.
+      const moved = records().map((row): Cell[] =>
+        row[0] === "B" && row[1] === "k066" ? ["B", "k066a", row[2] ?? null] : row,
+      );
+      for (const changed of [records([["C", "k002", 1]]), moved]) {
+        await store.write("changing", changed);
+        await expect(page(first.snapshot, 0, 3, pivot, 64)).rejects.toMatchObject({
+          code: "snapshot-expired",
+        });
+      }
     });
 
     it("ends on a narrowed page with a record more than there is room for, and not on a changed amount", async () => {
@@ -645,7 +706,6 @@ describe("the headings' window", () => {
             view: view(maxKeys),
             window: {
               part: "across",
-              keys: [...keys],
               limit: maxKeys - keys.length,
               after,
               skip: 0,
@@ -670,6 +730,24 @@ describe("the headings' window", () => {
     },
   );
 
+  it("is refused, for the page to draw its own rows, where a block of them is too long to travel", async () => {
+    const long = VIEW_PIVOT_KEY_TEXT / 2;
+    const read = async (length: number) => {
+      await storeOf("sqlite").write(
+        "changing",
+        ["a", "b"].map((a) => ["A", a.repeat(length), 1]),
+      );
+      const query = tableOf("sqlite", "changing");
+      const window = { part: "across", limit: 8, after: null, skip: 0 };
+      const body = { query, view: view(8), window, reading: null, fresh: true } as const;
+      return runEvents(admin, runRoutes.queryWindow, { body } as never);
+    };
+    expect(answered(await read(long)).result.rowCount).toBe(2);
+    expect((await read(long + 1)).find((event) => event.type === "error")).toMatchObject({
+      error: { message: PIVOT_KEYS_TOO_LONG, details: { reading: "too-large" } },
+    });
+  });
+
   it("is refused in a pivot's words, and for a reason of its own, where its statement is longer than the database takes", async () => {
     const path = join(dir, "pivots.sqlite");
     const small = await createTestServer({
@@ -691,7 +769,7 @@ describe("the headings' window", () => {
         return error.error;
       };
       const page = { limit: 64, after: null, skip: 0 };
-      const headings: ViewWindow = { ...page, part: "across", keys: [] };
+      const headings: ViewWindow = { ...page, part: "across" };
       expect(await refusal(reader, view(64), headings)).toMatchObject({
         code: "invalid-query",
         message: expect.stringMatching(

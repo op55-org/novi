@@ -298,6 +298,8 @@ export function reading(engine: Engine, question: Question, view: TableView): Re
 
 export interface Window {
   rows: Value[][];
+  /** The columns of its rows. */
+  names: string[];
   more: boolean;
   next: Place | null;
   /** What the window's statement read. */
@@ -389,14 +391,21 @@ export async function runWindow(
   const shown = compiled.columns.flatMap((column, index) =>
     hidden.has(column.name) || extra.has(column.name) ? [] : [index],
   );
-  return { rows: kept.map((row) => shown.map((index) => row[index] ?? null)), more, next, built };
+  return {
+    rows: kept.map((row) => shown.map((index) => row[index] ?? null)),
+    names: shown.map((index) => compiled.columns[index]?.name ?? ""),
+    more,
+    next,
+    built,
+  };
 }
 
-/** The three parts of a pivot, compiled over the same question. */
+/** The parts of a pivot, compiled over the same question: `whole`, with what its reader checks them by. */
 export function pivotWindows(
   engine: Engine,
   question: Question,
   pivot: NonNullable<TableView["pivot"]>,
+  whole = false,
 ) {
   return async (window: ViewWindow, place: Place | null = null) => {
     const built = windowQuery({
@@ -411,9 +420,10 @@ export function pivotWindows(
     if (!built || isViewRefusal(built)) throw new Error("No pivot.");
     // These comparisons cover keys, membership and values. pivot-windows
     // also checks the reconciliation counts and cell states.
-    const extra = new Set<string>([pivotColumns.records, pivotColumns.members]);
-    if (window.part === "pivot") extra.add(pivotColumns.rows);
-    if ("keys" in window && window.keys) {
+    const { records, members, rows, shown, within } = pivotColumns;
+    const extra = new Set<string>(whole ? [] : [records, members, shown, within]);
+    if (!whole && window.part !== "totals") extra.add(rows);
+    if ("keys" in window) {
       for (const i of window.keys.keys())
         for (const j of pivot.aggregates.keys()) extra.add(pivotColumns.several(i, j));
     }
@@ -421,7 +431,7 @@ export function pivotWindows(
       engine,
       question,
       built,
-      window.part === "totals" ? 1 : window.limit,
+      window.part === "totals" ? 1 : window.part === "cells" ? window.rows.length : window.limit,
       place,
       0,
       extra,

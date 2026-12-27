@@ -5,8 +5,8 @@
 // the data source "Shop events", with 12,000 tickets whose ids are past
 // 2^53, and saves in the administrator's own collection "Every event", a
 // question that shows its table whole; "Every ticket", the same of the
-// tickets; "Tickets by subject", a pivot of them; and "Shop floor", a dashboard with a card of
-// "Every event". Prints the data source, the questions and the dashboard
+// tickets; "Tickets by subject" and "Tickets by hundred", pivots of them, the second of 121
+// keys across; and "Shop floor", a dashboard with a card of "Every event". Prints the data source, the questions and the dashboard
 // as `export NAME=value` lines for the steps.
 //
 //   NOVI_SCREENSHOT_EMAIL=... NOVI_SCREENSHOT_PASSWORD=... \
@@ -209,18 +209,30 @@ async function main() {
   const question = await save(QUESTION, {}, {});
   const tickets = await save(TICKETS_QUESTION, {}, {}, TICKETS);
   const column = (name) => ({ type: "column", name });
-  const pivot = await save(
-    "Tickets by subject",
-    {
-      breakouts: ["position", "subject"].map((name) => ({ name, expr: column(name) })),
-      aggregations: [
-        { name: "amount", expr: { type: "call", fn: "sum", args: [column("position")] } },
-      ],
-    },
-    { rows: "position", pivot: "subject", measures: ["amount"], totals: true },
-    TICKETS,
-    "pivot",
-  );
+  /** A pivot of the tickets, each on its own row, by `expr`. */
+  const pivoted = (title, name, expr) =>
+    save(
+      title,
+      {
+        breakouts: [
+          { name: "position", expr: column("position") },
+          { name, expr },
+        ],
+        aggregations: [
+          { name: "amount", expr: { type: "call", fn: "sum", args: [column("position")] } },
+        ],
+      },
+      { rows: "position", pivot: name, measures: ["amount"], totals: true },
+      TICKETS,
+      "pivot",
+    );
+  const pivot = await pivoted("Tickets by subject", "subject", column("subject"));
+  const hundreds = await pivoted("Tickets by hundred", "hundred", {
+    type: "call",
+    fn: "bin",
+    args: [column("position")],
+    options: { width: 100 },
+  });
 
   async function card(name, questionId) {
     let dashboard = find("dashboard", name);
@@ -259,6 +271,7 @@ async function main() {
   const dashboard = await card(DASHBOARD, question.id);
   const board = await card("Tickets", pivot.id);
   console.log(`export LARGE_PIVOT=${pivot.id}`);
+  console.log(`export WIDE_PIVOT=${hundreds.id}`);
   console.log(`export PIVOT_BOARD=${board.id}`);
   console.log(`export LARGE_SOURCE=${source.id}`);
   console.log(`export LARGE_QUESTION=${question.id}`);

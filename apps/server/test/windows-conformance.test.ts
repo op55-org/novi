@@ -12,7 +12,6 @@ import {
   type RunEvent,
   runRoutes,
   type StructuredQuery,
-  VIEW_PIVOT_KEYS,
   type ViewWindowAnswer,
 } from "@novi/core";
 import { sqlite } from "@novi/sql";
@@ -48,7 +47,6 @@ import { ServerStage } from "./support/stage.ts";
  * | Every step grouping by a time's calendar bucket or a number's bin, or naming the zone or week start that shape them | The database groups a table by its columns' values only; buckets and bins are not read in it yet (architecture, "Large tables"). |
  * | Every `insert` step | A database queried where it is keeps no snapshot: a reading of it is at most its cache lifetime, and a window not yet read reads the rows as they are then (architecture, "Large tables"). |
  * | Pivots by several keys down | Only one grouping down is offered. |
- * | Pivots of more than 64 keys across | A view keeps no more (`VIEW_PIVOT_KEYS`). |
  */
 
 /** A fixture without the steps left out (above). */
@@ -61,9 +59,7 @@ function applying(fixture: SourceFixture): SourceFixture {
       if (
         "pivot" in query &&
         query.pivot &&
-        (typeof query.pivot.across !== "string" ||
-          query.pivot.by.length > 1 ||
-          (query.pivot.maxKeys ?? 0) > VIEW_PIVOT_KEYS)
+        (typeof query.pivot.across !== "string" || query.pivot.by.length > 1)
       )
         return false;
       if (query.filter !== undefined) return false;
@@ -203,7 +199,7 @@ describe("Herceg's conformance fixtures against a table that reads on", () => {
       FIXTURES,
     );
     expect(report.failures).toEqual([]);
-    expect(report.checked).toBe(32);
+    expect(report.checked).toBe(33);
   });
 });
 

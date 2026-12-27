@@ -139,7 +139,7 @@ describe("a table's source", () => {
     expect(last.length).toBe(4);
     expect(last.total).toBe(50);
     expect(
-      server.asked.map((ask) => [ask.placeAt, ask.window.part === "totals" ? 0 : ask.window.skip]),
+      server.asked.map((ask) => [ask.placeAt, "skip" in ask.window ? ask.window.skip : 0]),
     ).toEqual([
       [0, 0],
       [7, 0],
@@ -950,7 +950,7 @@ describe("a reading's length", () => {
     const furthest = () =>
       Math.max(
         ...server.asked.map((ask) =>
-          ask.window.part === "totals" ? 0 : ask.placeAt + ask.window.skip + ask.window.limit,
+          "skip" in ask.window ? ask.placeAt + ask.window.skip + ask.window.limit : 0,
         ),
       );
     /** The list stands for the rows a jump reaches past the furthest place, and none of it was refused. */

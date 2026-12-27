@@ -54,7 +54,7 @@ const pivot: TableView = {
     totals: { row: true, columns: true },
   },
 };
-const across: ViewWindow = { part: "across", keys: [], skip: 0, after: null, limit: 8 };
+const across: ViewWindow = { part: "across", skip: 0, after: null, limit: 8 };
 let revision: number;
 let dashboard: number;
 let link: Awaited<ReturnType<typeof makeLink>>;
@@ -216,8 +216,8 @@ async function request(route: Route) {
         route === "keys across"
           ? across
           : route === "pivot totals"
-            ? { part: "totals", keys }
-            : { part: "pivot", keys, skip: 0, after: null, limit: 5 };
+            ? { part: "totals" }
+            : { part: "pivot", keys, last: true, skip: 0, after: null, limit: 5 };
       return analyst.call(runRoutes.questionWindow, {
         params: { id: ids.questions.plainOrders },
         body: {

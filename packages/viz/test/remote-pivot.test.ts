@@ -1,4 +1,9 @@
-import { type ClickedValue, pivotColumns, type ViewWindowAnswer } from "@novi/core";
+import {
+  type ClickedValue,
+  pivotColumns,
+  VIEW_PIVOT_KEY_TEXT,
+  type ViewWindowAnswer,
+} from "@novi/core";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import type { GridPivotSort, PivotWindow } from "herceg/grid/remote";
 import { describe, expect, it, vi } from "vitest";
@@ -490,25 +495,32 @@ describe("what a remote pivot can show", () => {
       message: "Choose 6 values or fewer to read the rest.",
     });
   });
-  it("shows the first 64 keys and totals all 65, even on a row with none of the first 64", async () => {
-    const pair = await models(
-      Array.from({ length: 65 }, (_, i) => ({
-        down: i === 64 ? "B" : "A",
-        across: String(i).padStart(2, "0"),
-        amount: i + 1,
-      })),
-      [amount],
-    );
+  it("shows as many keys as a pivot of the page has columns for, and totals those left out too", async () => {
+    // Two measures and a totals column: 1,024 columns hold 511 keys and it.
+    const keys = Array.from({ length: 513 }, (_, i) => String(i).padStart(3, "0"));
+    const result = makeResult([down, across, amount, { ...amount, name: "tax" }], [], {
+      truncated: true,
+    });
+    const server = new WindowsFixture({
+      columns: result.columns,
+      rows: keys.map((key, i) => ({ down: i > 511 ? "B" : "A", across: key, amount: 1, tax: 2 })),
+    });
+    const { drawing } = await draw("pivot", result, { rows: "down", pivot: "across" });
+    if (drawing.kind !== "pivot") throw new Error("Expected a pivot");
+    const source = tableSource({ columns: result.columns, read: server.read });
+    const model = new ReadingPivotModel({ ...remotePivotModelOptions(drawing, source) });
     try {
-      expect(pair.local.titles).toHaveLength(67);
-      expect(pair.model.notice).toMatch(/64 of 65/);
-      expect(pair.model.notice).toMatch(/Totals include/);
-      const omit = (cols: readonly unknown[]) => cols.filter((_, i) => i !== 65);
-      expect(pair.remote.titles).toEqual(omit(pair.local.titles));
-      expect(pair.remote.rows).toEqual(pair.local.rows.map(omit));
-      expect(pair.remote.totals).toEqual(omit(pair.local.totals ?? []));
+      model.setViewport(1000, 500);
+      await vi.waitFor(() => expect(model.row(0).kind).toBe("row"));
+      expect(model.columnLayout).toHaveLength(1 + 511 * 2 + 2);
+      expect(model.notice).toMatch(/511 of 513/);
+      expect(model.notice).toMatch(/Totals include/);
+      // B has no record under any key shown, and its total.
+      expect(model.textAt(1, 0)).toBe("B");
+      expect(model.textAt(1, 1 + 511 * 2)).toBe("1");
+      expect(model.totalsRow?.textAt(1 + 511 * 2 + 1)).toBe("1,026");
     } finally {
-      pair.close();
+      model.dispose();
     }
   });
   it("uses unformatted digits to distinguish exact numeric keys and clicks each as itself", async () => {
@@ -665,66 +677,284 @@ it("tells several values from custom missing text, a value and an absent cell", 
   }
 });
 
-it("begins once more where amounts first need digits after the totals went without", async () => {
-  const big = "9007199254740993";
-  const { columns } = makeResult([down, across, { ...amount, baseType: "integer" }], []);
-  const server = new WindowsFixture({
-    columns,
-    rows: [
-      { down: "A", across: "East", amount: 1 },
-      { down: "B", across: "East", amount: big },
-      { down: "C", across: "East", amount: `-${big}` },
-    ],
+describe("a pivot read in blocks of its keys across", () => {
+  const key = (i: number) => String(i).padStart(3, "0");
+  const integer: ColumnSpec = { ...amount, baseType: "integer" };
+  /** 150 keys and the missing one, in three blocks. Each row has records under some, one of them twice. */
+  const wide = (): FixtureRow[] =>
+    Array.from({ length: 151 }, (_, i) => (i === 150 ? null : key(i))).flatMap((across, i) =>
+      ["A", "B", "C"].flatMap((down, r) =>
+        i % 3 === (r + 1) % 3
+          ? []
+          : Array(i === 70 ? 2 : 1).fill({ down, across, amount: i + r * 1000 }),
+      ),
+    );
+  const partsOf = (server: WindowsFixture) => server.asked.map((a) => a.window.part);
+
+  it("shows and opens what the pivot made in the page does, under every key, in one order", async () => {
+    for (const sort of [
+      undefined,
+      { across: key(140), aggregate: "amount", order: "descending" },
+    ] as (GridPivotSort | undefined)[]) {
+      const pair = await models(wide(), [integer], undefined, sort ? { cut: 2 } : {});
+      const { model, server } = pair;
+      try {
+        if (sort) await pair.sort(sort);
+        const order = sort ? ["C", "A", "B"] : ["A", "B", "C"];
+        const read = async (at: number) => {
+          const id = model.columnLayout[at]?.id ?? "";
+          model.focusCell(0, id);
+          await vi.waitFor(() => {
+            if (model.status.error) throw model.status.error;
+            expect(model.cellAt(0, id).state).not.toBe("loading");
+          });
+        };
+        for (const at of [1, 70, 130]) await read(at);
+        expect(model.columnLayout.map((c) => c.title)).toEqual(pair.local.titles);
+        expect(order.map((_, row) => model.textAt(row, 0))).toEqual(order);
+        const rows = order.map((name) => ["A", "B", "C"].indexOf(name));
+        for (const [row, from] of rows.entries())
+          for (const at of pair.local.titles.keys()) {
+            expect(model.textAt(row, at), `row ${row} column ${at}`).toBe(
+              pair.local.rows[from]?.[at],
+            );
+            if (sort) continue;
+            const [here = [], there] = pair.clicks(row, at);
+            expect(there, `row ${row} column ${at}`).toEqual(unlisted(here));
+          }
+        expect(model.columnLayout.map((_, i) => model.totalsRow?.textAt(i))).toEqual(
+          pair.local.totals,
+        );
+        // The rows are put in order once. An answer cut short goes on with the rows it lacks.
+        const parts = partsOf(server).slice(partsOf(server).lastIndexOf("totals") + 1);
+        expect(parts).toEqual(
+          sort
+            ? [...Array(4).fill("pivot"), ...Array(4).fill("cells")]
+            : ["pivot", "cells", "cells"],
+        );
+      } finally {
+        pair.close();
+      }
+    }
   });
-  const source = tableSource({
-    columns,
-    read: async (ask) => {
-      const answer = server.answer(ask);
-      // Whole numbers a double holds travel as numbers, a column at a time.
-      answer.result.columns.forEach((column, i) => {
-        const data = answer.result.data[i];
-        if (column.baseType !== "integer" || column.encoding !== "string" || !Array.isArray(data))
-          return;
-        const numbers = data.map((value) => (value === null ? null : Number(value)));
-        if (!numbers.every((value) => value === null || Number.isSafeInteger(value))) return;
-        column.encoding = "f64";
-        answer.result.data[i] = numbers;
-      });
-      return answer;
-    },
-  });
-  const model = new ReadingPivotModel({
-    source,
-    blockSize: 1,
-    settleDelay: 0,
-    query: {
-      pivot: {
-        by: ["down"],
-        across: "across",
-        aggregate: [{ op: "sum", field: "amount", as: "amount" }],
-        totals: true,
+
+  /** The first block of `data`, turned to `then` once its keys are listed, and any other of the same rows. */
+  const opened = async (data: FixtureRow[], spec = integer, then = data) => {
+    const { columns } = makeResult([down, across, spec], []);
+    const server = new WindowsFixture({ columns, rows: data });
+    const source = tableSource({
+      columns,
+      read: async (ask, signal) => {
+        const answer = await server.read(ask, signal);
+        if (ask.window.part === "across") server.rows = then;
+        return answer;
       },
-    },
-  });
-  try {
-    model.setViewport(800, 500);
-    await vi.waitFor(() => expect(model.status.error).toMatchObject({ code: "snapshot-expired" }));
-    source.freshen();
-    model.refresh();
-    const digits = (text: string | undefined) => text?.replace(/\D/g, "");
-    await vi.waitFor(() => {
-      if (model.status.error) throw model.status.error;
-      expect([0, 1, 2].map((row) => digits(model.textAt(row, 1)))).toEqual([
-        "1",
-        "9007199254740993",
-        "9007199254740993",
-      ]);
     });
-    expect(digits(model.totalsRow?.textAt(1))).toBe("1");
-    expect(server.asked.filter((a) => a.window.part === "totals")).toHaveLength(2);
-  } finally {
-    model.dispose();
-  }
+    const request = (across: PivotWindow["across"] | null, offset: number, snapshot = "") => ({
+      ...blockAcross(across, offset),
+      snapshot: across && snapshot,
+      offset: 0,
+      limit: 10,
+      revision: 1,
+      schemaVersion: source.schema.version,
+      query: {
+        version: 1 as const,
+        source: "answer",
+        pivot: {
+          by: ["down"],
+          across: "across",
+          aggregate: [{ op: "sum" as const, field: "amount", as: "amount" }],
+          totals: true,
+          maxKeys: 1000,
+        },
+      },
+    });
+    const signal = new AbortController().signal;
+    const first = await source.pivotBlock(request(null, 0), signal);
+    return {
+      server,
+      first,
+      block: (offset: number, rows: typeof first.rows | undefined = first.rows) =>
+        source.pivotBlock(
+          request(first.window.across, offset, first.window.snapshot),
+          signal,
+          rows,
+        ),
+    };
+  };
+  const change = (
+    data: FixtureRow[],
+    at: (row: FixtureRow) => boolean,
+    to: Partial<FixtureRow>,
+  ) => {
+    const i = data.findIndex(at);
+    return data.map((row, j) => (i === j ? ({ ...row, ...to } as FixtureRow) : row));
+  };
+
+  it.each([
+    [
+      "a record more on a row",
+      (rows: FixtureRow[]) => [...rows, { down: "A", across: "001", amount: 0 }],
+    ],
+    ["a row gone", (rows: FixtureRow[]) => rows.filter((row) => row.down !== "B")],
+    [
+      "a whole amount changed, under a key of the block read before",
+      (rows: FixtureRow[]) => change(rows, (row) => row.across === "001", { amount: 9999 }),
+    ],
+    [
+      "a key of the block replaced by another beside it",
+      (rows: FixtureRow[]) =>
+        rows.map((row) => (row.across === "100" ? { ...row, across: "100a" } : row)),
+    ],
+    [
+      "a key gone and its records under the next",
+      (rows: FixtureRow[]) =>
+        rows.map((row) => (row.across === "100" ? { ...row, across: "101" } : row)),
+    ],
+    [
+      "a record moved from the key before the block to one between them",
+      (rows: FixtureRow[]) =>
+        rows.map((row) => (row.across === "063" ? { ...row, across: "063a" } : row)),
+    ],
+  ])("ends the reading where another block meets %s", async (_, then) => {
+    const { server, block } = await opened(wide());
+    expect((await block(64)).window.rows).toHaveLength(3);
+    server.rows = then(wide());
+    await expect(block(64)).rejects.toMatchObject({ code: "snapshot-expired" });
+  });
+
+  it("ends an opening whose whole amounts changed between the headings' totals and the grand total", async () => {
+    const then = change(wide(), (row) => row.across === "100", { amount: 9999 });
+    await expect(opened(wide(), integer, then)).rejects.toMatchObject({ code: "snapshot-expired" });
+  });
+
+  it("reads a block on where doubles add up otherwise in it, and repeats the rows' first totals", async () => {
+    const { server, first, block } = await opened(wide(), amount);
+    server.rows = change(wide(), (row) => row.across === "001", { amount: 1 + 1e-9 });
+    const { window } = await block(64);
+    expect(window.rows.map((row) => row.rowTotals)).toEqual(
+      first.window.rows.map((row) => row.rowTotals),
+    );
+    expect(window.grandTotal).toEqual(first.window.grandTotal);
+  });
+
+  it("gives digits to the values that need them, first in a later block, and repeats what went without", async () => {
+    const big = "9007199254740993";
+    const data = change(wide(), (row) => row.across === "101" && row.down === "A", { amount: big });
+    const { server, first, block } = await opened(data);
+    // Whole numbers a double holds travel as numbers, a column at a time: the first cells did.
+    expect(first.window.rows.every((row) => row.cellDigits === undefined)).toBe(true);
+    const { window } = await block(64);
+    const at = window.rows.findIndex((row) => row.cellDigits?.[37]);
+    expect(window.rows[at]?.key).toEqual(["A"]);
+    expect(window.rows[at]?.cellDigits?.[37]).toEqual([big]);
+    for (const same of ["grandTotal", "grandTotalDigits"] as const)
+      expect(window[same]).toEqual(first.window[same]);
+    expect(window.rows.map((row) => [row.rowTotals, row.rowTotalsDigits])).toEqual(
+      first.window.rows.map((row) => [row.rowTotals, row.rowTotalsDigits]),
+    );
+    expect(partsOf(server)).toEqual(["across", "totals", "pivot", "cells"]);
+  });
+
+  it("reads rows it cannot name from their place, and refuses a block too large alone", async () => {
+    const { server, first, block } = await opened(wide());
+    const long = "A".repeat(VIEW_PIVOT_KEY_TEXT);
+    const named = { ...first.rows, names: [long, "B", "C"] };
+    expect((await block(64, named)).window.rows).toEqual((await block(64)).window.rows);
+    expect(partsOf(server).slice(3)).toEqual(["pivot", "cells"]);
+    server.cells = 63;
+    await expect(block(64)).rejects.toMatchObject({ code: "window-refused" });
+    server.cells = undefined;
+    expect((await block(64)).window.rows).toHaveLength(3);
+  });
+
+  it("reads rows new to it once for the two blocks in view, and again where the first is dropped", async () => {
+    const data = Array.from({ length: 80 }, (_, r) =>
+      [0, 60, 70, 149].map((i) => ({ down: key(r), across: key(i), amount: r })),
+    ).flat();
+    // Every key is there, on the first row.
+    data.push(...(wide().map((row) => ({ ...row, down: key(0) })) as typeof data));
+    const pair = await models(data, [integer], undefined, { blockSize: 10 });
+    const { model, server } = pair;
+    const windows = (from: number) =>
+      server.asked
+        .slice(from)
+        .map(({ window, placeAt }) => [
+          window.part,
+          placeAt + ("skip" in window ? window.skip : 0),
+        ]);
+    try {
+      const show = async (row: number, column: number) => {
+        await vi.waitFor(() => {
+          if (model.status.error) throw model.status.error;
+          expect(model.cellAt(row, column).state).not.toBe("loading");
+        });
+      };
+      // The columns of two blocks, each 120 pixels wide or so.
+      model.scrollTo({ left: 60 * 120 });
+      await show(0, 62);
+      await show(0, 67);
+      const from = server.asked.length;
+      const release = server.hold();
+      model.scrollTo({ top: 25 * model.rowHeight });
+      await vi.waitFor(() => expect(model.status.loading).toBeGreaterThan(1));
+      release();
+      await show(25, 62);
+      await show(25, 67);
+      const rows = windows(from).filter(([part]) => part === "pivot");
+      expect(new Set(rows.map(String)).size).toBe(rows.length);
+      // The request that reads the rows is dropped as its block leaves the view: another reads them.
+      model.scrollTo({ top: 0, left: 60 * 120 });
+      await show(5, 62);
+      const asked = vi.spyOn(pair.source, "pivotBlock");
+      const go = server.hold();
+      model.scrollTo({ top: 60 * model.rowHeight });
+      await vi.waitFor(() => expect(model.status.loading).toBeGreaterThan(1));
+      model.scrollTo({ left: 148 * 120 });
+      await vi.waitFor(() => expect(asked.mock.calls[0]?.[1].aborted).toBe(true));
+      go();
+      await show(60, 149);
+      model.scrollTo({ left: 100 * 120 });
+      await show(60, 105);
+    } finally {
+      pair.close();
+    }
+  });
+
+  it("reads a block across while rows ahead wait to come into view", async () => {
+    const data = Array.from({ length: 1100 }, (_, r) => ({
+      down: String(r).padStart(4, "0"),
+      across: key(r % 200),
+      amount: r,
+    }));
+    const pair = await models(data, [integer], undefined, {});
+    const { model, server } = pair;
+    try {
+      await pair.sort({ total: "amount", order: "descending" });
+      // A block of rows ahead is wanted under each of the two blocks across in view: neither is read.
+      model.scrollTo({ left: 60 * 120 });
+      await vi.waitFor(() => expect(model.cellAt(0, 67).state).not.toBe("loading"));
+      model.scrollTo({ top: model.rowHeight });
+      await new Promise((done) => setImmediate(done));
+      for (const at of [124, 188]) {
+        model.scrollTo({ left: at * 120 });
+        await vi.waitFor(() => {
+          if (model.status.error) throw model.status.error;
+          expect(model.cellAt(0, at + 6).state).not.toBe("loading");
+        });
+      }
+      // The sort is the dear part: it was done for the rows in view, and for no others.
+      const last = partsOf(server).lastIndexOf("pivot");
+      expect(partsOf(server).filter((part) => part === "pivot")).toHaveLength(3);
+      expect(
+        partsOf(server)
+          .slice(last + 1)
+          .every((part) => part === "cells"),
+      ).toBe(true);
+    } finally {
+      pair.close();
+    }
+  });
 });
 
 /** A pivot's source over the fixture, a row at a time, telling `answered` of each answer before it is read. */
@@ -824,16 +1054,16 @@ describe("the records a pivot's opening counted", () => {
       [record("A", "Xu"), record("B", "West"), record("C", "Yak"), record("D", "Zed")],
       2,
     ],
-  ])("refuses a totals row where %s", async (_, before, after, maxKeys) => {
+  ])("refuses a first page where %s", async (_, before, after, maxKeys) => {
     const { first, server } = opened(before, after, maxKeys);
     await expect(first).rejects.toBeInstanceOf(PivotHeadingMismatch);
-    // The contradiction is the totals' own. No page of rows is asked.
-    expect(server.asked.map((a) => a.window.part)).toEqual(["across", "totals"]);
+    // The page groups the whole answer, so it finds the heading gone though its own row holds none of it.
+    expect(server.asked.map((a) => a.window.part)).toEqual(["across", "totals", "pivot"]);
   });
-  it("refuses a totals row that counts more records under the headings than there are", async () => {
+  it("refuses headings that count more records under the headings than there are", async () => {
     const { page } = reading(initial, (answer, part) => {
-      const at = answer.result.columns.findIndex((c) => c.name === pivotColumns.count(0));
-      if (part === "totals") answer.result.data[at] = [3];
+      const at = answer.result.columns.findIndex((c) => c.name === pivotColumns.members);
+      if (part === "across") answer.result.data[at] = [3];
     });
     await expect(page(null, 0)).rejects.toBeInstanceOf(PivotHeadingMismatch);
   });

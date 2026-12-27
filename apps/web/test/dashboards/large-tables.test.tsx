@@ -366,7 +366,11 @@ describe("a dashboard card's table the row limit cut", () => {
         expect(view.querySelector("[role=gridcell]")?.textContent).toBe("1");
       }
     });
-    expect(windows.asked.slice(before).map((a) => a.window.part)).toEqual(["across", "totals"]);
+    expect(windows.asked.slice(before).map((a) => a.window.part)).toEqual([
+      "across",
+      "totals",
+      "pivot",
+    ]);
   });
 
   it("draws the first rows in the card and its expanded view where a page of the pivot is too large, and asks once for each answer since", async () => {

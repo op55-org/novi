@@ -889,18 +889,14 @@ describe("the queries of a pivot", () => {
         return built;
       };
       const keys = [key, null];
-      const across = read({ ...page, part: "across", keys: [] });
+      const across = read({ ...page, part: "across" });
       expect(across.keys).toEqual([{ column: "__key", direction: "desc" }]);
       expect(across.query.stages[0]?.breakouts).toHaveLength(1);
-      const totals = read({ part: "totals", keys });
+      const totals = read({ part: "totals" });
       expect(totals.query.stages[0]?.aggregations?.map((a) => a.name)).toEqual([
         "__rows",
         "__across",
         "__records",
-        "__n0",
-        "__c0_0",
-        "__n1",
-        "__c1_0",
         "__t0",
       ]);
       pivot.sort = [
@@ -922,11 +918,11 @@ describe("the queries of a pivot", () => {
       expect(viewProblem(view({ pivot }), columns)?.code).toBe("invalid");
       pivot.totals = { row: false, columns: false };
       pivot.sort = [];
-      expect(read({ part: "totals", keys }).query.stages[0]?.aggregations).toHaveLength(3);
+      expect(read({ part: "totals" }).query.stages[0]?.aggregations).toHaveLength(3);
       expect(
         read({ ...page, part: "pivot", keys }).query.stages.find((s) => s.aggregations)
           ?.aggregations,
-      ).toHaveLength(19);
+      ).toHaveLength(20);
     });
   }
   it("reads the one text of a cell by its bytes and one yes or no as 1 and 0", () => {

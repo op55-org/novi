@@ -51,7 +51,7 @@ it.each(cases)("the fixture and the server both refuse a pivot with %s", (reason
   expect(() =>
     fixture.answer({
       view,
-      window: { part: "across", keys: [], after: null, skip: 0, limit: 64 },
+      window: { part: "across", after: null, skip: 0, limit: 64 },
       reading: null,
       fresh: false,
     }),

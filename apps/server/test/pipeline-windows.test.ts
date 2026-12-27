@@ -697,7 +697,7 @@ const PIVOT: TableView = {
     totals: { row: true, columns: true },
   },
 };
-const ACROSS: ViewWindow = { part: "across", keys: [], limit: 8, skip: 0, after: null };
+const ACROSS: ViewWindow = { part: "across", limit: 8, skip: 0, after: null };
 const labelsOf = (answer: Answer) =>
   resultRows(answer.result).map((row) => row[pivotColumns.key] ?? null);
 
@@ -739,12 +739,12 @@ describe("access, as a table", () => {
       if ("error" in first) throw new Error(JSON.stringify(first.error));
       const keys = labelsOf(first);
       const token = first.end.reading.token;
-      const totals = answerOf(await table.window(client, PIVOT, { part: "totals", keys }, token));
+      const totals = answerOf(await table.window(client, PIVOT, { part: "totals" }, token));
       const rows = answerOf(
         await table.window(
           client,
           PIVOT,
-          { part: "pivot", keys, limit: 1000, skip: 0, after: null },
+          { part: "pivot", keys, last: true, limit: 1000, skip: 0, after: null },
           token,
         ),
       );
@@ -811,12 +811,7 @@ describe("access, as a table", () => {
     const client = world.clients.viewer;
     const table = await target("question");
     const first = answerOf(
-      await table.window(
-        client,
-        view,
-        { part: "across", keys: [], limit: 64, skip: 0, after: null },
-        null,
-      ),
+      await table.window(client, view, { part: "across", limit: 64, skip: 0, after: null }, null),
     );
     const keys = labelsOf(first);
     expect(keys).toHaveLength(64);
@@ -830,7 +825,7 @@ describe("access, as a table", () => {
         token,
       ),
     );
-    expect(rows.result.columns).toHaveLength(4 + 64 * 7 + 6);
+    expect(rows.result.columns).toHaveLength(6 + 64 * 7 + 6);
     const statuses = sample(
       "SELECT status, COUNT(*) AS n FROM orders WHERE customer_id <= ? GROUP BY status",
       CUSTOMERS,
@@ -843,7 +838,7 @@ describe("access, as a table", () => {
       expect(row[pivotColumns.rows]).toBe(statuses.length);
       expect(row[pivotColumns.records]).toBe(records);
     }
-    const totals = answerOf(await table.window(client, view, { part: "totals", keys }, token));
+    const totals = answerOf(await table.window(client, view, { part: "totals" }, token));
     const all = resultRows(totals.result)[0];
     expect(all?.[pivotColumns.records]).toBe(records);
     expect(all?.[pivotColumns.rows]).toBe(statuses.length);
@@ -865,7 +860,7 @@ describe("access, as a table", () => {
       let { next, more, reading } = first.end;
       expect(keys).toHaveLength(1);
       expect(more).toBe(true);
-      const page = { part: "across" as const, keys, limit: 7, after: null, skip: 0 };
+      const page = { part: "across" as const, limit: 7, after: null, skip: 0 };
       expect(refusalOf(await table.window(client, PIVOT, page, reading.token)).code).toBe(
         "invalid-request",
       );
@@ -875,7 +870,7 @@ describe("access, as a table", () => {
           await table.window(
             client,
             PIVOT,
-            { ...page, keys: [...keys], limit: 8 - keys.length, after: next },
+            { ...page, limit: 8 - keys.length, after: next },
             reading.token,
           ),
         );
@@ -883,10 +878,19 @@ describe("access, as a table", () => {
         ({ next, more, reading } = answer.end);
       }
       expect(keys.length).toBeGreaterThan(1);
-      const totals = answerOf(
-        await table.window(client, PIVOT, { part: "totals", keys }, reading.token),
-      );
+      const totals = answerOf(await table.window(client, PIVOT, { part: "totals" }, reading.token));
       expect(resultRows(totals.result)[0]?.[pivotColumns.across]).toBe(keys.length);
+      // Rows named past the limit are said to be missing, to be asked for again.
+      const rows = sample("SELECT DISTINCT customer_id AS id FROM orders LIMIT 2");
+      const cells = answerOf(
+        await table.window(
+          client,
+          PIVOT,
+          { part: "cells", keys, last: true, rows: rows.map(({ id }) => id) } as ViewWindow,
+          reading.token,
+        ),
+      );
+      expect([cells.result.rowCount, cells.end.more]).toEqual([1, true]);
     });
   });
 
@@ -896,9 +900,9 @@ describe("access, as a table", () => {
     const first = answerOf(await table.window(viewer, PIVOT, ACROSS, null));
     const keys = labelsOf(first);
     const totals = answerOf(
-      await table.window(viewer, PIVOT, { part: "totals", keys }, first.end.reading.token),
+      await table.window(viewer, PIVOT, { part: "totals" }, first.end.reading.token),
     );
-    const page: ViewWindow = { part: "pivot", keys, after: null, skip: 0, limit: 2 };
+    const page: ViewWindow = { part: "pivot", keys, last: true, after: null, skip: 0, limit: 2 };
     const token = totals.end.reading.token;
     const before = answerOf(await table.window(viewer, PIVOT, page, token));
     if (!PIVOT.pivot || !before.end.next) throw new Error("Expected a place");
@@ -932,24 +936,108 @@ describe("access, as a table", () => {
     const first = answerOf(await table.window(viewer, PIVOT, ACROSS, null));
     const keys = labelsOf(first);
     const token = first.end.reading.token;
-    const window: ViewWindow = { part: "pivot", keys, after: null, skip: 0, limit: 2 };
+    const window: ViewWindow = { part: "pivot", keys, last: true, after: null, skip: 0, limit: 2 };
     expect(refusalOf(await table.window(admin, PIVOT, window, token)).code).toBe("conflict");
-    expect(
-      refusalOf(await table.window(viewer, PIVOT, { ...window, keys: keys.slice(1) }, token)).code,
-    ).toBe("invalid-request");
+    // Other keys, another place among them, or an end they do not have.
+    for (const other of [{ keys: keys.slice(1) }, { past: keys[0] }, { last: undefined }])
+      expect(
+        refusalOf(await table.window(viewer, PIVOT, { ...window, ...other } as ViewWindow, token)),
+      ).toMatchObject({ code: "invalid-request" });
     await expect(table.window(viewer, PIVOT, { ...window, limit: 10001 }, token)).rejects.toThrow(
       "answered 400",
     );
     if (!PIVOT.pivot) throw new Error("No pivot");
-    await expect(
-      table.window(viewer, { ...PIVOT, pivot: { ...PIVOT.pivot, maxKeys: 65 } }, ACROSS, null),
-    ).rejects.toThrow("answered 400");
+    // Two values and a totals column: 511 keys and it make the 1,024 columns a pivot has at most.
+    for (const [maxKeys, refused] of [
+      [511, false],
+      [512, true],
+    ] as const) {
+      const kept = { ...PIVOT, pivot: { ...PIVOT.pivot, maxKeys } };
+      const asked = windowOutcome(
+        await table.window(viewer, kept, { ...ACROSS, limit: maxKeys } as ViewWindow, null),
+      );
+      expect("error" in asked && asked.error.message).toEqual(
+        refused && expect.stringMatching(/more than 1,024 columns/),
+      );
+    }
     world.server.clock.advance(86_401_000);
     expect(refusalOf(await table.window(viewer, PIVOT, window, token))).toMatchObject({
       code: "conflict",
       details: { reading: "expired" },
     });
   });
+  it("takes a key a policy hides, named by hand, as one that is nowhere", async () => {
+    if (!PIVOT.pivot) throw new Error("No pivot");
+    const table = await target("question");
+    const { regional, viewer } = world.clients;
+    const across: TableView = {
+      ...PIVOT,
+      pivot: {
+        ...PIVOT.pivot,
+        by: [{ kind: "value", column: "status" }],
+        across: { kind: "value", column: "customer_id" },
+        maxKeys: 300,
+      },
+    };
+    const listed = await table.window(
+      viewer,
+      across,
+      { ...ACROSS, limit: 300 } as ViewWindow,
+      null,
+    );
+    const own = answerOf(
+      await table.window(regional, across, { ...ACROSS, limit: 300 } as ViewWindow, null),
+    );
+    const keys = labelsOf(own);
+    const hidden = labelsOf(answerOf(listed)).find((key) => !keys.includes(key)) ?? null;
+    expect(hidden).not.toBeNull();
+    const nowhere = 987_654;
+    const token = own.end.reading.token;
+    const block = keys.slice(0, 64);
+    const page = { after: null, skip: 0, limit: 10 };
+    const more = keys.length > 64 ? {} : { last: true as const };
+    // Among the keys across: refused alike, before anything is asked of the data source.
+    const answers = async (key: number | string | boolean | null) => {
+      const refused = [];
+      for (const window of [
+        { part: "pivot", keys: [...block.slice(1), key], ...more, ...page },
+        { part: "pivot", keys: block.slice(1), past: key, ...more, ...page },
+        { part: "cells", keys: [key], last: true, rows: ["Paid"] },
+      ] as ViewWindow[])
+        refused.push(refusalOf(await table.window(regional, across, window, token)));
+      // As what the rows are ordered by, and among the rows themselves: the rows of no such key.
+      const sorted: TableView = {
+        ...across,
+        pivot: {
+          ...(across.pivot as NonNullable<TableView["pivot"]>),
+          sort: [{ by: { kind: "cell", name: "amount", across: key }, direction: "desc" }],
+        },
+      };
+      const ordered = answerOf(
+        await table.window(
+          regional,
+          sorted,
+          { part: "pivot", keys: block, ...more, ...page },
+          token,
+        ),
+      );
+      const mine = answerOf(await table.window(regional, PIVOT, ACROSS, null));
+      const cells = answerOf(
+        await table.window(
+          regional,
+          PIVOT,
+          { part: "cells", keys: labelsOf(mine), last: true, rows: [key, keys[0] ?? null] },
+          mine.end.reading.token,
+        ),
+      );
+      return { refused, ordered: resultRows(ordered.result), cells: resultRows(cells.result) };
+    };
+    const [one, other] = [await answers(hidden), await answers(nowhere)];
+    expect(one).toEqual(other);
+    expect(one.refused.map(({ code }) => code)).toEqual(Array(3).fill("invalid-request"));
+    expect(one.cells.map((row) => row[pivotColumns.key])).toEqual([keys[0]]);
+  });
+
   it.each(ROUTES)(
     "%s: a person who lost access between two windows is refused the next",
     async (route) => {
@@ -963,12 +1051,7 @@ describe("access, as a table", () => {
       try {
         const whole = outcome(await table.whole(regional));
         const lost = refusalOf(
-          await table.window(
-            regional,
-            PIVOT,
-            { part: "totals", keys: labelsOf(headings) },
-            headings.end.reading.token,
-          ),
+          await table.window(regional, PIVOT, { part: "totals" }, headings.end.reading.token),
         );
         expect(["forbidden", "not-found"]).toContain(lost.code);
         const next = refusalOf(

@@ -4,6 +4,7 @@ import {
   tableViewSchema,
   VIEW_WINDOW_MAX_ROWS,
   viewAggregates,
+  viewColumnProblem,
   viewWindowAnswerSchema,
   viewWindowSchema,
 } from "../src/index.ts";
@@ -124,16 +125,16 @@ it("reads a bounded pivot alongside existing views and refuses unknown groupings
   const pivot = {
     by: [{ kind: "value", column: "customer" }],
     across: { kind: "value", column: "region" },
-    aggregates: [{ name: "amount", of: { kind: "column", function: "only", column: "amount" } }],
+    aggregates: [{ name: "amount", of: { kind: "column", column: "amount", function: "only" } }],
     totals: { row: false, columns: false },
     sort: [{ by: { kind: "cell", name: "amount", across: null }, direction: "asc" }],
-    maxKeys: 64,
+    maxKeys: 1024,
     acrossOrder: "desc",
   };
   const stored = { version: 1, sort: [], pivot };
   expect(tableViewSchema.parse(stored)).toEqual(stored);
   for (const bad of [
-    { maxKeys: 65 },
+    { maxKeys: 1025 },
     { by: [...pivot.by, ...pivot.by] },
     { across: { kind: "bin", column: "region" } },
     { aggregates: Array(7).fill(pivot.aggregates[0]) },
@@ -143,9 +144,61 @@ it("reads a bounded pivot alongside existing views and refuses unknown groupings
       false,
     );
   }
-  for (const part of ["across", "pivot"]) {
-    const page = { part, keys: [null, "", "9007199254740993"], skip: 0, limit: 100, after: null };
-    expect(viewWindowSchema.parse(page)).toEqual(page);
-    expect(viewWindowSchema.safeParse({ ...page, keys: Array(65).fill(null) }).success).toBe(false);
+  const keys = [null, "", "9007199254740993"];
+  const page = { skip: 0, limit: 100, after: null };
+  const reads = (window: object) => viewWindowSchema.safeParse(window);
+  for (const window of [
+    { part: "pivot", keys, past: "a", ...page },
+    { part: "cells", keys, last: true, rows: keys },
+  ]) {
+    expect(reads(window).data).toEqual(window);
+    expect(reads({ ...window, keys: Array(65).fill(null) }).success).toBe(false);
+    // What travels with every window is bounded in all, and said so that a person can act on it.
+    const long = Array(64).fill("k".repeat(4096));
+    expect(reads({ ...window, keys: long }).success).toBe(true);
+    expect(reads({ ...window, keys: [...long.slice(1), `${long[0]}k`] }).error?.issues).toEqual([
+      expect.objectContaining({ message: expect.stringMatching(/^The headings.*filter it\.$/) }),
+    ]);
+  }
+  expect(reads({ part: "cells", keys, rows: Array(513).fill(null) }).success).toBe(false);
+  expect(reads({ part: "cells", keys, rows: ["d".repeat(256 * 1024 + 1)] }).success).toBe(false);
+});
+
+it("counts a pivot's columns as the page's own pivot does, the totals' too", () => {
+  const columns = (["down", "across", "n"] as const).map((name) => ({
+    name,
+    displayName: name,
+    baseType: name === "n" ? ("integer" as const) : ("string" as const),
+    kind: "raw" as const,
+    role: "dimension" as const,
+  }));
+  const problem = (maxKeys: number, measures: number, total: boolean) =>
+    viewColumnProblem(
+      {
+        version: 1,
+        sort: [],
+        pivot: {
+          by: [{ kind: "value", column: "down" }],
+          across: { kind: "value", column: "across" },
+          aggregates: Array.from({ length: measures }, (_, i) => ({
+            name: `m${i}`,
+            of: { kind: "column", column: "n", function: "sum" },
+          })),
+          totals: { row: true, columns: total },
+          sort: [],
+          maxKeys,
+          acrossOrder: "asc",
+        },
+      },
+      columns,
+    );
+  for (const [kept, measures, total] of [
+    [1024, 1, false],
+    [1023, 1, true],
+    [170, 6, false],
+    [169, 6, true],
+  ] as const) {
+    expect(problem(kept, measures, total)).toBeNull();
+    if (kept < 1024) expect(problem(kept + 1, measures, total)).toMatch(/1,024 columns/);
   }
 });

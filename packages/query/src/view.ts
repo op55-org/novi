@@ -11,6 +11,7 @@ import type {
   ViewAggregate,
   ViewGroupValue,
   ViewPivot,
+  ViewPivotBlock,
   ViewWindow,
 } from "@novi/core";
 import {
@@ -19,6 +20,8 @@ import {
   custom,
   lit,
   pivotColumns as namesOfPivot,
+  ofPivot,
+  pivotCountsWithin,
   pivotGroupsAll,
   QUERY_VERSION,
   viewColumnProblem,
@@ -404,8 +407,9 @@ export const PLACE_FUNCTIONS: readonly FunctionDef[] = [
     kind: "aggregate",
     category: "aggregate",
     displayName: "Pivot count",
-    description: "How many records this group holds, or how many groups or records in all.",
-    params: [],
+    description:
+      "How many records this group holds, or how many groups or records in all: every record, or those with a value.",
+    params: [{ name: "value", type: "any", optional: true }],
     options: z.strictObject({ of: z.enum(["members", "groups", "records"]) }),
     returns: "integer",
     missing: "never",
@@ -884,7 +888,7 @@ function aggregateExpr(aggregate: ViewAggregate): Expr {
 export function windowQuery(subject: WindowSubject): WindowQuery | ViewRefusal | null {
   const { view, window, columns } = subject;
   if (view.pivot) return pivotQuery(subject, view.pivot);
-  if ("keys" in window) return null;
+  if (ofPivot(window)) return null;
   if (window.part === "totals") {
     const aggregations: NamedExpr[] = [
       { name: GROUP_ROWS, expr: call("count", []) },
@@ -1066,16 +1070,25 @@ export function windowQuery(subject: WindowSubject): WindowQuery | ViewRefusal |
 
 /**
  * A pivot's keys across, its totals (including the two lengths), and a
- * page of rows. Each page is one grouping down, with conditional inputs
- * to the aggregates. Counts distinguish a missing value from no records.
- * An unconditioned aggregate totals even the keys beyond the bound. A
- * totals row counts the records under each heading too, so its reader can
- * hold them to the records of the same statement.
+ * block of its cells. The keys across are one grouping, so each comes with
+ * its records and its totals at no statement of their own, however many
+ * there are. A block is one grouping down, with conditional inputs to the
+ * aggregates. Counts distinguish a missing value from no records. An
+ * unconditioned aggregate totals even the keys beyond the bound.
+ *
+ * A page of rows (`pivot`) groups and orders the whole input. The cells of
+ * rows read before (`cells`) group those rows alone and order nothing, so
+ * a block across beside another costs no sort and holds the same rows. A
+ * block also counts the records its keys have to account for
+ * (`pivotColumns.within`), and a page that groups the whole input those of
+ * its keys in all of it (`pivotColumns.shown`), so its reader finds a
+ * heading that came or went without every heading in its statement.
  */
 function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | ViewRefusal | null {
   const { window, columns, engine, place } = subject;
-  if (!("keys" in window) || window.keys === undefined || window.keys.length > pivot.maxKeys)
-    return null;
+  if ("parent" in window) return null;
+  const block = window.part === "pivot" || window.part === "cells" ? window : null;
+  if (block && block.keys.length > pivot.maxKeys) return null;
   const down = columns.find((c) => c.name === pivot.by[0]?.column);
   const across = columns.find((c) => c.name === pivot.across.column);
   if (!down || !across) return null;
@@ -1099,16 +1112,63 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
       : col(column.name);
   const exact = (column: QueryColumn) =>
     bytes(column) ? call(PLACE_BYTES, [pivotValue(column)]) : pivotValue(column);
-  const matches = (key: ViewGroupValue): Expr | undefined => {
+  const constantOf = (column: QueryColumn, key: string | number | boolean) =>
+    placeConstant(
+      key,
+      WRITTEN_PLACES.has(column.baseType) ? "integer" : column.baseType,
+      engine.exactDecimals !== false,
+    );
+  /** The key across compared with one that is there. */
+  const comparedWith = (
+    operator: PlaceOperator,
+    key: string | number | boolean,
+  ): Expr | undefined => {
     const value = pivotValue(across);
-    if (key === null) return call("is-null", [value]);
     if (bytes(across))
       return typeof key === "string"
-        ? call(PLACE_BYTES_COMPARE, [value, lit(key)], { operator: "=" })
+        ? call(PLACE_BYTES_COMPARE, [value, lit(key)], { operator })
         : undefined;
-    const type = WRITTEN_PLACES.has(across.baseType) ? "integer" : across.baseType;
-    const constant = placeConstant(key, type, engine.exactDecimals !== false);
-    return constant && call("=", [value, constant]);
+    const constant = constantOf(across, key);
+    return constant && call(operator, [value, constant]);
+  };
+  const matches = (key: ViewGroupValue): Expr | undefined =>
+    key === null ? call("is-null", [pivotValue(across)]) : comparedWith("=", key);
+  /**
+   * The records whose key across is past the key before the block and up to
+   * its last. The missing key comes last in either direction. Yes and no
+   * have no order to compare by, and are never more than a block.
+   */
+  const within = ({ keys, past, last }: ViewPivotBlock): Expr | undefined => {
+    if (across.baseType === "boolean") return undefined;
+    const ascending = pivot.acrossOrder === "asc";
+    const end = keys.at(-1);
+    const upTo =
+      last || end === null || end === undefined
+        ? undefined
+        : comparedWith(ascending ? "<=" : ">=", end);
+    if (past === undefined || past === null) return upTo;
+    const after = comparedWith(ascending ? ">" : "<", past);
+    if (!after) return undefined;
+    return upTo
+      ? call("and", [after, upTo])
+      : call("or", [after, call("is-null", [pivotValue(across)])]);
+  };
+  /** The records of the rows named. */
+  const among = (rows: readonly ViewGroupValue[]): Expr | undefined => {
+    const values: Expr[] = [];
+    for (const key of rows) {
+      const value =
+        key === null
+          ? lit(null)
+          : !bytes(down)
+            ? constantOf(down, key)
+            : typeof key === "string"
+              ? call(PLACE_BYTES, [lit(key)])
+              : undefined;
+      if (!value) return undefined;
+      values.push(value);
+    }
+    return call("in", [exact(down), ...values]);
   };
   const countKeys = (column: QueryColumn) =>
     call("+", [
@@ -1216,31 +1276,46 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
   };
   const summary = window.part === "totals";
   const readingKeys = window.part === "across";
-  const count = (of: "members" | "records" | "groups") => call(PIVOT_COUNT, [], { of });
+  const count = (of: "members" | "records" | "groups", value: Expr[] = []) =>
+    call(PIVOT_COUNT, value, { of });
   if (summary) {
     add(names.rows, countKeys(down));
     add(names.across, countKeys(across));
     add(names.records, count("members"));
-  } else if (!readingKeys) {
+  } else {
     add(names.members, count("members"));
-    // A place by the down key can narrow the input before grouping.
-    // Never expand that read just to recount the answer.
-    if (pivotGroupsAll(pivot, place !== null)) {
+    // A place by the grouping's own key can narrow the input before
+    // grouping, and rows named do. Never expand that read just to recount
+    // the answer.
+    if (window.part === "pivot" && pivotGroupsAll(pivot, place !== null)) {
       add(names.rows, count("groups"));
       add(names.records, count("records"));
+      if (window.keys.length) {
+        const [first, ...others] = window.keys.map(matches);
+        if (!first || others.includes(undefined)) return null;
+        const any = others.length ? call("or", [first, ...(others as Expr[])]) : first;
+        add(names.shown, count("records", [call("case", [any, lit(1)])]));
+      }
     }
   }
-  if (!readingKeys && (!summary || pivot.totals.row)) {
-    for (const [index, key] of window.keys.entries()) {
+  if (block) {
+    const accounted = pivotCountsWithin(block) ? within(block) : undefined;
+    if (accounted) add(names.within, call("count-if", [accounted]));
+    for (const [index, key] of block.keys.entries()) {
       const condition = matches(key);
       if (!condition) return null;
       add(names.count(index), call("count-if", [condition]));
       for (const [i, each] of pivot.aggregates.entries())
         measure(names.cell(index, i), each, condition, names.several(index, i));
     }
-    if (pivot.totals.columns)
-      for (const [i, each] of pivot.aggregates.entries()) measure(names.total(i), each);
   }
+  // A row's totals over every key, a key's over every row, and of everything.
+  const totalled = summary
+    ? pivot.totals.row && pivot.totals.columns
+    : readingKeys
+      ? pivot.totals.row
+      : pivot.totals.columns;
+  if (totalled) for (const [i, each] of pivot.aggregates.entries()) measure(names.total(i), each);
   const keys: ReadingKey[] = [];
   const grouping = readingKeys ? across : down;
   const grouped: Stage = { aggregations };
@@ -1248,7 +1323,7 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
     grouped.breakouts = [{ name: names.key, expr: pivotValue(grouping) }];
     if (bytes(grouping)) grouped.breakouts.push({ name: "__bytes", expr: exact(grouping) });
     if (grouping.baseType === "decimal" && engine.exactDecimals !== false) decimals.add(names.key);
-    if (!readingKeys) {
+    if (window.part === "pivot") {
       for (const { by, direction } of pivot.sort) {
         if (by.kind === "grouping") {
           keys.push({ column: names.key, direction, ...(bytes(grouping) ? { bytes: true } : {}) });
@@ -1290,7 +1365,7 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
         keys.push({ column: name, direction, ...(ends?.bytes ? { bytes: true } : {}) });
       }
     }
-    if (!keys.some((key) => key.column === names.key))
+    if (window.part !== "cells" && !keys.some((key) => key.column === names.key))
       keys.push({
         column: names.key,
         direction: readingKeys ? pivot.acrossOrder : "asc",
@@ -1328,6 +1403,12 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
       fields: outputs.map((name) => (derived.has(name) ? custom(name) : col(name))),
     });
   }
+  if (window.part === "cells") {
+    const condition = among(window.rows);
+    const first = stages[0];
+    if (!condition || !first) return null;
+    first.filters = [condition];
+  }
   const ordered: Stage = { fields: outputs.map((name) => col(name)) };
   if (keys.length) ordered.orderBy = keys.map(orderOf);
   if (place) {
@@ -1356,6 +1437,6 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
     placeColumns: keys.map((key) => projected.get(key.column) ?? key.column),
     decimals: new Map([...projected].map(([name, output]) => [output, name])),
     exact: false,
-    offset: summary ? 0 : (place?.equal ?? 0) + window.skip,
+    offset: "skip" in window ? (place?.equal ?? 0) + window.skip : 0,
   };
 }

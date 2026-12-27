@@ -139,8 +139,8 @@ forEachDialect((d) => {
     const body = { ...page, keys };
     // Every part of the reading, the headings too, whose statement no pivot's function marks.
     for (const window of [
-      { ...page, part: "across" as const, keys: [], limit: 64 },
-      { part: "totals" as const, keys },
+      { ...page, part: "across" as const, limit: 64 },
+      { part: "totals" as const },
       body,
     ])
       for (const least of [{ maxStatementBytes: 64 }, { maxParams: -1 }])
@@ -158,9 +158,10 @@ forEachDialect((d) => {
           if (measure.of.kind === "column") measure.of.function = part;
         pivot.totals = { row: true, columns: true };
       }
-      for (const window of [body, { part: "totals" as const, keys }]) {
+      const cells = { part: "cells" as const, keys, last: true as const, rows: [true, false] };
+      for (const window of [body, cells]) {
         const { request } = statement(window);
-        if (window.part === "pivot" || pivot.totals.row) expect(request.params).toContain("O'Neil");
+        expect(request.params).toContain("O'Neil");
         expect(request.text).not.toContain("O'Neil");
         expect(Buffer.byteLength(request.text)).toBeLessThanOrEqual(
           d.dialect.maxStatementBytes ?? Infinity,
@@ -363,7 +364,7 @@ forEachEngine(({ engines, it: test }) => {
       for (const measure of pivot.aggregates)
         if (measure.of.kind === "column") measure.of.function = "sum";
       pivot.totals = { row: true, columns: true };
-      expect((await read({ part: "totals", keys })).rows).toHaveLength(1);
+      expect((await read({ part: "totals" })).rows).toHaveLength(1);
     }
   });
 });
@@ -403,7 +404,7 @@ forEachEngine(
               Object.fromEntries(columns.map((column, i) => [column.name, row[i]])),
             );
           };
-          const axis = await read({ ...page, part: "across", keys: [], limit: 64 });
+          const axis = await read({ ...page, part: "across", limit: 64 });
           const keys = axis.map((row) => String(row.__key));
           expect(keys).toEqual([value, other].sort());
           const body = await read({ ...page, keys, limit: 2 });

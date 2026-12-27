@@ -61,9 +61,9 @@ moves the column.
 
 Two groupings make one. The grouping with fewer values goes across, unless
 **Rows** and **Columns** say otherwise. **Totals** shows row and column
-totals, for values that add up. Up to 64 values go across, in the database's
-own order. Totals count the ones left out too, so filter to bring those into
-view.
+totals, for values that add up. Values go across in the database's own order,
+up to 1,024 columns: a value takes one for each number the pivot shows. Totals
+count the ones left out too, so filter to bring those into view.
 
 | A cell | Means |
 | --- | --- |

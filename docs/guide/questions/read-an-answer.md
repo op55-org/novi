@@ -40,7 +40,8 @@ under it says so. Group by something with fewer values, or filter.
 ## Large tables
 
 A table, and a pivot, read on as you scroll, past the rows the answer came
-with. Sorting by a heading and **Totals row** then work over every row, in
+with. A pivot reads on sideways too: "…" stands in a cell until its number
+comes. Sorting by a heading and **Totals row** then work over every row, in
 the database. The line under it, "Opened" and a time, says when you began to
 read. **Refresh** starts again, with rows added since and new columns
 across.

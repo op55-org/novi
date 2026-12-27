@@ -2,12 +2,15 @@ import {
   type ColumnData,
   type ErrorCode,
   isNoviError,
+  pivotKeysFit,
+  pivotKeysKept,
   pivotShape,
   type ResultColumn,
   type ResultSet,
   TABLE_VIEW_VERSION,
   type TableView,
-  VIEW_PIVOT_KEYS,
+  VIEW_PIVOT_BLOCK,
+  VIEW_PIVOT_ROWS,
   VIEW_WINDOW_MAX_ROWS,
   type ViewAggregate,
   type ViewGroupSort,
@@ -52,11 +55,19 @@ import { carriedAsDigits, clickedNumber, digitsOf } from "./exact.ts";
 import { type GridCellAt, QUIET_GROUPS } from "./grid.ts";
 import { recordByName } from "./records.ts";
 import {
+  acrossOf,
+  changed,
   checkPivotPage,
+  noCells,
   openPivot,
+  type PivotAcross,
   type PivotBlock,
+  type PivotCells,
   type PivotReading,
+  type PivotRows,
   pivotBlock,
+  pivotRows,
+  takePivotCells,
 } from "./remote-pivot.ts";
 import { FALSE_LABEL, rawKey, TRUE_LABEL, visibleKey } from "./table.ts";
 
@@ -165,8 +176,12 @@ export interface TableSource extends GridSource {
    * that handed a reading to the page (`restart`) reads again.
    */
   freshen(): void;
-  /** A pivot's window (`pivot`), and which of its cells stand for one record. */
-  pivotBlock(request: PivotRequest, signal: AbortSignal): Promise<PivotBlock>;
+  /**
+   * A pivot's window (`pivot`), its rows, and which of its cells stand for
+   * one record. Given the `rows` a window of the same place read before, it
+   * reads their cells alone, without ordering the pivot again.
+   */
+  pivotBlock(request: PivotRequest, signal: AbortSignal, rows?: PivotRows): Promise<PivotBlock>;
   /**
    * How many rows the answer holds by the engine's statistics, as the
    * latest reading's windows say; null where none is known. What the table
@@ -269,7 +284,7 @@ export function tableSchema(
     textOrder: "source",
     textEquality,
     infinities: false,
-    acrossBlockSize: VIEW_PIVOT_KEYS,
+    acrossBlockSize: VIEW_PIVOT_BLOCK,
   };
 }
 
@@ -311,7 +326,7 @@ export function viewOfQuery(
         columns: both || (typeof totals === "object" && totals.columns === true),
       },
       acrossOrder: acrossOrder === "descending" ? "desc" : "asc",
-      maxKeys: maxKeys ?? VIEW_PIVOT_KEYS,
+      maxKeys: maxKeys ?? VIEW_PIVOT_BLOCK,
       sort: (sort ?? []).map((key) => {
         const direction = key.order === "descending" ? "desc" : "asc";
         if ("field" in key) return { by: { kind: "grouping", column: key.field }, direction };
@@ -519,8 +534,6 @@ export function tableSource(options: TableSourceOptions): TableSource {
   };
   const byName = new Map(options.columns.map((column) => [column.name, column]));
   const readings = new Map<string, Reading>();
-  /** The pivot's measures whose amounts go with their digits (`PivotReading.exact`), from the answer's own. */
-  const exact = new Set(options.columns.filter(carriedAsDigits).map(({ name }) => name));
   let made = 0;
   let latest: Reading | null = null;
   let freshen = options.fresh === true;
@@ -582,7 +595,6 @@ export function tableSource(options: TableSourceOptions): TableSource {
           ...prior,
           pivot,
           list: { total: prior.count, places: new Map() },
-          digits: undefined,
         };
       }
     }
@@ -688,9 +700,10 @@ export function tableSource(options: TableSourceOptions): TableSource {
     request: { offset: number; limit: number },
     what:
       | { part: "rows" | "groups"; parent: ViewGroupValue[] }
-      | { part: "pivot"; keys: ViewGroupValue[] },
+      | { part: "pivot"; across: PivotAcross },
     signal: AbortSignal,
   ) => {
+    const part = what.part === "pivot" ? { part: what.part, ...what.across.block } : what;
     // From the nearest place at or before the offset asked, skipping the rows between.
     let from = 0;
     for (const at of list.places.keys()) if (at <= request.offset && at > from) from = at;
@@ -711,15 +724,15 @@ export function tableSource(options: TableSourceOptions): TableSource {
       const approaching = distance > reading.maxSkip;
       const limit = approaching ? Math.min(request.limit, distance) : request.limit - got;
       let skip = approaching ? Math.min(reading.maxSkip, distance - limit) : distance;
-      let answer = await ask(reading, view, { ...what, after, skip, limit }, signal);
+      let answer = await ask(reading, view, { ...part, after, skip, limit }, signal);
       if (approaching && skip > 0 && answer.more && !answer.stop && answer.next === null) {
         // A window that ties with rows skipped gives no place. Read from the place itself.
         skip = 0;
-        answer = await ask(reading, view, { ...what, after, skip, limit }, signal);
+        answer = await ask(reading, view, { ...part, after, skip, limit }, signal);
       }
       const count = answer.result.rowCount;
       if (what.part === "pivot" && reading.pivot)
-        checkPivotPage(reading.pivot, answer, from + skip, after !== null);
+        checkPivotPage(reading.pivot, what.across, answer, from + skip, after !== null);
       if (!approaching) {
         results.push(answer.result);
         groups.rows.push(...(answer.groups?.rows ?? []));
@@ -761,7 +774,50 @@ export function tableSource(options: TableSourceOptions): TableSource {
     return { results, groups, got, total };
   };
 
-  const readPivot = async (request: PivotRequest, signal: AbortSignal): Promise<PivotBlock> => {
+  /**
+   * The cells of rows read before under another block across, by the rows'
+   * keys: only those rows are grouped, and nothing is ordered, where the
+   * order can cost the whole input. Undefined where the rows cannot be named
+   * so: too much text for a request, too many for the engine beside what
+   * else its statement holds, or doubles, of which the database need not
+   * find the one it gave (a number it stores as a shorter one).
+   */
+  const cellsOf = async (
+    reading: Reading,
+    held: PivotReading,
+    view: TableView,
+    across: PivotAcross,
+    rows: PivotRows,
+    signal: AbortSignal,
+  ): Promise<PivotCells | undefined> => {
+    if (byName.get(held.pivot.by[0]?.column ?? "")?.baseType === "float") return undefined;
+    const into = noCells(rows, across);
+    try {
+      for (let from = 0; from < rows.names.length; from += VIEW_PIVOT_ROWS) {
+        const named = rows.names.slice(from, from + VIEW_PIVOT_ROWS);
+        if (!pivotKeysFit(named)) return undefined;
+        let left = named;
+        while (left.length) {
+          const window: ViewWindow = { part: "cells", ...across.block, rows: left };
+          const answer = await ask(reading, view, window, signal);
+          const got = takePivotCells(held, across, rows, answer.result, into);
+          left = named.filter((_, i) => !into.cells[from + i]);
+          // An answer a limit of the run's cut is gone on with. One without a row is of others.
+          if (left.length && (!got || !answer.more)) changed();
+        }
+      }
+    } catch (error) {
+      if (error instanceof ReadingTooLarge) return undefined;
+      throw error;
+    }
+    return into;
+  };
+
+  const readPivot = async (
+    request: PivotRequest,
+    signal: AbortSignal,
+    known?: PivotRows,
+  ): Promise<PivotBlock> => {
     let started: string | undefined;
     try {
       if (
@@ -781,12 +837,27 @@ export function tableSource(options: TableSourceOptions): TableSource {
       if (!view.pivot) throw refuse("invalid-query", "Choose a pivot.");
       const [snapshot, reading] = opened(request.snapshot, view.pivot);
       if (request.snapshot === null) started = snapshot;
-      reading.pivot ??= await openPivot(view.pivot, schema, exact, (window) =>
-        ask(reading, view, window, signal),
+      reading.pivot ??= await openPivot(
+        view.pivot,
+        schema,
+        (column) => byName.get(column)?.baseType,
+        (window) => ask(reading, view, window, signal),
       );
       const held = reading.pivot;
+      const across = acrossOf(held, request);
+      const block = (rows: PivotRows, cells: PivotCells) =>
+        pivotBlock(request, snapshot, held, across, rows, cells);
+      if (known) {
+        const cells = await cellsOf(reading, held, view, across, known, signal);
+        if (cells) return block(known, cells);
+      }
       const tail = reading.tail;
-      if (tail && tail.window.offset === request.offset && request.limit >= tail.window.length) {
+      if (
+        tail &&
+        tail.window.offset === request.offset &&
+        tail.window.acrossOffset === request.acrossOffset &&
+        request.limit >= tail.window.length
+      ) {
         delete reading.tail;
         return { ...tail, window: { ...tail.window, snapshot, revision: request.revision } };
       }
@@ -797,22 +868,29 @@ export function tableSource(options: TableSourceOptions): TableSource {
         view,
         held.list,
         reading.stop ? { offset: request.offset, limit: remaining() } : request,
-        { part: "pivot", keys: held.keys },
+        { part: "pivot", across },
         signal,
       );
       // Another request can have met a stop while this block was in flight.
-      if (reading.stop && request.offset >= held.list.total)
-        return pivotBlock(request, snapshot, held, []);
-      if (got !== remaining())
-        throw refuse("snapshot-expired", "The rows of this pivot changed. Refresh the table.");
-      const block = pivotBlock(request, snapshot, held, results);
+      if (reading.stop && request.offset >= held.list.total) results.length = 0;
+      else if (got !== remaining()) changed();
+      const read = pivotRows(held, results);
+      // Read again from their place, they are the rows first read or others.
+      if (known?.keys.some((key, i) => key !== read.keys[i])) changed();
+      const rows = known ?? read;
+      const cells = noCells(rows, across);
+      for (const result of results) takePivotCells(held, across, rows, result, cells);
+      const made = block(rows, cells);
       if (request.snapshot !== null && reading.stop && request.offset + got === held.list.total)
-        reading.tail = block;
-      return block;
+        reading.tail = made;
+      return made;
     } catch (error) {
       // The grid can only release a snapshot it received.
       if (started !== undefined) readings.delete(started);
       if (signal.aborted) throw signal.reason;
+      // A block past the first is refused on its own: the cells read stay.
+      if (error instanceof ReadingTooLarge && request.acrossOffset > 0)
+        throw refuse("window-refused", error.message);
       throw ending(error);
     }
   };
@@ -1303,7 +1381,7 @@ export function remotePivotModelOptions(
       pivot: {
         by: [drawing.rows],
         across: drawing.pivot,
-        maxKeys: VIEW_PIVOT_KEYS,
+        maxKeys: pivotKeysKept(drawing.measures.length, drawing.totals && !apart.size),
         aggregate: drawing.measures.map(({ column }) =>
           apart.has(column) ? { aggregate: column } : { op: "sum", field: column, as: column },
         ),

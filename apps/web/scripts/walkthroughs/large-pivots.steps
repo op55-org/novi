@@ -13,6 +13,26 @@
   expect=css=.viz-reading .hg-body [aria-rowindex="2"] [aria-colindex="1"]:text-is("5")
   shot=02-sorted
 
+# The same tickets by the hundred of their position: 121 keys across, whose cells are read as they
+# are scrolled to. The last ticket is alone under the last.
+/question/${WIDE_PIVOT}
+  expect=css=.viz-reading .hg-body [role=row]:not([data-state])
+  expect=css=.viz-reading .hg-totals
+  settle
+  api-hold=**/api/v1/questions/*/window
+  eval=(() => { const scroller = document.querySelector(".viz-reading .hg-scroller"); scroller.scrollLeft = scroller.scrollWidth; })()
+  # Every heading was there from the start. A cell not read yet says so, in the totals row too.
+  expect=css=.viz-reading [role=columnheader][aria-colindex="122"] >> text=/^12.?000/
+  expect=css=.viz-reading .hg-body [aria-rowindex="2"] [aria-colindex="122"][data-state="loading"]:text-is("…")
+  shot=01-across-loading
+  online=**/api/v1/questions/*/window
+  expect-none=css=.viz-reading .hg-body [aria-colindex="122"][data-state="loading"]
+  expect-none=css=.viz-reading [role=alert]
+  eval=(() => { const scroller = document.querySelector(".viz-reading .hg-scroller"); scroller.scrollTop = scroller.scrollHeight; })()
+  expect=css=.viz-reading .hg-body [aria-rowindex="12001"] [aria-colindex="122"]:text-is("12,000")
+  expect=css=.viz-reading .hg-totals [aria-colindex="122"]:text-is("12,000")
+  shot=02-across-last
+
 /dashboard/${PIVOT_BOARD}
   expect=css=[data-card-id] .viz-reading .hg-totals
   expect=css=[data-card-id] >> text=/Opened/
