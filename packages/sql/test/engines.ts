@@ -1,5 +1,5 @@
 import type { BaseType, ColumnDecoding } from "@novi/core";
-import { clockStart, parseTime, zonedParts } from "@novi/core";
+import { clockStart, parseTime, RESULT_READERS, zonedParts } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, type TestContext, it as vitestIt } from "vitest";
 import type { ParamKind, SqlParam } from "../src/index.ts";
 import {
@@ -287,7 +287,7 @@ export function decode(value: unknown, decoding: ColumnDecoding, zones: Zones): 
       return Number.isFinite(number) ? number : null;
     }
     case "boolean":
-      return value === true || value === 1 || value === 1n || value === "t" || value === "true";
+      return RESULT_READERS.flag(value) ?? null;
     case "date":
     case "datetime":
       return parseTime(String(value), zones.reportTimeZone);

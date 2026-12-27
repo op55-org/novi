@@ -499,10 +499,13 @@ forEachEngine(({ engines, it }) => {
             };
             if ("failed" in got) {
               // A running total past the range fails the question where the engine holds no infinity.
+              const totals = ["sum", "avg", "sum-if"];
+              if (engine.descriptor.differences.varianceFails !== undefined)
+                totals.push("variance", "stddev");
               const fails =
                 engine.dialect.overflow !== "infinity" &&
                 got.failed === NUMBER_OVERFLOW &&
-                ["sum", "avg", "sum-if"].includes(each.fn.name) &&
+                totals.includes(each.fn.name) &&
                 atTheEdge(group);
               if (!fails) differ.push({ ...context, failed: got.failed });
               continue;

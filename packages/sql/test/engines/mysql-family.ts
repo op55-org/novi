@@ -287,9 +287,12 @@ function mysqlShape(rows: unknown[][]): PlanShape {
       const table = value as {
         table_name?: unknown;
         access_type?: unknown;
+        materialized_from_subquery?: unknown;
         used_key_parts?: unknown;
       };
-      if (typeof table.table_name === "string" && !table.table_name.startsWith("<")) scans++;
+      // MariaDB names what it materialized `<derived2>`; MySQL gives its alias, and the select beside it.
+      const read = typeof table.table_name === "string" && !table.table_name.startsWith("<");
+      if (read && table.materialized_from_subquery === undefined) scans++;
       if (table.access_type === "range") narrowed.push(...texts(table.used_key_parts));
       Object.values(value).forEach(walk);
     }

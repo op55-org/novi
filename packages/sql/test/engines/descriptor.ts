@@ -482,6 +482,11 @@ export interface Differences {
    */
   normalDoubles?: string | undefined;
   /**
+   * Why a variance or a standard deviation of doubles past the range fails
+   * the question, as a running total does, where it is not missing.
+   */
+  varianceFails?: string | undefined;
+  /**
    * How the engine steps between two stored values for a median or a
    * percentile, where not as `a + f · (b - a)` at a position between them:
    * `weighted`, as `a · (1 - f) + b · f`, which leaves the range only where
