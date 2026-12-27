@@ -6210,7 +6210,8 @@ says how.
   A notice names the size field when its key does not fit. A legend above or below
   the plot takes at most a third of the room the plot would have without
   it in a card, and half in a drawing as tall as an expanded card or a
-  page (`legendOption`); one that would take more is left out, so the
+  page, or where a finger is the page's primary pointer, whose entries are
+  taller (`legendOption`); one that would take more is left out, so the
   plot keeps its room at every size, and the drawing says so: "200 series
   are drawn with no legend, for want of room to name them; point at one
   to see its name." (a notice of series drawn otherwise; their names stay
@@ -6219,8 +6220,8 @@ says how.
   of entries in rows, with Herceg's text estimate, which the suite holds
   equal to Herceg's static layout; Herceg's `maxShare`, half as large
   again, keeps the plot in its drawing should a page's fonts lay it out
-  deeper. Where a finger is the page's primary pointer, entries are taller
-  and the estimate is of those (`VizContext.touch`). A legend beside the plot wider than a third of the drawing, or
+  deeper. For a finger the estimate is of the taller entries
+  (`VizContext.touch`). A legend beside the plot wider than a third of the drawing, or
   taller than it, goes below. Every series is drawn however many there
   are: their rows are the answer, and the notice says what is not named.
   Charts that name their parts where they draw them (funnel, treemap,

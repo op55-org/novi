@@ -180,28 +180,25 @@ describe("Novi's estimate of a legend's depth", () => {
   });
 });
 
-it("counts a legend's rows as tall as a finger presses them, where one does", async () => {
-  // Three rows of names: 61 of the third a legend may take of a phone's card, 75, and 88 under a finger.
-  const legend = async (touch: boolean) => {
-    const { drawing } = await draw(
-      "bar",
-      manySeries(12),
-      {},
-      {
-        ...interactiveContext(),
-        width: 343,
-        height: 260,
-        touch,
-      },
-    );
+it("lets a legend whose entries a finger presses take half the room of a drawing of any height, and no more", async () => {
+  const legend = async (count: number, height: number, touch: boolean) => {
+    const context = { ...interactiveContext(), width: 343, height, touch };
+    const { drawing } = await draw("bar", manySeries(count), {}, context);
     if (drawing.kind !== "chart") throw new Error("not a chart");
     return {
       named: drawing.options.legend !== false,
       said: drawing.issues?.map(({ reason }) => reason),
     };
   };
-  expect(await legend(false)).toEqual({ named: true, said: [] });
-  expect(await legend(true)).toEqual({ named: false, said: ["unnamed"] });
+  const named = { named: true, said: [] };
+  const unnamed = { named: false, said: ["unnamed"] };
+  // Three rows of names: 61 pixels, and 88 under a finger, of the 179 a card has.
+  expect(await legend(12, 215, false)).toEqual(unnamed);
+  expect(await legend(12, 215, true)).toEqual(named);
+  expect(await legend(12, 205, true)).toEqual(unnamed);
+  // Eleven rows: 213, and 312 under a finger, of an expanded card's 464.
+  expect(await legend(36, 500, false)).toEqual(named);
+  expect(await legend(36, 500, true)).toEqual(unnamed);
 });
 
 /**

@@ -345,15 +345,20 @@ export function niceCeil(value: number): number {
 /**
  * The most of a drawing's height a legend above or below the plot takes:
  * a third in a card (`LEGEND_SHARE`), half in a drawing as tall as an
- * expanded card or a question's page (`LEGEND_SHARE_TALL`), so the plot
- * keeps the rest at every size. Beside the plot a legend takes at most a
+ * expanded card or a question's page, and in any whose taller entries a
+ * finger presses (`LEGEND_SHARE_MOST`), so the plot keeps the rest at every
+ * size. Beside the plot a legend takes at most a
  * third of the width, past which it goes below.
  */
 const LEGEND_SHARE = 1 / 3;
-const LEGEND_SHARE_TALL = 1 / 2;
+const LEGEND_SHARE_MOST = 1 / 2;
 
 /** A drawing at least this tall is a closer look (an expanded card, a page): its legend may take more. */
 export const ALWAYS_A_LEGEND = 400;
+
+/** The share of a drawing's height its legend takes at most. */
+const legendShare = ({ height, touch }: Pick<VizContext, "height" | "touch">): number =>
+  touch || height >= ALWAYS_A_LEGEND ? LEGEND_SHARE_MOST : LEGEND_SHARE;
 
 /**
  * Where a legend left out for room is said: in the drawing's issues, by
@@ -406,7 +411,7 @@ export function legendOption(
   let side = small && place === "right" ? "bottom" : place;
   // The plot's height with no legend: the drawing less its padding and an axis.
   const room = context.height - LEGEND_PADDING - AXIS_DEPTH;
-  const share = context.height < ALWAYS_A_LEGEND ? LEGEND_SHARE : LEGEND_SHARE_TALL;
+  const share = legendShare(context);
   // Herceg's own measure, half as much again, should a page's fonts lay
   // the legend out deeper than the estimate.
   const most = Math.min(1, share * 1.5);
@@ -517,7 +522,7 @@ export function fitSizeKeys(drawing: Drawing, input: BuildInput<unknown>): Drawi
       ? legend.place.side
       : undefined;
   const room = context.height - LEGEND_PADDING - AXIS_DEPTH;
-  const share = context.height < ALWAYS_A_LEGEND ? LEGEND_SHARE : LEGEND_SHARE_TALL;
+  const share = legendShare(context);
   for (const { spec } of marks) {
     if (!spec.id || !("size" in spec) || typeof spec.size !== "string") continue;
     const column = columnNamed(result.columns, spec.size);
