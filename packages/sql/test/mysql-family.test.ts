@@ -672,11 +672,11 @@ forEachDialect(
         const label = "(CONVERT(t0.`label` USING utf8mb4) COLLATE utf8mb4_0900_bin)";
         expect(where).toMatch(/^WHERE \(\((REPLACE\()+LOWER\(REPLACE\(/u);
         expect(where).toContain(
-          `LOWER(REPLACE((CONVERT(${label} USING utf8mb4) COLLATE utf8mb4_0900_bin), 'İ', '\ufdd0')), 'ſ', 's')`,
+          `LOWER(REPLACE(REPLACE(REPLACE((CONVERT(${label} USING utf8mb4) COLLATE utf8mb4_0900_bin), 'İ', '\ufdd0'), 'Ⱥ', 'ⱥ'), 'Ⱦ', 'ⱦ')), 'ſ', 's')`,
         );
         expect(where).toContain("'ẛ', 'ṡ') COLLATE utf8mb4_0900_bin) LIKE (");
         expect(where).toContain(
-          "LOWER(REPLACE((CONVERT(? USING utf8mb4) COLLATE utf8mb4_0900_bin), 'İ', '\ufdd0'))",
+          "LOWER(REPLACE(REPLACE(REPLACE((CONVERT(? USING utf8mb4) COLLATE utf8mb4_0900_bin), 'İ', '\ufdd0'), 'Ⱥ', 'ⱥ'), 'Ⱦ', 'ⱦ'))",
         );
         expect(where).toContain(
           `ESCAPE '!') AND ((CONVERT(${label} USING utf8mb4) COLLATE utf8mb4_0900_bin) LIKE (CONVERT(? USING utf8mb4) COLLATE utf8mb4_0900_bin) ESCAPE '!')`,

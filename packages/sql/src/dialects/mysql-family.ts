@@ -98,6 +98,13 @@ export interface MysqlProduct {
   /** A `utf8mb4` collation whose `LOWER` and `UPPER` map case by fixed tables. */
   caseCollation: string;
   /**
+   * The letters `LOWER` and `UPPER` map to one of more bytes, and what each
+   * is mapped to, where the server gives a result only as many bytes as the
+   * text had and cuts the rest off: they are replaced first, so what is
+   * mapped then never grows. Null where the server makes room.
+   */
+  growing: Readonly<Record<"lower" | "upper", { from: string; to: string }>> | null;
+  /**
    * Any value of `value` in a group, for a server that does not see a
    * grouping's expression again inside a larger one, or with a bound value
    * in it; null where it does.
@@ -227,9 +234,20 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
 
   /** Text as `utf8mb4`, compared by code point, whatever its own character set and collation. */
   const asText = (text: Sql): Sql => sql`(CONVERT(${text} USING utf8mb4) COLLATE ${binary})`;
-  /** Text under the collation whose case tables `LOWER` and `UPPER` use. */
-  const forCase = (text: Sql): Sql =>
-    sql`(CONVERT(${text} USING utf8mb4) COLLATE ${caseCollation})`;
+  /**
+   * Text in the case `to`, by the tables of the collation fixed for it, whole
+   * (`growing`), with the letters of `first` replaced before it is mapped.
+   */
+  function cased(to: "lower" | "upper", text: Sql, first = { from: "", to: "" }): Sql {
+    let given = sql`(CONVERT(${text} USING utf8mb4) COLLATE ${caseCollation})`;
+    for (const letters of [first, product.growing?.[to]]) {
+      const others = [...(letters?.to ?? "")];
+      [...(letters?.from ?? "")].forEach((char, index) => {
+        given = sql`REPLACE(${given}, ${quoted(char)}, ${quoted(others[index] as string)})`;
+      });
+    }
+    return to === "lower" ? sql`LOWER(${given})` : sql`UPPER(${given})`;
+  }
 
   /** An instant's reading in `name`; missing outside the range the server converts. */
   const toLocal = (instant: Sql, name: string): Sql =>
@@ -309,7 +327,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
    * compared by code point.
    */
   function fold(text: Sql): Sql {
-    let folded = sql`LOWER(REPLACE(${forCase(text)}, ${quoted(FOLD_KEEP.from)}, ${quoted(FOLD_KEEP.to)}))`;
+    let folded = cased("lower", text, FOLD_KEEP);
     const to = [...FOLD_TO];
     [...FOLD_FROM].forEach((char, index) => {
       folded = sql`REPLACE(${folded}, ${quoted(char)}, ${quoted(to[index] as string)})`;
@@ -401,12 +419,12 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       type: "integer",
     }),
     lower: (context) => ({
-      sql: sql`(LOWER(${forCase((context.args[0] as Compiled).sql)}) COLLATE ${binary})`,
+      sql: sql`(${cased("lower", (context.args[0] as Compiled).sql)} COLLATE ${binary})`,
       type: "string",
     }),
     upper: (context) => ({
       // ß has no simple uppercase in Unicode's tables; ẞ, as the shared tables make it.
-      sql: sql`(REPLACE(UPPER(${forCase((context.args[0] as Compiled).sql)}), 'ß', 'ẞ') COLLATE ${binary})`,
+      sql: sql`(REPLACE(${cased("upper", (context.args[0] as Compiled).sql)}, 'ß', 'ẞ') COLLATE ${binary})`,
       type: "string",
     }),
     // A whole number's average is a decimal with four more places (`div_precision_increment`).

@@ -231,6 +231,8 @@ forEachEngine(({ engines, it }) => {
         ["STRASSE", "ß", false],
         ["İstanbul", "i", false],
         ["İstanbul", "İ", true],
+        // Ⱥ's lower case takes more bytes than it does: what follows it is kept.
+        ["ȺB", "b", true],
       ];
       for (const [text, pattern, expected] of cases) {
         expect({
