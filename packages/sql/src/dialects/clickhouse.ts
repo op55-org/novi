@@ -538,11 +538,18 @@ export const clickhouse: Dialect = {
             time: "instant",
           };
         }
-        case "epoch-seconds":
+        case "epoch-seconds": {
+          // Multiplied in its own type, a single would be minutes off.
+          const single = /Float32/.test(context.databaseType ?? "");
           return {
-            sql: fromCount(column, 1, (count) => sql`toDateTime64(${count}, 3, 'UTC')`),
+            sql: fromCount(
+              column,
+              1,
+              (count) => sql`toDateTime64(${single ? sql`toFloat64(${count})` : count}, 3, 'UTC')`,
+            ),
             time: "instant",
           };
+        }
         case "epoch-ms":
           return {
             sql: fromCount(

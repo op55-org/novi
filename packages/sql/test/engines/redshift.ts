@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { redshift, type SqlParam } from "../../src/index.ts";
-import { OWN_SCHEMA, qualified, quote } from "./common.ts";
+import { OWN_SCHEMA, qualified, quote, SINCE_4714_BC } from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -201,6 +201,7 @@ export const REDSHIFT: EngineDescriptor = {
   ],
   flagTypes: { lacking: "Redshift keeps true and false in BOOLEAN, which holds nothing else" },
   fineInstant: { type: "timestamptz", storage: "instant", value: (iso) => iso },
+  countedTimes: SINCE_4714_BC,
   fineLocal: { type: "timestamp", storage: "local", value: (iso) => iso },
   times: POSTGRES_TIMES,
   rangeIndex: {

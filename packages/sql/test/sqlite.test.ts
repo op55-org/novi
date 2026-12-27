@@ -14,7 +14,7 @@ import { beforeAll, describe, expect, it as plainIt } from "vitest";
 import { compile, render, sqlite, tryCompile } from "../src/index.ts";
 import { SQLITE } from "./engines/sqlite.ts";
 import { forEachDialect, forEachEngine } from "./engines.ts";
-import { DATASOURCE, nativeTable, relations, tableQuery } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, nativeTable, relations, tableQuery } from "./fixtures.ts";
 import { expectBinding } from "./harness.ts";
 import { createJoined, joinedRelations, joinQuery } from "./stored-doubles.ts";
 import { summary, WRITTEN } from "./written-sql.ts";
@@ -75,6 +75,49 @@ forEachEngine(
   },
   { of: [SQLITE] },
 );
+
+plainIt("finds a fraction kept in a column declared INTEGER by the time it is shown as", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE counts (id INTEGER PRIMARY KEY, at INTEGER);
+    CREATE INDEX by_at ON counts (at);
+    INSERT INTO counts VALUES (1, 0), (2, 0.0005), (3, 0.001), (4, -0.0005)`);
+  const relation = {
+    schema: null,
+    name: "counts",
+    displayName: "Counts",
+    columns: [
+      describedColumn("id", "integer", "INTEGER"),
+      describedColumn("at", "integer", "INTEGER", "epoch-seconds"),
+    ],
+  };
+  const shown = lit("1970-01-01T00:00:00.000Z", "datetime");
+  for (const [operator, ids] of [
+    ["=", [1, 2]],
+    ["in", [1, 2]],
+    ["!=", [3, 4]],
+    ["<=", [1, 2, 4]],
+    [">", [3]],
+  ] as const) {
+    const query = tableQuery(sqlite.id, "counts", {
+      filters: [call(operator, [col("at"), shown])],
+      fields: [col("id")],
+      orderBy: [{ by: col("id"), direction: "asc" }],
+    });
+    const { text, params } = compile(resolve(query, metadataFrom([relation])), sqlite, {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+    }).request;
+    const rows = db.prepare(text).all(...(params as never[]));
+    expect(
+      rows.map((row) => Object.values(row)[0]),
+      operator,
+    ).toEqual(ids);
+    if (operator !== "=") continue;
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${text}`).all(...(params as never[]));
+    expect(plan.map((row) => row.detail).join()).toMatch(/by_at \(at>\? AND at<\?\)/);
+  }
+  db.close();
+});
 
 /** The kinds SQLite tells of a table's columns from its first `rows` rows. */
 const readKinds = (

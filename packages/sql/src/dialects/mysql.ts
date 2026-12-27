@@ -6,7 +6,7 @@ import { mysqlFamily } from "./mysql-family.ts";
  * MySQL 8.0.28 and later, on a 64-bit server: the shared SQL of
  * `mysql-family.ts` with MySQL's own regular expressions (ICU's, through
  * `REGEXP_LIKE` with the `c` flag for case) and limits.
- * Every suite runs on MySQL 8.0.28 and 8.4.
+ * The suites of `sql` and `connectors` run on MySQL 8.0.28 and 8.4.
  */
 export const mysql = mysqlFamily({
   id: "mysql",

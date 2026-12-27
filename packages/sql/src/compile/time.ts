@@ -71,6 +71,27 @@ const FALSE = (): Sql => raw("(1 = 0)");
 /** A column that holds a value: what a comparison with a constant past its every value holds for. */
 const present = (column: Sql): Sql => sql`(${column} IS NOT NULL)`;
 
+/** The last millisecond a time in a question names (`parseTime`), and the last day: no engine is given one after. */
+const LAST_TIME = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+const LAST_DAY = "9999-12-31";
+
+/**
+ * A stored column compared with a constant in its own terms: decided
+ * outright where the constant lies past what the column, or a constant, can
+ * hold.
+ */
+const inOwnTerms = (how: Comparison, column: Sql, bound: Sql | "before" | "after"): Sql => {
+  if (bound === "before") return how === ">" || how === ">=" ? present(column) : FALSE();
+  if (bound === "after") return how === "<" || how === "<=" ? present(column) : FALSE();
+  return sql`(${column} ${raw(how)} ${bound})`;
+};
+
+/** An instant, or a wall-clock reading as milliseconds, as a constant a column is compared with (`inOwnTerms`). */
+const instantBound = (at: number): Sql | "after" =>
+  at > LAST_TIME ? "after" : param(at, "instant");
+const readingBound = (at: number): Sql | "after" =>
+  at > LAST_TIME ? "after" : param(formatLocal(at, "UTC"), "local");
+
 /** The conversions and comparisons of times for one statement. */
 export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   const t = dialect.time;
@@ -271,12 +292,15 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
    * Whether a column of `databaseType` that counts seconds or milliseconds
    * since 1970 holds whole numbers alone, by what the dialect declares of
    * its types (`Dialect.keyTypes`): its counts are then the times they show,
-   * and are compared as they are. One of another type, or of a type not
-   * known, may hold a fraction.
+   * and are compared as they are. One of another type, of a type not known,
+   * or of one that promises nothing of a value (SQLite's, whose values the
+   * dialect names a check for), may hold a fraction.
    */
-  const countsWhole = (databaseType: string | undefined): boolean =>
-    databaseType !== undefined &&
-    keyClassification({ baseType: "integer", databaseType }, dialect.keyTypes) !== undefined;
+  const countsWhole = (databaseType: string | undefined): boolean => {
+    if (databaseType === undefined) return false;
+    const whole = keyClassification({ baseType: "integer", databaseType }, dialect.keyTypes);
+    return whole !== undefined && typeof whole.keepsKeyOnTransfer !== "string";
+  };
 
   /**
    * A count since 1970 that may hold a fraction, compared with the
@@ -284,7 +308,8 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
    * fraction each its own way, so the time each reads decides. A range of
    * the stored counts, out to whole seconds or milliseconds past what any
    * rounding moves, is kept beside it: an index serves it, and only the
-   * counts at a bound's own are read.
+   * counts at a bound's own are read. Past the last time a constant names,
+   * the counts alone are compared.
    */
   const compareCount = (
     operator: Comparison,
@@ -293,23 +318,25 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     read: Sql,
     at: number,
   ): Sql => {
-    const count = (ms: number, round: (value: number) => number) =>
-      param(round((ms / 1000) * perSecond), "integer");
+    const count = (ms: number, round = (value: number) => value) => {
+      const value = round((ms / 1000) * perSecond);
+      return param(value, Number.isInteger(value) ? "integer" : "number");
+    };
     const [low, high] = [count(at - 2, Math.floor), count(at + 2, Math.ceil)];
-    const shown = byMillisecond(
-      operator,
-      at,
-      (how, instant) => sql`(${read} ${raw(how)} ${param(instant, "instant")})`,
+    const shown = byMillisecond(operator, at, (how, instant) =>
+      instant > LAST_TIME
+        ? sql`(${column} ${raw(how)} ${count(instant)})`
+        : sql`(${read} ${raw(how)} ${param(instant, "instant")})`,
     );
     switch (operator) {
       case "=":
-        return sql`(${column} >= ${low} AND ${column} <= ${high} AND ${shown})`;
+        return sql`((${column} >= ${low}) AND (${column} <= ${high}) AND ${shown})`;
       case ">":
       case ">=":
-        return sql`(${column} >= ${low} AND (${column} > ${high} OR ${shown}))`;
+        return sql`((${column} >= ${low}) AND ((${column} > ${high}) OR ${shown}))`;
       case "<":
       case "<=":
-        return sql`(${column} <= ${high} AND (${column} < ${low} OR ${shown}))`;
+        return sql`((${column} <= ${high}) AND ((${column} < ${low}) OR ${shown}))`;
     }
   };
 
@@ -363,16 +390,6 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     }
   };
 
-  /**
-   * A stored column compared with a constant in its own terms: decided
-   * outright where the constant lies past what the column can hold.
-   */
-  const inOwnTerms = (how: Comparison, column: Sql, bound: Sql | "before" | "after"): Sql => {
-    if (bound === "before") return how === ">" || how === ">=" ? present(column) : FALSE();
-    if (bound === "after") return how === "<" || how === "<=" ? present(column) : FALSE();
-    return sql`(${column} ${raw(how)} ${bound})`;
-  };
-
   /** A stored column (`value.stored`) compared with an instant as it is stored, when its storage allows. */
   const compareStored = (operator: Comparison, value: Compiled, at: number): Sql | undefined => {
     const { stored, databaseType } = value;
@@ -398,7 +415,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
             how,
             column,
             (local ? undefined : t.storedInstant?.(instant, databaseType)) ??
-              (local ? param(formatLocal(instant, "UTC"), "local") : param(instant, "instant")),
+              (local ? readingBound(instant) : instantBound(instant)),
           );
         return finer(databaseType) ? byMillisecond(operator, at, compare) : compare(operator, at);
       }
@@ -440,11 +457,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     const high = Math.max(...offsets);
     /** The column compared with a reading, in the column's own terms where the dialect has them. */
     const against = (how: Comparison, reading: number): Sql =>
-      inOwnTerms(
-        how,
-        column,
-        t.storedReading?.(reading, databaseType) ?? param(formatLocal(reading, "UTC"), "local"),
-      );
+      inOwnTerms(how, column, t.storedReading?.(reading, databaseType) ?? readingBound(reading));
     const op = raw(operator);
     if (low === high) return against(operator, at + low);
     // A reading r stands for an instant between r - high and r - low.
@@ -479,7 +492,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     }
     if (value.time === "date") return compareDate(operator, value.sql, at, report);
     const compare = (how: Comparison, instant: number): Sql =>
-      sql`(${toInstant(value)} ${raw(how)} ${param(instant, "instant")})`;
+      inOwnTerms(how, toInstant(value), instantBound(instant));
     // A time read from a question this is built on (or computed) is shown to its millisecond as a column is.
     return finer(value.databaseType) ? byMillisecond(operator, at, compare) : compare(operator, at);
   };
@@ -1036,7 +1049,8 @@ const nextDay = (day: string): string => {
   const date = new Date(0);
   const [year, month, dayOfMonth] = day.split("-").map(Number) as [number, number, number];
   date.setUTCFullYear(year, month - 1, dayOfMonth + 1);
-  return date.toISOString().slice(0, 10);
+  // The whole of it: a year past 9999 is written longer.
+  return date.toISOString().split("T")[0] as string;
 };
 
 /**
@@ -1048,19 +1062,20 @@ function compareDate(operator: Comparison, column: Sql, epoch: number, zone: str
   const day = formatDay(epoch, zone);
   const exact = parseTime(day, zone) === epoch;
   const after = nextDay(day);
-  const date = (value: string) => param(value, "date");
+  // A day of more than four digits of a year comes after the last.
+  const compare = (how: Comparison, value: string) =>
+    inOwnTerms(how, column, value.length > LAST_DAY.length ? "after" : param(value, "date"));
   switch (operator) {
     case ">=":
-      return sql`(${column} >= ${date(exact ? day : after)})`;
     case "<":
-      return sql`(${column} < ${date(exact ? day : after)})`;
+      return compare(operator, exact ? day : after);
     case ">":
-      return sql`(${column} >= ${date(after)})`;
+      return compare(">=", after);
     case "<=":
-      return sql`(${column} < ${date(after)})`;
+      return compare("<", after);
     // A day equals an instant only at its midnight; otherwise no day does.
     case "=":
-      return exact ? sql`(${column} = ${date(day)})` : FALSE();
+      return exact ? compare("=", day) : FALSE();
   }
 }
 

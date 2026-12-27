@@ -131,6 +131,12 @@ export interface EngineDescriptor {
   /** The same for wall-clock readings. */
   fineLocal: FineTime | Lacking;
   /**
+   * The first and last millisecond since 1970 the engine reads a stored
+   * number of seconds or milliseconds as, within a result's calendar; a
+   * number past either is missing.
+   */
+  countedTimes: readonly [number, number];
+  /**
    * SQL that makes an index named `name` by which the engine reads a range
    * of `column` of `table` (a name as `nativeTable` writes it), made before
    * the table has rows; or why it keeps none.

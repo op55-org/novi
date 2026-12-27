@@ -1,7 +1,16 @@
 import { inject } from "vitest";
 import { clickhouse, type ParamKind, type SqlParam } from "../../src/index.ts";
 import { AGGREGATES, callsIn, explain, type PlanShape } from "../plans.ts";
-import { IPV4, LOUD_UUID, MOODS, OWN_SCHEMA, qualified, quote, UUIDS } from "./common.ts";
+import {
+  IPV4,
+  LOUD_UUID,
+  MOODS,
+  OWN_SCHEMA,
+  qualified,
+  quote,
+  UUIDS,
+  YEARS_1_TO_9999,
+} from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -257,6 +266,8 @@ export const CLICKHOUSE: EngineDescriptor = {
   })),
   flagTypes: { lacking: "ClickHouse keeps true and false in Bool, which holds nothing else" },
   fineInstant: { type: "DateTime64(6, 'UTC')", storage: "instant", value: (iso) => iso },
+  // A server of 26.8 or later; one before holds 1900 to 2299, and none runs here.
+  countedTimes: YEARS_1_TO_9999,
   fineLocal: { type: "DateTime64(6, 'UTC')", storage: "local", value: (iso) => iso },
   times: {
     instant: (s) => `toDateTime(${s})`,

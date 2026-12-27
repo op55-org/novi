@@ -6,6 +6,7 @@ import {
   testSchemaName,
 } from "../../../../scripts/databricks-test-warehouse.ts";
 import { databricks, type SqlParam } from "../../src/index.ts";
+import { RESULT_CALENDAR } from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -185,6 +186,7 @@ export const DATABRICKS: EngineDescriptor = {
   ],
   flagTypes: { lacking: "Databricks keeps true and false in BOOLEAN, which holds nothing else" },
   fineInstant: { type: "TIMESTAMP", storage: "instant", value: (iso) => iso },
+  countedTimes: RESULT_CALENDAR,
   fineLocal: {
     type: "TIMESTAMP_NTZ",
     storage: "local",

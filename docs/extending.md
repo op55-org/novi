@@ -2509,7 +2509,7 @@ read it, in the engine's descriptor (`declare module "vitest"`).
 | Native queries | `packages/sql/test/native.test.ts` | The lexer, template tags, optional clauses, field filters. |
 | SQL text | `packages/sql/test/compile.test.ts`, `<id>.test.ts` | The SQL as text. |
 | Times finer than milliseconds | `packages/sql/test/fine-times.test.ts` | A filter on a time as shown selects the rows shown at it, instants and wall-clock readings. |
-| Times kept as numbers | `packages/sql/test/counted-times.test.ts` | Both ends of every number type read as seconds and milliseconds since 1970 are missing or the time they are, and a number with a fraction is found by the time it is shown as. |
+| Times kept as numbers | `packages/sql/test/counted-times.test.ts` | A number read as seconds or milliseconds since 1970 is its time within the times the engine's descriptor names (`countedTimes`) and missing past them, at both ends of every number type; filters and orders agree with what is shown, a fraction's too. |
 | The tests' engines | `registry.test.ts` in `packages/sql` and `packages/connectors` | The descriptors are the engines the server registers (`registered.json`), each once. |
 | The guide | `packages/connectors/test/guide.test.ts` | Every block of code in this section is in the file named over it; its commands name packages and files that exist. |
 | Registration | `apps/server/test/engines.test.ts` | An engine added from outside goes the whole way, in SQL and in a language of its own, with and without a dialect. |

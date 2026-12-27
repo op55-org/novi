@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { SQLITE_FUNCTIONS } from "@novi/core";
 import { type SqlParam, sqlite } from "../../src/index.ts";
 import { compared, explain, type PlanShape } from "../plans.ts";
-import { quote } from "./common.ts";
+import { quote, RESULT_CALENDAR } from "./common.ts";
 import { type Engine, type EngineDescriptor, FLOAT64, float, int } from "./descriptor.ts";
 
 /** SQLite, embedded through `node:sqlite`, with every function the driver registers. */
@@ -145,6 +145,7 @@ export const SQLITE: EngineDescriptor = {
   },
   // Text, which its driver reports for a type named for times (`DATETIME`).
   fineInstant: { type: "DATETIME", storage: "iso-text", value: (iso) => iso },
+  countedTimes: RESULT_CALENDAR,
   fineLocal: { lacking: "SQLite's times are text, which its driver reads one way (`fineInstant`)" },
   times: {
     instant: (s) => `STRFTIME('%Y-%m-%dT%H:%M:%fZ', ${s}, 'unixepoch')`,

@@ -1,7 +1,7 @@
 import type { Driver } from "../../types.ts";
 import { type MysqlFamilyServer, mysqlFamilyDriver } from "../mysql-family/driver.ts";
 
-/** MySQL, through the family's driver. Its suites run on MySQL 8.0.28 and 8.4. */
+/** MySQL, through the family's driver. The suites of `sql` and `connectors` run on MySQL 8.0.28 and 8.4. */
 export const MYSQL_SERVER: MysqlFamilyServer = {
   id: "mysql",
   displayName: "MySQL",

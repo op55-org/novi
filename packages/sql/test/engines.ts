@@ -1,5 +1,5 @@
 import type { BaseType, ColumnDecoding } from "@novi/core";
-import { clockStart, parseTime, RESULT_READERS, zonedParts } from "@novi/core";
+import { clockStart, parseTime, RESULT_READERS, zonedParts, zonedToEpoch } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, type TestContext, it as vitestIt } from "vitest";
 import type { ParamKind, SqlParam } from "../src/index.ts";
 import {
@@ -262,23 +262,10 @@ export function decode(value: unknown, decoding: ColumnDecoding, zones: Zones): 
   if (value === null || value === undefined) return null;
   const time = decoding.time;
   if (time !== undefined) {
-    if (typeof value === "number" || typeof value === "bigint") {
-      return Math.abs(Number(value)) > RESULT_READERS.EPOCH_LIMIT ? null : Number(value);
-    }
-    const text = String(value);
-    switch (time) {
-      case "instant":
-        return parseTime(text, "UTC");
-      case "report-local": {
-        // A reading Novi computed: a bucket's first reading stands for its first moment.
-        const at = parseTime(text, "UTC");
-        return at === null ? null : clockStart(zonedParts(at, "UTC"), zones.reportTimeZone);
-      }
-      case "source-local":
-        return parseTime(text, zones.sourceTimeZone);
-      case "date":
-        return parseTime(text.slice(0, 10), zones.reportTimeZone);
-    }
+    const zone =
+      time === "date" || time === "report-local" ? zones.reportTimeZone : zones.sourceTimeZone;
+    const at = RESULT_READERS.readTime(value, time, zone, { clockStart, zonedParts, zonedToEpoch });
+    return typeof at === "number" ? at : null;
   }
   switch (decoding.baseType) {
     case "integer":

@@ -1,5 +1,6 @@
 import { inject } from "vitest";
 import { influxdb, influxql, type SqlParam } from "../../src/index.ts";
+import { YEARS_1_TO_9999 } from "./common.ts";
 import {
   type Engine,
   type EngineDescriptor,
@@ -309,6 +310,7 @@ export const INFLUXDB: EngineDescriptor = {
     value: (iso) =>
       (BigInt(Date.parse(iso)) * 1_000_000n + BigInt(iso.slice(23, 26)) * 1000n).toString(),
   },
+  countedTimes: YEARS_1_TO_9999,
   fineLocal: {
     lacking: "InfluxDB's one column of times, `time`, holds instants; wall-clock readings are text",
   },

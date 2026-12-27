@@ -1884,8 +1884,8 @@ clock. A dialect can supply a more direct test with `keyPresent`.
 An indexed time filter keeps its bound on the stored column and checks
 the reading alongside it so a missing reading cannot pass the bound
 ("Times that show blank" in [Time](#time)).
-For example, ClickHouse can display the same time at the end of its
-clock for two different counts. Each count still matches only itself.
+Two counts a fraction apart can show the same time. Each still matches
+only itself.
 PostgreSQL checks the clock range,
 the magnitude of a number and the length of its digits, including trailing
 zeroes. SQLite checks the actual storage class, number and flag grammar
@@ -2178,13 +2178,15 @@ finer times, or whose type is not known on an engine that has such types,
 is compared with a constant by the millisecond the constant names
 (`TimeDialect.finerThanMilliseconds`), so a filter on a time as shown
 selects every row shown at it. A column of seconds or milliseconds since
-1970 that may hold a fraction (a decimal, a double, a type not known) is
-compared as a range of its numbers, which an index serves, and at the ends
-of that range by the time the engine reads: each rounds or cuts a fraction
-its own way, so what is found is what is shown. One of whole numbers is
-compared as it is stored. A number past the times an engine holds is
-missing (`countWithin`), never a failure or another time. Constants in
-queries are read by
+1970 that may hold a fraction (a decimal, a double, SQLite's `INTEGER`, a
+type not known) is compared as a range of its numbers, and at the ends of
+that range by the time the engine reads, since each engine rounds or cuts a
+fraction its own way. One of whole numbers is compared as it is stored. A
+number past the times an engine holds is missing (`countWithin`).
+`counted-times.test.ts` holds this on every engine the tests run, at the ends
+of its number types and of its times. A constant names no time after year
+9999, so a comparison that would need the next millisecond or day has no
+upper end. Constants in queries are read by
 the same grammar (`parseTime`), and rewriting a query never turns an invalid
 constant into a valid one.
 

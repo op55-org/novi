@@ -12,7 +12,16 @@ import {
   type PlanShape,
   texts,
 } from "../plans.ts";
-import { IPV4, infinities, LOUD_UUID, MOODS, qualified, quote, UUIDS } from "./common.ts";
+import {
+  IPV4,
+  infinities,
+  LOUD_UUID,
+  MOODS,
+  qualified,
+  quote,
+  SINCE_4714_BC,
+  UUIDS,
+} from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -45,8 +54,7 @@ declare module "vitest" {
 const asText = (value: string) => value;
 /** PostgreSQL's types as the PostgreSQL and Redshift drivers read them. */
 export const PARSERS: Record<number, (value: string) => unknown> = {
-  [types.TIMESTAMPTZ]: (value: string) =>
-    Date.parse(value.replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00")),
+  [types.TIMESTAMPTZ]: asText,
   [types.TIMESTAMP]: asText,
   [types.DATE]: asText,
   [types.NUMERIC]: asText,
@@ -343,6 +351,7 @@ export const POSTGRES: EngineDescriptor = {
   ],
   flagTypes: { lacking: "PostgreSQL keeps true and false in boolean, which holds nothing else" },
   fineInstant: { type: "timestamptz", storage: "instant", value: (iso) => iso },
+  countedTimes: SINCE_4714_BC,
   fineLocal: { type: "timestamp", storage: "local", value: (iso) => iso },
   times: POSTGRES_TIMES,
   rangeIndex: (table, name, column) => `CREATE INDEX ${quote(name)} ON ${table} (${quote(column)})`,

@@ -268,6 +268,10 @@ forEachEngine(({ engines, it }) => {
         ),
       ).toEqual([[1], [2]]);
       expect(await ids(call("=", [col("day"), lit("2026-03-09", "date")]))).toEqual([[2]]);
+      // No constant names the day after the last of year 9999.
+      const last = lit("9999-12-31", "date");
+      expect(await ids(call("<=", [col("day"), last]))).toEqual([[1], [2], [3], [4]]);
+      expect(await ids(call(">", [col("day"), last]))).toEqual([]);
     });
 
     it("compares a date with an instant the same way when the instant is an expression", async () => {
