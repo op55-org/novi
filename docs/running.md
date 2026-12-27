@@ -1192,27 +1192,24 @@ that watch a statement stop cannot observe it there.
 
 Without the address, the compiler's suites run on PostgreSQL with
 stand-ins for T-SQL's functions, and the driver's on a server of the
-tests' own that speaks the protocol. Only a run on a server shows:
+tests' own that speaks the protocol. Only a run on a server shows what the
+server itself does. On SQL Server 2017 and 2025, on Linux:
 
-- whether the planner computes a value a `CROSS APPLY` names once, or in
-  each place that reads it, which decides how many moves of a time a
-  question may chain (`Dialect.mergesSubqueries`), and what a time read in
-  a zone costs over millions of rows;
-- whether filters written as ranges of a stored column seek its index, for
-  each type of time, `varchar` and `nvarchar` under each collation, and
-  `money`;
-- whether a result is sent as `sp_describe_first_result_set` described
-  it: Novi refuses one whose names, order, or types differ, and a
-  difference nobody made would refuse a good answer;
-- whether each text a statement compares has one collation, as Microsoft's
-  rules of precedence are read here;
-- totals, products, and sums at the ends of each decimal type, against
-  the documented rules of precision and scale;
-- rounding of doubles at halves, and their text;
-- `TRANSLATE` with Novi's tables of letters, and `LIKE` under a binary
-  collation with characters past U+FFFF;
-- a stop confirmed while the server sorts, waits for a lock, and sends
-  rows, and what remains of a statement whose Novi server was killed;
+| Question | Answer |
+| --- | --- |
+| Is a value a `CROSS APPLY` names computed once? | No: the planner copies it into each place that reads it, and fails (error 8632) or does not end in time where copies are made of copies. A `TOP`, an `OFFSET 0 ROWS`, or a `DISTINCT` around it changes nothing; an aggregate over the one row that has it does, so Novi names it by one (`Dialect.heldValue`), and a time may be moved as often as a question likes |
+| What does a time read in a zone cost? | Over a million rows on a virtual machine of GitHub's: a count by day takes 0.2 to 0.7 s in UTC and 0.5 to 0.9 s in New York; the latest time moved once there, 0.6 to 1 s, and ten times, 6 to 8 s |
+| Does a filter on a stored column seek its index? | Yes: a range of `datetime`, `smalldatetime`, `datetime2`, `datetimeoffset`, `date`, or a count of seconds, one of `money`, `smallmoney`, `decimal`, or `float`, and a value of `char`, `varchar`, `nvarchar`, or `uniqueidentifier`, under each collation tried. `sqlserver.test.ts` holds it |
+| Is a result sent as it was described? | Yes, for every statement of the compiler's suites: the same names, order, and types |
+| Has each text compared one collation? | Yes: no statement of the suites is refused for its collations |
+| Are totals and products right at the ends of the decimal types? | Yes, or refused, for `decimal(38,10)`, `money`, and the whole numbers |
+| How are doubles rounded and written? | As this section says, halves away from zero, over 2,000 doubles. Text of a whole number of 17 digits and more may be read as the double beside its own. A double nearer zero than 2.23E-308 is read from text as 0, and computed as it is |
+| How does it read characters past U+FFFF? | `LIKE` under the binary collation finds them. `TRANSLATE` replaces their halves, which others share, so Novi's tables of letters leave them out |
+| Does a stop end the statement? | Yes, and the server confirms it, while it computes, sorts, waits for a lock, and sends rows. The statement of a Novi that was killed ends by itself, within seconds (`sqlserver.live.test.ts` of `@novi/connectors`) |
+
+What still needs one to show:
+
+- the same on Windows;
 - signing in to a contained user, to a listener that routes readers to a
   replica, and to Azure through a redirect;
 - the errors of a paused, moving, or throttled Azure SQL database.

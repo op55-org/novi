@@ -2159,7 +2159,7 @@ What MySQL and MariaDB taught, first run against a server:
 | How is a partition key read? | `information_schema.PARTITIONS` gives an expression (``to_days(`at`)``), not columns | The columns it names, in its order; the first that is a time is `mainTime` |
 | Does cancelling reach a statement waiting for a connection? | The pool's wait knows nothing of it | The wait ends with the cancel, a connection that arrives later is given back, and the read says it was cancelled |
 
-What SQL Server taught, from its documentation alone:
+What SQL Server taught, from its documentation and from runs on it:
 
 | Ask | SQL Server | Novi |
 | --- | --- | --- |
