@@ -340,6 +340,7 @@ forEachEngine(({ engines, it }) => {
   describe("a value a condition keeps from the row it fails for", () => {
     const next: Expr = custom("next");
     const day = call("time-add", [lit("2026-01-01T00:00:00Z", "datetime"), next], { unit: "day" });
+    const kept = (value: Expr) => call("case", [call("<", [col("i32"), lit(0)]), value, lit(0)]);
     for (const [name, value] of [
       ["a sum", next],
       ["a time moved by it", call("time-part", [day], { part: "year" })],
@@ -362,16 +363,12 @@ forEachEngine(({ engines, it }) => {
               { name: "whole", expr: col("i64") },
               { name: "next", expr: call("+", [custom("whole"), lit(1)]) },
             ],
-            aggregations: [
-              {
-                name: "n",
-                expr: call("sum", [call("case", [call("<", [col("i32"), lit(0)]), value, lit(0)])]),
-              },
-            ],
+            // Read by two summaries, so that computing it once would be worth its while.
+            aggregations: ["sum", "max"].map((name) => ({ name, expr: call(name, [kept(value)]) })),
           });
           expect({ engine: engine.name, outcome }).toEqual({
             engine: engine.name,
-            outcome: { rows: [[0]] },
+            outcome: { rows: [[0, 0]] },
           });
         }
       });

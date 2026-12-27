@@ -11,7 +11,7 @@ import {
   zonedParts,
 } from "@novi/core";
 import { beforeAll, describe, expect } from "vitest";
-import { copiesParts, forEachEngine } from "./engines.ts";
+import { copiesMoves, forEachEngine } from "./engines.ts";
 import type { EngineId } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 import {
@@ -263,7 +263,7 @@ forEachEngine(({ engines, it }) => {
               if (
                 chain.steps.length > 1 &&
                 engine.standIn !== undefined &&
-                copiesParts(engine.dialect)
+                copiesMoves(engine.dialect)
               )
                 refusing.add(engine.id);
               continue;
@@ -271,7 +271,7 @@ forEachEngine(({ engines, it }) => {
             refusing.add(engine.id);
             expect({ engine: engine.id, steps: chain.steps.length, refused }).toEqual({
               engine: engine.id,
-              steps: expect.toSatisfy((steps: number) => steps > 3 && copiesParts(engine.dialect)),
+              steps: expect.toSatisfy((steps: number) => steps > 3 && copiesMoves(engine.dialect)),
               refused: [
                 `This question's formulas build on each other too deeply for ${engine.dialect.displayName} to compute. Use fewer steps in one formula, or compute part of it in a custom column of a step before.`,
               ],

@@ -36,6 +36,12 @@ interface Lifted {
   level: number;
 }
 
+/** Up to this many characters a value is as short as the name it would be read by. */
+export const NAMED_SIZE = 40;
+
+/** How a value to compute once is written: held, named without being held, or written where it is read. */
+export type Applied = "held" | "plain" | "in place";
+
 /** One `CROSS APPLY`, by its alias. */
 interface Apply {
   alias: string;
@@ -51,24 +57,27 @@ export class AppliedValues {
   private from = 0;
   private readonly alias: () => string;
   private readonly column: (index: number) => string;
+  private readonly how: (value: Sql) => Applied;
   private readonly onNamed: (reference: Sql, value: Sql) => void;
   private readonly held: ((value: Sql) => Sql) | undefined;
 
   /**
    * `alias` gives a fresh name for an apply, `column` the name of its
-   * columns by place. `held` keeps the planner from copying a value into
-   * each place that reads its name (`Dialect.heldValue`), by computing it
-   * for every row: not one that may fail (`Sql.mayFail`). `onNamed` is told
-   * of each value that is not held, and what it is read by.
+   * columns by place, and `how` says how a value is written. `held` keeps
+   * the planner from copying it into each place that reads its name
+   * (`Dialect.heldValue`). `onNamed` is told of each value named without
+   * being held, and what it is read by.
    */
   constructor(
     alias: () => string,
     column: (index: number) => string,
+    how: (value: Sql) => Applied,
     onNamed: (reference: Sql, value: Sql) => void,
     held?: ((value: Sql) => Sql) | undefined,
   ) {
     this.alias = alias;
     this.column = column;
+    this.how = how;
     this.onNamed = onNamed;
     this.held = held;
   }
@@ -124,13 +133,14 @@ export class AppliedValues {
 
   private name(value: Sql): Lifted {
     const inner = this.walk(value);
+    const kind = this.how(value);
+    if (kind === "in place") return inner;
     const key = render(inner.sql, KEY).text;
     const known = this.named.get(key);
     if (known !== undefined) return known;
     const level = Math.max(inner.level + 1, this.from);
     this.applies[level] ??= {};
     const at = this.applies[level];
-    const kind = this.held === undefined || value.mayFail ? "plain" : "held";
     at[kind] ??= { alias: this.alias(), columns: [] };
     const apply = at[kind];
     const column = raw(this.column(apply.columns.length));

@@ -3,7 +3,7 @@ import { call, col, custom, exprSchema, isNoviError, lit, metadataFrom } from "@
 import { type ResolvedQuery, resolve } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { compile, type NestedQuestion, tryCompile } from "../src/index.ts";
-import { copiesParts, type Engine, forEachDialect, forEachEngine } from "./engines.ts";
+import { copiesMoves, type Engine, forEachDialect, forEachEngine } from "./engines.ts";
 import { DATASOURCE, relations, tableQuery } from "./fixtures.ts";
 import { compileFor, everywhere, runOn } from "./harness.ts";
 import { limitsWhole } from "./row-limit.ts";
@@ -32,7 +32,7 @@ forEachDialect(({ id, dialect }) => {
    * once in (`Dialect.mergesSubqueries`), copying each level into each of
    * its uses: a deep chain is refused before it is sent.
    */
-  const merges = copiesParts(dialect);
+  const merges = dialect.mergesSubqueries === true;
   /** Whether it tests a square root's argument before computing it, writing it twice. */
   const twice = (() => {
     const root = resolve(
@@ -194,11 +194,8 @@ describe("expression depth", () => {
 });
 
 forEachDialect(({ id, dialect }) => {
-  /**
-   * Whether the planner copies each step of a chain into the next
-   * (`Dialect.mergesSubqueries`): a sum may fail, so none is held apart.
-   */
-  const merges = dialect.mergesSubqueries;
+  /** Whether the planner merges the subqueries a chain is computed in (`Dialect.mergesSubqueries`). */
+  const merges = dialect.mergesSubqueries === true;
 
   describe("custom columns built on each other, as written", () => {
     const written = (query: StructuredQuery) =>
@@ -251,7 +248,7 @@ forEachEngine(({ engines, it }) => {
           filters: [call("=", [col("id"), lit(1)])],
           fields: [custom(`c${steps - 1}`)],
         });
-      if (engines.some((engine) => engine.dialect.mergesSubqueries)) {
+      if (engines.some((engine) => engine.dialect.mergesSubqueries === true)) {
         context.skip(
           "Its planner merges the subqueries a chain is computed in (Dialect.mergesSubqueries): a chain of 40 is refused before it is sent.",
         );
@@ -353,7 +350,7 @@ forEachEngine(({ engines, it }) => {
      * moves are computed in (`Dialect.mergesSubqueries`), each level copies
      * the one before into each use, and past three the statement is refused.
      */
-    const most = (engine: Engine) => (copiesParts(engine.dialect) ? 3 : 10);
+    const most = (engine: Engine) => (copiesMoves(engine.dialect) ? 3 : 10);
 
     it("grows a chain of moved times by a step each, in text and in values", (context) => {
       for (const engine of engines) {

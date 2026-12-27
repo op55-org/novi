@@ -141,6 +141,13 @@ const joined = (parts: readonly Sql[]): Sql => {
   return sql`(${join([long(first), ...rest], " + ")})`;
 };
 
+/** Text joined without the parts that are missing: `CONCAT` leaves them out, and takes 254 values. */
+const present = (parts: readonly Sql[]): Sql => {
+  const [first = unicode(""), ...rest] = parts.slice(0, 200);
+  const others = parts.slice(200);
+  return sql`CONCAT(${join([long(first), ...rest], ", ")}, ${others.length > 0 ? present(others) : unicode("")})`;
+};
+
 /** A character past the first plane, which SQL Server keeps as two halves. */
 const HALVED = /[\u{10000}-\u{10ffff}]/u;
 const wholes = new WeakMap<CharTable, CharTable>();
@@ -520,7 +527,7 @@ function toNumber(text: Sql): Sql {
   const starts = like("[0-9]%", "[-+][0-9]%", ".[0-9]%", "[-+].[0-9]%");
   const wrong = like("%[^-+.0-9eE]%", "%[^eE][-+]%", "%.%.%", "%[eE]%.%", "%[eE]%[eE]%");
   const power = [1, 2, 3].flatMap((count) => [`%[eE]${D(count)}`, `%[eE][-+]${D(count)}`]);
-  const read = sql`COALESCE(TRY_CAST(${number} AS float), CASE WHEN ${number} LIKE ${unicode(`%[eE]-${D(3)}`)} THEN CAST(0 AS float) END)`;
+  const read = sql`CASE WHEN TRY_CAST(${number} AS float) IS NOT NULL THEN TRY_CAST(${number} AS float) WHEN ${number} LIKE ${unicode(`%[eE]-${D(3)}`)} THEN CAST(0 AS float) END`;
   return sql`(CASE WHEN ${starts} AND NOT ${wrong} AND (${number} NOT LIKE N'%[eE]%' OR ${like(...power)}) THEN ${read} END)`;
 }
 
@@ -644,7 +651,7 @@ const own: Record<string, FunctionWriter> = {
     };
   },
   concat: (context) => ({
-    sql: joined(context.args.map((arg) => sql`COALESCE(${asText(arg)}, N'')`)),
+    sql: present(context.args.map(asText)),
     type: "string",
   }),
   "to-text": (context) => ({ sql: asText(first(context)), type: "string" }),
@@ -657,7 +664,20 @@ const own: Record<string, FunctionWriter> = {
   },
 
   case: inOneType(typedMissing(standard("case"))),
-  coalesce: inOneType(typedMissing(standard("coalesce"))),
+  // As a CASE, which the planner makes of COALESCE out of sight: what it copies is then counted.
+  coalesce: inOneType(
+    typedMissing((context) => {
+      const last = context.args.length - 1;
+      return standard("case")({
+        ...context,
+        args: context.args.flatMap((arg, index): Compiled[] =>
+          index === last
+            ? [arg]
+            : [{ sql: sql`${arg.sql} IS NOT NULL`, type: "boolean", condition: true }, arg],
+        ),
+      });
+    }),
+  ),
 
   count: (context) => {
     const [value] = context.args as [Compiled | undefined];
@@ -708,65 +728,32 @@ const functions: Record<string, FunctionWriter> = {
   }),
 };
 
-/** Calls that fail for no values: conditions, text of the same length or shorter, and what is read of a time. */
+/** Calls a time may be made of that fail for no values: conditions, choices, and what is made of a time. */
 const NEVER_FAIL: ReadonlySet<string> = new Set([
-  "and",
-  "or",
-  "not",
-  "is-null",
-  "not-null",
-  "is-empty",
-  "not-empty",
-  "lower",
-  "upper",
-  "trim",
-  "length",
-  "to-number",
-  "sqrt",
-  "log",
-  "now",
-  "time-bucket",
-  "time-part",
-  "time-diff",
-  "time-range",
+  ...["and", "or", "not", "is-null", "not-null", "time-range", "now", "time-bucket"],
+  ...["=", "!=", "<", "<=", ">", ">=", "in", "case", "coalesce"],
 ]);
-/** Those that fail for no values but decimals, whose digits a common type may not hold. */
-const NEVER_FAIL_BUT_DECIMALS: ReadonlySet<string> = new Set([
-  "=",
-  "!=",
-  "<",
-  "<=",
-  ">",
-  ">=",
-  "between",
-  "in",
-  "not-in",
-  "case",
-  "coalesce",
-]);
-/** Arithmetic that is guarded where it is of doubles, once for each group (`groupArithmetic`, `/`). */
-const GUARDED_PER_GROUP: ReadonlySet<string> = new Set(["+", "-", "*", "/"]);
 
-/** Whether an amount a time is moved by is one of 32 bits, which no unit takes past a `bigint`. */
-const narrow = (amount: Compiled | undefined): boolean => {
-  const constant = amount?.literal?.value;
-  return typeof constant === "number"
-    ? Number.isInteger(constant) && Math.abs(constant) <= 2 ** 31
-    : NARROW.test(amount?.databaseType ?? "");
-};
-
-/** `Dialect.neverFails`. Arithmetic of rows, a rounding, and a conversion to fewer digits all may. */
-function neverFails({ call, args, perGroup }: CallContext): boolean {
-  const { name } = call.fn;
-  if (call.fn === AS_INSTANT || NEVER_FAIL.has(name)) return true;
-  if (NEVER_FAIL_BUT_DECIMALS.has(name)) {
-    return (
-      call.type !== "decimal" &&
-      args.every((arg) => arg.type !== "decimal" || arg.literal !== undefined)
-    );
+/**
+ * `Dialect.neverFails`: such a call, but not of decimals, whose digits a
+ * common type may not hold; and a time moved by an amount of 32 bits, which
+ * no unit takes past a `bigint`.
+ */
+function neverFails({ call, args }: CallContext): boolean {
+  if (call.fn.name === "time-add") {
+    const [, amount] = args;
+    const constant = amount?.literal?.value;
+    return typeof constant === "number"
+      ? Math.abs(constant) <= 2 ** 31
+      : NARROW.test(amount?.databaseType ?? "");
   }
-  if (name === "time-add") return narrow(args[1]);
-  return perGroup && call.type === "float" && args.length === 2 && GUARDED_PER_GROUP.has(name);
+  return (
+    call.fn === AS_INSTANT ||
+    (NEVER_FAIL.has(call.fn.name) &&
+      [call, ...args.filter((arg) => arg.literal === undefined)].every(
+        ({ type }) => type !== "decimal",
+      ))
+  );
 }
 
 /** Digits as text (`-12.50`) as the decimal that holds them exactly, or null past 38. */
@@ -1358,7 +1345,15 @@ export const sqlserver: Dialect = {
   finite: (value) => value,
   overflow: "error",
   double: float,
-  divide: (a, b) => quotientOf(asDouble(a), asDouble(b), b, (value) => sql`NULLIF(${value}, 0)`),
+  divide: (a, b) =>
+    quotientOf(
+      asDouble(a),
+      asDouble(b),
+      b,
+      (value) =>
+        // The CASE the planner makes of NULLIF, so what it copies is counted.
+        sql`CASE WHEN ${value} <> 0 THEN ${value} END`,
+    ),
   quotient: (a, b) => sql`(${float(a)} / ${float(b)})`,
   intDivide: (a, b) => sql`(${a} / ${b})`,
   truncate: (value) => sql`CAST(${value} AS bigint)`,

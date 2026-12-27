@@ -1,5 +1,4 @@
 import type {
-  BaseType,
   ColumnInfo,
   Expr,
   FieldOrigin,
@@ -29,19 +28,8 @@ import {
 import type { Compiled, Dialect, Presence, StoredRead, TimeRep } from "../dialect.ts";
 import type { NativeSource } from "../native/columns.ts";
 import { nativeFragment } from "../native/render.ts";
-import {
-  chunkSize,
-  empty,
-  ident,
-  join,
-  mayFail,
-  onceNamed,
-  raw,
-  type Sql,
-  sql,
-  word,
-} from "../sql.ts";
-import { AppliedValues } from "./applied.ts";
+import { chunkSize, empty, ident, join, mayFail, raw, type Sql, sql, word } from "../sql.ts";
+import { type Applied, AppliedValues, NAMED_SIZE } from "./applied.ts";
 import {
   bounded,
   type ColumnReader,
@@ -57,7 +45,6 @@ import {
   GROUP_SHARED_SIZE,
   instantReads,
   pairwise,
-  readsOf,
   SHARED_SIZE,
   shareFinder,
   withShared,
@@ -149,17 +136,6 @@ export const MAX_TABLE_READS = 256;
  */
 export const MAX_MERGED_SIZE = 1_000_000;
 
-/** The types whose values every engine takes the largest of (`Dialect.heldValue`). */
-const HELD: ReadonlySet<BaseType> = new Set<BaseType>([
-  "integer",
-  "float",
-  "decimal",
-  "string",
-  "date",
-  "datetime",
-  "time",
-]);
-
 /** How each output of a step after its groupings is merged so; undefined where one of them is not. */
 function mergesOf(stage: ResolvedStage): string[] | undefined {
   const merges: string[] = [];
@@ -191,8 +167,8 @@ interface SubqueryColumn extends Carried {
    * it is read.
    */
   unclassified?: string | undefined;
-  /** Whether computing it may fail for some row (`Sql.mayFail`). */
-  mayFail: boolean;
+  /** For what an earlier step computed: whether it may fail for some row (`Sql.mayFail`). */
+  mayFail?: boolean | undefined;
 }
 
 /**
@@ -237,9 +213,9 @@ const carried = (value: Carried): Carried => ({
 /** A value a select passed on (`passedOn`), read from `column` of that select. */
 const readFrom = (
   column: Sql,
-  value: Carried & ({ sql: Sql } | { mayFail: boolean }),
+  value: Carried & { sql?: Sql; mayFail?: boolean | undefined },
 ): Compiled => ({
-  sql: ("sql" in value ? value.sql.mayFail : value.mayFail) ? mayFail(column) : column,
+  sql: (value.mayFail ?? value.sql?.mayFail) ? mayFail(column) : column,
   ...carried(value),
   present: presentAt(value.present, column),
 });
@@ -912,7 +888,7 @@ export class QueryCompiler {
             "unknown-column",
             `The saved question no longer returns ${column.displayName}.`,
           );
-          return { alias: "NULL", type: column.baseType, mayFail: false };
+          return { alias: "NULL", type: column.baseType };
         }
         return found;
       });
@@ -955,8 +931,6 @@ export class QueryCompiler {
         databaseType: column.databaseType,
         widthUnknown: exactNumber(column.baseType) && column.databaseType === undefined,
         stored: true,
-        // What its SQL computes for a row is not known.
-        mayFail: true,
         // A time is one kind, and may not read; values of no known kind have no test of reading.
         present: isTemporal(column.baseType)
           ? this.presentIn(raw("NULL"), { ...column, databaseType: column.databaseType ?? null })
@@ -996,7 +970,6 @@ export class QueryCompiler {
           ...(loaded?.time !== undefined ? { time: loaded.time } : {}),
           databaseType: loaded?.databaseType,
           stored: true,
-          mayFail: false,
         };
       }),
     };
@@ -1174,79 +1147,28 @@ export class QueryCompiler {
   private mergedSize(fragment: Sql): number {
     const known = this.merged.get(fragment) ?? this.mergedSizes.get(fragment);
     if (known !== undefined) return known;
-    // A value held apart is computed where it is named, and copied by its name.
-    const holds = this.statement.dialect.heldValue !== undefined;
     let size = 0;
     for (const part of fragment.parts) {
       if (!("kind" in part)) size += this.mergedSize(part);
-      else if (part.kind === "once" && !(holds && !part.of.mayFail)) {
-        size += this.mergedSize(part.of);
-      } else size += chunkSize(part);
+      else if (part.kind !== "once") size += chunkSize(part);
+      else {
+        // One that is held is copied by its name.
+        const own = this.mergedSize(part.of);
+        size += this.writtenAs(part.of) === "held" ? chunkSize(part) : own;
+      }
     }
     this.mergedSizes.set(fragment, size);
     return size;
   }
 
   /**
-   * A value of the select of parts computed once at `level`, held apart
-   * where the planner would copy it (`Dialect.heldValue`): one read more
-   * than `once`, which is made of others, so a chain of them would multiply
-   * it, or large. Read once it is not copied, and each value held nests the
-   * statement deeper. One that may fail is never held: it would be computed
-   * for a row whose condition does not reach it. A condition's value is none
-   * an aggregate takes. What is not held is counted as copied.
+   * How a value a writer repeats (`once`) is written: in place where even
+   * its copies are as short as a name; else named, and `held` unless it may
+   * fail (`Dialect.heldValue`).
    */
-  private heldApart(value: Compiled, level: number, once: boolean): Compiled {
-    if (once || value.sql.mayFail || !HELD.has(value.type)) return value;
-    return level > 0 || value.sql.size >= SHARED_SIZE
-      ? { ...value, sql: onceNamed(value.sql) }
-      : value;
-  }
-
-  /**
-   * The custom columns of a step that what is made of them reads more than
-   * once, for an engine that holds such values (`Dialect.heldValue`): found
-   * by compiling the step on trial, apart from the statement.
-   */
-  private readOften(
-    stage: ResolvedStage,
-    reader: ColumnReader,
-    perGroup: boolean,
-  ): ReadonlySet<number> {
-    const { dialect, settings, functions } = this.statement;
-    if (dialect.heldValue === undefined) return new Set();
-    const roots: Sql[] = [];
-    const customs = new Map<number, Compiled>();
-    const custom = (index: number): Compiled | undefined => {
-      const known = customs.get(index);
-      const named = stage.custom[index];
-      if (known !== undefined || named === undefined) return known;
-      const value = passedOn(compiler.compile(named.expr));
-      roots.push(value.sql);
-      const read = readFrom(sql`${raw(this.statement.name("k", index))}`, value);
-      customs.set(index, read);
-      return read;
-    };
-    const compiler = new ExprCompiler(
-      new Statement(dialect, settings, functions),
-      { ...reader, custom, output: () => ({ sql: raw("NULL"), type: "unknown" }) },
-      { perGroup, inGroups: stage.breakouts.length > 0 },
-    );
-    const values = new Set([
-      ...stage.breakouts.map((named) => named.expr),
-      ...stage.aggregations.map((named) => named.expr),
-      ...stage.outputs.map((output) => output.expr),
-      ...stage.orderBy.map((order) => order.expr),
-    ]);
-    for (const expr of values) roots.push(compiler.compile(expr).sql);
-    for (const filter of stage.filters) roots.push(compiler.compile(filter, "condition").sql);
-    stage.custom.forEach((_, index) => {
-      custom(index);
-    });
-    const reads = readsOf(roots, new Set([...customs.values()].map((value) => value.sql)));
-    return new Set(
-      [...customs].filter(([, value]) => (reads.get(value.sql) ?? 0) > 1).map(([index]) => index),
-    );
+  private writtenAs(value: Sql): Applied {
+    if (this.mergedSize(value) <= NAMED_SIZE) return "in place";
+    return this.statement.dialect.heldValue === undefined || value.mayFail ? "plain" : "held";
   }
 
   /**
@@ -1276,6 +1198,7 @@ export class QueryCompiler {
     const values = new AppliedValues(
       () => this.statement.alias("x"),
       (index) => this.statement.name("v", index),
+      (value) => this.writtenAs(value),
       (reference, value) => this.merged.set(reference, this.mergedSize(value)),
       dialect.heldValue,
     );
@@ -1446,7 +1369,6 @@ export class QueryCompiler {
       if (!found) return { sql: raw("NULL"), type: column.baseType };
       item.used?.add(column.read.index);
       let reference = sql`${raw(item.alias)}.${raw(found.alias)}`;
-      if (found.mayFail) reference = mayFail(reference);
       const { checkValue } = dialect.nativeColumns;
       const checked = item.nativeIndex !== undefined && !found.mixed && checkValue !== undefined;
       if (checked)
@@ -2603,7 +2525,6 @@ export class QueryCompiler {
     let carrier = start.input;
     /** How each custom column computed so far reads where it was computed. */
     const known = new Map<number, Compiled>();
-    const often = this.readOften(stage, inputReader, start.perGroup);
     for (let level = 0; level <= deepest; level++) {
       const compiler = new ExprCompiler(
         this.statement,
@@ -2629,8 +2550,7 @@ export class QueryCompiler {
       const computed = new Map<number, Compiled>();
       stage.custom.forEach((named, index) => {
         if (levels[index] !== level || (lastCustom.get(index) ?? -1) <= level) return;
-        const compiled = passedOn(compiler.compile(named.expr));
-        const value = this.heldApart(compiled, level, !often.has(index));
+        const value = passedOn(compiler.compile(named.expr));
         computed.set(index, value);
         select.push(sql`${value.sql} AS ${raw(customAlias(index))}`);
       });
@@ -2672,10 +2592,9 @@ export class QueryCompiler {
               `The column ${column.name} is read after the select that passed it on last.`,
             );
           }
-          const stored = sql`${raw(alias)}.${raw(passed)}`;
-          if (column.read.type === "table") return this.storedColumn(stored, column);
+          const reference = sql`${raw(alias)}.${raw(passed)}`;
+          if (column.read.type === "table") return this.storedColumn(reference, column);
           const original = inputReader.column(column);
-          const reference = original.sql.mayFail ? mayFail(stored) : stored;
           if (original.storedText !== undefined && original.databaseType !== undefined) {
             return this.storedText(reference, original.databaseType) ?? original;
           }

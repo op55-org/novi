@@ -31,12 +31,11 @@ export type { Engine, EngineDescriptor } from "./engines/descriptor.ts";
  */
 
 /**
- * Whether the dialect's planner copies a part computed once into each of
- * its uses, where the part fails for no row: none stops it, nor holds the
- * part (`Dialect.heldValue`). One that may fail is copied wherever
- * `Dialect.mergesSubqueries` is set.
+ * Whether the dialect's planner copies a moved time into each place that
+ * reads it: no fence stops it, and the dialect does not hold what a move
+ * repeats (`Dialect.heldValue`).
  */
-export const copiesParts = (dialect: Dialect): boolean =>
+export const copiesMoves = (dialect: Dialect): boolean =>
   dialect.mergesSubqueries && dialect.heldValue === undefined;
 
 export type Value = string | number | boolean | null;

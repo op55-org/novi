@@ -71,9 +71,13 @@ export interface Sql {
   /** Whether it renders to nothing. */
   readonly empty: boolean;
   /**
-   * Whether computing it may fail for some row (`mayFail`), or any part of
-   * it: a value that a condition keeps from such a row must then not be
-   * computed for every row.
+   * Whether computing it, or any part of it, may fail for some row
+   * (`mayFail`): then a condition may keep it from that row, and it is not
+   * computed for every row. A column of a source is taken to be readable in
+   * each: a table's, a view's, one the source computes, a question's in SQL.
+   * Where it is not, that table or question fails by itself, and no engine
+   * promises an order of computing it. The mark is for what Novi's calls
+   * make of the columns.
    */
   readonly mayFail: boolean;
   readonly [fragment]: true;
@@ -155,9 +159,6 @@ export const withParts = (parts: readonly (Chunk | Sql)[]): Sql => make(parts);
 /** `value`, marked as one whose computing may fail for some row (`Sql.mayFail`). */
 export const mayFail = (value: Sql): Sql => (value.mayFail ? value : { ...value, mayFail: true });
 
-/** Below this many characters a value is as short as the name it would be read by. */
-const ONCE_SIZE = 40;
-
 /**
  * A value a dialect's writer repeats, to be computed once for each row and
  * read by a name, where the engine takes `CROSS APPLY` (`Dialect.applies`):
@@ -168,10 +169,7 @@ const ONCE_SIZE = 40;
  * a writer writes only what it guards itself so. Where what it is made of
  * may fail (`Sql.mayFail`), it is named but not held (`Dialect.heldValue`).
  */
-export const once = (value: Sql): Sql => (value.size <= ONCE_SIZE ? value : onceNamed(value));
-
-/** `once` of a value however short: where each value is made of the one before, short ones grow as fast. */
-export const onceNamed = (value: Sql): Sql => make([{ kind: "once", of: value }]);
+export const once = (value: Sql): Sql => make([{ kind: "once", of: value }]);
 
 /** A fragment from a template: its text is Novi's own; every interpolation is a fragment. */
 export function sql(strings: TemplateStringsArray, ...values: Sql[]): Sql {

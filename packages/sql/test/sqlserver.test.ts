@@ -1,5 +1,6 @@
-import type { ColumnInfo, Expr, RelationInfo, Stage } from "@novi/core";
+import type { ColumnInfo, Expr, NativeQuery, QueryColumn, RelationInfo, Stage } from "@novi/core";
 import {
+  addUnits,
   call,
   clockChanges,
   clockStart,
@@ -210,14 +211,63 @@ describe("SQL Server's statements", () => {
     let moved: Expr = col("created_at");
     for (const unit of ["month", "hour", "week"])
       moved = call("time-add", [moved, lit(1)], { unit });
-    const { text } = compiled("orders", [
-      { aggregations: [{ name: "last", expr: call("max", [moved]) }] },
-    ]);
-    const applied = text.match(/CROSS APPLY \(SELECT /g) ?? [];
-    expect(applied.length).toBeGreaterThan(5);
-    expect(text.match(/CROSS APPLY \(SELECT MAX\((x\d+)\.v0\) AS v0/g)).toHaveLength(
-      applied.length,
+    const stage: Stage = { aggregations: [{ name: "last", expr: call("max", [moved]) }] };
+    // The same question of a question in SQL.
+    const { datasourceId } = tableQuery("sqlserver", "orders", stage);
+    const text = "SELECT created_at FROM orders";
+    const query: NativeQuery = {
+      type: "native",
+      version: 1,
+      language: "sql",
+      datasourceId,
+      text,
+      tags: [],
+    };
+    const column: QueryColumn = {
+      name: "created_at",
+      displayName: "Created",
+      baseType: "datetime",
+      databaseType: "datetime2(3)",
+      kind: "raw",
+      role: "dimension",
+    };
+    const read = compile(
+      resolve(
+        {
+          type: "structured",
+          version: 1,
+          datasourceId,
+          source: { type: "question", questionId: "q" },
+          stages: [stage],
+        },
+        metadataFrom([], { q: { name: "Q", columns: [column] } }),
+      ),
+      sqlserver,
+      {
+        reportTimeZone: NY,
+        sourceTimeZone: NY,
+        weekStart: 1,
+        questions: { q: { type: "native", query, values: {} } },
+      },
     );
+    for (const { text } of [compiled("orders", [stage]), read.request]) {
+      const applied = text.match(/CROSS APPLY \(SELECT /g) ?? [];
+      expect(applied.length).toBeGreaterThan(5);
+      expect(text.match(/CROSS APPLY \(SELECT MAX\((x\d+)\.v0\) AS v0/g)).toHaveLength(
+        applied.length,
+      );
+    }
+  });
+
+  it("write a part a rounding repeats once, though computing it may fail", () => {
+    const rounded = [2, 1, 0].reduce<Expr>(
+      (value, places) => call("round", [value, lit(places)]),
+      call("/", [col("total"), lit(3)]),
+    );
+    const { text } = compiled("orders", [
+      { aggregations: [{ name: "last", expr: call("max", [rounded]) }] },
+    ]);
+    expect(text.length).toBeLessThan(6_000);
   });
 
   it("refuse text longer than LIKE looks for, before it is sent", () => {
@@ -894,21 +944,15 @@ forEachEngine(
     // Custom columns, each made of the one before: how, how many, and what the last is of order 1,
     // or who refuses it.
     type Refused = "by Novi" | "by the server";
+    const plus = (before: Expr) => call("+", [before, lit(1)]);
+    const present = (before: Expr) => call("coalesce", [before, lit(0)]);
     const CHAINS: readonly [string, (before: Expr) => Expr, number, number | Refused][] = [
-      ["read once", (before) => call("+", [before, lit(1)]), 100, 100],
-      [
-        "read twice, of values that fail for no row",
-        (before) => call("case", [call(">", [before, lit(0)]), before, lit(0)]),
-        40,
-        1,
-      ],
-      [
-        "read twice, of values that may fail",
-        (before) => call("+", [before, before]),
-        40,
-        "by Novi",
-      ],
-      ["read once", (before) => call("+", [before, lit(1)]), 150, "by the server"],
+      ["read once", plus, 100, 100],
+      ["read once", plus, 150, "by the server"],
+      ["read twice", (before) => call("+", [before, before]), 40, "by Novi"],
+      ["read once by a choice SQL Server reads it twice for", present, 8, 1],
+      ["read once by a choice SQL Server reads it twice for", present, 40, "by Novi"],
+      ["joined to the next", (before) => call("concat", [before, lit("")]), 40, 1],
     ];
     for (const [name, step, count, answer] of CHAINS) {
       const outcome = typeof answer === "number" ? "computes" : `is refused ${answer} for`;
@@ -950,25 +994,86 @@ forEachEngine(
       });
     }
 
-    it("computes with a double nearer zero than one it stores", async () => {
-      const table = relationOf("least", [
-        ["x", "float"],
-        ["y", "float"],
+    // Every order's `due` is past what a `bigint` holds, and no order's id is below zero.
+    const past = call("+", [col("id"), lit("9223372036854775807", "number")]);
+    const due = call("time-add", [col("created_at"), past], { unit: "day" });
+    const later = call("time-add", [custom("due"), lit(1)], { unit: "month" });
+    const year = (time: Expr) =>
+      call("case", [
+        call("<", [col("id"), lit(0)]),
+        call("time-part", [time], { part: "year" }),
+        lit(0),
       ]);
-      const quotient = custom("quotient");
-      const { text, params, kinds } = compiledOn(table, {
-        custom: [{ name: "quotient", expr: call("/", [col("x"), col("y")]) }],
-        filters: [call(">", [quotient, lit(0)])],
-        aggregations: [{ name: "sum", expr: call("sum", [quotient]) }],
+    const first: Stage = { custom: [{ name: "due", expr: due }] };
+    const read = (time: Expr) => [{ name: "year", expr: call("sum", [year(time)]) }];
+    for (const [name, stages] of [
+      ["in the same step", [{ ...first, aggregations: read(later) }]],
+      [
+        "in a later step",
+        [
+          { ...first, fields: [col("id"), custom("due")] },
+          {
+            aggregations: read(call("time-add", [col("due"), lit(1)], { unit: "month" })),
+          },
+        ],
+      ],
+    ] as const satisfies readonly [string, Stage[]][]) {
+      it(`moves no time that a condition keeps from the row it fails for: one made ${name}`, async () => {
+        const { text, params, kinds } = compiled("orders", [...stages]);
+        for (const engine of engines) {
+          const rows = await engine.raw(text, params, kinds);
+          expect(rows.map(([sum]) => Number(sum))).toEqual([0]);
+        }
       });
+    }
+
+    it("computes nothing apart for custom columns that are another's value, however many", async () => {
+      const names = Array.from({ length: 100 }, (_, index) => `c${index}`);
+      const { text, params, kinds } = compiled("orders", [
+        {
+          custom: names.map((name, index) => ({
+            name,
+            expr: index === 0 ? col("id") : custom(`c${index - 1}`),
+          })),
+          filters: [call("=", [col("id"), lit(1)])],
+          aggregations: names.map((name) => ({ name, expr: call("max", [custom(name)]) })),
+        },
+      ]);
+      expect(text).not.toContain("CROSS APPLY");
       for (const engine of engines) {
-        await engine.create(
-          "least",
-          table.columns.map(({ name, databaseType }) => [name, databaseType ?? ""]),
-          [[1, 1e308]],
+        const [row = []] = await engine.raw(text, params, kinds);
+        expect(row.map(Number)).toEqual(names.map(() => 1));
+      }
+    });
+
+    it("moves a time 40 times, each move a custom column made of the one before", async () => {
+      const units = Array.from(
+        { length: 40 },
+        (_, n) => (["day", "hour", "month"] as const)[n % 3],
+      );
+      const zones = { reportTimeZone: NY, sourceTimeZone: NY, weekStart: 1 as const };
+      const after = (count: number) => {
+        const query = tableQuery("sqlserver", "orders", {
+          custom: [undefined, ...units.slice(0, count)].map((unit, n) => ({
+            name: `c${n}`,
+            expr: unit
+              ? call("time-add", [custom(`c${n - 1}`), lit(1)], { unit })
+              : col("created_at"),
+          })),
+          filters: [call("=", [col("id"), lit(1)])],
+          aggregations: [{ name: "last", expr: call("max", [custom(`c${count}`)]) }],
+        });
+        return compile(resolve(query, metadataFrom(relations("sqlserver"))), sqlserver, zones);
+      };
+      for (const engine of engines) {
+        const latest = async (count: number) => {
+          const { request, decoding } = after(count);
+          return Number((await run(engine, request, decoding, zones))[0]?.[0]);
+        };
+        const start = await latest(0);
+        expect(await latest(40)).toBe(
+          units.reduce((at, unit = "day") => addUnits(at, 1, unit, NY), start),
         );
-        const rows = await engine.raw(text, params, kinds);
-        expect(rows.map(([sum]) => Number(sum))).toEqual([1e-308]);
       }
     });
 

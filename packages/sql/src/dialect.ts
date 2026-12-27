@@ -789,11 +789,10 @@ export interface Dialect extends RenderTarget {
    * An aggregate that gives the one value it is given, where the engine's
    * planner copies a value named by a `CROSS APPLY` into each place that
    * reads the name: a value to compute once is then named by an aggregate
-   * over the one row that has it, which no planner takes apart, and so is
-   * each value of a chain of custom columns. Given no condition's value.
-   * A value held is computed for every row, also for one whose condition
-   * keeps it from what reads the value, so only one made of calls that
-   * `neverFails` names is; any other is copied, and counted so.
+   * over the one row that has it, which no planner takes apart. It is
+   * computed for every row, also for one whose condition keeps it from what
+   * reads the value, so one made of a call that `neverFails` does not name
+   * is copied instead, and counted so.
    */
   heldValue?: ((value: Sql) => Sql) | undefined;
   /**

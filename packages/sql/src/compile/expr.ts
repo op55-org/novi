@@ -454,10 +454,10 @@ export class ExprCompiler {
       ) {
         compiled = { ...compiled, nonFinite: true };
       }
-      if (this.observe !== undefined) compiled = this.observe(call, context.args, compiled);
       if (dialect.heldValue !== undefined && dialect.neverFails?.(context) !== true) {
         compiled = { ...compiled, sql: mayFail(compiled.sql) };
       }
+      if (this.observe !== undefined) compiled = this.observe(call, context.args, compiled);
     } else {
       const expansion = expandCall(call, this.statement.functions);
       if (!expansion) {
