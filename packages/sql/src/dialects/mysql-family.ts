@@ -97,6 +97,12 @@ export interface MysqlProduct {
   binaryCollation: string;
   /** A `utf8mb4` collation whose `LOWER` and `UPPER` map case by fixed tables. */
   caseCollation: string;
+  /**
+   * Any value of `value` in a group, for a server that does not see a
+   * grouping's expression again inside a larger one, or with a bound value
+   * in it; null where it does.
+   */
+  anyValue: ((value: Sql) => Sql) | null;
   /** Its error numbers for a statement stopped by its time limit, and by `KILL QUERY`. */
   errors: { timeout: readonly number[]; cancelled: readonly number[] };
 }
@@ -705,6 +711,13 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     // `(c0 IS NULL)` reads an input's column c0 before the select's alias, and
     // MariaDB refuses an aggregate's alias there.
     orderByOutputs: "expression",
+    groupingKey:
+      product.anyValue === null
+        ? null
+        : (value, name, direction) =>
+            direction === "desc"
+              ? sql`${name} DESC`
+              : sql`(${(product.anyValue as (value: Sql) => Sql)(value)} IS NULL), ${name} ASC`,
     storedRead,
     // Neither product stores an infinity or not a number, but a sum, an
     // average, or a variance of doubles past the range gives one inside a

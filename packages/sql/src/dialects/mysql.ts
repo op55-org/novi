@@ -54,6 +54,7 @@ export const mysql = mysqlFamily({
   // NO PAD, by code point; its LOWER and UPPER map by Unicode 9.0's case tables.
   binaryCollation: "utf8mb4_0900_bin",
   caseCollation: "utf8mb4_0900_bin",
+  anyValue: (value) => sql`ANY_VALUE(${value})`,
   // ER_QUERY_TIMEOUT (max_execution_time), ER_QUERY_INTERRUPTED (KILL QUERY).
   errors: { timeout: [3024], cancelled: [1317] },
 });

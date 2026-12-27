@@ -600,9 +600,9 @@ forEachDialect(
             // The stored column first, so its index serves the filter, then the text exactly.
             `WHERE (t0.\`status\` = ? AND (CONVERT(t0.\`status\` USING utf8mb4) COLLATE utf8mb4_0900_bin) = ?) AND (((t0.\`created_at\` >= CAST(? AS DATETIME(6))) AND ${namesADay("t0.`created_at`")}))`,
             "GROUP BY 1, 2",
-            // Outputs by their expressions: inside one, an alias names an input's column first.
-            // Missing values sort last descending already.
-            `ORDER BY SUM(t0.\`total\`) DESC, (${month} IS NULL), ${month} ASC, (${category} IS NULL), ${category} ASC`,
+            // Missing values sort last descending already. A grouping's expression is not known
+            // again inside another, nor with a zone bound in it: by its name, and any value of it.
+            `ORDER BY SUM(t0.\`total\`) DESC, (ANY_VALUE(${month}) IS NULL), c0 ASC, (ANY_VALUE(${category}) IS NULL), c1 ASC`,
             "LIMIT 10",
           ].join("\n"),
         );
@@ -611,7 +611,6 @@ forEachDialect(
           "paid",
           "paid",
           "2026-01-01 05:00:00.000",
-          "America/New_York",
           "America/New_York",
         ]);
       });

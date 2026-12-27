@@ -54,6 +54,7 @@ export const mariadb = mysqlFamily({
   binaryCollation: "utf8mb4_nopad_bin",
   // Unicode 5.2's case tables: the newest every supported version has.
   caseCollation: "utf8mb4_unicode_520_ci",
+  anyValue: null,
   // ER_STATEMENT_TIMEOUT (max_statement_time), ER_QUERY_INTERRUPTED (KILL QUERY).
   errors: { timeout: [1969], cancelled: [1317] },
 });

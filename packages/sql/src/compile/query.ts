@@ -1724,6 +1724,8 @@ export class QueryCompiler {
       derived?: boolean;
       /** Written as it is (`freeKey`), not through `Dialect.orderKey`. */
       written?: boolean;
+      /** The output's name, where it is a grouping of this select (`Dialect.groupingKey`). */
+      grouping?: Sql;
       /** Never missing (`Dialect.orderKey`). */
       present?: boolean;
       /** Whether it is a time as it is kept (`AsKept`). */
@@ -1733,13 +1735,15 @@ export class QueryCompiler {
     const outputKey = (index: number, direction: "asc" | "desc"): Key => {
       const shown = sortedOutput(index) as Compiled;
       const sorted = this.statement.time.sortable(shown);
-      if (sorted === shown)
-        return { value: outputRef(index), direction, output: index, time: isTime(shown) };
+      const grouping = stage.grouped && index < stage.breakouts.length;
+      if (sorted === shown) {
+        const key = { value: outputRef(index), direction, output: index, time: isTime(shown) };
+        return grouping ? { ...key, grouping: raw(outputAliases[index] as string) } : key;
+      }
       // Times sort in time order, which readings near a skipped hour are not in;
       // an output sorted another way is sorted by its expression, not its alias.
       // Of a grouping, that expression is the same for the whole group, and is
       // taken as an aggregate (`MIN`), which every engine accepts after grouping.
-      const grouping = stage.grouped && index < stage.breakouts.length;
       return {
         value: grouping ? sql`MIN(${sorted.sql})` : sorted.sql,
         direction,
@@ -1933,11 +1937,13 @@ export class QueryCompiler {
         skip,
       );
     } else {
-      const order = complete.map((key) =>
-        key.written
-          ? sql`${key.value} ASC`
-          : dialect.orderKey(key.value, key.direction, key.present),
-      );
+      const order = complete.map((key) => {
+        if (key.written) return sql`${key.value} ASC`;
+        if (key.grouping !== undefined && dialect.groupingKey) {
+          return dialect.groupingKey(key.value, key.grouping, key.direction);
+        }
+        return dialect.orderKey(key.value, key.direction, key.present);
+      });
       statement = this.select(
         { columns: columns(), distinct, from, applied, clauses, order },
         most,
