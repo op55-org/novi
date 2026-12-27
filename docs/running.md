@@ -834,7 +834,7 @@ port 3306.
 | | MySQL | MariaDB |
 | --- | --- | --- |
 | Versions | 8.0.28 or later, on a 64-bit server | 10.6 or later |
-| Status | Experimental: not yet run against a MySQL server | Tested against MariaDB 10.6 |
+| Status | Tested against MySQL 8.0.28 and 8.4 | Tested against MariaDB 10.6 |
 | Times converted to a report's zone | 1970-01-01 to 3001-01-18 (UTC) | 1970-01-01 to 2038-01-19 (UTC) on 10.6; later releases may cover more |
 | Exact numbers in a question | Up to 30 digits after the point | Up to 38 digits after the point |
 | Case of letters | Unicode 9.0's tables: a letter given a case later keeps its own (`upper('ა')` is `ა`), unlike other engines | Unicode 5.2's tables: likewise, so `contains('Ɦ', 'ɦ')` ignoring case is false |
@@ -864,8 +864,10 @@ against one.
 MySQL creates accounts that sign in with `caching_sha2_password`, whose
 password is sent over an encrypted connection only. With **Encryption
 (TLS)** off, testing the connection says to choose an encryption:
-"Encrypted, certificate not checked" works at once with any MySQL, which
-makes a certificate for itself when it is first started. An account the
+"Encrypted, certificate not checked" works at once with a MySQL that made
+a certificate for itself when it was first started, as it does unless told
+otherwise. A server that offers no encryption connects such an account
+only once an administrator turns TLS on there. An account the
 server still remembers from an encrypted sign-in may connect without one,
 until the server restarts. Novi never asks the server for the key that
 would let the password be sent without encryption: anyone on the way could
@@ -891,9 +893,9 @@ answer with a key of their own, and read it.
   text. A filter for one value still uses the column's index.
 - `TINYINT(1)` and `BIT(1)` are true or false, and any number but 0 is
   true: a column holding -1, 1, and 2 is one group of true, and a filter
-  for true finds all three. An unsigned `TINYINT(1)` is a whole number on
-  MySQL, whose catalog does not keep its one digit, and true or false on
-  MariaDB.
+  for true finds all three. An unsigned `TINYINT(1)` is true or
+  false on MariaDB, and on MySQL where it is `ZEROFILL`; another is a whole
+  number there, since MySQL's catalog does not keep its one digit.
 - A product, sum, or total of decimals whose declared digits are more
   than the server computes exactly (a `DECIMAL(38, 10)` squared, a total
   of a `DECIMAL(65, 30)`) is refused, whatever its values: the server
@@ -942,7 +944,8 @@ servers by hand:
 | What does a time moved in a named zone cost, against the same moves with no zone? (100,000 rows, moved once, five, and ten times) | An instant 12, 52, and 101 times on 8.0, and 17, 74, and 156 on 8.4; a wall-clock time 29, 70, and 119, and 46, 106, and 176. 8.4 takes less time for both, and the plain moves half of 8.0's |
 
 Not tried: `lower_case_table_names = 2`, which a server takes only on a
-file system that sets case aside (macOS, Windows), and a 32-bit server.
+file system that sets case aside (macOS, Windows), a 32-bit server, and
+"Encrypted and verified" with a certificate an authority signed.
 
 ### SQL Server and Azure SQL Database
 
