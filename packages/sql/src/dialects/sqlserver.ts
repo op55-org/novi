@@ -305,8 +305,9 @@ function storedText(column: Sql, databaseType: string): StoredText | undefined {
     sql: text,
     column,
     key: "uuid",
+    // The cast fails for a text of over 8,000 bytes; the comparison beside it decides.
     equals: (value) =>
-      sql`(${column} = TRY_CAST(${value} AS uniqueidentifier) AND ${text} = ${value})`,
+      sql`(${column} = TRY_CAST(LEFT(${value}, 36) AS uniqueidentifier) AND ${text} = ${value})`,
   };
 }
 
@@ -504,6 +505,8 @@ function asText(value: Compiled): Sql {
   }
 }
 
+/** The most bytes of a text that a cast to a number takes. */
+const MOST_CAST = 8_000;
 /** The characters `to-number` allows around a number. */
 const SPACE = raw("CONCAT(N' ', NCHAR(9), NCHAR(10), NCHAR(13))");
 
@@ -515,7 +518,8 @@ const SPACE = raw("CONCAT(N' ', NCHAR(9), NCHAR(10), NCHAR(13))");
  * letter, one point and one exponent, a digit first or after the point,
  * and an exponent of one to three digits. A number past the largest double
  * is missing, as `TRY_CAST` gives it; where it gives none for one too near
- * zero to hold, that is zero.
+ * zero to hold, that is zero. It fails for a longer text than it takes,
+ * which is missing too.
  */
 function toNumber(text: Sql): Sql {
   const number = once(sql`TRIM(${SPACE} FROM ${text})`);
@@ -528,7 +532,7 @@ function toNumber(text: Sql): Sql {
   const wrong = like("%[^-+.0-9eE]%", "%[^eE][-+]%", "%.%.%", "%[eE]%.%", "%[eE]%[eE]%");
   const power = [1, 2, 3].flatMap((count) => [`%[eE]${D(count)}`, `%[eE][-+]${D(count)}`]);
   const read = sql`CASE WHEN TRY_CAST(${number} AS float) IS NOT NULL THEN TRY_CAST(${number} AS float) WHEN ${number} LIKE ${unicode(`%[eE]-${D(3)}`)} THEN CAST(0 AS float) END`;
-  return sql`(CASE WHEN ${starts} AND NOT ${wrong} AND (${number} NOT LIKE N'%[eE]%' OR ${like(...power)}) THEN ${read} END)`;
+  return sql`(CASE WHEN DATALENGTH(${number}) <= ${raw(String(MOST_CAST))} AND ${starts} AND NOT ${wrong} AND (${number} NOT LIKE N'%[eE]%' OR ${like(...power)}) THEN ${read} END)`;
 }
 
 /** What a choice between values that are all missing is: T-SQL gives a `NULL` alone no type a `CASE` can have. */

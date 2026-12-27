@@ -480,9 +480,9 @@ export interface Differences {
   roundsShown?: { significant: number; why: string } | undefined;
   /**
    * Why a double nearer zero than the smallest normal one (2^-1022) is zero
-   * where it is stored or bound, where it is (`heldDouble`). One a
-   * calculation gives is itself all the same, in the calculations, the
-   * comparisons, and the sums after it.
+   * where it is sent, and as a quotient or a product computed once for each
+   * group, where it is (`heldDouble`). One the engine computes for a row is
+   * itself, stored or not.
    */
   normalDoubles?: string | undefined;
   /**
@@ -551,7 +551,7 @@ export interface QuestionCost {
   why: string;
 }
 
-/** `value` as the engine stores it or takes it bound: zero where it is nearer zero than its doubles go (`Differences.normalDoubles`). */
+/** `value` as the engine takes it when it is sent: zero where it is nearer zero than its doubles go (`Differences.normalDoubles`). */
 export const heldDouble = ({ differences }: EngineDescriptor, value: number): number =>
   differences.normalDoubles !== undefined && Math.abs(value) < 2 ** -1022 ? 0 : value;
 

@@ -1077,6 +1077,74 @@ forEachEngine(
       }
     });
 
+    it("finds no identifier that is a text longer than a cast takes", async () => {
+      const columns: [string, string][] = [["u", "uniqueidentifier"]];
+      const id = "00000000-0000-0000-0000-000000000001";
+      for (const engine of engines) {
+        await engine.create("ids", columns, [[id]]);
+        for (const [text, found] of [
+          [id, 1],
+          [id.padEnd(9_000, "0"), 0],
+        ] as const) {
+          const asked = compiledOn(relationOf("ids", columns), {
+            filters: [call("=", [col("u"), lit(text)])],
+            aggregations: COUNT,
+          });
+          const rows = await engine.raw(asked.text, asked.params, asked.kinds);
+          expect(rows.map(([count]) => Number(count))).toEqual([found]);
+        }
+      }
+    });
+
+    it("reads text longer than a cast to a number takes as no number", async () => {
+      const columns: [string, string][] = [
+        ["id", "int"],
+        ["t", "nvarchar(max)"],
+      ];
+      const { text, params, kinds } = compiledOn(relationOf("long", columns), {
+        custom: [{ name: "number", expr: call("to-number", [col("t")]) }],
+        fields: [custom("number")],
+        orderBy: [{ by: col("id"), direction: "asc" }],
+      });
+      const texts = ["7", `${"0".repeat(3_999)}7`, `${"0".repeat(4_000)}7`, " 7 "];
+      for (const engine of engines) {
+        await engine.create(
+          "long",
+          columns,
+          texts.map((each, index) => [index + 1, each]),
+        );
+        const rows = await engine.raw(text, params, kinds);
+        expect(rows.map(([number]) => number && Number(number))).toEqual([7, 7, null, 7]);
+      }
+    });
+
+    it("computes and stores a double nearer zero than one that is sent, and gives none for a group", async () => {
+      const columns: [string, string][] = [
+        ["x", "float"],
+        ["y", "float"],
+      ];
+      const asked = (name: string, stage: Stage) => compiledOn(relationOf(name, columns), stage);
+      const quotient = call("/", [col("x"), col("y")]);
+      const total = (value: Expr): Stage => ({
+        filters: [call(">", [value, lit(0)])],
+        aggregations: [{ name: "sum", expr: call("sum", [value]) }],
+      });
+      const group = call("/", [call("max", [col("x")]), call("max", [col("y")])]);
+      for (const engine of engines) {
+        await engine.create("least", columns, [[1, 1e308]]);
+        const schema = SQLSERVER.schema;
+        await engine.raw(`SELECT x / y AS x, y INTO ${schema}.stored FROM ${schema}.least`, []);
+        for (const [{ text, params, kinds }, value] of [
+          [asked("least", total(quotient)), 1e-308],
+          [asked("stored", total(col("x"))), 1e-308],
+          [asked("least", { aggregations: [{ name: "ratio", expr: group }] }), 0],
+        ] as const) {
+          const rows = await engine.raw(text, params, kinds);
+          expect(rows.map(([number]) => number && Number(number))).toEqual([value]);
+        }
+      }
+    });
+
     it("shows a group of texts that differ by the blanks at their end without them, and finds all its rows", async () => {
       const table = relationOf("blanks", [
         ["id", "int"],

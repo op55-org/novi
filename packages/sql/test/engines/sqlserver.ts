@@ -489,7 +489,7 @@ WHERE c.object_id = OBJECT_ID(@p1)`,
       why: "TRANSLATE replaces the halves SQL Server keeps a character past U+FFFF in, which other characters share",
     },
     normalDoubles:
-      "SQL Server's float is documented to hold 0 and numbers from 2.23E-308 up, and it stores one nearer zero as 0, and takes it so",
+      "SQL Server's float is documented to hold 0 and numbers from 2.23E-308 up: one nearer zero is sent as 0, though it computes and stores one",
     longestName: { characters: 128, why: "a name is a sysname, an nvarchar(128)" },
     roundsShown: {
       significant: 15,
