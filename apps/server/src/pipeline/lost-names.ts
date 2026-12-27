@@ -67,9 +67,10 @@ function unfound(
  * The names a builder's question gave when its columns were stored and does
  * not give now, because a question or table under it lost them. Its readers
  * were shown them as missing, and nothing wrote that down on the question:
- * a run of theirs changes no other question. So an edit asks here first and
- * reserves them (`columnsAfterEdit`), before the query that can still tell
- * is gone. A question whose input is not there or not known as a whole has
+ * a run of theirs adds the names it reads from it and gives up none
+ * (`columnsSeen`, which says the one exception). So an edit asks here first
+ * and reserves them (`columnsAfterEdit`), before the query that can still
+ * tell is gone. A question whose input is not there or not known as a whole has
  * lost no name of its own: a new query may give them all again.
  */
 export async function lostNames(

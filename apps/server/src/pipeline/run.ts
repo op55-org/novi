@@ -102,7 +102,9 @@ import type { PoolLease } from "../datasources/connections.ts";
 import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
 import {
   currentLayout,
+  previousColumns,
   type Reservations,
+  reservations,
   type StoredColumns,
   withReservations,
 } from "../db/result-columns.ts";
@@ -163,7 +165,6 @@ import { readKey } from "./metadata.ts";
 import {
   availableColumns,
   builderConflict,
-  columnsAfterEdit,
   columnsSeen,
   nativeNames,
   sqlSignature,
@@ -481,8 +482,8 @@ export interface RunContext {
   /** Whether the rows were kept from an earlier execution (the cache), not read now. */
   fromCache: boolean;
   result: ResultSet | null;
-  /** Names that must not be reassigned on the next run of this SQL revision. */
-  reservations?: Reservations;
+  /** What an answer of SQL says of its outputs, which its question learns its columns from. */
+  seen?: { outputs: SeenOutput[]; truncated: boolean };
   /** For a download: the rows written, and the limit that ended them before the answer's last. */
   downloaded: number | null;
   cut: DownloadCut | null;
@@ -3146,16 +3147,37 @@ const hasTags = (context: RunContext): boolean => {
   return query?.type === "native" && query.tags.length > 0;
 };
 
-/** SQL's columns and their values. Names used in a result are the same ones a saved question will remember. */
-function nativeColumns(
-  collected: Collected,
+/** One output of SQL as a column called `name`, of which `known` is known already. */
+function sqlColumn(
+  output: SeenOutput,
+  index: number,
+  name: string,
+  known: QueryColumn | undefined,
+  truncated: boolean,
+): QueryColumn {
+  const kind = joinedKind(output, known, truncated);
+  const column: QueryColumn = {
+    name,
+    reportedName: output.name,
+    displayName: nativeName(output.name, index),
+    kind: "raw",
+    role: rawRole(kind.baseType, null),
+    ...kind,
+  };
+  if (output.databaseType !== "") column.databaseType = output.databaseType;
+  return column;
+}
+
+/** The columns of the run's answer of SQL, joined to what `before` knows of them, and the names given up. */
+function sqlColumns(
   context: RunContext,
-): { columns: ResultColumn[]; data: ColumnData[] } {
+  before: StoredColumns,
+): { columns: QueryColumn[]; state: Reservations } {
   const { namedAs } = context.spec;
-  const before = context.question?.resultColumns ?? namedAs?.columns ?? [];
+  const { outputs, truncated } = need(context.seen ?? null, "normalize");
   const known = new Map(currentLayout(before).map((column) => [column.name, column]));
   const { keys, state } = nativeNames(
-    collected.columns.map((c) => c.name),
+    outputs.map((output) => output.name),
     before,
     context.dialect,
     context.question?.id ?? namedAs?.id ?? "",
@@ -3163,26 +3185,32 @@ function nativeColumns(
     context.question?.visualization.settings ?? namedAs?.settings,
     { variables: hasTags(context), withValues: hasTagValues(context) },
   );
-  context.reservations = state;
-  const data: ColumnData[] = [];
-  const columns = collected.columns.map((column, index) => {
+  const columns = outputs.map((output, index) => {
     const name = keys[index];
     if (name === undefined) throw Error("Missing native column name");
-    const kind = joinedKind(column, known.get(name), collected.truncated);
-    const description: QueryColumn = {
-      name,
-      reportedName: column.name,
-      displayName: nativeName(column.name, index),
-      kind: "raw",
-      role: rawRole(kind.baseType, null),
-      ...kind,
-    };
-    if (column.databaseType !== "") description.databaseType = column.databaseType;
-    const carried = inKind(column, kind);
-    data.push(carried.data);
-    return withEncoding(description, carried);
+    return sqlColumn(output, index, name, known.get(name), truncated);
   });
-  return { columns, data };
+  return { columns, state };
+}
+
+/** SQL's columns and their values. Names used in a result are the same ones a saved question will remember. */
+function nativeColumns(
+  collected: Collected,
+  context: RunContext,
+): { columns: ResultColumn[]; data: ColumnData[] } {
+  const { truncated } = collected;
+  context.seen = { outputs: collected.columns.map(({ data: _, ...output }) => output), truncated };
+  const before = context.question?.resultColumns ?? context.spec.namedAs?.columns ?? [];
+  const { columns } = sqlColumns(context, before);
+  const carried = columns.map((column, index) =>
+    inKind(collected.columns[index] as CollectedColumn, column),
+  );
+  return {
+    columns: columns.map((column, index) =>
+      withEncoding(column, carried[index] as CollectedColumn),
+    ),
+    data: carried.map((column) => column.data),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -3511,7 +3539,8 @@ async function rememberColumns(context: RunContext): Promise<void> {
   const keepSeen = async (row: QuestionRow, columns: QueryColumn[]) => {
     // Most runs show no name that is new: only one that does asks what is chosen in it.
     if (columnsSeen(row, columns) === row.resultColumns) return;
-    await keepColumns(context, row, columnsSeen(row, await unchosen(row, columns)));
+    const read = await unchosen(row, columns);
+    await keepColumns(context, row, (now) => columnsSeen(now, read));
   };
   for (const { row, resolved, columns } of graph?.questions.values() ?? [])
     if (resolved) await keepSeen(row, columns);
@@ -3522,42 +3551,88 @@ async function rememberColumns(context: RunContext): Promise<void> {
     return;
   }
   if (hasTagValues(context)) return;
-  const described = result.columns.map(asQueryColumn);
-  const columns =
-    question.query.type === "native"
-      ? withReservations(
-          described,
-          need(context.reservations ?? null, "normalize"),
-          Array.isArray(question.resultColumns) ? "known" : "saved",
-        )
-      : columnsAfterEdit(question, await unchosen(question, described), "run");
-  await keepColumns(context, question, columns);
+  if (question.query.type === "native") {
+    await keepColumns(context, question, (now) => sqlColumnsKept(context, question, now));
+    return;
+  }
+  const read = await unchosen(question, result.columns.map(asQueryColumn));
+  const given = new Set(read.map((column) => column.name));
+  const began = previousColumns(question.resultColumns).map((column) => column.name);
+  const gone = new Set(began.filter((name) => !given.has(name)));
+  await keepColumns(context, question, (now) => columnsSeen(now, read, gone));
 }
 
 /**
- * Stores a question's columns as a run read them, only for the revision and
- * the columns it read: a query changed meanwhile keeps its own (cleared) ones,
- * and two runs of one revision may have learned different names.
+ * What a SQL question holds once the run's answer of it joins what it holds
+ * `now`: the layout of this answer. Where another run has stored more columns
+ * since this one `began`, and this one saw none go, the columns stay and only
+ * their kinds are joined: nothing says which of the two read last.
+ */
+function sqlColumnsKept(context: RunContext, began: QuestionRow, now: QuestionRow): StoredColumns {
+  const layout = Array.isArray(now.resultColumns) ? "known" : "saved";
+  const held = currentLayout(now.resultColumns);
+  const { columns: read } = need(context.result, "normalize");
+  const places = new Map(read.map((column, index) => [column.name, index]));
+  const more =
+    held.length > read.length &&
+    held.filter((column) => places.has(column.name)).length === read.length &&
+    previousColumns(began.resultColumns).every((column) => places.has(column.name));
+  if (!more) {
+    const { columns, state } = sqlColumns(context, now.resultColumns);
+    return withReservations(columns, state, layout);
+  }
+  const { outputs, truncated } = need(context.seen ?? null, "normalize");
+  const columns = held.map((column, index) => {
+    const output = outputs[places.get(column.name) ?? -1];
+    return output ? sqlColumn(output, index, column.name, column, truncated) : column;
+  });
+  return withReservations(columns, reservations(now.resultColumns), layout);
+}
+
+/** How often a run joins what it saw to what others stored meanwhile, before it leaves it. */
+const KEEP_TRIES = 8;
+
+/**
+ * Stores a question's columns as `join` makes them of the columns it holds
+ * and of what this run read, only for the revision it read: a query changed
+ * meanwhile keeps its own. The write is made only over the columns that were
+ * joined. Where another run of that revision, on this server or another,
+ * stored others first, what this one saw joins those instead.
  */
 async function keepColumns(
   context: RunContext,
   question: QuestionRow,
-  columns: StoredColumns,
+  join: (now: QuestionRow) => StoredColumns,
 ): Promise<void> {
-  if (sameJson(columns, question.resultColumns)) return;
-  // Take the database release fence too. A migration can start while
-  // the source is answering, before this request learns the layout.
-  await transaction(context.env.services.db, async (tx) => {
-    await tx
-      .update(questions)
-      .set({ resultColumns: columns })
-      .where(
-        and(
-          eq(questions.id, question.id),
-          eq(questions.revision, question.revision),
-          eq(questions.resultColumns, question.resultColumns),
-        ),
-      );
+  const { db, logger } = context.env.services;
+  const { id, revision } = question;
+  const sameRevision = and(eq(questions.id, id), eq(questions.revision, revision));
+  let now = question;
+  for (let tries = 0; tries < KEEP_TRIES; tries++) {
+    const { resultColumns } = now;
+    const columns = join(now);
+    if (sameJson(columns, resultColumns)) return;
+    // Take the database release fence too. A migration can start while
+    // the source is answering, before this request learns the layout.
+    const missed = await transaction(db, async (tx) => {
+      const written = await tx
+        .update(questions)
+        .set({ resultColumns: columns })
+        .where(and(sameRevision, eq(questions.resultColumns, resultColumns)))
+        .returning({ id: questions.id });
+      if (written.length) return undefined;
+      const [row] = await tx
+        .select({ resultColumns: questions.resultColumns })
+        .from(questions)
+        .where(sameRevision);
+      return row;
+    });
+    if (!missed) return;
+    now = { ...question, ...missed };
+  }
+  logger.warn("What a query run saw of a question's columns was not kept: others kept changing.", {
+    runId: context.runId,
+    questionId: id,
   });
 }
 

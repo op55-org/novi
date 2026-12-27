@@ -19,7 +19,7 @@ import {
 import { builtinVisualizations, createVisualizationRegistry, drawVisualization } from "@novi/viz";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { StoredColumns } from "../src/db/result-columns.ts";
+import { previousColumns, reservations, type StoredColumns } from "../src/db/result-columns.ts";
 import { drafts, questions } from "../src/db/schema.ts";
 import { builtinEngines } from "../src/engines.ts";
 import { digestOf } from "../src/pipeline/readings.ts";
@@ -1759,6 +1759,18 @@ describe("a name that was lost", () => {
     // The question's own answer tells what it no longer gives.
     await run(middle);
     expect(await names()).toEqual(["rid", "units"]);
+  });
+
+  it("is given up where a run of another question adds more than a question may hold", async () => {
+    const { middle } = await gained();
+    const [rid] = await stored(middle).then(previousColumns);
+    if (!rid) throw Error("Missing the first column");
+    const past = Array.from({ length: 1999 }, (_, i) => ({ ...rid, name: `past_${i}` }));
+    await store(middle, [rid, ...past]);
+    expect(await outcome(await sum(middle))).toEqual([{ total: 300 }]);
+    const now = await stored(middle);
+    expect(previousColumns(now).map((column) => column.name)).toEqual(["rid", "amount"]);
+    expect(reservations(now).retiredNames).toHaveLength(1999);
   });
 
   it("is not lost while the SQL under it only waits for a run", async () => {
