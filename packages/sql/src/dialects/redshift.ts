@@ -15,6 +15,7 @@ import { join, numberOutOfRange, raw, type Sql, sql, word } from "../sql.ts";
 import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
 import {
   calendarPresent,
+  countWithin,
   dateTrunc,
   doubleDivide,
   doubleQuotient,
@@ -32,6 +33,7 @@ import {
   plainOutput,
   quoted,
   quoteWith,
+  RESULT_COUNTS,
   spaced,
   sqlstateError,
 } from "./common.ts";
@@ -101,6 +103,9 @@ function literal(text: string): Sql {
 }
 
 const EPOCH = raw("TIMESTAMP '1970-01-01 00:00:00'");
+
+/** The milliseconds since 1970 read as a time: from the first day of a `TIMESTAMP`, in 4714 BC, past which it fails. */
+const COUNTS = [-210_866_803_200_000, RESULT_COUNTS[1]] as const;
 
 /** Seconds since 1970 as an instant's UTC reading. */
 const fromEpochSeconds = (seconds: Sql): Sql => sql`(${EPOCH} + ${seconds} * INTERVAL '1 second')`;
@@ -442,12 +447,14 @@ export const redshift: Dialect = {
         }
         case "epoch-seconds":
           return {
-            sql: fromEpochSeconds(sql`CAST(${column} AS DOUBLE PRECISION)`),
+            sql: fromEpochSeconds(sql`CAST(${countWithin(column, 1, COUNTS)} AS DOUBLE PRECISION)`),
             time: "instant",
           };
         case "epoch-ms":
           return {
-            sql: fromEpochSeconds(sql`CAST(${column} AS DOUBLE PRECISION) / 1000`),
+            sql: fromEpochSeconds(
+              sql`CAST(${countWithin(column, 1000, COUNTS)} AS DOUBLE PRECISION) / 1000`,
+            ),
             time: "instant",
           };
       }

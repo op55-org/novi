@@ -12,6 +12,7 @@ import { ident, join, param, raw, type Sql, sql } from "../sql.ts";
 import {
   calendarPast,
   calendarPresent,
+  countWithin,
   dateTrunc,
   doubleDivide,
   doubleQuotient,
@@ -30,6 +31,7 @@ import {
   plainOutput,
   quoted,
   quoteWith,
+  RESULT_COUNTS,
   singleKeyOrder,
   sqlstateError,
   translateFold,
@@ -37,6 +39,9 @@ import {
 import { averageBySum, groupArithmetic } from "./doubles.ts";
 
 /** PostgreSQL, and engines that speak its SQL. */
+
+/** The milliseconds since 1970 read as a time: from PostgreSQL's first day, in 4714 BC, past which it fails. */
+const COUNTS = [-210_866_803_200_000, RESULT_COUNTS[1]] as const;
 
 const INFINITY = raw("CAST('Infinity' AS double precision)");
 const NEGATIVE_INFINITY = raw("CAST('-Infinity' AS double precision)");
@@ -312,9 +317,12 @@ export const postgres: Dialect = {
           };
         }
         case "epoch-seconds":
-          return { sql: sql`TO_TIMESTAMP(${column})`, time: "instant" };
+          return { sql: sql`TO_TIMESTAMP(${countWithin(column, 1, COUNTS)})`, time: "instant" };
         case "epoch-ms":
-          return { sql: sql`TO_TIMESTAMP(${column} / 1000.0)`, time: "instant" };
+          return {
+            sql: sql`TO_TIMESTAMP(${countWithin(column, 1000, COUNTS)} / 1000.0)`,
+            time: "instant",
+          };
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
@@ -424,13 +432,13 @@ export const postgres: Dialect = {
       if (base === "decimal") {
         const seconds = storage === "epoch-ms" ? sql`${value} / 1000.0` : value;
         const end = param(RESULT_READERS.EPOCH_LIMIT / 1000, "number");
-        return sql`(CAST(${seconds} AS double precision) BETWEEN -${end} AND ${end})`;
+        const first = param(COUNTS[0] / 1000, "number");
+        return sql`(CAST(${seconds} AS double precision) BETWEEN ${first} AND ${end})`;
       }
-      const limit = param(
-        RESULT_READERS.EPOCH_LIMIT / (storage === "epoch-ms" ? 1 : 1000),
-        "integer",
+      const [first, end] = [COUNTS[0], RESULT_READERS.EPOCH_LIMIT].map((at) =>
+        param(at / (storage === "epoch-ms" ? 1 : 1000), "integer"),
       );
-      return sql`(${value} BETWEEN -${limit} AND ${limit})`;
+      return sql`(${value} BETWEEN ${first as Sql} AND ${end as Sql})`;
     }
     if (field.baseType === "decimal") {
       // With bounded precision both length and magnitude fit. The

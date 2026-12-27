@@ -51,8 +51,6 @@ export interface EngineDescriptor {
     }[];
     /** The physical time type where the general text fixture is not a key. */
     clockType?: string;
-    /** Whole counts beyond the result clock that the engine still displays as a time. */
-    visibleLargeEpoch?: [number, number];
     /** The spelling the connector's catalog query reports, by column name. */
     catalog(engine: Engine, table: string): Promise<unknown[][]>;
     /** Extra catalog and result spellings with their independent fixture group. */

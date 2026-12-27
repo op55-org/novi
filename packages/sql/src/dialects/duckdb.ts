@@ -19,6 +19,8 @@ import type {
 import { join, param, raw, render, type Sql, sql, word } from "../sql.ts";
 import {
   asciiName,
+  asDoubleText,
+  countWithin,
   engineError,
   errorField,
   finiteRead,
@@ -36,6 +38,7 @@ import {
   quoted,
   quoteWith,
   quotientOf,
+  RESULT_COUNTS,
   scaleOf,
   spaced,
   translateFold,
@@ -404,9 +407,15 @@ export const duckdb: Dialect = {
           };
         }
         case "epoch-seconds":
-          return { sql: sql`TO_TIMESTAMP(${column})`, time: "instant" };
+          return {
+            sql: sql`TO_TIMESTAMP(${countWithin(column, 1, RESULT_COUNTS, asDoubleText)})`,
+            time: "instant",
+          };
         case "epoch-ms":
-          return { sql: sql`TO_TIMESTAMP(${column} / 1000.0)`, time: "instant" };
+          return {
+            sql: sql`TO_TIMESTAMP(${countWithin(column, 1000, RESULT_COUNTS, asDoubleText)} / 1000.0)`,
+            time: "instant",
+          };
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),

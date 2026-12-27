@@ -1,4 +1,10 @@
-import { NoviError, type RelationInfo, readableCalendar, type TimeUnit } from "@novi/core";
+import {
+  NoviError,
+  RESULT_READERS,
+  type RelationInfo,
+  readableCalendar,
+  type TimeUnit,
+} from "@novi/core";
 import { type JoinColumn, lex } from "@novi/query";
 import { likePattern } from "../compile/functions.ts";
 import type {
@@ -53,6 +59,40 @@ function calendarEnd(
     return { bound: param(last.slice(0, last.indexOf("T")), "date"), included: true };
   const after = param(last.replace(".000Z", ".001"), "local");
   return { bound: local ? after : sql`(${after} AT TIME ZONE 'UTC')`, included: false };
+}
+
+/**
+ * The milliseconds since 1970 a result's calendar holds, and the first second
+ * past them: the range of `countWithin` for an engine whose own goes further.
+ */
+export const RESULT_COUNTS = [
+  -RESULT_READERS.EPOCH_LIMIT,
+  RESULT_READERS.EPOCH_LIMIT + 1000,
+] as const;
+
+/**
+ * A bound of `countWithin` as a double, which an engine compares with every
+ * number, where it casts a whole one to a decimal column's own type and
+ * fails if that is narrower (DuckDB, ClickHouse).
+ */
+export const asDoubleText = (bound: number): string => bound.toExponential();
+
+/**
+ * A stored count of seconds (`perSecond` 1) or milliseconds (1000) since 1970
+ * where it is a time from the first of `range` to before the second, in
+ * milliseconds, else missing: what an engine that fails on a count past its
+ * calendar, or shows another time for it, is given to read. A number that is
+ * not finite is in no range. `write` is how the engine is given a bound it
+ * compares with any number type.
+ */
+export function countWithin(
+  count: Sql,
+  perSecond: 1 | 1000,
+  range: readonly [number, number],
+  write: (bound: number) => string = String,
+): Sql {
+  const [from, to] = range.map((at) => raw(write((at / 1000) * perSecond))) as [Sql, Sql];
+  return sql`(CASE WHEN ${count} >= ${from} AND ${count} < ${to} THEN ${count} END)`;
 }
 
 /**

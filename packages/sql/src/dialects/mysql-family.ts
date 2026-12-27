@@ -18,6 +18,7 @@ import type {
 } from "../dialect.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
+  countWithin,
   describeSelect,
   divisionOperands,
   engineError,
@@ -147,9 +148,15 @@ const zone = (name: string): Sql => param(name, "zone");
 /** The first instant either product converts with a named zone (`CONVERT_TZ`). */
 const FIRST_CONVERTIBLE = raw("CAST('1970-01-01 00:00:01' AS DATETIME(6))");
 const datetime = (value: Sql): Sql => sql`CAST(${value} AS DATETIME(6))`;
-/** The first instant of year 1 in milliseconds: MySQL gives the zero date for one of year 0. */
-const YEAR_ONE = -62_135_596_800_000;
+/**
+ * The milliseconds since 1970 of years 1 to 9999, the last either product
+ * holds: MySQL gives the zero date for a count of year 0. A count is kept to
+ * them before it is multiplied, which past a `BIGINT` or a `DOUBLE` fails.
+ */
+const COUNTS = [-62_135_596_800_000, 253_402_300_800_000] as const;
 const EPOCH = raw("CAST('1970-01-01 00:00:00' AS DATETIME(6))");
+const fromMicroseconds = (count: Sql): Sql =>
+  sql`TIMESTAMPADD(MICROSECOND, ROUND(${count}), ${EPOCH})`;
 
 /** Every part but the year, which MySQL gives unsigned: a difference below zero would fail. */
 const PARTS: Record<Exclude<ClockPart, "dow" | "year">, string> = {
@@ -657,19 +664,20 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
           }
           case "epoch-seconds":
             return {
-              sql: sql`(CASE WHEN ${column} >= ${raw(String(YEAR_ONE / 1000))} THEN TIMESTAMPADD(MICROSECOND, ROUND(${column} * 1000000), ${EPOCH}) END)`,
+              sql: fromMicroseconds(sql`${countWithin(column, 1, COUNTS)} * 1000000`),
               time: "instant",
             };
           case "epoch-ms":
             return {
-              sql: sql`(CASE WHEN ${column} >= ${raw(String(YEAR_ONE))} THEN TIMESTAMPADD(MICROSECOND, ROUND(${column} * 1000), ${EPOCH}) END)`,
+              sql: fromMicroseconds(sql`${countWithin(column, 1000, COUNTS)} * 1000`),
               time: "instant",
             };
         }
       },
       ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
-      // A `TIMESTAMP` or `DATETIME` of four to six digits of a second.
-      finerThanMilliseconds: (type) => /\(\s*[4-6]\s*\)/.test(type),
+      // A `TIMESTAMP` or `DATETIME` of four to six digits of a second, and a count since 1970
+      // that may hold a fraction, read to the microsecond.
+      finerThanMilliseconds: (type) => /\(\s*[4-6]\s*\)|^(?:decimal|double|float)\b/i.test(type),
       storedInstant: null,
       // As the reading of the session's clock, UTC (`driver.ts`), to the microsecond, the finest
       // either engine holds.

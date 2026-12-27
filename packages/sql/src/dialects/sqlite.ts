@@ -356,8 +356,9 @@ export const sqlite: Dialect = {
           // through unchanged lets the collector read it as an ISO date.
           const epoch =
             storage === "epoch-ms" ? column : sql`${column} * ${param(1000, "integer")}`;
+          // Cut to the millisecond a result shows, before 1970 too, so a comparison finds it there.
           return {
-            sql: sql`CASE WHEN TYPEOF(${column}) IN (${param("integer", "text")}, ${param("real", "text")}) THEN ${epoch} END`,
+            sql: sql`CASE WHEN TYPEOF(${column}) IN (${param("integer", "text")}, ${param("real", "text")}) THEN FLOOR(${epoch}) END`,
             time: "instant",
           };
         }

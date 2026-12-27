@@ -1,4 +1,4 @@
-import type { TimePart, TimeUnit, WeekStart } from "@novi/core";
+import type { TemporalStorage, TimePart, TimeUnit, WeekStart } from "@novi/core";
 import {
   binEnd,
   binIsRange,
@@ -8,6 +8,7 @@ import {
   exactBin,
   formatDay,
   formatLocal,
+  keyClassification,
   parseTime,
   skippedLabelDistances,
   startOf,
@@ -61,6 +62,10 @@ import { presence, readable } from "./presence.ts";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
+
+/** How many of what a count since 1970 counts are in a second; undefined for another storage. */
+const perSecondOf = (storage: TemporalStorage): 1 | 1000 | undefined =>
+  storage === "epoch-seconds" ? 1 : storage === "epoch-ms" ? 1000 : undefined;
 
 const FALSE = (): Sql => raw("(1 = 0)");
 /** A column that holds a value: what a comparison with a constant past its every value holds for. */
@@ -263,12 +268,58 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   };
 
   /**
+   * Whether a column of `databaseType` that counts seconds or milliseconds
+   * since 1970 holds whole numbers alone, by what the dialect declares of
+   * its types (`Dialect.keyTypes`): its counts are then the times they show,
+   * and are compared as they are. One of another type, or of a type not
+   * known, may hold a fraction.
+   */
+  const countsWhole = (databaseType: string | undefined): boolean =>
+    databaseType !== undefined &&
+    keyClassification({ baseType: "integer", databaseType }, dialect.keyTypes) !== undefined;
+
+  /**
+   * A count since 1970 that may hold a fraction, compared with the
+   * millisecond `at` names as it is shown: engines round and cut the
+   * fraction each its own way, so the time each reads decides. A range of
+   * the stored counts, out to whole seconds or milliseconds past what any
+   * rounding moves, is kept beside it: an index serves it, and only the
+   * counts at a bound's own are read.
+   */
+  const compareCount = (
+    operator: Comparison,
+    column: Sql,
+    perSecond: 1 | 1000,
+    read: Sql,
+    at: number,
+  ): Sql => {
+    const count = (ms: number, round: (value: number) => number) =>
+      param(round((ms / 1000) * perSecond), "integer");
+    const [low, high] = [count(at - 2, Math.floor), count(at + 2, Math.ceil)];
+    const shown = byMillisecond(
+      operator,
+      at,
+      (how, instant) => sql`(${read} ${raw(how)} ${param(instant, "instant")})`,
+    );
+    switch (operator) {
+      case "=":
+        return sql`(${column} >= ${low} AND ${column} <= ${high} AND ${shown})`;
+      case ">":
+      case ">=":
+        return sql`(${column} >= ${low} AND (${column} > ${high} OR ${shown}))`;
+      case "<":
+      case "<=":
+        return sql`(${column} <= ${high} AND (${column} < ${low} OR ${shown}))`;
+    }
+  };
+
+  /**
    * The one stored value of a column equal to an instant, where the column
    * equal to it is that stored value: undefined where the equality is
-   * written otherwise (a wall-clock reading near a clock change, a time
-   * finer than milliseconds, which equals the millisecond as a range), and
-   * `none` where no stored value is equal to it (a day, against an instant
-   * that is not its midnight).
+   * written otherwise (a wall-clock reading near a clock change, a time or
+   * a count finer than milliseconds, which equals the millisecond as a
+   * range), and `none` where no stored value is equal to it (a day, against
+   * an instant that is not its midnight).
    */
   const storedPoint = (
     stored: NonNullable<Compiled["stored"]>,
@@ -279,6 +330,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     if ((stored.storage === "instant" || stored.storage === "local") && finer(databaseType)) {
       return undefined;
     }
+    if (perSecondOf(stored.storage) !== undefined && !countsWhole(databaseType)) return undefined;
     switch (stored.storage) {
       case "instant":
         // In the column's own terms where the dialect has them (`compareStored`).
@@ -321,15 +373,15 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     return sql`(${column} ${raw(how)} ${bound})`;
   };
 
-  /** A stored column compared with an instant as it is stored, when its storage allows. */
-  const compareStored = (
-    operator: Comparison,
-    stored: NonNullable<Compiled["stored"]>,
-    at: number,
-    databaseType: string | undefined,
-  ): Sql | undefined => {
-    if (!t.ordered.has(stored.storage)) return undefined;
+  /** A stored column (`value.stored`) compared with an instant as it is stored, when its storage allows. */
+  const compareStored = (operator: Comparison, value: Compiled, at: number): Sql | undefined => {
+    const { stored, databaseType } = value;
+    if (stored === undefined || !t.ordered.has(stored.storage)) return undefined;
     const column = stored.column;
+    const perSecond = perSecondOf(stored.storage);
+    if (perSecond !== undefined && !countsWhole(databaseType)) {
+      return compareCount(operator, column, perSecond, value.sql, at);
+    }
     if (operator === "=") {
       const point = storedPoint(stored, at, databaseType);
       if (point === "none") return FALSE();
@@ -421,7 +473,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
    */
   const compareInstant = (operator: Comparison, value: Compiled, at: number): Sql => {
     if (value.stored) {
-      const fast = compareStored(operator, value.stored, at, value.databaseType);
+      const fast = compareStored(operator, value, at);
       const present = value.storedRead?.present;
       if (fast) return present === undefined ? fast : sql`(${fast} AND ${present})`;
     }
@@ -478,13 +530,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     ) {
       return undefined;
     }
-    const compare = (operator: Comparison, at: number) =>
-      compareStored(
-        operator,
-        value.stored as NonNullable<Compiled["stored"]>,
-        at,
-        value.databaseType,
-      );
+    const compare = (operator: Comparison, at: number) => compareStored(operator, value, at);
     const parts: Sql[] = [];
     if (condition.kind === "point") {
       const part = compare("=", condition.at);

@@ -262,8 +262,9 @@ export function decode(value: unknown, decoding: ColumnDecoding, zones: Zones): 
   if (value === null || value === undefined) return null;
   const time = decoding.time;
   if (time !== undefined) {
-    if (typeof value === "number") return value;
-    if (typeof value === "bigint") return Number(value);
+    if (typeof value === "number" || typeof value === "bigint") {
+      return Math.abs(Number(value)) > RESULT_READERS.EPOCH_LIMIT ? null : Number(value);
+    }
     const text = String(value);
     switch (time) {
       case "instant":

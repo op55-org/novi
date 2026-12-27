@@ -1785,7 +1785,9 @@ covers. What most often needs care:
   range where an equality would do, so a column whose type Novi was not
   told is compared so too wherever this is given. Where the engine reads
   such a type wider than Novi's instants, read it cut to the millisecond
-  too (`storedRead`, as InfluxDB does).
+  too (`storedRead`, as InfluxDB does). A decimal or a double that counts
+  seconds or milliseconds since 1970 is one of these types too where it is
+  read finer than the millisecond.
 - **Sort keys the select does not output** (`orderByInputs`): where the
   engine finds an output's name ambiguous beside a column of the input
   with that name which `ORDER BY` reads (DataFusion), `subquery` computes
@@ -1932,9 +1934,9 @@ infinity. The shared
 `presence.test.ts` holds every filter, list, count, and group of these
 values to the rows the engine shows. If the usual text fixture is not a
 time key, supply its declared type in `keys.clockType`.
-Set `keys.visibleLargeEpoch` if the engine returns a visible time even
-for counts beyond the result calendar. Adjacent counts must match only
-themselves, even when the engine displays the same time for both.
+A count past the engine's calendar reads as missing: where the engine
+fails on one, or shows an end of its calendar for it, give the reader the
+count through `countWithin` (`dialects/common.ts`).
 
 Use `keyGuard` to check live types where the engine can do so cheaply.
 Check its plan with both a single reference and a large join. For
@@ -1970,7 +1972,7 @@ let ordinary equality serve the index alongside the byte comparison.
 
 Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite, ClickHouse, Trino and
 Athena qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
-MySQL, Redshift, Snowflake, BigQuery, Databricks, Trino, Athena and SQL Server declarations need verification against those servers.
+Redshift, Snowflake, BigQuery, Databricks, Trino, Athena and SQL Server declarations need verification against those servers.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
@@ -2507,6 +2509,7 @@ read it, in the engine's descriptor (`declare module "vitest"`).
 | Native queries | `packages/sql/test/native.test.ts` | The lexer, template tags, optional clauses, field filters. |
 | SQL text | `packages/sql/test/compile.test.ts`, `<id>.test.ts` | The SQL as text. |
 | Times finer than milliseconds | `packages/sql/test/fine-times.test.ts` | A filter on a time as shown selects the rows shown at it, instants and wall-clock readings. |
+| Times kept as numbers | `packages/sql/test/counted-times.test.ts` | Both ends of every number type read as seconds and milliseconds since 1970 are missing or the time they are, and a number with a fraction is found by the time it is shown as. |
 | The tests' engines | `registry.test.ts` in `packages/sql` and `packages/connectors` | The descriptors are the engines the server registers (`registered.json`), each once. |
 | The guide | `packages/connectors/test/guide.test.ts` | Every block of code in this section is in the file named over it; its commands name packages and files that exist. |
 | Registration | `apps/server/test/engines.test.ts` | An engine added from outside goes the whole way, in SQL and in a language of its own, with and without a dialect. |
@@ -2530,7 +2533,7 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 ```
 
 An engine that cannot run here is checked as SQL text, through the code
-it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
+it shares with one that runs (Athena, through Trino's), or on stand-ins
 (Redshift's functions, Databricks' API, Snowflake's, BigQuery's, Trino, Athena, SQL Server), and declares
 `experimental: true` until its suites have run against a server: the form that offers it then says **Experimental** beside
 its name. A synced kind declares the same until it has read its service.
