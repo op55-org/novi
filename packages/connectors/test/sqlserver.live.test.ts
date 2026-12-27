@@ -79,22 +79,34 @@ WHERE CONVERT(varchar(128), r.context_info) LIKE @p1 + '%' AND ${where}`,
   it("stops while it waits for rows another transaction holds", async () => {
     const orders = `${engine.schema}.orders`;
     const holder = new SqlServerAdmin(readAddress(address));
-    const held = holder
-      .rows(
-        `BEGIN TRANSACTION; UPDATE ${orders} SET total = total + 1; WAITFOR DELAY '00:00:50'; ROLLBACK TRANSACTION`,
-      )
-      .catch(() => undefined);
-    try {
+    const [[id] = []] = await holder.rows("SELECT @@SPID");
+    const session = Number(id);
+    const held = holder.rows(
+      `BEGIN TRANSACTION; UPDATE ${orders} SET total = total + 1; WAITFOR DELAY '00:00:50'; ROLLBACK TRANSACTION`,
+    );
+    const stopped = async () => {
+      // It waits with the rows it changed.
       await until(async () => {
         const [[count] = []] = await admin.rows(
-          "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE wait_type = 'WAITFOR'",
+          "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE session_id = @p1 AND wait_type = 'WAITFOR'",
+          [String(session)],
         );
         return Number(count) > 0;
       });
-      await stoppedIn(`SELECT SUM(total) AS total FROM ${orders}`, "r.blocking_session_id <> 0");
+      await stoppedIn(
+        `SELECT SUM(total) AS total FROM ${orders}`,
+        `r.blocking_session_id = ${session}`,
+      );
+      return "stopped";
+    };
+    try {
+      // The holder's own error, or its end, says why nothing waited for it.
+      expect(await Promise.race([stopped(), held.then(() => "let go")])).toBe("stopped");
     } finally {
+      // What it still waits for ends with its connection, which its statement is told.
+      const ended = expect(held).rejects.toMatchObject({ code: "ECLOSE" });
       await holder.close();
-      await held;
+      await ended;
     }
   });
 
