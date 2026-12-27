@@ -2141,6 +2141,13 @@ What MySQL and MariaDB taught, first run against a server:
 | Is one dialect enough for two products on one protocol? | No: functions (`REGEXP_LIKE`), limits (a `DECIMAL`'s 30 or 38 places), case tables, the range of `CONVERT_TZ`, and error numbers differ | One family module; each product its own file, dialect, and driver; the connection test refuses the other product's server |
 | Does a version string say which product it is? | Not always: a proxy may report none or its own, a build may leave "MariaDB" out, and forks look like MySQL | Probes only one product answers, of what its dialect writes; the version only as a second opinion |
 | Where may an alias appear in `ORDER BY`? | MariaDB reads an alias inside an expression (`(c0 IS NULL)`) as the input's column of that name, and refuses an aggregate's | Outputs by their expressions (`orderByOutputs`) |
+| Is a grouping's expression known again in `ORDER BY`? | MariaDB: yes. MySQL: only alone, and not with a bound value in it; `(expression IS NULL)` is refused | By the output's name alone, and `ANY_VALUE` inside an expression (`groupingKey`) |
+| How is a comparison's result sent? | MariaDB: as a 32-bit number. MySQL: as a 64-bit one, which the client hands over as text (`"1"`) | Read by the declared type, never by comparing with 1 (`RESULT_READERS.flag`) |
+| Does a change of case keep the rest of the text? | MySQL cuts a result at the bytes the text had, so a letter whose other case is longer loses what follows | Those letters replaced first (`growing`) |
+| What character set has a bound value? | MySQL gives it the one the statement converts it to, and refuses the statement where that cannot hold it | Converted from `utf8mb4` by the statement |
+| Can a difference of a date's parts be negative? | `YEAR` is unsigned: MySQL 8.4 fails, 8.0.28 does not | The year cast to a signed number |
+| What is a time before year 1? | MySQL gives `0000-00-00` for one computed, without an error | Missing below year 1 |
+| Can a password be sent without TLS? | MySQL's `caching_sha2_password` needs a key from the server, which the client would have to trust | Refused, saying which encryption to choose |
 | What does a pattern's `$` match? | The end, or just before a final newline (PCRE, ICU) | `(?!(?s:.))` in its place |
 | Does a regular expression keep case? | MariaDB's follows the collation | `(?-i)` before the pattern |
 | What does a column's collation change? | Equality, grouping, sorting, trailing spaces, case tables; mixing character sets is an error | Text read as `utf8mb4` under a binary collation, the session's the same; for the stored comparison the value is converted to the column's character set |
