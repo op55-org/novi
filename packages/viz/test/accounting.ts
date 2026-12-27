@@ -344,7 +344,6 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       // A row joins the two things it names; those that name a single one
       // are drawn as that thing alone (`loneRows`).
       each((row) => placed(table, source, row) && placed(table, target, row));
-      each((row) => String(table.value(source, row)) !== String(table.value(target, row)));
       if (value !== undefined) each((row) => amount(table, value, row, true));
       break;
     }

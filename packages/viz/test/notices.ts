@@ -690,20 +690,6 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: {},
   },
   {
-    source: "{count} rows link something to itself and are not shown.",
-    where: "beside",
-    type: "network",
-    result: () =>
-      fixtures.makeResult(
-        [TEAM, REGION, COUNT],
-        [
-          ["A", "B", 3],
-          ["B", "B", 2],
-        ],
-      ),
-    settings: {},
-  },
-  {
     source: "{count} rows have no {column}: what they name is drawn with no link.",
     where: "beside",
     type: "network",

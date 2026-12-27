@@ -180,19 +180,29 @@ describe("a network's links", () => {
     ]);
   });
 
-  it("from a thing to itself are left out and counted, the thing drawn", async () => {
+  it("from a thing to itself are links as others are, each counted once in what the thing adds up to", async () => {
     const result = messages([
       ["Ana", "Ana", 5],
-      ["Ben", "Cleo", 2],
+      ["Ana", "Ben", 2],
     ]);
     const { drawn, drawing } = await chart(result);
-    expect(items(drawing).things.sort()).toEqual(["Ana", "Ben", "Cleo"]);
-    expect(items(drawing).links).toHaveLength(1);
-    expect(noticeTexts(drawn.notices)).toEqual([
-      "1 row links something to itself and is not shown.",
+    expect(noticeTexts(drawn.notices)).toEqual([]);
+    expect(items(drawing).links).toEqual(
+      expect.arrayContaining([
+        { names: ["Ana", "Ana"], rows: [0] },
+        { names: ["Ana", "Ben"], rows: [1] },
+      ]),
+    );
+    const { titles = [] } = reported(drawing, { width: 640, height: 360 });
+    expect(titles.join("\n")).toMatch(/Ana: .*Size 7/);
+    expect(onLink(drawing, result, [0])).toEqual([
+      { column: "from", value: "Ana" },
+      { column: "to", value: "Ana" },
+      { column: "count", value: 5 },
     ]);
-    // It says no links: a click must not open the one left out.
-    expect(onThing(drawing, result, "Ana")).toEqual([]);
+    // Every row that starts at Ana, whichever it goes to.
+    const rows = await chart(result, { value: null });
+    expect(onThing(rows.drawing, result, "Ana")).toEqual([{ column: "from", value: "Ana" }]);
   });
 
   it("past the most drawn are the thinnest, their rows counted", async () => {
@@ -363,16 +373,17 @@ describe("a network's things", () => {
   });
 
   it("never select a link that is not drawn", async () => {
-    // Ben is said to have two rows from Ana; the third is from Ben to itself.
-    const loop = messages([
+    // Ben is said to have two rows from Ana; the third, of no width, is none.
+    const none = messages([
       ["Ana", "Ben", 1],
       ["Ana", "Ben", 1],
-      ["Ben", "Ben", 1],
+      ["Cleo", "Ben", 0],
     ]);
-    const { drawing } = await chart(loop, { value: null });
-    expect(onThing(drawing, loop, "Ben")).toEqual([
+    const { drawing } = await chart(none);
+    expect(onThing(drawing, none, "Ben")).toEqual([
       { column: "from", value: "Ana" },
       { column: "to", value: "Ben" },
+      countOf([["Ana", "Ben"]], true),
     ]);
     // Ben's one link back is the thinnest of more than are drawn.
     const thin = messages([

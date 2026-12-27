@@ -461,18 +461,15 @@ function radarRows(result: ResultSet, rows: number[], shape: Record<string, unkn
 
 /**
  * The rows a network draws or names a thing of, in order: those with a
- * width above zero that name an end, and are not from a thing to itself.
+ * width above zero that name an end.
  */
 function linkRows(result: ResultSet, rows: number[], shape: Record<string, unknown>): number[] {
   return rows.filter((row) => {
-    const [from, to] = [shape.source, shape.target].map((name) =>
-      valueIn(result, String(name), row),
-    );
     const width =
       typeof shape.value === "string" && result.columns.some(({ name }) => name === shape.value)
         ? valueIn(result, shape.value, row)
         : 1;
-    return from !== to && width !== null && Number(width) > 0;
+    return width !== null && Number(width) > 0;
   });
 }
 
@@ -481,7 +478,7 @@ function linkRows(result: ResultSet, rows: number[], shape: Record<string, unkno
  * drawn that its size counts, or where it has none, those that name it
  * alone. Where links count rows, which no number of the result's is of,
  * none where no filter on the two ends says those and no others: links
- * from it and to it, or a link of its own that is not drawn.
+ * from it and to it.
  */
 function thingRows(
   result: ResultSet,

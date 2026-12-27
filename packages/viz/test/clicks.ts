@@ -943,7 +943,7 @@ function itemsOf({ spec, table, info }: DataMark, timeZone: string): Item[] | un
       const links = new Map<string, { positions: number[]; ways: Set<string> }>();
       for (let row = 0; row < table.length; row++) {
         const ends = [tableKey(table, from, row), tableKey(table, to, row)];
-        if (ends.includes(NONE) || ends[0] === ends[1]) continue;
+        if (ends.includes(NONE)) continue;
         if (own(value) && !((table.numbers(value)[row] ?? Number.NaN) > 0)) continue;
         const way = JSON.stringify(ends);
         const key = spec.directed === true ? way : JSON.stringify([...ends].sort());

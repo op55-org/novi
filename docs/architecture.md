@@ -6619,8 +6619,9 @@ thing.
 
 - With arrows, a link each way between two things is two, bowed apart.
   Without, it is one, of the rows both ways.
-- A link from a thing to itself is not drawn, and is counted; the thing is
-  drawn. A row that names one thing alone draws it with no link.
+- A link from a thing to itself is drawn as a loop, and counts once in what
+  the thing adds up to. A row that names one thing alone draws it with no
+  link.
 - The 100 widest links are drawn, or as many of the widest as join 80
   things, at every size; things with no link take what room is left.
   Notices count the rows of the others. For a larger network, filter the
@@ -6630,8 +6631,7 @@ thing.
   rows and no others: it says their groups. Where links count rows, no
   number of the result's says any, so a click names the end the thing is at
   in all of them, or both ends where they are one link's; and where neither
-  is exactly them (links from it and to it, or one of its own that is not
-  drawn), nothing.
+  is exactly them (links from it and to it), nothing.
 - Herceg names at most fifty things, the largest where they are sized, and
   fewer in larger networks (forty of eighty), and leaves out a name that
   would cover a thing or another name. The tooltip names every one.

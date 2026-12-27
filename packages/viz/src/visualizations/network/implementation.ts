@@ -263,8 +263,7 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
             const picked = item.rows?.();
             if (picked === undefined || (picked.table as unknown) !== nodes) return undefined;
             const thing = things[picked.positions[0] ?? -1];
-            // One drawn for a link to itself, which is left out, has no rows of its own.
-            if (thing === undefined || thing.rows.length === 0) return [];
+            if (thing === undefined) return [];
             return value === undefined
               ? endsOf(result, { source, target }, thing)
               : clickedValues(
@@ -322,12 +321,11 @@ interface Found {
 /**
  * Reads the rows flagged as drawn as links, and flags off those that are
  * none, or are past the most there is room for, counting each: a row that
- * names neither end; one from a thing to itself; and the thinnest links
- * past `MOST_LINKS`, or past the widest whose ends are `MOST_THINGS`. A row
- * that names one end alone is no link to an "(empty)" thing, which would
- * tie together what has nothing in common: the thing it names is drawn
- * alone, while there is room, and Herceg, which would count the row as left
- * out, is not handed it.
+ * names neither end, and the thinnest links past `MOST_LINKS`, or past the
+ * widest whose ends are `MOST_THINGS`. A row that names one end alone is no
+ * link to an "(empty)" thing, which would tie together what has nothing in
+ * common: the thing it names is drawn alone, while there is room, and
+ * Herceg, which would count the row as left out, is not handed it.
  */
 function linksOf(
   input: BuildInput<NetworkSettings>,
@@ -358,12 +356,6 @@ function linksOf(
       order.push({ ...only, starts: a !== undefined, row });
       continue;
     }
-    if (a.key === b.key) {
-      kept[row] = 0;
-      issues.add("loop", target.name, 1);
-      order.push({ ...a, starts: true, row: -1 });
-      continue;
-    }
     // Without arrows, a link one way and one back are the same.
     const ends = [a.key, b.key];
     const pair = JSON.stringify(input.settings.arrows ? ends : ends.sort());
@@ -383,7 +375,8 @@ function linksOf(
   const named = new Set<string>();
   let shown = 0;
   for (const [, { ends }] of widest) {
-    const more = ends.filter((key) => !named.has(key));
+    // Both ends of a link from a thing to itself are one thing.
+    const more = [...new Set(ends)].filter((key) => !named.has(key));
     if (shown === MOST_LINKS || named.size + more.length > MOST_THINGS) break;
     for (const key of more) named.add(key);
     shown++;
@@ -404,7 +397,7 @@ function linksOf(
     // Things with no link, in what room those with one leave.
     const room = named.has(key) || named.size < MOST_THINGS;
     if (room) named.add(key);
-    if (pair === undefined && row >= 0) {
+    if (pair === undefined) {
       const absent = starts ? target.name : source.name;
       issues.add(room ? "no-link" : "no-room", absent, 1);
     }
@@ -417,7 +410,7 @@ function linksOf(
     // Named as the first of the two groupings that has a row from it writes it.
     if (starts && !thing.starts) Object.assign(thing, { starts, name });
     if (pair !== undefined) thing.pairs.add(pair);
-    else if (row >= 0) thing.alone.push(row);
+    else thing.alone.push(row);
   }
   const plain = [
     [source.name, from.column],

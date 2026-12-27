@@ -296,14 +296,15 @@ describe("a click on a network", () => {
   const links = (count: NamedExpr) =>
     question({ breakouts: [by("src"), by("dst")], aggregations: [count] });
 
-  it("selects the rows of the links drawn, and none of a loop left out", async () => {
-    // A, B, and C, then the links from A to B and to C: B's own to itself is not drawn.
+  it("selects the rows of the links drawn, one from a thing to itself among them", async () => {
+    // A, B, and C, then the links from A to B and to C, and B's own to itself.
     expect(await followed(links(COUNT), "network", {})).toEqual([
       [1, 2, 3],
-      [1, 2],
+      [1, 2, 4],
       [3],
       [1, 2],
       [3],
+      [4],
     ]);
   });
 
