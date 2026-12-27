@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { binOf, digitsOf, numberOf, quartilesOf } from "../src/exact.ts";
+import { binOf, digitsOf, writeDigits as exactly, numberOf, quartilesOf } from "../src/exact.ts";
 import { type ColumnSpec, makeResult, random } from "../src/fixtures.ts";
 import { draw, render, staticContext } from "./helpers.ts";
 import { writeDigits } from "./numbers.ts";
@@ -48,6 +48,18 @@ describe("the column's number format on exact digits", () => {
       const { drawing } = await draw("table", result);
       expect(render(drawing, result).split("\n")[1]).toBe(want);
       expect(writeDigits(value, format)).toBe(want);
+    });
+  }
+  // A sum past every double, which Intl reads as infinite in text: no column holds one.
+  const nines = "9".repeat(309);
+  for (const [pattern, want] of [
+    [".0%", `-${nines}25%`],
+    ["d", `-${nines}`],
+    [".3s", `-10${"0".repeat(284)}Y`],
+    [".3e", "-1.000e+309"],
+  ] as const) {
+    it(`writes a sum past every double with the pattern ${pattern}`, () => {
+      expect(exactly(`-${nines}.25`, { number: pattern }, "en-US")).toBe(want);
     });
   }
   it("puts a grouped number's affixes inside its sign", async () => {
