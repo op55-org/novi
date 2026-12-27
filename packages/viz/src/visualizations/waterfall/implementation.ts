@@ -388,6 +388,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         ["Increase or unchanged", "Decrease", "Total or reset"],
         context,
         { issues, column: y.name, rows: result.rowCount },
+        false,
         [],
         axisTitle(settings.xTitle, context),
       ),

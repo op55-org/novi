@@ -1366,6 +1366,7 @@ export function buildCartesian(
     ...titleFor(left, kind === "row" ? settings.xTitle : settings.yTitle),
     ...(valueFormat ? { format: valueFormat } : {}),
     ...(settings.yScale === "log" ? { type: "log" as const } : {}),
+    !colorOnly,
     ...wholeTicks(left, {
       log: settings.yScale === "log",
       shares: settings.stack === "normalized",
@@ -1427,7 +1428,7 @@ export function buildCartesian(
   ) {
     const nameOf = valueNames(fields, x.name);
     const { title } = valueAxis;
-    const plot = plotRoom(context, [], {
+    const plot = plotRoom(colorOnly ? { ...context, touch: false } : context, [], {
       ...(typeof title === "string" && title !== "" ? { title } : {}),
       legend: { option: legend, names: series.map((one) => one.label) },
     });
