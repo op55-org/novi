@@ -96,14 +96,23 @@ export class Pictures {
     this.#worker ??= this.#start(setup);
     const worker = this.#worker;
     const part = await new Promise<Answer>((resolve, reject) => {
+      let stopped = false;
+      // Word of a thread's failure can overtake a drawing it sent before,
+      // which comes by its end at the latest.
       const stop = () => {
-        cleanup();
+        if (stopped) return;
+        stopped = true;
+        clearTimeout(limit);
         this.#worker = undefined;
-        const failed = () => reject(new Error("Drawing failed."));
+        const failed = () => {
+          cleanup();
+          reject(new Error("Drawing failed."));
+        };
         void worker.terminate().then(failed, failed);
       };
       const message = (said: Said) => {
         if (said === DRAWING_BEGINS) {
+          if (stopped) return;
           clearTimeout(limit);
           limit = setTimeout(stop, this.#limits.drawingMs);
           return;
