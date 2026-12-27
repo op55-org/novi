@@ -1,5 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { type ParamKind, type SqlParam, sqlserver } from "../../src/index.ts";
+import type { PlanRequest, PlanShape } from "../plans.ts";
 import { LOUD_UUID, OWN_SCHEMA, UUIDS } from "./common.ts";
 import {
   decimal,
@@ -316,6 +317,40 @@ function sequence(from: number, to: number): { from: string; n: string } {
   };
 }
 
+/**
+ * The plan the server ran a statement by, which it sends after its rows as
+ * one text of XML (`SET STATISTICS XML`). What an aggregate keeps is
+ * written there with counts of its own beside, so no states are read; no
+ * value its columns hold is checked for what they cannot.
+ */
+async function serverPlan(engine: Engine, request: PlanRequest): Promise<PlanShape> {
+  await engine.raw("SET STATISTICS XML ON", []);
+  let plan: string;
+  try {
+    const sent = await engine.raw(request.text, request.params, request.kinds);
+    plan = String(sent.at(-1)?.[0]);
+  } finally {
+    await engine.raw("SET STATISTICS XML OFF", []);
+  }
+  if (!plan.startsWith("<ShowPlanXML")) throw new Error("The server sent no plan.");
+  // What an index lacks is looked up in the table it is of: no second read of it.
+  const reads = plan.match(/<(?:IndexScan|TableScan)\b(?![^>]*\bLookup="1")/g) ?? [];
+  const sought = plan.match(/<SeekPredicates>.*?<\/SeekPredicates>/gs) ?? [];
+  const columns = sought.flatMap((seek) =>
+    [...seek.matchAll(/<RangeColumns>(.*?)<\/RangeColumns>/gs)].flatMap(([, range = ""]) =>
+      [...range.matchAll(/\bColumn="([^"]+)"/g)].map(([, column = ""]) => column),
+    ),
+  );
+  return { scans: reads.length, narrowed: columns };
+}
+
+/** The stand-in's plan, without the aggregates that hold a value computed once (`Dialect.heldValue`): they keep no group's state. */
+async function standInPlan(engine: Engine, request: PlanRequest): Promise<PlanShape> {
+  const held = request.text.match(/\bMAX\(x\d+\.v\d+\) AS v\d+/g) ?? [];
+  const shape = await postgresPlan(engine, request);
+  return { ...shape, states: shape.states && shape.states - held.length };
+}
+
 /** Text under the collation most servers have, which ignores case. */
 const COLLATION = "SQL_Latin1_General_CP1_CI_AS";
 const TEXT = `nvarchar(255) collate ${COLLATION}`;
@@ -443,9 +478,7 @@ WHERE c.object_id = OBJECT_ID(@p1)`,
   orderedTable: (table, columns) =>
     `CREATE TABLE ${table} (${columns.map(([column, type], index) => `${name(column)} ${type}${index === 0 ? " NOT NULL PRIMARY KEY" : " NULL"}`).join(", ")})`,
   ...(LIVE ? {} : { statistics: (table: string) => `ANALYZE ${table}` }),
-  plan: LIVE
-    ? { lacking: "SQL Server's plan is read by its own statements, which these tests do not send" }
-    : postgresPlan,
+  plan: LIVE ? serverPlan : standInPlan,
   differences: {
     costs: {
       "a wall-clock time moved a day": { text: 150, why: ZONES },

@@ -16,10 +16,12 @@ import {
 import { resolve } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { type CompileOptions, compile, raw, render, sql, sqlserver } from "../src/index.ts";
+import { isLacking } from "./engines/descriptor.ts";
 import { SQLSERVER } from "./engines/sqlserver.ts";
 import { brokenRules } from "./engines/sqlserver-rules.ts";
 import { type Engine, forEachEngine, run } from "./engines.ts";
 import { relations, tableQuery } from "./fixtures.ts";
+import { planShape } from "./plans.ts";
 import { mulberry32, pick } from "./random.ts";
 
 /**
@@ -803,6 +805,71 @@ forEachEngine(
         expect(rows.map(([id, at]) => [WRITTEN[Number(id)], at])).toEqual(
           WRITTEN.map((text) => [text, parseIsoText(text, "UTC")]),
         );
+      }
+    });
+
+    // Each type a column may be filtered on by its index, and what its row `n` holds.
+    const STARTS = "'20200101'";
+    const wall = (type: string) => `CAST(DATEADD(minute, n * 7, ${STARTS}) AS ${type})`;
+    const zoned = (type: string) =>
+      `CAST(DATEADD(minute, n * 7, CAST(${STARTS} AS datetime2(0))) AS ${type})`;
+    const day = (x: Expr) => [
+      call(">=", [x, lit("2020-02-01T05:00:00Z", "datetime")]),
+      call("<", [x, lit("2020-02-02T05:00:00Z", "datetime")]),
+    ];
+    const amount = (x: Expr) => [call(">=", [x, lit(20)]), call("<", [x, lit(21.5)])];
+    const key = (x: Expr) => [call("=", [x, lit("k77")])];
+    const instants = (storage: "local" | "instant" | "epoch-seconds"): Partial<ColumnInfo> => ({
+      baseType: "datetime",
+      temporalStorage: storage,
+    });
+    const SOUGHT: readonly [string, string, (x: Expr) => Expr[], Partial<ColumnInfo>?][] = [
+      ["datetime", wall("datetime"), day, instants("local")],
+      ["smalldatetime", wall("smalldatetime"), day, instants("local")],
+      ["datetime2(0)", wall("datetime2(0)"), day, instants("local")],
+      ["datetime2(7)", wall("datetime2(7)"), day, instants("local")],
+      ["datetimeoffset(0)", zoned("datetimeoffset(0)"), day, instants("instant")],
+      ["datetimeoffset(7)", zoned("datetimeoffset(7)"), day, instants("instant")],
+      ["int", "1577836800 + n * 420", day, instants("epoch-seconds")],
+      ["money", "CAST(n AS money) / 100", amount],
+      ["smallmoney", "CAST(n AS smallmoney) / 100", amount],
+      ["decimal(12,2)", "CAST(n AS decimal(12, 2)) / 100", amount],
+      ["float", "n / 8e0", amount],
+      ["varchar(20) collate SQL_Latin1_General_CP1_CI_AS", "CONCAT('k', n)", key],
+      ["varchar(20) collate Latin1_General_100_CI_AS", "CONCAT('k', n)", key],
+      ["char(20) collate Latin1_General_100_CI_AS", "CONCAT('k', n)", key],
+      ["nvarchar(20) collate SQL_Latin1_General_CP1_CI_AS", "CONCAT(N'k', n)", key],
+      ["nvarchar(20) collate Japanese_CI_AS", "CONCAT(N'k', n)", key],
+    ];
+    it("reads the index of a column by a filter on it, whatever its type of time, amount, or text", async (context) => {
+      for (const engine of engines) {
+        if (engine.standIn !== undefined) {
+          context.skip("Which index a filter reads is for SQL Server's own planner to say.");
+          return;
+        }
+        for (const [type, value, filters, info] of SOUGHT) {
+          await engine.create(
+            "sought",
+            [
+              ["id", "int"],
+              ["x", type],
+            ],
+            [],
+          );
+          const name = `${SQLSERVER.schema}.sought`;
+          if (isLacking(SQLSERVER.sequence)) throw new Error(SQLSERVER.sequence.lacking);
+          const { from } = SQLSERVER.sequence(1, 5000);
+          await engine.raw(`INSERT INTO ${name} SELECT n, ${value} FROM ${from}`, []);
+          await engine.raw(`CREATE INDEX sought_x ON ${name} (x)`, []);
+          const request = compiledOn(relationOf("sought", [["x", type]], info), {
+            filters: filters(col("x")),
+            aggregations: COUNT,
+          });
+          const shape = await planShape(engine, request);
+          await engine.raw(`DROP TABLE ${name}`, []);
+          expect(shape?.scans, type).toBe(1);
+          expect(new Set(shape?.narrowed), type).toEqual(new Set(["x"]));
+        }
       }
     });
 
