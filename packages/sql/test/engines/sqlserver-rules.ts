@@ -254,6 +254,17 @@ class Reader {
     return new Expression(tight(nodes), scope, this).whole();
   }
 
+  /** Letters replaced one for one must be whole: a character past U+FFFF is two halves, which others share. */
+  replaced(letters: readonly Node[]): void {
+    for (const node of letters) {
+      if (node.kind !== "param") continue;
+      const table = this.#values[Number(node.text.slice(2)) - 1];
+      if (typeof table === "string" && /[\u{10000}-\u{10ffff}]/u.test(table)) {
+        this.broken.push("TRANSLATE of characters past U+FFFF, which it takes by their halves");
+      }
+    }
+  }
+
   param(text: string): Value {
     const index = Number(text.slice(2)) - 1;
     const value = this.#values[index];
@@ -629,6 +640,7 @@ class Expression {
         name,
       );
     }
+    if (name === "TRANSLATE") this.#reader.replaced(tight(split(nodes)[1] ?? []));
     const distinct = isWord(tight(nodes)[0], "DISTINCT");
     const args = this.#args(distinct ? tight(nodes).slice(1) : nodes);
     const [first = OTHER] = args;

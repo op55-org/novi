@@ -1085,7 +1085,11 @@ Where the operator limits hosts, add the host to `NOVI_ALLOWED_HOSTS`
 
 - Text is compared, grouped, and sorted by its characters, with case and
   accents, whatever the column's collation. Trailing blanks do not count:
-  `a` and `a ` are one group.
+  `a` and `a ` are one group, shown without them, and a filter for either
+  finds both.
+- The letters of a few scripts past U+FFFF (Deseret, Osage, Adlam) keep
+  their case in `lower` and `upper`, and a search that ignores case tells
+  their capitals apart.
 - A filter for one value still uses the column's index. In a hand-written
   question the database's own collation decides, as it does elsewhere;
   most ignore case.

@@ -140,15 +140,40 @@ const joined = (parts: readonly Sql[]): Sql => {
   return sql`(${join([long(first), ...rest], " + ")})`;
 };
 
+/** A character past the first plane, which SQL Server keeps as two halves. */
+const HALVED = /[\u{10000}-\u{10ffff}]/u;
+const wholes = new WeakMap<CharTable, CharTable>();
+
+/**
+ * A table without the letters past the first plane (Deseret's, Adlam's):
+ * `TRANSLATE` under a binary collation replaces halves of characters, and
+ * half of such a letter is half of others too (U+1F400, a rat, would become
+ * U+1F428, a koala). Those letters keep their case.
+ */
+function firstPlane(table: CharTable): CharTable {
+  let own = wholes.get(table);
+  if (own === undefined) {
+    const to = [...table.to];
+    const kept = [...table.from].flatMap((char, index): [string, string][] =>
+      HALVED.test(char) ? [] : [[char, to[index] as string]],
+    );
+    own = { from: kept.map(([char]) => char).join(""), to: kept.map(([, char]) => char).join("") };
+    wholes.set(table, own);
+  }
+  return own;
+}
+
 /** Characters replaced one for one by a table of Novi's, whatever the engine's own case tables say. */
-const translate = (text: Sql, table: CharTable): Sql =>
-  sql`TRANSLATE(${text}, ${tableParam(table.from, "text")}, ${tableParam(table.to, "text")})`;
+function translate(text: Sql, table: CharTable): Sql {
+  const { from, to } = firstPlane(table);
+  return sql`TRANSLATE(${text}, ${tableParam(from, "text")}, ${tableParam(to, "text")})`;
+}
 
 let folded: ReadonlyMap<string, string> | undefined;
 /** Text folded here by the table `translate` folds by there. */
 function foldHere(text: string): string {
   if (folded === undefined) {
-    const table = foldTable();
+    const table = firstPlane(foldTable());
     const to = [...table.to];
     folded = new Map([...table.from].map((char, index) => [char, to[index] as string]));
   }

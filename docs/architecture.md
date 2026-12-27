@@ -4492,7 +4492,7 @@ match ignoring case) where either declares `case`:
 | --- | --- | --- |
 | PostgreSQL | `text-order`, `case` | Its database's collation and character tables |
 | Redshift | `text-order`, `text-equality`, `case` | Its collation: trailing spaces, `CASE_INSENSITIVE` databases |
-| SQL Server | `text-order`, `text-equality` | Trailing blanks are not compared; characters past U+FFFF sort by their UTF-16 halves |
+| SQL Server | `text-order`, `text-equality`, `case` | Trailing blanks are not compared; characters past U+FFFF sort by their UTF-16 halves, and keep their case |
 | Databricks | `text-order`, `text-equality` | A hand-written question's column may have a collation its result does not name |
 | MySQL, MariaDB | `case` | Unicode 9.0 and 5.2 case tables |
 | InfluxDB | `case` | The 56 letters whose case arrived in Unicode 17 |

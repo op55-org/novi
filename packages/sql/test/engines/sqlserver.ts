@@ -443,6 +443,10 @@ WHERE c.object_id = OBJECT_ID(@p1)`,
       "a wall-clock time moved a day": { text: 150, why: ZONES },
       "a wall-clock time moved 5 times": { text: 150, why: ZONES },
     },
+    caseDiffers: {
+      letters: /[\u{10000}-\u{10ffff}]/u,
+      why: "TRANSLATE replaces the halves SQL Server keeps a character past U+FFFF in, which other characters share",
+    },
     normalDoubles:
       "SQL Server's float holds 0 and numbers from 2.23E-308 up, so it is sent none nearer zero",
     roundsShown: {

@@ -211,6 +211,13 @@ forEachEngine(({ engines, it }) => {
       }
     });
 
+    it("leaves a character with no case as it is, whichever letters share a part of it", async () => {
+      // U+1F400 and U+1D400 end in the half that Deseret's first capital ends in.
+      const text = "🐀 𝐀 🐨 ×";
+      expect(await valueOn(call("lower", [lit(text)]))).toBe(text);
+      expect(await valueOn(call("upper", [lit(text)]))).toBe(text);
+    });
+
     it("maps one character to one, never to several", async () => {
       expect(await valueOn(call("upper", [lit("École ß ᾳ ﬀ ſ µ")]))).toBe("ÉCOLE ẞ ᾼ ﬀ S Μ");
       expect(await valueOn(call("lower", [lit("ÉCOLE ẞ İ ΣΑΣ ǅ")]))).toBe("école ß i σασ ǆ");
