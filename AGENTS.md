@@ -235,8 +235,11 @@ These hold on every screen; each was a real defect found in review.
 - GitHub runs the checks, every package's tests, and the walkthroughs at
   each push (`.github/workflows/tests.yaml`), on Linux and x86-64: the
   tests in parts side by side, with the runner's PostgreSQL 16 and the
-  ClickHouse, MariaDB, and InfluxDB of `.github/engines.sh`. It does not
-  run `pnpm several-servers`.
+  ClickHouse, MariaDB, and InfluxDB of `.github/engines.sh`, and MySQL's
+  and SQL Server's on servers of theirs, the oldest version Novi takes and
+  the newest of each. On those it runs the blocks whose name names the
+  engine: a test that needs one of these servers is in such a block. It
+  does not run `pnpm several-servers`.
 - A walkthrough is for what only the served app in a real browser shows: the
   content security policy, layout and focus as a browser gives them, a real
   engine or provider, a whole path across pages. What a package's tests
