@@ -1107,9 +1107,7 @@ Where the operator limits hosts, add the host to `NOVI_ALLOWED_HOSTS`
 - `geography`, `geometry`, `hierarchyid`, `varbinary`, and types made from
   an assembly are shown as binary, by their size.
 - Variance, standard deviation, median, percentile, and the approximate
-  distinct count are not offered. Nor are chains of more than two moves of
-  a time in a zone other than UTC, which could make a statement larger
-  than the server can plan.
+  distinct count are not offered.
 
 A hand-written question is one `SELECT`, which may start with `WITH`.
 Refused: any word that starts a statement which writes or changes the

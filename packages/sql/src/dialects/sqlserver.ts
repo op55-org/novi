@@ -1088,7 +1088,8 @@ export const sqlserver: Dialect = {
   // Text is equal and sorted without its trailing blanks, and characters
   // past the first plane sort by their surrogates.
   departures: new Set(["text-order", "text-equality"]),
-  // No fence: SQL Server may merge a subquery, and has no word against it.
+  // No fence: SQL Server merges a subquery, and has no word against it. A value a writer
+  // computes once is held apart (`heldValue`).
   fence: null,
   mergesSubqueries: true,
 
@@ -1103,6 +1104,7 @@ export const sqlserver: Dialect = {
   textConstant: (placeholder) => collate(placeholder),
   count64: "COUNT_BIG",
   applies: true,
+  heldValue: (value) => sql`MAX(${value})`,
   orderByOutputs: "expression",
   orderByInputs: "always",
   // Missing values sort lowest, so they come last going down.

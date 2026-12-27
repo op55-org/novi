@@ -202,6 +202,20 @@ describe("SQL Server's statements", () => {
     expect(grouped.text).not.toMatch(/GROUP BY t0/);
   });
 
+  it("name each value computed once by an aggregate, which the planner does not copy", () => {
+    let moved: Expr = col("created_at");
+    for (const unit of ["month", "hour", "week"])
+      moved = call("time-add", [moved, lit(1)], { unit });
+    const { text } = compiled("orders", [
+      { aggregations: [{ name: "last", expr: call("max", [moved]) }] },
+    ]);
+    const applied = text.match(/CROSS APPLY \(SELECT /g) ?? [];
+    expect(applied.length).toBeGreaterThan(5);
+    expect(text.match(/CROSS APPLY \(SELECT MAX\((x\d+)\.v0\) AS v0/g)).toHaveLength(
+      applied.length,
+    );
+  });
+
   it("refuse text longer than LIKE looks for, before it is sent", () => {
     const looking = (fn: string, text: string) => () =>
       filtered("nvarchar(max)", (x) => call(fn, [x, lit(text)]));

@@ -1307,10 +1307,13 @@ rows the stand-in takes 9.4 s for the latest instant moved once in a zone,
 PostgreSQL takes 0.8, 3.0, and 1.0, since its planner copies each move
 into each of its uses. What a cluster's planner merges, and how
 far, is not known until one is run (`running.md`). SQL Server has no
-fence either, and is held to the same limit: Microsoft does not say
-whether a value a `CROSS APPLY` names (below) is computed once or in each
-place that reads it, so each is counted as copied. That allows two moves
-of a time in a zone in a chain. DuckDB expands
+fence either, and copies a value a `CROSS APPLY` names (below) into each
+place that reads it: two moves in New York took 18 s over 100,000 rows,
+and three were past what it plans. What stops it is an aggregate, so each
+value computed once is the `MAX` of the one row that has it
+(`Dialect.heldValue`), a move's and a custom column's of a chain alike.
+Two moves then take 0.2 s and ten 0.4, and no chain is refused; only a
+chain of conditions, which no aggregate takes, is counted as copied. DuckDB expands
 `NULLIF` into a `CASE` that copies its argument where the compiler cannot
 see it, so its dialect writes no `NULLIF` around a computed value.
 
@@ -1964,7 +1967,7 @@ T-SQL is the one that needs all of these:
 | --- | --- | --- |
 | A predicate is not a value: neither `SELECT a = b` nor `WHERE flag` | `truth` | Each writer marks its predicates (`Compiled.condition`). A predicate read as a value is a `CASE` that gives a `bit`; a value read as a condition is compared with 1 |
 | A row limit is at the head of a select, or an `OFFSET … FETCH` that needs an order | `window` | `TOP (n)`, or `OFFSET … FETCH` where rows are skipped (`compile/window.ts`) |
-| `GROUP BY` takes neither a position nor an expression that reads no column | `applies` | Each grouping is named by a `CROSS APPLY (SELECT …)` after the step's tables, and grouped by that name (`compile/applied.ts`). A value a writer reads several times (`once` in `sql.ts`) is named the same way |
+| `GROUP BY` takes neither a position nor an expression that reads no column | `applies` | Each grouping is named by a `CROSS APPLY (SELECT …)` after the step's tables, and grouped by that name (`compile/applied.ts`). A value a writer reads several times (`once` in `sql.ts`) is named the same way, by an aggregate over its one row, which the planner does not copy (`heldValue`) |
 | `ORDER BY` reads an output's name only where it stands alone, and takes no key twice | `orderByInputs: "always"` | A step that sorts does so in a select of its own, by names |
 | A subquery takes neither a `WITH` nor an order without a limit | `nativeColumns.plainSubqueries` | A SQL question's `WITH` is moved to the head of the statement, and its order ends in `OFFSET 0 ROWS` (`native/derived.ts`). Two such questions that name a part alike are refused |
 | Text is compared under the database's collation where a parameter stands alone | `textConstant` | Each text of a question built from parts carries the collation text is read under; a tag's value in a hand-written question stays bare |

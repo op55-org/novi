@@ -688,7 +688,7 @@ export interface Dialect extends RenderTarget {
    * Whether the engine's planner may merge a subquery into the query around
    * it, copying each of its columns into each use, and no `fence` stops it.
    * A statement whose size so copied passes `MAX_MERGED_SIZE` is refused
-   * before it runs.
+   * before it runs; what `heldValue` holds is counted once.
    */
   mergesSubqueries: boolean;
   /** The longest list one `IN` holds; longer lists are split into several joined by `OR`. */
@@ -785,6 +785,14 @@ export interface Dialect extends RenderTarget {
    * the positions of its select's columns (`GROUP BY 1, 2`).
    */
   applies?: true | undefined;
+  /**
+   * An aggregate that gives the one value it is given, where the engine's
+   * planner copies a value named by a `CROSS APPLY` into each place that
+   * reads the name: a value to compute once is then named by an aggregate
+   * over the one row that has it, which no planner takes apart, and so is
+   * each value of a chain of custom columns. Given no condition's value.
+   */
+  heldValue?: ((value: Sql) => Sql) | undefined;
   /**
    * For an engine whose catalog can name a type that says nothing of a
    * column's values (`IntrospectedColumn.typeAssumed`): a select that tells

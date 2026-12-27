@@ -1,4 +1,5 @@
 import type {
+  BaseType,
   ColumnInfo,
   Expr,
   FieldOrigin,
@@ -27,7 +28,7 @@ import {
 import type { Compiled, Dialect, Presence, StoredRead, TimeRep } from "../dialect.ts";
 import type { NativeSource } from "../native/columns.ts";
 import { nativeFragment } from "../native/render.ts";
-import { chunkSize, empty, ident, join, raw, type Sql, sql, word } from "../sql.ts";
+import { chunkSize, empty, ident, join, onceNamed, raw, type Sql, sql, word } from "../sql.ts";
 import { AppliedValues } from "./applied.ts";
 import {
   bounded,
@@ -134,6 +135,17 @@ export const MAX_TABLE_READS = 256;
  * runs, rather than left to exhaust the planner's memory.
  */
 export const MAX_MERGED_SIZE = 1_000_000;
+
+/** The types whose values every engine takes the largest of (`Dialect.heldValue`). */
+const HELD: ReadonlySet<BaseType> = new Set<BaseType>([
+  "integer",
+  "float",
+  "decimal",
+  "string",
+  "date",
+  "datetime",
+  "time",
+]);
 
 /** How each output of a step after its groupings is merged so; undefined where one of them is not. */
 function mergesOf(stage: ResolvedStage): string[] | undefined {
@@ -1137,13 +1149,28 @@ export class QueryCompiler {
   private mergedSize(fragment: Sql): number {
     const known = this.merged.get(fragment) ?? this.mergedSizes.get(fragment);
     if (known !== undefined) return known;
+    // A value held apart is computed where it is named, and copied by its name.
+    const held = this.statement.dialect.heldValue !== undefined;
     let size = 0;
     for (const part of fragment.parts) {
       if (!("kind" in part)) size += this.mergedSize(part);
-      else size += part.kind === "once" ? this.mergedSize(part.of) : chunkSize(part);
+      else size += part.kind === "once" && !held ? this.mergedSize(part.of) : chunkSize(part);
     }
     this.mergedSizes.set(fragment, size);
     return size;
+  }
+
+  /**
+   * A value of the select of parts computed once at `level`, held apart
+   * where the planner would copy it (`Dialect.heldValue`): each made of
+   * others, which a chain of them would multiply, and a large one. A
+   * condition's value is none an aggregate takes, and is counted as copied.
+   */
+  private heldApart(value: Compiled, level: number): Compiled {
+    const holds = this.statement.dialect.heldValue !== undefined && HELD.has(value.type);
+    return holds && (level > 0 || value.sql.size >= SHARED_SIZE)
+      ? { ...value, sql: onceNamed(value.sql) }
+      : value;
   }
 
   /**
@@ -1173,7 +1200,10 @@ export class QueryCompiler {
     const values = new AppliedValues(
       () => this.statement.alias("x"),
       (index) => this.statement.name("v", index),
-      (reference, value) => this.merged.set(reference, this.mergedSize(value)),
+      (reference, value) => {
+        if (dialect.heldValue === undefined) this.merged.set(reference, this.mergedSize(value));
+      },
+      dialect.heldValue,
     );
     // The groupings and what they read first: the rest may read a grouping by its name.
     const beside: Sql[] = [];
@@ -2509,7 +2539,7 @@ export class QueryCompiler {
       const computed = new Map<number, Compiled>();
       stage.custom.forEach((named, index) => {
         if (levels[index] !== level || (lastCustom.get(index) ?? -1) <= level) return;
-        const value = passedOn(compiler.compile(named.expr));
+        const value = this.heldApart(passedOn(compiler.compile(named.expr)), level);
         computed.set(index, value);
         select.push(sql`${value.sql} AS ${raw(customAlias(index))}`);
       });

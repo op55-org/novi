@@ -4,7 +4,7 @@ import { resolve } from "@novi/query";
 import { beforeAll, describe, expect, it } from "vitest";
 import { NUMBER_OVERFLOW, NUMBER_UNDERFLOW } from "../src/dialects/common.ts";
 import { compile, type SqlParam, tryCompile } from "../src/index.ts";
-import { type Engine, forEachEngine, run, type Value } from "./engines.ts";
+import { copiesParts, type Engine, forEachEngine, run, type Value } from "./engines.ts";
 import { DATASOURCE, describedColumn, schemaOf } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
@@ -576,9 +576,9 @@ forEachEngine(({ engines, it }) => {
         // Twelve deep: each step's guard, once for each group, repeats the one before.
         const steps = Array.from({ length: 12 }, () => pick(pickFrom, names));
         for (const engine of engines) {
-          // A dialect without a fence may refuse a chain its planner would copy out (`MAX_MERGED_SIZE`).
+          // A dialect whose planner copies parts may refuse a chain it would copy out (`MAX_MERGED_SIZE`).
           const refused = refusal(engine, "pairs", perGroup(chain(steps)));
-          if (refused !== undefined && engine.dialect.fence === null) {
+          if (refused !== undefined && copiesParts(engine.dialect)) {
             expect(refused).toMatch(/too deeply for .* Use fewer steps in one formula/);
             continue;
           }

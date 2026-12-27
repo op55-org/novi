@@ -23,6 +23,13 @@ const KEY: RenderTarget = {
   bind: (_index, value, type) => ({ text: `<${type} ${JSON.stringify(value)}>`, value }),
 };
 
+/** A select's columns, each by its name. */
+const named = (columns: readonly { name: Sql; value: Sql }[]): Sql =>
+  join(
+    columns.map(({ name, value }) => sql`${value} AS ${name}`),
+    ", ",
+  );
+
 /** A fragment with its values read by name, and the last apply it reads (-1 for none). */
 interface Lifted {
   sql: Sql;
@@ -30,7 +37,7 @@ interface Lifted {
 }
 
 export class AppliedValues {
-  private readonly applies: { alias: string; columns: Sql[] }[] = [];
+  private readonly applies: { alias: string; columns: { name: Sql; value: Sql }[] }[] = [];
   private readonly named = new Map<string, Lifted>();
   private readonly lifted = new WeakMap<Sql, Lifted>();
   /** The first apply a new value may be computed in: those before are written already. */
@@ -38,19 +45,24 @@ export class AppliedValues {
   private readonly alias: () => string;
   private readonly column: (index: number) => string;
   private readonly onNamed: (reference: Sql, value: Sql) => void;
+  private readonly held: ((value: Sql) => Sql) | undefined;
 
   /**
    * `alias` gives a fresh name for an apply, `column` the name of its
    * columns by place; `onNamed` is told of each value and what it is read by.
+   * `held` keeps the planner from copying a value into each place that
+   * reads its name (`Dialect.heldValue`).
    */
   constructor(
     alias: () => string,
     column: (index: number) => string,
     onNamed: (reference: Sql, value: Sql) => void,
+    held?: ((value: Sql) => Sql) | undefined,
   ) {
     this.alias = alias;
     this.column = column;
     this.onNamed = onNamed;
+    this.held = held;
   }
 
   /** `fragment` with each value to compute once read by its name. */
@@ -66,9 +78,16 @@ export class AppliedValues {
   take(): Sql[] {
     const taken = this.applies.slice(this.from);
     this.from = this.applies.length;
-    return taken.map(
-      ({ alias, columns }) => sql`CROSS APPLY (SELECT ${join(columns, ", ")}) AS ${raw(alias)}`,
-    );
+    return taken.map(({ alias, columns }) => {
+      const { held } = this;
+      let select = sql`SELECT ${named(columns)}`;
+      if (held !== undefined) {
+        const row = raw(this.alias());
+        const kept = columns.map(({ name }) => ({ name, value: held(sql`${row}.${name}`) }));
+        select = sql`SELECT ${named(kept)} FROM (${select}) AS ${row}`;
+      }
+      return sql`CROSS APPLY (${select}) AS ${raw(alias)}`;
+    });
   }
 
   private walk(fragment: Sql): Lifted {
@@ -101,9 +120,9 @@ export class AppliedValues {
       apply = { alias: this.alias(), columns: [] };
       this.applies[level] = apply;
     }
-    const column = this.column(apply.columns.length);
-    apply.columns.push(sql`${inner.sql} AS ${raw(column)}`);
-    const reference = sql`${raw(apply.alias)}.${raw(column)}`;
+    const column = raw(this.column(apply.columns.length));
+    apply.columns.push({ name: column, value: inner.sql });
+    const reference = sql`${raw(apply.alias)}.${column}`;
     this.onNamed(reference, inner.sql);
     const named = { sql: reference, level };
     this.named.set(key, named);

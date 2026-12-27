@@ -1733,14 +1733,15 @@ covers. What most often needs care:
   it, and map the engine's error for a number past its range to
   `numberOverflow`. `packages/sql/test/cost.test.ts` holds the plans and
   the size of the statements, and `doubles.test.ts` and `numbers.test.ts` to IEEE 754.
-- **Another shape of a select** (`truth`, `window`, `applies`,
+- **Another shape of a select** (`truth`, `window`, `applies`, `heldValue`,
   `orderByInputs: "always"`, `count64`, `textConstant`,
   `nativeColumns.plainSubqueries`): most engines need none. T-SQL needs
   them all, and [the compiler](architecture.md#the-compiler) says what
   each changes. Mark a writer's own predicates (`condition: true`) if
   another dialect with `truth` may use it, and wrap a value it reads
   several times in `once`, which such an engine computes one time and any
-  other reads as written.
+  other reads as written. Read a plan, or time a chain, before trusting a
+  name to be computed once: `heldValue` is for a planner that copies it.
 - **An engine whose zones are not the zone database's**: ask it for none.
   `clockChanges` of core gives a zone's changes from 1800 to 2128, whose
   last 28 years show every kind of year there is after them, to write into
@@ -1760,7 +1761,8 @@ covers. What most often needs care:
 - **Subqueries merged back** (`mergesSubqueries`): set it where the
   planner merges a subquery into the query around it and no `fence` stops
   it, so a statement that would grow past what the planner can hold is
-  refused before it runs.
+  refused before it runs. Where an aggregate over one row stops it, give
+  that (`heldValue`), and little is refused.
 - **Clock changes** (`fromLocal`, `shownLocal`): read a wall-clock time as
   R2 says for a change of any size, checking a candidate instant by the
   reading it shows rather than assuming an hour; where the engine does not

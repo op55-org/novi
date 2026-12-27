@@ -3,7 +3,7 @@ import { call, col, lit, metadataFrom, parseTime } from "@novi/core";
 import { resolve } from "@novi/query";
 import { expect } from "vitest";
 import { compile, tryCompile } from "../src/index.ts";
-import { type Engine, expectAgreed, run, type Value } from "./engines.ts";
+import { copiesParts, type Engine, expectAgreed, run, type Value } from "./engines.ts";
 import {
   DATASOURCE,
   describedColumn,
@@ -272,7 +272,7 @@ export async function rowsOn(
   const settings = { reportTimeZone: report, sourceTimeZone: zone, weekStart: 1 as const };
   // A planner that copies shared parts into their uses is asked for fewer outputs at a time.
   const [only, ...later] = query.stages;
-  if (engine.dialect.mergesSubqueries === true && only !== undefined && later.length === 0) {
+  if (copiesParts(engine.dialect) && only !== undefined && later.length === 0) {
     const { custom = [], fields = [] } = only;
     if (custom.length > 1 && !tryCompile(resolved, engine.dialect, settings).ok) {
       const apart: Value[][][] = [];

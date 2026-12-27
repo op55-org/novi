@@ -11,7 +11,7 @@ import {
   zonedParts,
 } from "@novi/core";
 import { beforeAll, describe, expect } from "vitest";
-import { forEachEngine } from "./engines.ts";
+import { copiesParts, forEachEngine } from "./engines.ts";
 import type { EngineId } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 import {
@@ -244,9 +244,9 @@ forEachEngine(({ engines, it }) => {
         // A chain a statement, each move computed once in a subquery of its
         // own (`share.ts`) that the dialect's fence keeps apart, so no chain is
         // too large to run. Where the planner merges the subqueries back
-        // (`Dialect.mergesSubqueries`), a chain of three moves (or of
-        // `Differences.longestMove`) answers, and a longer one answers or is
-        // refused before it runs, in the person's words.
+        // (`Dialect.mergesSubqueries`), a chain of three moves
+        // answers, and a longer one answers or is refused before it runs, in
+        // the person's words.
         for (const chain of chains) {
           const some = [chain];
           const stage = {
@@ -263,7 +263,7 @@ forEachEngine(({ engines, it }) => {
               if (
                 chain.steps.length > 1 &&
                 engine.standIn !== undefined &&
-                engine.dialect.mergesSubqueries === true
+                copiesParts(engine.dialect)
               )
                 refusing.add(engine.id);
               continue;
@@ -271,11 +271,7 @@ forEachEngine(({ engines, it }) => {
             refusing.add(engine.id);
             expect({ engine: engine.id, steps: chain.steps.length, refused }).toEqual({
               engine: engine.id,
-              steps: expect.toSatisfy(
-                (steps: number) =>
-                  steps > (engine.descriptor.differences.longestMove?.moves ?? 3) &&
-                  engine.dialect.mergesSubqueries === true,
-              ),
+              steps: expect.toSatisfy((steps: number) => steps > 3 && copiesParts(engine.dialect)),
               refused: [
                 `This question's formulas build on each other too deeply for ${engine.dialect.displayName} to compute. Use fewer steps in one formula, or compute part of it in a custom column of a step before.`,
               ],

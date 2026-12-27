@@ -318,7 +318,7 @@ const SPREAD =
 const PERCENTILES =
   "SQL Server's PERCENTILE_CONT is a window function: it has no aggregate for a median or a percentile";
 const ZONES =
-  "its zones' conversions are written out from tables of their changes, and the stand-in's planner copies each part into each of its uses";
+  "its zones' conversions are written out from tables of their changes, a lookup for each";
 
 export const SQLSERVER: EngineDescriptor = {
   id: "sqlserver",
@@ -441,17 +441,10 @@ WHERE c.object_id = OBJECT_ID(@p1)`,
   differences: {
     costs: {
       "a wall-clock time moved a day": { text: 150, why: ZONES },
-      "a wall-clock time moved 5 times": {
-        refused: /too deeply for SQL Server/,
-        why: "each move reads the one before it more than once: the dialect refuses a statement past a size",
-      },
+      "a wall-clock time moved 5 times": { text: 150, why: ZONES },
     },
     normalDoubles:
       "SQL Server's float holds 0 and numbers from 2.23E-308 up, so it is sent none nearer zero",
-    longestMove: {
-      moves: 2,
-      why: "a zone's offset is looked up in a table, or in two where the clock changed often, each of which reads the time in four places or more",
-    },
     roundsShown: {
       significant: 15,
       why: "SQL Server reads a double as a decimal of 17 digits, not as its shortest one: it is cut to 15 significant figures first",

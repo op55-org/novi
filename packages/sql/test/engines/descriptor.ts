@@ -517,12 +517,6 @@ export interface Differences {
    */
   caseDiffers?: { letters: RegExp; why: string } | undefined;
   /**
-   * The most moves of a time in a zone, each of the one before, a question
-   * may hold where the engine's planner copies each into its uses
-   * (`Dialect.mergesSubqueries`) and it is not three; with why.
-   */
-  longestMove?: { moves: number; why: string } | undefined;
-  /**
    * How the engine differs from what `cost.test.ts` holds a question
    * to, by the question's name.
    */

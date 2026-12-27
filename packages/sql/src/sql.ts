@@ -153,8 +153,10 @@ const ONCE_SIZE = 40;
  * for every row, also for one whose `CASE` would not reach it, so only a
  * value that cannot fail may be written so.
  */
-export const once = (value: Sql): Sql =>
-  value.size <= ONCE_SIZE ? value : make([{ kind: "once", of: value }]);
+export const once = (value: Sql): Sql => (value.size <= ONCE_SIZE ? value : onceNamed(value));
+
+/** `once` of a value however short: where each value is made of the one before, short ones grow as fast. */
+export const onceNamed = (value: Sql): Sql => make([{ kind: "once", of: value }]);
 
 /** A fragment from a template: its text is Novi's own; every interpolation is a fragment. */
 export function sql(strings: TemplateStringsArray, ...values: Sql[]): Sql {
