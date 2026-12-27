@@ -3,6 +3,7 @@ import {
   pivotColumns,
   VIEW_PIVOT_KEY_TEXT,
   type ViewWindowAnswer,
+  valueAt,
 } from "@novi/core";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import type { GridPivotSort, PivotWindow } from "herceg/grid/remote";
@@ -884,28 +885,29 @@ describe("a pivot read in blocks of its keys across", () => {
           placeAt + ("skip" in window ? window.skip : 0),
         ]);
     try {
-      const show = async (row: number, column: number) => {
+      // Every row but the first has records under these four alone, of its own number.
+      const show = async (row: number, under: 0 | 60 | 70 | 149) => {
         await vi.waitFor(() => {
           if (model.status.error) throw model.status.error;
-          expect(model.cellAt(row, column).state).not.toBe("loading");
+          expect(model.cellAt(row, under + 1)).toMatchObject({ state: "value", value: row });
         });
       };
       // The columns of two blocks, each 120 pixels wide or so.
       model.scrollTo({ left: 60 * 120 });
-      await show(0, 62);
-      await show(0, 67);
+      await show(1, 60);
+      await show(1, 70);
       const from = server.asked.length;
       const release = server.hold();
       model.scrollTo({ top: 25 * model.rowHeight });
       await vi.waitFor(() => expect(model.status.loading).toBeGreaterThan(1));
       release();
-      await show(25, 62);
-      await show(25, 67);
+      await show(25, 60);
+      await show(25, 70);
       const rows = windows(from).filter(([part]) => part === "pivot");
       expect(new Set(rows.map(String)).size).toBe(rows.length);
       // The request that reads the rows is dropped as its block leaves the view: another reads them.
       model.scrollTo({ top: 0, left: 60 * 120 });
-      await show(5, 62);
+      await show(5, 60);
       const asked = vi.spyOn(pair.source, "pivotBlock");
       const go = server.hold();
       model.scrollTo({ top: 60 * model.rowHeight });
@@ -915,7 +917,7 @@ describe("a pivot read in blocks of its keys across", () => {
       go();
       await show(60, 149);
       model.scrollTo({ left: 100 * 120 });
-      await show(60, 105);
+      await show(60, 70);
     } finally {
       pair.close();
     }
@@ -931,17 +933,26 @@ describe("a pivot read in blocks of its keys across", () => {
     const { model, server } = pair;
     try {
       await pair.sort({ total: "amount", order: "descending" });
+      /** Waits for the cell of the record of this amount: the most comes first. */
+      const shown = (amount: number) =>
+        vi.waitFor(() => {
+          if (model.status.error) throw model.status.error;
+          expect(model.cellAt(1099 - amount, (amount % 200) + 1)).toMatchObject({
+            state: "value",
+            value: amount,
+          });
+        });
       // A block of rows ahead is wanted under each of the two blocks across in view: neither is read.
       model.scrollTo({ left: 60 * 120 });
-      await vi.waitFor(() => expect(model.cellAt(0, 67).state).not.toBe("loading"));
+      await shown(1099);
       model.scrollTo({ top: model.rowHeight });
       await new Promise((done) => setImmediate(done));
-      for (const at of [124, 188]) {
+      for (const [at, amount] of [
+        [124, 991],
+        [188, 999],
+      ] as const) {
         model.scrollTo({ left: at * 120 });
-        await vi.waitFor(() => {
-          if (model.status.error) throw model.status.error;
-          expect(model.cellAt(0, at + 6).state).not.toBe("loading");
-        });
+        await shown(amount);
       }
       // The sort is the dear part: it was done for the rows in view, and for no others.
       const last = partsOf(server).lastIndexOf("pivot");
@@ -1243,6 +1254,59 @@ it("asks for a sorted block only when it comes into view", async () => {
   } finally {
     pair.close();
   }
+});
+
+it("hands a page a stop cut short to its own block across, not to another", async () => {
+  const { columns } = makeResult([down, across, amount], []);
+  const keys = Array.from({ length: 65 }, (_, i) => String(i).padStart(2, "0"));
+  const server = new WindowsFixture({
+    columns,
+    cut: 1,
+    rows: ["A", "B", "C"].flatMap((down, r) =>
+      keys.map((across, i) => ({ down, across, amount: r * 100 + i })),
+    ),
+  });
+  const source = tableSource({
+    columns,
+    // The rows go on past the second, and nothing says where.
+    read: async (ask) => {
+      const answer = server.answer(ask);
+      return ask.window.part === "pivot" && valueAt(answer.result.data[0] ?? [], 0) === "B"
+        ? { ...answer, next: null, stop: "These keys are too long. Filter the table." }
+        : answer;
+    },
+  });
+  const read = async (snapshot: string | null, offset: number, at: number) => {
+    const request = {
+      ...blockAcross(snapshot === null ? null : keys, at),
+      snapshot,
+      offset,
+      limit: 1 + offset,
+      revision: 1,
+      schemaVersion: source.schema.version,
+      query: {
+        version: 1 as const,
+        source: "answer",
+        pivot: {
+          by: ["down"],
+          across: "across",
+          aggregate: [{ op: "sum" as const, field: "amount", as: "amount" }],
+          totals: true,
+          maxKeys: 100,
+        },
+      },
+    };
+    return (await source.pivotBlock(request, new AbortController().signal)).window;
+  };
+  const { snapshot } = await read(null, 0, 0);
+  expect(await read(snapshot, 1, 64)).toMatchObject({
+    total: 2,
+    rows: [{ key: ["B"], cells: [[164]] }],
+  });
+  const first = await read(snapshot, 1, 0);
+  expect(first.rows).toMatchObject([
+    { key: ["B"], cells: keys.slice(0, 64).map((_, i) => [100 + i]) },
+  ]);
 });
 
 it("keeps a short page that stops inside a later block, with the same totals and reason", async () => {

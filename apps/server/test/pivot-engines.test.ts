@@ -74,13 +74,15 @@ const TABLES: Record<string, Record<string, Kind>> = {
 const WHOLE = [9n, 10n, 9007199254740992n, 9007199254740993n];
 const CLOSE = ["0.10000000000000000001", "0.10000000000000000002"];
 
+const two = (value: number) => String(value).padStart(2, "0");
+
 /** In the order of their bytes, which is the order of their code points. */
 const TEXTS = ["B", "E", "Z", "a", "e", "é", "\u{e000}", "\u{10000}"];
 
 const ROWS: Record<string, Cell[][]> = {
   changing: [["A", "East", 1]],
   texts: TEXTS.map((text, i) => [text, text, i + 1]),
-  padded: ["a", "bb", "ccc"].map((text, i) => [text, text, i + 1]),
+  padded: Array.from({ length: 66 }, (_, i) => [i % 2 ? "b" : "a", two(i), i + 1]),
   numbers: WHOLE.map((whole, i) => [whole, whole, CLOSE[i < 2 ? 0 : 1] ?? null, i + 1]),
   cells: [
     // Alike to a collation that sets accents, case, or a blank at the end aside.
@@ -580,16 +582,24 @@ for (const engine of Object.keys(STORES)) {
         body: { query: tableOf(engine, "padded") },
       });
       const shown = data[columns.findIndex(({ name }) => name === "a")] as string[];
-      const { page } = await reading(engine, "padded", totalled);
-      const whole = await page(null, 0, 10);
-      // The grid's labels show a NUL as its picture.
-      expect(whole.across).toEqual(shown.map((text) => text.replaceAll("\0", "␀")));
-      expect(whole.columnTotals).toEqual([[1], [2], [3]]);
-      expect(whole.rows.map((row) => row.cells)).toEqual([
-        [[1], null, null],
-        [null, [2], null],
-        [null, null, [3]],
-      ]);
+      const filled = shown[0]?.slice(2) ?? "";
+      const pivot: Pivot = { ...totalled, maxKeys: 100 };
+      const { page, parts } = await reading(engine, "padded", pivot);
+      const first = await page(null, 0, 10);
+      const second = await page(first.snapshot, 0, 10, pivot, 64);
+      expect(parts.at(-1)).toBe("cells");
+      const places = Array.from({ length: 66 }, (_, i) => i);
+      expect(first.across).toEqual(places.map((i) => two(i) + filled));
+      for (const [window, from] of [
+        [first, 0],
+        [second, 64],
+      ] as const) {
+        const own = places.slice(from, from + 64);
+        expect(window.columnTotals).toEqual(own.map((i) => [i + 1]));
+        expect(window.rows.map((row) => row.cells)).toEqual(
+          [0, 1].map((r) => own.map((i) => (i % 2 === r ? [i + 1] : null))),
+        );
+      }
     });
 
     it("keeps whole numbers a double cannot tell apart as two, in order, and opens each exactly", async () => {
@@ -668,6 +678,110 @@ for (const engine of Object.keys(STORES)) {
   });
 }
 
+it.skipIf(!HERE.clickhouse)(
+  "finds rows and a later block by keys that hold a NUL, on an engine whose texts do",
+  async () => {
+    const keys = Array.from({ length: 66 }, (_, i) => (i === 63 ? "63\0a" : two(i)));
+    await storeOf("clickhouse").write(
+      "changing",
+      keys.map((a, i) => [i % 2 ? "r\0b" : "r", a, i]),
+    );
+    const pivot: Pivot = { ...totalled, maxKeys: 100 };
+    const { page, parts } = await reading("clickhouse", "changing", pivot);
+    const first = await page(null, 0, 10);
+    // The grid's labels show a NUL as its picture.
+    expect([first.across[63], first.rows.map(({ key }) => key[0])]).toEqual(["63␀a", ["r", "r␀b"]]);
+    expect(first.rows[1]?.cells[63]).toEqual([63]);
+    // Named by the rows' keys, past the last key of the block before; then from the rows' place.
+    const second = await page(first.snapshot, 0, 10, pivot, 64);
+    expect(second.rows.map(({ cells }) => cells)).toEqual([
+      [[64], null],
+      [null, [65]],
+    ]);
+    const next = await page(first.snapshot, 1, 1, pivot, 64);
+    expect(next.rows).toMatchObject([{ key: ["r␀b"], cells: [null, [65]] }]);
+    expect(parts.slice(-2)).toEqual(["cells", "pivot"]);
+  },
+);
+
+/**
+ * A pivot is held to what was read of it before wherever an answer allows
+ * it (docs/architecture.md, "What a live pivot tells of a change").
+ */
+describe("a table that changes under a pivot being read", () => {
+  const key = (i: number) => `k${two(i)}`;
+  /** A row with a record under each of two blocks of keys, of the amounts given and otherwise missing. */
+  const row = (amounts: Record<number, number>, keys = 65, rest: number | null = null): Cell[][] =>
+    Array.from({ length: keys }, (_, i) => ["A", key(i), amounts[i] ?? rest]);
+  const ones = row({}, 65, 1);
+  const bare: Cell[][] = ["A", "B", "C", "D"].flatMap((d) => [
+    [d, "x", null],
+    [d, "y", null],
+  ]);
+  /** The same records, the one under key `from` now under the first. */
+  const moved = (rows: Cell[][], ...from: number[]) =>
+    rows.map(([d, a, n]): Cell[] => [
+      d ?? null,
+      from.some((i) => a === key(i)) ? key(0) : (a ?? null),
+      n ?? null,
+    ]);
+  /** What changes, the table before, the part of the reading after which it does, the table then, and the rows read at a time. */
+  const cases: [string, Cell[][], ViewWindow["part"], Cell[][], number?][] = [
+    [
+      "the one amount goes missing before the totals",
+      [["A", "x", 1]],
+      "across",
+      [["A", "x", null]],
+    ],
+    [
+      "an amount comes where all were missing, though it adds nothing",
+      row({}),
+      "pivot",
+      row({ 64: 0 }),
+    ],
+    ["two amounts of a row change places", row({ 0: 1, 64: 2 }), "pivot", row({ 0: 2, 64: 1 })],
+    ["a key's one record goes under another", ones, "pivot", moved(ones, 64)],
+    [
+      "an amount under a key left out changes before the rows are read",
+      row({}, 67, 1),
+      "totals",
+      row({ 66: 5 }, 67, 1),
+    ],
+    [
+      "more records leave their keys than the rows not read can hold",
+      [...row({}, 66, 1), ["B", key(0), 1]],
+      "pivot",
+      [...moved(row({}, 66, 1), 64, 65), ["B", key(0), 1]],
+      1,
+    ],
+    [
+      "a record without a value goes from a row read after the run's limit cut the page",
+      [...bare, ["D", "y", null]],
+      "pivot",
+      bare,
+    ],
+  ];
+  it.each(cases)("is told of where %s", async (_, before, after, then, limit = 10) => {
+    const store = storeOf("sqlite");
+    await store.write("changing", before);
+    let change = false;
+    const pivot: Pivot = { ...totalled, maxKeys: 66 };
+    const { page } = await reading("sqlite", "changing", pivot, {
+      async heard(part) {
+        if (change && part === after) await store.write("changing", then);
+      },
+    });
+    /** The first rows under the first block of keys, and under the second where there is one. */
+    const read = async () => {
+      const first = await page(null, 0, limit);
+      if (first.across.length > 64) await page(first.snapshot, 0, limit, pivot, 64);
+    };
+    await read();
+    change = true;
+    await expect(read()).rejects.toMatchObject({ code: "snapshot-expired" });
+  });
+});
+
 describe("the headings' window", () => {
   const view = (maxKeys: number): TableView => ({
     version: 1,
@@ -729,6 +843,24 @@ describe("the headings' window", () => {
       expect(served.at(-1)).toMatchObject([expect.any(Array), maxKeys < 4, false, undefined]);
     },
   );
+
+  it("ends the list at a heading too long to read on from, and says that others are left out", async () => {
+    const headings = ["k0", "k1", `k2${"x".repeat(3000)}`, "k3", "k4"];
+    await storeOf("sqlite").write(
+      "changing",
+      headings.map((a, i) => ["A", a, i + 1]),
+    );
+    const { page } = await reading("sqlite", "changing", { ...totalled, maxKeys: 1023 });
+    const window = await page(null, 0, 10);
+    // The run's limit cuts the list after the long one, the last it keeps.
+    expect(window).toMatchObject({
+      across: headings.slice(0, CUT),
+      acrossCount: 5,
+      truncated: true,
+    });
+    expect(window.rows).toMatchObject([{ cells: [[1], [2], [3]], rowTotals: [15] }]);
+    expect(window.grandTotal).toEqual([15]);
+  });
 
   it("is refused, for the page to draw its own rows, where a block of them is too long to travel", async () => {
     const long = VIEW_PIVOT_KEY_TEXT / 2;
@@ -810,7 +942,6 @@ describe.skipIf(!HERE.clickhouse)("a pivot of yes or no under 64 headings on cli
 
   beforeAll(async () => {
     const store = storeOf("clickhouse");
-    const two = (value: number) => String(value).padStart(2, "0");
     await store.write(
       "changing",
       Array.from({ length: DOWN * ACROSS }, (_, i) => [
