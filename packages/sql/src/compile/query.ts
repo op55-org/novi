@@ -15,6 +15,7 @@ import { isTemporal, NoviError, SQL_LANGUAGE, storedName } from "@novi/core";
 import {
   hasErrors,
   type JoinColumn,
+  PLACE_BYTES,
   type ResolvedExpr,
   type ResolvedNamed,
   type ResolvedQuery,
@@ -1670,11 +1671,18 @@ export class QueryCompiler {
       kept !== undefined && value.present?.column === value.sql && value.keyValue === undefined
         ? value.present.absent?.(value.sql)
         : undefined;
+    // Grouped by its bytes beside, a text is the only one of its group.
+    const byBytes = stage.breakouts.some(
+      ({ expr }) => expr.kind === "call" && expr.fn.name === PLACE_BYTES,
+    );
     stage.outputs.forEach((_, index) => {
       const value = values[index] as Compiled;
       const grouping = stage.grouped && index < stage.breakouts.length;
       const asIs = asComputed(index) || (final && !grouping);
-      const made = asIs ? value : bounded(value, dialect);
+      const shown = asIs ? value : bounded(value, dialect);
+      const named = grouping && shown.type === "string" && shown.storedText === undefined;
+      const name = named && !byBytes ? dialect.groupName?.(shown.sql) : undefined;
+      const made = name === undefined ? shown : { ...shown, sql: name };
       const absent = grouping ? missingAt(value) : undefined;
       if (absent !== undefined) times.push({ column: value.sql, absent });
       compiled.push(

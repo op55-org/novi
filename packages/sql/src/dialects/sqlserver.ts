@@ -1086,8 +1086,8 @@ export const sqlserver: Dialect = {
   functions,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   // Text is equal and sorted without its trailing blanks, and characters
-  // past the first plane sort by their surrogates.
-  departures: new Set(["text-order", "text-equality"]),
+  // past the first plane sort by their surrogates and keep their case.
+  departures: new Set(["text-order", "text-equality", "case"]),
   // No fence: SQL Server merges a subquery, and has no word against it. A value a writer
   // computes once is held apart (`heldValue`).
   fence: null,
@@ -1285,6 +1285,8 @@ export const sqlserver: Dialect = {
   textBytes: null,
   // A character after the last blank keeps blanks inside the text compared.
   groupedText: { order: (text) => sql`(${long(text)} + NCHAR(1))` },
+  // "a" and "a " are one group, which would be shown as either, and another at the next reading.
+  groupName: (text) => sql`RTRIM(${text})`,
   freeOrder: singleKeyOrder,
   output: (value) => plainOutput(sqlserver, value),
   mapError,

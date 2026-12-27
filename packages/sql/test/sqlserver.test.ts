@@ -198,7 +198,7 @@ describe("SQL Server's statements", () => {
       breakouts: [{ name: "x", expr: col("x") }],
       aggregations: COUNT,
     });
-    expect(grouped.text).toContain(`${exact} AS `);
+    expect(grouped.text).toContain(`RTRIM(${exact}) AS `);
     expect(grouped.text).not.toMatch(/GROUP BY t0/);
   });
 
@@ -803,6 +803,47 @@ forEachEngine(
         expect(rows.map(([id, at]) => [WRITTEN[Number(id)], at])).toEqual(
           WRITTEN.map((text) => [text, parseIsoText(text, "UTC")]),
         );
+      }
+    });
+
+    it("shows a group of texts that differ by the blanks at their end without them, and finds all its rows", async () => {
+      const table = relationOf("blanks", [
+        ["id", "int"],
+        ["t", "nvarchar(20) collate SQL_Latin1_General_CP1_CI_AS"],
+      ]);
+      const texts = ["a", "a ", "a  ", "b ", "A", " a"];
+      const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
+      for (const engine of engines) {
+        await engine.create(
+          "blanks",
+          table.columns.map(({ name, databaseType }) => [name, databaseType ?? ""]),
+          texts.map((text, index) => [index + 1, text]),
+        );
+        const { text, params, kinds } = compiledOn(table, {
+          breakouts: [{ name: "t", expr: col("t") }],
+          aggregations: COUNT,
+        });
+        const groups = (await engine.raw(text, params, kinds)).map(([t, n]) => [t, Number(n)]);
+        expect(groups).toEqual([
+          [" a", 1],
+          ["A", 1],
+          ["a", 3],
+          ["b", 1],
+        ]);
+        // The stand-in tells the blanks apart in a comparison, which SQL Server does not.
+        if (engine.standIn !== undefined) continue;
+        for (const [name, count] of groups) {
+          const query = tableQuery("sqlserver", "blanks", {
+            filters: [call("=", [col("t"), lit(String(name))])],
+            aggregations: COUNT,
+          });
+          const found = compile(resolve(query, metadataFrom([table])), sqlserver, {
+            ...zones,
+            weekStart: 1,
+          });
+          const rows = await run(engine, found.request, found.decoding, zones);
+          expect({ name, rows }).toEqual({ name, rows: [[count]] });
+        }
       }
     });
 

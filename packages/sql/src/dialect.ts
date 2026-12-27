@@ -1012,6 +1012,14 @@ export interface Dialect extends RenderTarget {
   /** Where a grouped text can be told apart even without a key order on stored bytes. */
   groupedText?: TextBytes;
   /**
+   * The text that stands for a group of texts the engine takes for equal
+   * though they are not the same (`departures`), where it would give any of
+   * them: the same one for the group each time it is read, and equal to
+   * each of its texts, so a filter for it finds them all. Undefined where
+   * a group's texts are the same, or the engine's own choice stands.
+   */
+  groupName?: ((text: Sql) => Sql) | undefined;
+  /**
    * Set where the engine holds a column of a decimal type as a double, or
    * a whole number of 64 bits (SQLite): a decimal read from it is the
    * value it held, so a table's place compares with that double rather
