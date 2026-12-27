@@ -426,16 +426,17 @@ describe("groups that read alike", () => {
         const result = alike(encoding);
         const drawing = chartOf((await draw(type, result, settings)).drawing);
         // Drawn and clicked: every item of a mark grouping by category names its own text.
-        const { items, unlisted } = renderToSVG(
+        const { items } = renderToSVG(
           { ...drawing.options, width: 640, height: 360 },
           { report: "items" },
         );
         const clicked = new Set<string>();
         for (const [id, info] of Object.entries(drawing.marks)) {
           if (!info.dimensions.includes("category")) continue;
-          const listed = !unlisted.some((entry) => entry.markId === id);
-          const each = listed
-            ? items.filter((item) => item.markId === id && item.rowTable === "data")
+          const own = items.filter((item) => item.markId === id && item.rowTable === "data");
+          // A radar's values are listed without their rows.
+          const each = own.some((item) => item.rows.length > 0)
+            ? own
             : Array.from({ length: info.table.length }, (_, row) => ({ row, rows: [row] }));
           for (const item of each) {
             const positions = [...item.rows];
@@ -449,10 +450,10 @@ describe("groups that read alike", () => {
                 : [];
             });
             const click = itemClick(info.table, { markId: id, row, groups, positions });
-            const own = clickedValues(click, { result, drawing }).find(
+            const named = clickedValues(click, { result, drawing }).find(
               (value) => value.column === "category",
             );
-            if (own && "value" in own) clicked.add(JSON.stringify(own.value));
+            if (named && "value" in named) clicked.add(JSON.stringify(named.value));
           }
         }
         expect([...clicked].sort()).toEqual(ALIKE.map((value) => JSON.stringify(value)).sort());

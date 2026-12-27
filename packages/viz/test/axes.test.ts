@@ -1048,7 +1048,7 @@ describe("a measure on its own axis", () => {
     expect(omissionNotices(report, drawing, result, english()).map((n) => n.text)).toEqual([
       "The Win rate axis does not fit. Its values are still shown.",
     ]);
-    expect(readDrawing(output).description).toContain('Value axis "Win rate" omitted for width.');
+    expect(readDrawing(output).description).toContain('Value axes omitted for width: "Win rate".');
     expect(items.filter((item) => item.markId === "line-Win rate")).toHaveLength(3);
     expect(output).toContain("Win rate: 25.0%");
     const picture = drawPicture(await registry.load("line"), "line", result, stored, {

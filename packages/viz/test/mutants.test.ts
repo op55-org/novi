@@ -1633,7 +1633,7 @@ describe("charts made to be wrong when small", () => {
     expect(smallFaults("row", drawing, result, {}, size)).toEqual([]);
     const kept: ChartDrawing = {
       ...drawing,
-      options: { ...drawing.options, legend: { place: { side: "top" } } },
+      options: { ...drawing.options, legend: { place: { side: "top" }, maxShare: 1 } },
     };
     expect(smallFaults("row", kept, result, {}, size)).toContainEqual(
       expect.stringMatching(/^its legend takes \d+ of 160 pixels$/),

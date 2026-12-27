@@ -213,11 +213,11 @@ export function legendRoom(
   drawing: ChartDrawing,
   size: { width: number; height: number },
 ): { legend: number; room: number } {
-  const plot = (legend: { place: { side: "top" }; maxShare?: number }) =>
-    readDrawing(renderToSVG({ ...drawing.options, legend, width: size.width, height: size.height }))
-      .plots[0];
+  const plot = (legend: { place: { side: "top" }; maxShare?: number }, height = size.height) =>
+    readDrawing(renderToSVG({ ...drawing.options, legend, width: size.width, height })).plots[0];
   const none = plot({ place: { side: "top" }, maxShare: Number.MIN_VALUE });
-  const top = plot({ place: { side: "top" } })?.y0 ?? 0;
+  // Herceg leaves out one deeper than its drawing: it is measured in one with room for any.
+  const top = plot({ place: { side: "top" } }, 5_000)?.y0 ?? 0;
   return {
     legend: top - (none?.y0 ?? 0),
     room: (none?.y1 ?? size.height) - (none?.y0 ?? 0),

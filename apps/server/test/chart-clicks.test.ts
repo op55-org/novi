@@ -578,8 +578,23 @@ function chartClicks(
     // of the values that say its rows.
     const gathers = shape?.type === "point" || typeof shape?.x1 === "string";
     const clicks: { what: string; values: ClickedValue[]; rows: number[] }[] = [];
+    // A dial's and a radar's values are listed without the rows their click
+    // reads: a radar's key names its series and spoke, a dial has one.
+    const valued = (key: string | null): number[] => {
+      const names = (key === null ? undefined : referenceOf("item", key, marks)?.item) ?? [];
+      const fields = [shape?.category, shape?.series].filter((one) => typeof one === "string");
+      return Array.from({ length: info.table.length }, (_, row) => row).filter((row) =>
+        fields.every((field, level) => alike(info.table.value(field, row), names.at(-1 - level))),
+      );
+    };
     const own = listed
-      ? items.filter((item) => item.markId === id && item.rowTable === "data")
+      ? items
+          .filter((item) => item.markId === id && item.rowTable === "data")
+          .map((item) => {
+            if (item.kind !== "value") return item;
+            const rows = valued(item.key);
+            return { ...item, row: rows[0], rows };
+          })
       : Array.from({ length: info.table.length }, (_, row) => ({
           key: null,
           seriesKey: undefined,

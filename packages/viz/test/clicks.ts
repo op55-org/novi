@@ -109,9 +109,8 @@ const ITEMS = 120;
  * the suite's. Where Herceg refuses a chart's list whole (past its budget
  * of items or rows), every mark is read the suite's own way.
  *
- * Of a mark Herceg does not list (candles, a radar's
- * points, a gauge's dial, a map's points and shapes, bars too crowded to
- * stand apart), what the suite's model shares with the implementation:
+ * Of a mark Herceg does not list (bars too crowded to stand apart), what
+ * the suite's model shares with the implementation:
  *
  * | Shared | The suite's own |
  * | --- | --- |
@@ -347,7 +346,12 @@ function listedFaults(
   let firstStray: string | undefined;
   let outside = 0;
   for (const drawn of own) {
-    const candidates = byRows.get(JSON.stringify(drawn.rows)) ?? [];
+    const value = drawn.kind === "value";
+    // A dial with no value to turn to is listed too, and stands for nothing.
+    if (value && mark.spec.type === "gauge" && items.length === 0) continue;
+    const candidates = value
+      ? valuesNamed(drawn, items, drawing)
+      : (byRows.get(JSON.stringify(drawn.rows)) ?? []);
     // Of a mark of several value fields, the field its series names.
     const series = drawn.series?.series;
     const item =
@@ -356,7 +360,9 @@ function listedFaults(
       candidates[0];
     if (item === undefined) {
       stray++;
-      firstStray ??= `a ${drawn.kind} of rows ${drawn.rows.join(", ") || "none"}`;
+      firstStray ??= value
+        ? `a value of key ${drawn.key}`
+        : `a ${drawn.kind} of rows ${drawn.rows.join(", ") || "none"}`;
       continue;
     }
     // Items alike in their rows are told apart by the field shown, where one is.
@@ -394,20 +400,22 @@ function listedFaults(
   let wrong = 0;
   let first: string | undefined;
   for (const { drawn, item } of spread(pairs)) {
+    const [row, rows] =
+      drawn.kind === "value" ? [item.row, item.positions] : [drawn.row, drawn.rows];
     const target = {
       kind: "item",
       mark: index,
       markId: id,
       item: drawn.key,
       series: drawn.seriesKey,
-      row: drawn.row,
+      row,
       panel: drawn.panel,
       box: drawn.box,
       provenance: { groups: item.groups, condition: null, source: undefined },
-      rows: () => ({ table: mark.table, positions: Uint32Array.from(drawn.rows) }),
+      rows: () => ({ table: mark.table, positions: Uint32Array.from(rows) }),
     } as unknown as ItemTarget;
     const clicked = clickedValues({ target }, { result: sourceResult(result), drawing });
-    const fault = clickFault(mark, { ...item, row: drawn.row }, clicked, result, rowsOf);
+    const fault = clickFault(mark, { ...item, row }, clicked, result, rowsOf);
     if (fault === "nothing") nothing++;
     else if (fault !== undefined) {
       wrong++;
@@ -421,6 +429,25 @@ function listedFaults(
     );
   }
   return faults;
+}
+
+/**
+ * The items a listed value may be. Herceg lists a radar's and a gauge's
+ * values without their rows, which its key tells apart: a radar's names its
+ * series and then its spoke, and a dial has one value.
+ */
+function valuesNamed(
+  drawn: DrawnItem,
+  items: readonly Item[],
+  drawing: ChartDrawing,
+): readonly Item[] {
+  const names =
+    drawn.key === null
+      ? undefined
+      : referenceOf("item", drawn.key, drawing.options.marks)?.item.map(String).reverse();
+  return items.filter(({ groups }) =>
+    groups.every((group, level) => "value" in group && String(group.value) === names?.[level]),
+  );
 }
 
 /**
