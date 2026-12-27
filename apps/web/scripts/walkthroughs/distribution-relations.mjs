@@ -70,7 +70,8 @@ const TYPES = [
     drawn: /Network of \d+ nodes and \d+ directed links/,
     setting: { toggle: "Arrows" },
     changed: /Network of \d+ nodes and \d+ links/,
-    hovered: /: [\d,]+/,
+    // A thing's own words: a link's name both its ends.
+    hovered: /^[^→—\n]+: [\d,]+(?: \([\d,]+ in, [\d,]+ out\))?$/m,
   },
   {
     name: "Tree",
