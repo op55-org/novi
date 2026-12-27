@@ -155,11 +155,43 @@ function keyOf(schema: GridSchema, field: string, value: ViewGroupValue): Key {
 const totalsOf = (measures: readonly Measure[], read: Read, row: number): Result[] =>
   measures.map((_, j) => read(row, names.total(j)));
 
-/** A total's digits where the database adds it up exactly, so another reading of it says the same. */
-function exactly({ exact }: Measure, total: Result): string | undefined {
-  if (total === null || typeof total === "object") return undefined;
-  if (typeof total === "string") return exact && digitsOf(total);
-  return exact === "integer" && Number.isSafeInteger(total) ? digitsOf(Number(total)) : undefined;
+/** The digits of a value the database adds up exactly, so another reading of it says the same. */
+function exactly({ exact }: Measure, value: Result): string | undefined {
+  if (typeof value === "string") return exact && digitsOf(value);
+  return exact === "integer" && Number.isSafeInteger(value) ? digitsOf(Number(value)) : undefined;
+}
+
+/**
+ * What values of a measure add up to: null where none is there, which is not
+ * zero, and undefined where the sum is not known exactly, as of doubles.
+ */
+function addedUp(measure: Measure, values: readonly Result[]): string | null | undefined {
+  if (!measure.exact) return undefined;
+  const digits: string[] = [];
+  for (const value of values) {
+    if (value === null) continue;
+    const each = exactly(measure, value);
+    if (each === undefined) return undefined;
+    digits.push(each);
+  }
+  return digits.length ? sumDigits(digits) : null;
+}
+
+/** Ends the reading where totals known exactly are not what their parts add up to. */
+function holdTotals(
+  measures: readonly Measure[],
+  totals: readonly Result[],
+  parts: readonly (readonly Result[] | null)[],
+) {
+  measures.forEach((measure, j) => {
+    const whole = addedUp(measure, [totals[j] ?? null]);
+    if (whole === undefined) return;
+    const sum = addedUp(
+      measure,
+      parts.map((each) => each?.[j] ?? null),
+    );
+    if (sum !== undefined && sum !== whole) changed();
+  });
 }
 
 /**
@@ -211,11 +243,14 @@ export async function openPivot(
     }
     more = answer.more;
     if (!more || keys.length === pivot.maxKeys) break;
-    if (!answer.next || !result.rowCount || answer.stop)
+    if (!answer.next || !result.rowCount || answer.stop) {
+      // A key the list cannot go on from is the last it keeps, as one at the bound is.
+      if (keys.length) break;
       throw new GridSourceError(
         "unsupported-query",
         answer.stop ?? "These columns cannot be read. Filter the table.",
       );
+    }
     after = answer.next;
   } while (more);
   // Two keys can collapse to one label even when their counts would
@@ -234,16 +269,7 @@ export async function openPivot(
     throw new PivotHeadingMismatch();
   const grandTotal =
     pivot.totals.row && pivot.totals.columns ? totalsOf(measures, read, 0) : undefined;
-  if (grandTotal && !omitted)
-    measures.forEach((measure, j) => {
-      const whole = exactly(measure, grandTotal[j] ?? null);
-      const parts = columnTotals
-        .map((totals) => totals[j] ?? null)
-        .filter((each) => each !== null)
-        .map((each) => exactly(measure, each));
-      if (whole === undefined || parts.includes(undefined)) return;
-      if (sumDigits(parts.filter((each) => each !== undefined)) !== whole) changed();
-    });
+  if (grandTotal && !omitted) holdTotals(measures, grandTotal, columnTotals);
   return {
     pivot,
     schema,
@@ -281,25 +307,52 @@ export function acrossOf(
   return { offset: acrossOffset, block };
 }
 
+/** What was read of a pivot's records: of how many rows, how many, and how many under each heading of a block. */
+interface Tally {
+  rows: number;
+  records: bigint;
+  under: bigint[];
+}
+
 /**
- * The records of an answer's rows, each row's held to what its block of
- * keys across has to account for: the records past the key before the block
- * and up to its last, as the same statement counts them. So a heading that
- * came, went, or was replaced is found by the block it stands in, whichever
- * others are read, and whether or not keys are left out past the last. No
- * heading holds more records on these rows than it did in all.
+ * Holds what was read of some rows to everything the opening counted, in one
+ * rule: the records it leaves are those of the rows it is not of. Each of
+ * those holds a record at least, and the records it leaves of its headings
+ * are among theirs. So what is of every row there is leaves none, under any
+ * heading.
  */
-function accounted(held: PivotReading, { offset, block }: PivotAcross, result: ResultSet) {
+function holdRecords(held: PivotReading, { offset }: PivotAcross, read: Tally) {
+  const others = BigInt(held.count - read.rows);
+  const rest = held.records - read.records;
+  if (rest < others || (!others && rest)) changed();
+  let left = 0n;
+  for (const [i, each] of read.under.entries()) {
+    const more = (held.headings[offset + i] ?? 0n) - each;
+    if (more < 0n) changed();
+    left += more;
+  }
+  if (left > rest) throw new PivotHeadingMismatch();
+}
+
+/**
+ * The records of an answer's rows, by row and in all, each row's held to
+ * what its block of keys across has to account for: the records past the
+ * key before the block and up to its last, as the same statement counts
+ * them. So a heading that came, went, or was replaced is found by the block
+ * it stands in, whichever others are read, and whether or not keys are left
+ * out past the last.
+ */
+function accounted({ block }: PivotAcross, result: ResultSet): { members: bigint[]; tally: Tally } {
   const read = readRow(result);
-  const under = block.keys.map(() => 0n);
+  const tally: Tally = { rows: result.rowCount, records: 0n, under: block.keys.map(() => 0n) };
   const members: bigint[] = [];
   for (let row = 0; row < result.rowCount; row++) {
     const records = count(read(row, names.members));
     let shown = 0n;
-    for (let i = 0; i < under.length; i++) {
+    for (let i = 0; i < tally.under.length; i++) {
       const cell = count(read(row, names.count(i)));
       shown += cell;
-      under[i] = (under[i] ?? 0n) + cell;
+      tally.under[i] = (tally.under[i] ?? 0n) + cell;
     }
     if (!records) changed();
     const due = !pivotCountsWithin(block)
@@ -308,25 +361,19 @@ function accounted(held: PivotReading, { offset, block }: PivotAcross, result: R
         ? count(read(row, names.within))
         : undefined;
     if (shown > records || (due !== undefined && shown !== due)) throw new PivotHeadingMismatch();
+    tally.records += records;
     members.push(records);
   }
-  if (under.some((each, i) => each > (held.headings[offset + i] ?? 0n))) changed();
-  return members;
+  return { members, tally };
 }
 
 /**
  * Verify each window of rows, including those crossed in a jump and those
  * past the counted end. A page that groups the whole answer counts it
  * again, and the records under its headings, which are the opening's. A
- * page read from a place by the key down narrows
- * its input, so it carries no count of the whole answer. What it holds is
- * still bounded by the opening's counts, each group it does not hold having
- * a record at least and each heading no more than its own.
- *
- * This finds a page that cannot be of the answer that was counted. It does
- * not find every change. A record added is not seen while the groups off
- * the page leave room for it, nor one added as another is removed, nor a
- * measure that changed under the same keys.
+ * page read from a place by the key down narrows its input, so it carries
+ * no count of the whole answer: what it holds is held to the opening's
+ * counts (`holdRecords`).
  */
 export function checkPivotPage(
   held: PivotReading,
@@ -354,8 +401,7 @@ export function checkPivotPage(
       .reduce((sum, each) => sum + each, 0n);
     if (count(read(0, names.shown)) !== counted) throw new PivotHeadingMismatch();
   }
-  const records = accounted(held, across, result).reduce((sum, each) => sum + each, 0n);
-  if (records + BigInt(held.count - result.rowCount) > held.records) changed();
+  holdRecords(held, across, accounted(across, result).tally);
 }
 
 /** The rows of a page as they are read for the first time. */
@@ -376,10 +422,13 @@ export function pivotRows(held: PivotReading, results: readonly ResultSet[]): Pi
   return rows;
 }
 
+type Cells = ((Result[] | null)[] | undefined)[];
+
 /** The cells of rows under one block across, and which of them stand for one record. */
 export interface PivotCells {
-  cells: ((Result[] | null)[] | undefined)[];
+  cells: Cells;
   single: Uint8Array;
+  tally: Tally;
 }
 
 /** The place for the cells of `rows` under `across`, before any is read. */
@@ -387,6 +436,7 @@ export function noCells(rows: PivotRows, { block }: PivotAcross): PivotCells {
   return {
     cells: rows.keys.map(() => undefined),
     single: new Uint8Array(rows.keys.length * block.keys.length),
+    tally: { rows: 0, records: 0n, under: block.keys.map(() => 0n) },
   };
 }
 
@@ -413,18 +463,13 @@ export function takePivotCells(
   const down = pivot.by[0]?.column ?? changed();
   const width = across.block.keys.length;
   const places = new Map(rows.keys.map((key, i) => [key, i]));
-  const members = accounted(held, across, result);
+  const { members, tally } = accounted(across, result);
   const read = readRow(result);
   for (let row = 0; row < result.rowCount; row++) {
     const at = places.get(keyOf(schema, down, read(row, names.key))) ?? changed();
     if (into.cells[at] || members[row] !== rows.members[at]) changed();
     const totals = rows.totals[at];
-    if (totals)
-      totalsOf(measures, read, row).forEach((total, j) => {
-        const measure = measures[j] ?? changed();
-        const [now, then] = [exactly(measure, total), exactly(measure, totals[j] ?? null)];
-        if (now !== undefined && then !== undefined && now !== then) changed();
-      });
+    if (totals) holdTotals(measures, totalsOf(measures, read, row), [totals]);
     into.cells[at] = across.block.keys.map((_, i) => {
       const records = count(read(row, names.count(i)));
       if (records === 1n) into.single[at * width + i] = 1;
@@ -434,13 +479,39 @@ export function takePivotCells(
       );
     });
   }
+  into.tally = {
+    rows: into.tally.rows + tally.rows,
+    records: into.tally.records + tally.records,
+    under: into.tally.under.map((each, i) => each + (tally.under[i] ?? 0n)),
+  };
+  holdRecords(held, across, into.tally);
   return result.rowCount;
+}
+
+/**
+ * Holds the totals to the amounts read, where these are of every row there
+ * is: a heading's to its cells, and the grand total, which is of keys left
+ * out too, to the rows' own. A row's total is held to nothing here: the
+ * statement that read it read its cells.
+ */
+function holdAmounts(held: PivotReading, { offset }: PivotAcross, rows: PivotRows, cells: Cells) {
+  const { measures, columnTotals, grandTotal } = held;
+  if (rows.keys.length < held.count) return;
+  if (grandTotal) holdTotals(measures, grandTotal, rows.totals);
+  columnTotals?.slice(offset, offset + VIEW_PIVOT_BLOCK).forEach((totals, i) => {
+    holdTotals(
+      measures,
+      totals,
+      cells.map((own) => own?.[i] ?? null),
+    );
+  });
 }
 
 /**
  * Rows for the grid with their cells under a block across, and what every
  * window of the reading repeats: every heading, the totals of the block's,
- * and the grand total, as the opening read them.
+ * and the grand total, as the opening read them, held to the cells where
+ * these are of every row.
  *
  * A value the database gave as digits goes with them, and one it gave as a
  * double without: the grid writes either as the number it is, a value at a
@@ -450,10 +521,12 @@ export function pivotBlock(
   request: PivotRequest,
   snapshot: string,
   held: PivotReading,
-  { offset, block }: PivotAcross,
+  read: PivotAcross,
   rows: PivotRows,
   { cells, single }: PivotCells,
 ): PivotBlock {
+  holdAmounts(held, read, rows, cells);
+  const { offset, block } = read;
   const { measures, across, acrossCount, grandTotal } = held;
   const columnTotals = held.columnTotals?.slice(offset, offset + block.keys.length);
   const values = (vector: Result[]): PivotWindowValue[] =>

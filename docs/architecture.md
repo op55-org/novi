@@ -5193,7 +5193,9 @@ grid written as the same column is in the local pivot. It says "Several
 values" where they differ. A present cell without a value uses the
 measure’s missing text, and a combination no record has is empty. The
 grid says how many keys across are shown when it leaves any out and,
-with total columns, that totals include them all.
+with total columns, that totals include them all. The list also ends at a
+key it cannot go on from, one too long to mark its place: that key is the
+last shown, and those after it are left out as those past the bound are.
 
 A value goes with its exact digits where the database sent digits, and
 without where it sent a double: the grid takes them a value at a time and
@@ -5506,38 +5508,46 @@ drawn as missing values. Its rows take no clicks, and a menu a click
 opened on them closes. A draft with unsaved changes keeps the revision
 it was started from through all of this.
 
-A live pivot holds its headings, counts and totals, and checks every
-part of its reading against them (`remote-pivot.ts` in `packages/viz`).
-The counts are of records, never of a measure's values: a record without
-a value is still under its heading. A contradiction ends the reading and
-asks for Refresh.
+**What a live pivot tells of a change**
 
-| Part | What must hold |
+A live pivot is read in several statements, and the table can change
+between two of them. One rule finds that (`remote-pivot.ts` in
+`packages/viz`): an answer is held to everything it can be held to of what
+was read before. A contradiction ends the reading and asks for Refresh.
+
+| What | Is held to |
 | --- | --- |
-| The opening | The headings come from one statement with their records and, for a totals row, their totals. How many rows, keys and records there are, and the grand total, come from a second. As many headings are left out as the count of keys says, and the headings' records add up to the answer's, less one at least for each of those. Where every heading is shown, column totals of whole numbers and decimals add up to the grand total. |
-| Every page | The groups end where counted and none lies beyond. The page's records, and one for each group not on it, are at most the answer's. Under each heading the page has no more records than the opening counted there. |
-| A page whose statement groups the whole answer | Its counts of groups and records are the opening's, and the records under the headings of its block are as many as the opening counted there. |
-| Every block of keys across | In each row, the records under the block's headings are all of those whose key is past the heading before the block and up to its last (`pivotColumns.within`), counted by the same statement. Past the last heading of all nothing is left out, or the block ends there. |
-| A block beside another | The rows are those first read, each with as many records. Totals of whole numbers and decimals are what they were. |
+| Records, which a record without a value is one of | What an answer leaves of the records counted at the opening is on the rows it does not hold. They hold one each at least, and what it leaves under its headings is among theirs. So an answer of every row leaves none, under any heading; of some rows, what it finds is a part of what was counted. |
+| Keys across | In each row, the records under a block's headings are all of those whose key is past the heading before the block and up to its last (`pivotColumns.within`), counted by the same statement. Past the last heading of all nothing is left out, or the block ends there. A page whose statement groups the whole answer counts its rows, its records and those under its headings again: they are the opening's. |
+| Rows | They end where counted. Under another block they are the same rows, each with as many records and the same totals. |
+| Totals of whole numbers and decimals | The grand total is what the headings' add up to, where every heading is shown, and what the rows' add up to, where every row was read. A heading's is what its cells add up to, where every row was read. Missing is what no value adds up to, and is not zero. |
 
-No statement holds every heading, and none has to: a heading that came,
-went, or was replaced is in the span of one block, whose own count does not
-add up. So it is found on the rows that hold its records as soon as they
-are read under that block, whether or not the pivot has totals or leaves
-headings out, and by the first page where it is in the first block.
+Totals of doubles are held to nothing: added up in another order they end
+in another digit. A row's total is not held to its cells, which the same
+statement read.
 
-What the counts leave room for is not found:
+A change is told at the latest:
 
-- A double that changed under the same keys, since doubles added up again
-  need not come out the same, or any measure of a pivot without a totals
-  column.
-- A record added while the groups off the page may still have fewer than
-  they had, or one added to a row as another goes.
+| The change | By |
+| --- | --- |
+| A count or an exact total of a row or a heading, in a pivot with totals whose rows are one block (512 at most) | The first page, where it came before that and changes the count of rows, keys, or records, or the grand total. Otherwise the next block across, where it changed a row, and the heading's own block, where it changed a heading. |
+| A key across that came, went, or was replaced | The first page, where it is in the first block. Otherwise the rows that hold its records, read under its block. |
+| Another number of records in a row, or another total of its own, once it was read | The next block across read of that row |
+
+What cannot be told without a snapshot, for which Novi holds no
+transaction or grouped copy:
+
+- A double that changed under the same keys, and any amount in a pivot
+  without totals.
+- What leaves every row and every heading as many records and the same
+  total: an amount of one row that moves to another key as the same amount
+  of another row moves back.
+- Where a block holds a part of the rows, what leaves each of its rows as
+  many records and the same total: amounts that change places, or a record
+  that comes as another goes. And what changed in a row before it was
+  first read, where the records counted leave room for it.
 - A group moved in the sort between two windows.
-- A heading of a later block that went, until a row that held its records
-  is read there. Its column total is what it was.
-
-Novi holds no transaction or grouped copy across live windows.
+- What changed under a block already read, or not read yet.
 
 A key the database groups by and does not find again (a `real` of
 PostgreSQL's, sent as its shortest digits) has no records under its

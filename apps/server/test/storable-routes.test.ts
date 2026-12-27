@@ -45,7 +45,7 @@ const REFUSED =
 const PARAMETERS = String.raw`parameters\.any(\.0|\.from|\.to)?`;
 const DEFAULT = String.raw`default(\.0|\.from|\.to)?`;
 const QUERY = String.raw`query\.(stages\.0\.(joins\.0\.on|(custom|breakouts|aggregations)\.0\.expr|filters\.0|orderBy\.0\.by)\.value|text|tags\.0\.${DEFAULT})`;
-const WINDOW = String.raw`view\.pivot\.sort\.0\.by\.across|window\.(parent|keys)\.0`;
+const WINDOW = String.raw`view\.pivot\.sort\.0\.by\.across|window\.((parent|keys|rows)\.0|past)`;
 const DRAFT = String.raw`draft\.(parameters\.0\.(${DEFAULT}|values\.options\.0\.value)|cards\.0\.${QUERY})`;
 const body = (...places: string[]) => new RegExp(`^body\\.(${places.join("|")})$`);
 const REVIEW = body(String.raw`reviewValues\.any\.any(\.0|\.from|\.to)?`);

@@ -420,6 +420,7 @@ forEachEngine(({ engines, it: test }) => {
         const question = structured(questionOf(engine, windowed(engine)));
         const rows = await rowsOf(engine, question);
         const at = { grp: 1, x: 2, big: 3, time: 4, day: 6, flag: 7 } as const;
+        const missing = new Set<string>();
         const ids = (members: Value[][]) =>
           members.length ? members.reduce((sum, row) => sum + Number(row[0]), 0) : null;
         for (const [i, [down, across]] of (
@@ -449,7 +450,9 @@ forEachEngine(({ engines, it: test }) => {
           const list = await run({ part: "across", after: null, skip: 0, limit: 64 });
           const keys = list.rows.map((row) => row[0] ?? null);
           expect(new Set(keys), label).toEqual(new Set(rows.map((row) => row[at[across]] ?? null)));
-          expect(keys.at(-1), label).toBe(keys.includes(null) ? null : keys.at(-1));
+          // A missing key is the last, in either direction.
+          if (keys.includes(null)) missing.add(acrossOrder);
+          expect(keys.indexOf(null), label).toBe(keys.includes(null) ? keys.length - 1 : -1);
           expect(list.names, label).toEqual(["__key", "__members", "__t0"]);
           expect(list.rows, label).toEqual(
             keys.map((key) => [key, under(key).length, ids(under(key))]),
@@ -509,6 +512,7 @@ forEachEngine(({ engines, it: test }) => {
             );
           }
         }
+        expect(missing, engine.name).toEqual(new Set(["asc", "desc"]));
       }
     });
 
