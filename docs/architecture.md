@@ -1288,6 +1288,11 @@ statement (a zone, an amount) is sent once where the dialect's
 placeholders number their parameters (`RenderTarget.namesParams`: all but
 MySQL's `?`).
 
+A fenced select is computed whole: on PostgreSQL, SQLite, MySQL, and
+MariaDB a custom column made of another is computed for every row, also for
+one that a condition keeps from what reads it, so where it fails for that
+row (a sum past a `bigint`) the question fails.
+
 Redshift names no fence (the ones its planner is known to respect gather
 a subquery's rows in one place), so its planner may merge such subqueries
 back, copying each part into each of its uses
@@ -1309,11 +1314,23 @@ into each of its uses. What a cluster's planner merges, and how
 far, is not known until one is run (`running.md`). SQL Server has no
 fence either, and copies a value a `CROSS APPLY` names (below) into each
 place that reads it: two moves in New York took 18 s over 100,000 rows,
-and three were past what it plans. What stops it is an aggregate, so each
-value computed once is the `MAX` of the one row that has it
-(`Dialect.heldValue`), a move's and a custom column's of a chain alike.
-Two moves then take 0.2 s and ten 0.4, and no chain is refused; only a
-chain of conditions, which no aggregate takes, is counted as copied. DuckDB expands
+and three were past what it plans. What stops it is an aggregate: a value
+that is the `MAX` of the one row that has it (`Dialect.heldValue`) is
+computed once, and two moves then take 0.2 s and ten 0.4. It is computed
+for every row, though, so only a value that fails for none is held so: one
+made of columns and of calls the dialect names (`Dialect.neverFails`:
+moves and buckets of times, conditions, choices, text), and of nothing
+that may fail (`Sql.mayFail`: arithmetic of rows, a conversion to fewer
+digits, a column of a question in SQL). `SUM(CASE WHEN id > 1 THEN x + 1
+ELSE 0 END)` then answers where `x + 1` is past a `bigint` in the row the
+condition leaves out. A custom column is held only where what is made of it
+reads it more than once. What is not held is counted as copied and refused
+past the size above, a chain of conditions, which no aggregate takes, among
+it: a column added to itself 40 times over is refused, and a time moved ten
+times is not. Each custom column of a chain nests the statement deeper,
+held or not, and SQL Server says itself how deep it reads: a chain of 100
+whose columns are each read once is answered, one of 150 is not, and its
+error (191) is given in the words above. DuckDB expands
 `NULLIF` into a `CASE` that copies its argument where the compiler cannot
 see it, so its dialect writes no `NULLIF` around a computed value.
 
@@ -1967,7 +1984,7 @@ T-SQL is the one that needs all of these:
 | --- | --- | --- |
 | A predicate is not a value: neither `SELECT a = b` nor `WHERE flag` | `truth` | Each writer marks its predicates (`Compiled.condition`). A predicate read as a value is a `CASE` that gives a `bit`; a value read as a condition is compared with 1 |
 | A row limit is at the head of a select, or an `OFFSET … FETCH` that needs an order | `window` | `TOP (n)`, or `OFFSET … FETCH` where rows are skipped (`compile/window.ts`) |
-| `GROUP BY` takes neither a position nor an expression that reads no column | `applies` | Each grouping is named by a `CROSS APPLY (SELECT …)` after the step's tables, and grouped by that name (`compile/applied.ts`). A value a writer reads several times (`once` in `sql.ts`) is named the same way, by an aggregate over its one row, which the planner does not copy (`heldValue`) |
+| `GROUP BY` takes neither a position nor an expression that reads no column | `applies` | Each grouping is named by a `CROSS APPLY (SELECT …)` after the step's tables, and grouped by that name (`compile/applied.ts`). A value a writer reads several times (`once` in `sql.ts`) is named the same way, where it fails for no row by an aggregate over its one row, which the planner does not copy (`heldValue`, `neverFails`) |
 | `ORDER BY` reads an output's name only where it stands alone, and takes no key twice | `orderByInputs: "always"` | A step that sorts does so in a select of its own, by names |
 | A subquery takes neither a `WITH` nor an order without a limit | `nativeColumns.plainSubqueries` | A SQL question's `WITH` is moved to the head of the statement, and its order ends in `OFFSET 0 ROWS` (`native/derived.ts`). Two such questions that name a part alike are refused |
 | Text is compared under the database's collation where a parameter stands alone | `textConstant` | Each text of a question built from parts carries the collation text is read under; a tag's value in a hand-written question stays bare |

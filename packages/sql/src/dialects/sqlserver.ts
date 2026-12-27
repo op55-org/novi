@@ -8,6 +8,7 @@ import {
   substringBounds,
   without,
 } from "../compile/functions.ts";
+import { AS_INSTANT } from "../compile/share.ts";
 import type {
   CallContext,
   ClockPart,
@@ -707,6 +708,67 @@ const functions: Record<string, FunctionWriter> = {
   }),
 };
 
+/** Calls that fail for no values: conditions, text of the same length or shorter, and what is read of a time. */
+const NEVER_FAIL: ReadonlySet<string> = new Set([
+  "and",
+  "or",
+  "not",
+  "is-null",
+  "not-null",
+  "is-empty",
+  "not-empty",
+  "lower",
+  "upper",
+  "trim",
+  "length",
+  "to-number",
+  "sqrt",
+  "log",
+  "now",
+  "time-bucket",
+  "time-part",
+  "time-diff",
+  "time-range",
+]);
+/** Those that fail for no values but decimals, whose digits a common type may not hold. */
+const NEVER_FAIL_BUT_DECIMALS: ReadonlySet<string> = new Set([
+  "=",
+  "!=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "between",
+  "in",
+  "not-in",
+  "case",
+  "coalesce",
+]);
+/** Arithmetic that is guarded where it is of doubles, once for each group (`groupArithmetic`, `/`). */
+const GUARDED_PER_GROUP: ReadonlySet<string> = new Set(["+", "-", "*", "/"]);
+
+/** Whether an amount a time is moved by is one of 32 bits, which no unit takes past a `bigint`. */
+const narrow = (amount: Compiled | undefined): boolean => {
+  const constant = amount?.literal?.value;
+  return typeof constant === "number"
+    ? Number.isInteger(constant) && Math.abs(constant) <= 2 ** 31
+    : NARROW.test(amount?.databaseType ?? "");
+};
+
+/** `Dialect.neverFails`. Arithmetic of rows, a rounding, and a conversion to fewer digits all may. */
+function neverFails({ call, args, perGroup }: CallContext): boolean {
+  const { name } = call.fn;
+  if (call.fn === AS_INSTANT || NEVER_FAIL.has(name)) return true;
+  if (NEVER_FAIL_BUT_DECIMALS.has(name)) {
+    return (
+      call.type !== "decimal" &&
+      args.every((arg) => arg.type !== "decimal" || arg.literal !== undefined)
+    );
+  }
+  if (name === "time-add") return narrow(args[1]);
+  return perGroup && call.type === "float" && args.length === 2 && GUARDED_PER_GROUP.has(name);
+}
+
 /** Digits as text (`-12.50`) as the decimal that holds them exactly, or null past 38. */
 function decimalOf(text: string): { precision: number; scale: number } | null {
   const match = /^[-+]?([0-9]+)(?:[.]([0-9]+))?$/.exec(text.trim());
@@ -1125,6 +1187,7 @@ export const sqlserver: Dialect = {
   count64: "COUNT_BIG",
   applies: true,
   heldValue: (value) => sql`MAX(${value})`,
+  neverFails,
   orderByOutputs: "expression",
   orderByInputs: "always",
   // Missing values sort lowest, so they come last going down.

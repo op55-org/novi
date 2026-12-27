@@ -194,8 +194,11 @@ describe("expression depth", () => {
 });
 
 forEachDialect(({ id, dialect }) => {
-  /** Whether the planner merges the subqueries a chain is computed in (`Dialect.mergesSubqueries`). */
-  const merges = copiesParts(dialect);
+  /**
+   * Whether the planner copies each step of a chain into the next
+   * (`Dialect.mergesSubqueries`): a sum may fail, so none is held apart.
+   */
+  const merges = dialect.mergesSubqueries;
 
   describe("custom columns built on each other, as written", () => {
     const written = (query: StructuredQuery) =>
@@ -248,7 +251,7 @@ forEachEngine(({ engines, it }) => {
           filters: [call("=", [col("id"), lit(1)])],
           fields: [custom(`c${steps - 1}`)],
         });
-      if (engines.some((engine) => copiesParts(engine.dialect))) {
+      if (engines.some((engine) => engine.dialect.mergesSubqueries)) {
         context.skip(
           "Its planner merges the subqueries a chain is computed in (Dialect.mergesSubqueries): a chain of 40 is refused before it is sent.",
         );

@@ -68,6 +68,42 @@ function occurrences(root: Sql, targets: ReadonlySet<Sql>): Map<Sql, number> {
   return counts;
 }
 
+/**
+ * How many times each of `targets` is read by `roots` once their values to
+ * compute once (`once` of `sql.ts`) are named: one that is held is written
+ * once, wherever it is read, and one that may fail is copied to each place
+ * (`Dialect.heldValue`).
+ */
+export function readsOf(roots: readonly Sql[], targets: ReadonlySet<Sql>): Map<Sql, number> {
+  const total = new Map<Sql, number>();
+  const add = (to: Map<Sql, number>, from: ReadonlyMap<Sql, number>) => {
+    for (const [target, count] of from) to.set(target, (to.get(target) ?? 0) + count);
+  };
+  const below = new Map<Sql, Map<Sql, number>>();
+  const held = new Set<Sql>();
+  const walk = (fragment: Sql): Map<Sql, number> => {
+    const known = below.get(fragment);
+    if (known !== undefined) return known;
+    const found = new Map<Sql, number>();
+    if (targets.has(fragment)) found.set(fragment, 1);
+    else {
+      for (const part of fragment.parts) {
+        if (!("kind" in part)) add(found, walk(part));
+        else if (part.kind !== "once") continue;
+        else if (part.of.mayFail) add(found, walk(part.of));
+        else if (!held.has(part.of)) {
+          held.add(part.of);
+          add(total, walk(part.of));
+        }
+      }
+    }
+    below.set(fragment, found);
+    return found;
+  };
+  for (const root of roots) add(total, walk(root));
+  return total;
+}
+
 /** Whether an expression can be computed for each row before the step: it reads a column, and holds no aggregate or output. */
 function separable(expr: ResolvedExpr): boolean {
   if (expr.kind !== "call" || expr.aggregate || expr.type === "boolean") return false;

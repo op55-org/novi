@@ -1,5 +1,5 @@
 import type { BaseType, ColumnInfo, Expr, RelationInfo, Stage, StructuredQuery } from "@novi/core";
-import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
+import { call, col, custom, isNoviError, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { beforeAll, describe, expect } from "vitest";
 import { NUMBER_OVERFLOW, NUMBER_UNDERFLOW } from "../src/dialects/common.ts";
@@ -335,6 +335,47 @@ forEachEngine(({ engines, it }) => {
         });
       }
     });
+  });
+
+  describe("a value a condition keeps from the row it fails for", () => {
+    const next: Expr = custom("next");
+    const day = call("time-add", [lit("2026-01-01T00:00:00Z", "datetime"), next], { unit: "day" });
+    for (const [name, value] of [
+      ["a sum", next],
+      ["a time moved by it", call("time-part", [day], { part: "year" })],
+    ] as const) {
+      it(`fails nothing: ${name}`, async (context) => {
+        for (const engine of engines) {
+          if (engine.dialect.fence !== null) {
+            context.skip(
+              "Each select a chain of custom columns is computed in is fenced (Dialect.fence), so it computes its columns for every row.",
+            );
+            return;
+          }
+          // One that holds values apart is tried on a stand-in too, which computes them for every row.
+          if (engine.standIn !== undefined && engine.dialect.heldValue === undefined) {
+            context.skip(`Its planner is not the engine's: ${engine.standIn}`);
+            return;
+          }
+          const outcome = await answer(engine, {
+            custom: [
+              { name: "whole", expr: col("i64") },
+              { name: "next", expr: call("+", [custom("whole"), lit(1)]) },
+            ],
+            aggregations: [
+              {
+                name: "n",
+                expr: call("sum", [call("case", [call("<", [col("i32"), lit(0)]), value, lit(0)])]),
+              },
+            ],
+          });
+          expect({ engine: engine.name, outcome }).toEqual({
+            engine: engine.name,
+            outcome: { rows: [[0]] },
+          });
+        }
+      });
+    }
   });
 
   describe("rounding", () => {

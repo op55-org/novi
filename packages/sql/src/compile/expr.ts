@@ -17,7 +17,7 @@ import {
 } from "@novi/query";
 import type { CallContext, Compiled, Dialect, TimeOps, TimeSettings } from "../dialect.ts";
 import { writerFor } from "../functions.ts";
-import { numberParam, param, raw, type Sql, sql } from "../sql.ts";
+import { mayFail, numberParam, param, raw, type Sql, sql } from "../sql.ts";
 import { IS_CHOICE, isChoice } from "./choices.ts";
 import { affirmation } from "./functions.ts";
 import { placeWriter } from "./place.ts";
@@ -350,7 +350,11 @@ export class ExprCompiler {
     const check = this.statement.dialect.nativeColumns.checkValue;
     if (!mixed || !check) return value;
     const { source, index } = mixed;
-    return { ...rest, sql: check(value.sql, value.type, source, index, value.databaseType) };
+    // It fails for a value of another kind.
+    return {
+      ...rest,
+      sql: mayFail(check(value.sql, value.type, source, index, value.databaseType)),
+    };
   }
 
   private literal(expr: Extract<ResolvedExpr, { kind: "literal" }>): Compiled {
@@ -451,6 +455,9 @@ export class ExprCompiler {
         compiled = { ...compiled, nonFinite: true };
       }
       if (this.observe !== undefined) compiled = this.observe(call, context.args, compiled);
+      if (dialect.heldValue !== undefined && dialect.neverFails?.(context) !== true) {
+        compiled = { ...compiled, sql: mayFail(compiled.sql) };
+      }
     } else {
       const expansion = expandCall(call, this.statement.functions);
       if (!expansion) {

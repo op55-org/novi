@@ -4,6 +4,8 @@ import {
   clockChanges,
   clockStart,
   col,
+  custom,
+  formulasTooDeep,
   lit,
   metadataFrom,
   NoviError,
@@ -872,6 +874,65 @@ forEachEngine(
         }
       }
     });
+
+    // Custom columns, each made of the one before: how, how many, and what the last is of order 1,
+    // or who refuses it.
+    type Refused = "by Novi" | "by the server";
+    const CHAINS: readonly [string, (before: Expr) => Expr, number, number | Refused][] = [
+      ["read once", (before) => call("+", [before, lit(1)]), 100, 100],
+      [
+        "read twice, of values that fail for no row",
+        (before) => call("case", [call(">", [before, lit(0)]), before, lit(0)]),
+        40,
+        1,
+      ],
+      [
+        "read twice, of values that may fail",
+        (before) => call("+", [before, before]),
+        40,
+        "by Novi",
+      ],
+      ["read once", (before) => call("+", [before, lit(1)]), 150, "by the server"],
+    ];
+    for (const [name, step, count, answer] of CHAINS) {
+      const outcome = typeof answer === "number" ? "computes" : `is refused ${answer} for`;
+      it(`${outcome} ${count} custom columns, each ${name}`, async (context) => {
+        const chain = Array.from({ length: count }, (_, index) => ({
+          name: `c${index}`,
+          expr: index === 0 ? col("id") : step(custom(`c${index - 1}`)),
+        }));
+        const asked = () =>
+          compiled("orders", [
+            {
+              custom: chain,
+              filters: [call("=", [col("id"), lit(1)])],
+              aggregations: [{ name: "last", expr: call("max", [custom(`c${count - 1}`)]) }],
+            },
+          ]);
+        if (answer === "by Novi") {
+          expect(asked).toThrow(formulasTooDeep("SQL Server"));
+          return;
+        }
+        for (const engine of engines) {
+          const { text, params, kinds } = asked();
+          if (typeof answer === "number") {
+            expect((await engine.raw(text, params, kinds)).map(([last]) => Number(last))).toEqual([
+              answer,
+            ]);
+            continue;
+          }
+          if (engine.standIn !== undefined) {
+            context.skip("How deep a statement may nest is for SQL Server to say.");
+            return;
+          }
+          const failed = await engine.raw(text, params, kinds).then(
+            () => undefined,
+            (error: unknown) => sqlserver.mapError(error),
+          );
+          expect(failed?.message).toBe(formulasTooDeep("SQL Server"));
+        }
+      });
+    }
 
     it("shows a group of texts that differ by the blanks at their end without them, and finds all its rows", async () => {
       const table = relationOf("blanks", [

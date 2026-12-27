@@ -30,7 +30,12 @@ export type { Engine, EngineDescriptor } from "./engines/descriptor.ts";
  * (`scripts/engine-cases-reporter.mjs`) says how many cases ran on each.
  */
 
-/** Whether the dialect's planner copies a part computed once into each of its uses: none stops it, nor holds the part. */
+/**
+ * Whether the dialect's planner copies a part computed once into each of
+ * its uses, where the part fails for no row: none stops it, nor holds the
+ * part (`Dialect.heldValue`). One that may fail is copied wherever
+ * `Dialect.mergesSubqueries` is set.
+ */
 export const copiesParts = (dialect: Dialect): boolean =>
   dialect.mergesSubqueries && dialect.heldValue === undefined;
 
