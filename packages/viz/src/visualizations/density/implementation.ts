@@ -42,7 +42,7 @@ import {
   sumDigits,
   writeDigits,
 } from "../../exact.ts";
-import { formatOf, labelOf, mappingsOf, valueWriter } from "../../fields.ts";
+import { labelOf, valueWriter } from "../../fields.ts";
 import { columnsOf, countKept, IssueList, type Needed, rowsMeeting } from "../../issues.ts";
 import { recordByName } from "../../records.ts";
 import {
@@ -376,40 +376,31 @@ const Y_TEXT = `${MARK}y text`;
 const AMOUNT_TEXT = `${MARK}amount text`;
 
 /** Two edges in a column's format; as they are where its places write both alike. */
-function range({ from, to }: Span, write: (digits: string) => string): string {
+function written({ from, to }: Span, write: (digits: string) => string): [string, string] {
   const [low, high] = [write(from), write(to)];
-  return low === high ? `${from} – ${to}` : `${low} – ${high}`;
+  return low === high ? [from, to] : [low, high];
 }
 
-/**
- * The rules that write a cell's two edges in the description, each a field
- * of its own there, as its tooltip does (`range`).
- */
+/** The rules that write a cell's edges in the description, each a field of its own there, as its tooltip does. */
 function edgeRules(
   { fields, context }: BuildInput<DensitySettings>,
   column: VizColumn,
   end: string,
   spans: readonly Span[],
 ): FieldRule[] {
-  const format = formatOf(fields, column.name);
-  const written = amountWriter(fields, column, context);
-  const alike = spans.filter(({ from, to }) => written(from) === written(to));
-  const lows = new Map(alike.map(({ low, from }) => [low, from]));
-  const highs = new Map(alike.map(({ high, to }) => [high, to]));
-  const mapped = (texts: ReadonlyMap<number, string>) =>
-    [...texts].map(([value, text]) => ({ value, text }));
-  return [
-    ...(format === undefined ? [] : [{ match: end, format }]),
-    ...(alike.length === 0
-      ? []
-      : [
-          {
-            match: column.name,
-            mappings: [...mappingsOf(fields, column.name), ...mapped(lows)],
-          },
-          { match: end, mappings: mapped(highs) },
-        ]),
-  ];
+  const write = amountWriter(fields, column, context);
+  const lows = new Map<number, string>();
+  const highs = new Map<number, string>();
+  for (const span of spans) {
+    const [low, high] = written(span, write);
+    lows.set(span.low, low);
+    highs.set(span.high, high);
+  }
+  const rule = (match: string, texts: ReadonlyMap<number, string>): FieldRule => ({
+    match,
+    mappings: Array.from(texts, ([value, text]) => ({ value, text })),
+  });
+  return [rule(column.name, lows), rule(end, highs)];
 }
 
 /** What contours are of. */
@@ -551,20 +542,17 @@ function squares(
   all: readonly Cell[],
   issues: IssueList,
 ): Drawn {
-  const { result, settings, context, fields } = input;
+  const { settings, context, fields } = input;
   const { groups: cells, sums } = drawnGroups(input, value, all, issues);
   const { places: amounts, texts } = sums;
   const extents = (column: VizColumn, cut: Cut, spans: readonly Span[]) => {
     const label = labelOf(fields, column);
-    const written = amountWriter(fields, column, {
-      locale: context.locale,
-      timeZone: result.timeZone,
-    });
+    const write = amountWriter(fields, column, context);
     return category(
       spans.map((span) =>
         isOne(column, cut)
-          ? `${label}: ${written(span.from)}`
-          : `${label}: ${range(span, written)}`,
+          ? `${label}: ${write(span.from)}`
+          : `${label}: ${written(span, write).join(" – ")}`,
       ),
     );
   };
