@@ -351,6 +351,8 @@ export const POSTGRES: EngineDescriptor = {
   statistics: (table) => `ANALYZE ${table}`,
   plan: postgresPlan,
   differences: {
+    varianceSquares:
+      "PostgreSQL adds up the values' squares, which fails past a double's range: the dialect leaves out such a group",
     costs: {
       "first rows by a double kept in order": {
         aim: { postgres: 2, "postgres (server)": 1.7 },

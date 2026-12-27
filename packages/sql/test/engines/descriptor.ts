@@ -485,6 +485,11 @@ export interface Differences {
    */
   varianceFails?: string | undefined;
   /**
+   * Why a variance and a standard deviation are missing where a value is
+   * past 2^440, though the variance itself is within a double's range.
+   */
+  varianceSquares?: string | undefined;
+  /**
    * How the engine steps between two stored values for a median or a
    * percentile, where not as `a + f · (b - a)` at a position between them:
    * `weighted`, as `a · (1 - f) + b · f`, which leaves the range only where
