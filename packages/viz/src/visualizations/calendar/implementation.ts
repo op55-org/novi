@@ -1,5 +1,5 @@
 import { shiftBucket, startOf, type WeekStart } from "@novi/core";
-import { type ChartConfig, type ChartMark, heatmap, rule, table, time } from "herceg";
+import { type ChartConfig, heatmap } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { partsOf, summedRows } from "../../charts/amounts.ts";
 import { baseOptions, requireColumn, weeksFrom } from "../../charts/common.ts";
@@ -183,9 +183,9 @@ export const implementation: VisualizationImplementation<CalendarSettings> = {
       (early, day, row) => (kept[row] && day < early ? day : early),
       Number.POSITIVE_INFINITY,
     );
-    const edges =
+    const weeks =
       settings.layout === "weeks" && Number.isFinite(first)
-        ? monthEdges({ first, last, zone, weekStart, context })
+        ? weeksBetween(first, last, zone, weekStart)
         : undefined;
     const options: ChartConfig = {
       ...baseOptions(input, settings),
@@ -198,11 +198,11 @@ export const implementation: VisualizationImplementation<CalendarSettings> = {
         issues,
         result.rowCount,
       ),
-      ...(edges === undefined
+      ...(weeks === undefined
         ? {}
         : {
             x: {
-              ticks: { finest: edges.weeks < MONTH_TICKS ? "week" : "month" },
+              ticks: { finest: weeks < MONTH_TICKS ? "week" : "month" },
               tooltipFormat: { time: DAY },
             },
           }),
@@ -212,13 +212,16 @@ export const implementation: VisualizationImplementation<CalendarSettings> = {
           date: date.name,
           color: color.name,
           calendar: settings.layout,
+          // A line in the surface's color between the days of two months; in a row a month, none meet.
+          ...(weeks === undefined
+            ? {}
+            : { borders: { every: "month" as const, stroke: chromeColors(context.theme).card } }),
           ...(settings.colorScale === "log" ? { colorType: "log" as const } : {}),
           tooltip: {
             heading: [{ field: date.name }],
             content: [{ label: color.name }, ": ", { value: true }],
           },
         }),
-        ...(edges?.marks ?? []),
       ],
     };
     return {
@@ -235,7 +238,6 @@ export const implementation: VisualizationImplementation<CalendarSettings> = {
           drawnBy: { [date.name]: "day" },
         },
       },
-      ...(edges && edges.marks.length > 0 ? { annotations: edges.annotations } : {}),
       truncated: result.truncated,
       issues: issues.issues,
     };
@@ -287,91 +289,8 @@ const monthsThatFit = (context: Pick<VizContext, "width" | "height">): number =>
 /** Calendars of fewer weeks than this tick their weeks; longer ones their months. */
 const MONTH_TICKS = 10;
 
-/**
- * The edges between months where weeks run across: a line in the surface's
- * color, from the top down to the month's first day, along the top of that
- * day, and on to the bottom. The days on either side belong to two months.
- */
-function monthEdges({
-  first,
-  last,
-  zone,
-  weekStart,
-  context,
-}: {
-  first: number;
-  last: number;
-  zone: string;
-  weekStart: WeekStart;
-  context: VizContext;
-}): { marks: ChartMark[]; annotations: string[]; weeks: number } {
-  const firstWeek = startOf(first, "week", zone, weekStart);
-  const lastWeek = startOf(last, "week", zone, weekStart);
-  const weeks = Math.round((lastWeek - firstWeek) / (7 * DAY_MS)) + 1;
-  // Lines down: where, and from and to which share of the height.
-  const down: { x: number; from: number; to: number }[] = [];
-  // Lines across: at which share of the height, over which week.
-  const across: { y: number; from: number; to: number }[] = [];
-  for (
-    let month = shiftBucket(first, 1, "month", zone);
-    month <= last;
-    month = shiftBucket(month, 1, "month", zone)
-  ) {
-    const week = startOf(month, "week", zone, weekStart);
-    const next = shiftBucket(week, 1, "week", zone, weekStart);
-    // The weekdays above the month's first day, as a share of the height from the bottom.
-    const above = Math.round((month - week) / DAY_MS);
-    const y = 1 - above / 7;
-    if (week > firstWeek) down.push({ x: week, from: 0, to: y });
-    if (above > 0) {
-      across.push({ y, from: week, to: next });
-      if (week < lastWeek) down.push({ x: next, from: y, to: 1 });
-    }
-  }
-  const wide = (context.width - BESIDE) / weeks;
-  const style = {
-    stroke: chromeColors(context.theme).card,
-    strokeWidth: wide >= 6 ? 2 : 1,
-    dash: "-",
-    pick: false,
-  } as const;
-  const marks: ChartMark[] = [];
-  const annotations: string[] = [];
-  if (down.length > 0) {
-    marks.push(
-      rule(
-        table({
-          x: time(Float64Array.from(down, (line) => line.x)),
-          from: Float64Array.from(down, (line) => line.from),
-          to: Float64Array.from(down, (line) => line.to),
-        }),
-        {
-          id: "month edges down",
-          x: "x",
-          span: [{ fraction: { field: "from" } }, { fraction: { field: "to" } }],
-          ...style,
-        },
-      ),
-    );
-    annotations.push("month edges down");
-  }
-  if (across.length > 0) {
-    marks.push(
-      rule(
-        table({
-          y: Float64Array.from(across, (line) => line.y),
-          from: time(Float64Array.from(across, (line) => line.from)),
-          to: time(Float64Array.from(across, (line) => line.to)),
-        }),
-        {
-          id: "month edges across",
-          y: { fraction: { field: "y" } },
-          span: [{ field: "from" }, { field: "to" }],
-          ...style,
-        },
-      ),
-    );
-    annotations.push("month edges across");
-  }
-  return { marks, annotations, weeks };
-}
+/** How many weeks hold the days from the first to the last. */
+const weeksBetween = (first: number, last: number, zone: string, weekStart: WeekStart): number => {
+  const [from = 0, to = 0] = [first, last].map((day) => startOf(day, "week", zone, weekStart));
+  return Math.round((to - from) / (7 * DAY_MS)) + 1;
+};

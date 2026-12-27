@@ -3,12 +3,14 @@ import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
 import {
   type ChartDrawing,
+  chartToSVG,
   clickedValues,
   noticeTexts,
   resultStats,
   type StoredSettings,
   type VizContext,
 } from "../../src/index.ts";
+import { chromeColors } from "../../src/theme.ts";
 import { calendar } from "../../src/visualizations/calendar/definition.ts";
 import { ordersByDay } from "../../src/visualizations/calendar/example.ts";
 import { specOf } from "../accounting.ts";
@@ -183,28 +185,20 @@ describe("a calendar's weeks", () => {
 });
 
 describe("a calendar's months", () => {
-  it("are set apart by a line down to a month's first day, over it, and on to the end", async () => {
-    // Weeks from Monday; February 1, 2026 is a Sunday, the last of its week.
-    const { drawing } = await seen(days({ year: 2026, month: 1, day: 26 }, 14));
-    expect(drawing.annotations).toEqual(["month edges down", "month edges across"]);
-    const tables = drawing.options.marks
-      .slice(1)
-      .map((mark) => (mark as { table?: unknown }).table);
-    const [down, across] = tables as {
-      length: number;
-      value(field: string, row: number): unknown;
-    }[];
-    if (down === undefined || across === undefined) throw new Error("no edges");
-    const row = (table: typeof down, fields: string[], at: number) =>
-      fields.map((field) => table.value(field, at));
-    // The week of January 26 is the first drawn: no line is left of it. Six days of January
-    // stand over February's first, whose top the line follows, then the next week's left side.
-    const week = Date.UTC(2026, 0, 26);
-    const next = Date.UTC(2026, 1, 2);
-    expect(down.length).toBe(1);
-    expect(row(down, ["x", "from", "to"], 0)).toEqual([next, 1 - 6 / 7, 1]);
-    expect(across.length).toBe(1);
-    expect(row(across, ["y", "from", "to"], 0)).toEqual([1 - 6 / 7, week, next]);
+  it("are set apart by one line in the surface's color, and by none in a row a month", async () => {
+    const lines = async (settings: StoredSettings) => {
+      const result = days({ year: 2026, month: 1, day: 5 }, 60);
+      const { drawing } = await seen(result, settings);
+      const { card } = chromeColors("light");
+      const svg = chartToSVG(drawing, { width: 640, height: 360 });
+      // Its words are of the days: no line among them is read out.
+      expect(svg).not.toContain("Rules:");
+      return [...svg.matchAll(/<path[^>]*>/g)].filter(([path]) =>
+        path.includes(`stroke="${card}"`),
+      );
+    };
+    expect(await lines({ layout: "weeks" })).toHaveLength(1);
+    expect(await lines({ layout: "months" })).toHaveLength(0);
   });
 
   it("are a row each where laid out so, the same date under the same date", async () => {

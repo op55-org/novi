@@ -7,7 +7,6 @@
       "account": {
         "type": "calendar",
         "drawing": {
-          "annotations": ["month edges down", "month edges across"],
           "issues": [],
           "kind": "chart",
           "marks": {
@@ -45,6 +44,7 @@
             "marks": [
               {
                 "mark": {
+                  "borders": { "every": "month", "stroke": "#ffffff" },
                   "calendar": "weeks",
                   "color": "count",
                   "date": "created_at_day",
@@ -65,74 +65,6 @@
                     "created_at_day": {
                       "kind": "time",
                       "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "dash": "-",
-                  "id": "month edges down",
-                  "pick": false,
-                  "span": [{ "fraction": { "field": "from" } }, { "fraction": { "field": "to" } }],
-                  "stroke": "#ffffff",
-                  "strokeWidth": 2,
-                  "type": "rule",
-                  "x": "x"
-                },
-                "table": {
-                  "rows": 20,
-                  "fields": {
-                    "from": {
-                      "kind": "number",
-                      "values": "ca15578bf547f44c2ece13a9dc82943bc801d02b540b3e658c4e92e33eb4f1ea"
-                    },
-                    "to": {
-                      "kind": "number",
-                      "values": "9b32cfa08a0e8c74e3a6f586cabac576634db7303fc4e5ecb5ecb1c77eb94919"
-                    },
-                    "x": {
-                      "kind": "time",
-                      "values": "e335eba93f9d637f2247eee22d3f66306539896cfe6200e400be5ca6eed2f60b"
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "dash": "-",
-                  "id": "month edges across",
-                  "pick": false,
-                  "span": [{ "field": "from" }, { "field": "to" }],
-                  "stroke": "#ffffff",
-                  "strokeWidth": 2,
-                  "type": "rule",
-                  "y": { "fraction": { "field": "y" } }
-                },
-                "table": {
-                  "rows": 9,
-                  "fields": {
-                    "from": {
-                      "kind": "time",
-                      "values": [
-                        1737936000000, 1740355200000, 1743379200000, 1745798400000, 1748217600000,
-                        1751241600000, 1753660800000, 1759104000000, 1761523200000
-                      ]
-                    },
-                    "to": {
-                      "kind": "time",
-                      "values": [
-                        1738540800000, 1740960000000, 1743984000000, 1746403200000, 1748822400000,
-                        1751846400000, 1754265600000, 1759708800000, 1762128000000
-                      ]
-                    },
-                    "y": {
-                      "kind": "number",
-                      "values": [
-                        0.2857142857142857, 0.2857142857142857, 0.8571428571428572,
-                        0.5714285714285714, 0.1428571428571429, 0.8571428571428572,
-                        0.4285714285714286, 0.7142857142857143, 0.2857142857142857
-                      ]
                     }
                   }
                 }
@@ -173,7 +105,6 @@
       "account": {
         "type": "calendar",
         "drawing": {
-          "annotations": ["month edges down", "month edges across"],
           "issues": [],
           "kind": "chart",
           "marks": {
@@ -211,6 +142,7 @@
             "marks": [
               {
                 "mark": {
+                  "borders": { "every": "month", "stroke": "#ffffff" },
                   "calendar": "weeks",
                   "color": "count",
                   "date": "created_at_day",
@@ -231,74 +163,6 @@
                     "created_at_day": {
                       "kind": "time",
                       "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "dash": "-",
-                  "id": "month edges down",
-                  "pick": false,
-                  "span": [{ "fraction": { "field": "from" } }, { "fraction": { "field": "to" } }],
-                  "stroke": "#ffffff",
-                  "strokeWidth": 2,
-                  "type": "rule",
-                  "x": "x"
-                },
-                "table": {
-                  "rows": 20,
-                  "fields": {
-                    "from": {
-                      "kind": "number",
-                      "values": "ca15578bf547f44c2ece13a9dc82943bc801d02b540b3e658c4e92e33eb4f1ea"
-                    },
-                    "to": {
-                      "kind": "number",
-                      "values": "9b32cfa08a0e8c74e3a6f586cabac576634db7303fc4e5ecb5ecb1c77eb94919"
-                    },
-                    "x": {
-                      "kind": "time",
-                      "values": "e335eba93f9d637f2247eee22d3f66306539896cfe6200e400be5ca6eed2f60b"
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "dash": "-",
-                  "id": "month edges across",
-                  "pick": false,
-                  "span": [{ "field": "from" }, { "field": "to" }],
-                  "stroke": "#ffffff",
-                  "strokeWidth": 2,
-                  "type": "rule",
-                  "y": { "fraction": { "field": "y" } }
-                },
-                "table": {
-                  "rows": 9,
-                  "fields": {
-                    "from": {
-                      "kind": "time",
-                      "values": [
-                        1737936000000, 1740355200000, 1743379200000, 1745798400000, 1748217600000,
-                        1751241600000, 1753660800000, 1759104000000, 1761523200000
-                      ]
-                    },
-                    "to": {
-                      "kind": "time",
-                      "values": [
-                        1738540800000, 1740960000000, 1743984000000, 1746403200000, 1748822400000,
-                        1751846400000, 1754265600000, 1759708800000, 1762128000000
-                      ]
-                    },
-                    "y": {
-                      "kind": "number",
-                      "values": [
-                        0.2857142857142857, 0.2857142857142857, 0.8571428571428572,
-                        0.5714285714285714, 0.1428571428571429, 0.8571428571428572,
-                        0.4285714285714286, 0.7142857142857143, 0.2857142857142857
-                      ]
                     }
                   }
                 }
@@ -435,7 +299,6 @@
       "account": {
         "type": "calendar",
         "drawing": {
-          "annotations": ["month edges down", "month edges across"],
           "issues": [],
           "kind": "chart",
           "marks": {
@@ -473,6 +336,7 @@
             "marks": [
               {
                 "mark": {
+                  "borders": { "every": "month", "stroke": "#ffffff" },
                   "calendar": "weeks",
                   "color": "count",
                   "date": "created_at_day",
@@ -493,74 +357,6 @@
                     "created_at_day": {
                       "kind": "time",
                       "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "dash": "-",
-                  "id": "month edges down",
-                  "pick": false,
-                  "span": [{ "fraction": { "field": "from" } }, { "fraction": { "field": "to" } }],
-                  "stroke": "#ffffff",
-                  "strokeWidth": 2,
-                  "type": "rule",
-                  "x": "x"
-                },
-                "table": {
-                  "rows": 20,
-                  "fields": {
-                    "from": {
-                      "kind": "number",
-                      "values": "ca15578bf547f44c2ece13a9dc82943bc801d02b540b3e658c4e92e33eb4f1ea"
-                    },
-                    "to": {
-                      "kind": "number",
-                      "values": "9b32cfa08a0e8c74e3a6f586cabac576634db7303fc4e5ecb5ecb1c77eb94919"
-                    },
-                    "x": {
-                      "kind": "time",
-                      "values": "e335eba93f9d637f2247eee22d3f66306539896cfe6200e400be5ca6eed2f60b"
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "dash": "-",
-                  "id": "month edges across",
-                  "pick": false,
-                  "span": [{ "field": "from" }, { "field": "to" }],
-                  "stroke": "#ffffff",
-                  "strokeWidth": 2,
-                  "type": "rule",
-                  "y": { "fraction": { "field": "y" } }
-                },
-                "table": {
-                  "rows": 9,
-                  "fields": {
-                    "from": {
-                      "kind": "time",
-                      "values": [
-                        1737936000000, 1740355200000, 1743379200000, 1745798400000, 1748217600000,
-                        1751241600000, 1753660800000, 1759104000000, 1761523200000
-                      ]
-                    },
-                    "to": {
-                      "kind": "time",
-                      "values": [
-                        1738540800000, 1740960000000, 1743984000000, 1746403200000, 1748822400000,
-                        1751846400000, 1754265600000, 1759708800000, 1762128000000
-                      ]
-                    },
-                    "y": {
-                      "kind": "number",
-                      "values": [
-                        0.2857142857142857, 0.2857142857142857, 0.8571428571428572,
-                        0.5714285714285714, 0.1428571428571429, 0.8571428571428572,
-                        0.4285714285714286, 0.7142857142857143, 0.2857142857142857
-                      ]
                     }
                   }
                 }
@@ -601,7 +397,6 @@
       "account": {
         "type": "calendar",
         "drawing": {
-          "annotations": ["month edges down", "month edges across"],
           "issues": [],
           "kind": "chart",
           "marks": {
@@ -639,6 +434,7 @@
             "marks": [
               {
                 "mark": {
+                  "borders": { "every": "month", "stroke": "#ffffff" },
                   "calendar": "weeks",
                   "color": "count",
                   "colorType": "log",
@@ -660,74 +456,6 @@
                     "created_at_day": {
                       "kind": "time",
                       "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "dash": "-",
-                  "id": "month edges down",
-                  "pick": false,
-                  "span": [{ "fraction": { "field": "from" } }, { "fraction": { "field": "to" } }],
-                  "stroke": "#ffffff",
-                  "strokeWidth": 2,
-                  "type": "rule",
-                  "x": "x"
-                },
-                "table": {
-                  "rows": 20,
-                  "fields": {
-                    "from": {
-                      "kind": "number",
-                      "values": "ca15578bf547f44c2ece13a9dc82943bc801d02b540b3e658c4e92e33eb4f1ea"
-                    },
-                    "to": {
-                      "kind": "number",
-                      "values": "9b32cfa08a0e8c74e3a6f586cabac576634db7303fc4e5ecb5ecb1c77eb94919"
-                    },
-                    "x": {
-                      "kind": "time",
-                      "values": "e335eba93f9d637f2247eee22d3f66306539896cfe6200e400be5ca6eed2f60b"
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "dash": "-",
-                  "id": "month edges across",
-                  "pick": false,
-                  "span": [{ "field": "from" }, { "field": "to" }],
-                  "stroke": "#ffffff",
-                  "strokeWidth": 2,
-                  "type": "rule",
-                  "y": { "fraction": { "field": "y" } }
-                },
-                "table": {
-                  "rows": 9,
-                  "fields": {
-                    "from": {
-                      "kind": "time",
-                      "values": [
-                        1737936000000, 1740355200000, 1743379200000, 1745798400000, 1748217600000,
-                        1751241600000, 1753660800000, 1759104000000, 1761523200000
-                      ]
-                    },
-                    "to": {
-                      "kind": "time",
-                      "values": [
-                        1738540800000, 1740960000000, 1743984000000, 1746403200000, 1748822400000,
-                        1751846400000, 1754265600000, 1759708800000, 1762128000000
-                      ]
-                    },
-                    "y": {
-                      "kind": "number",
-                      "values": [
-                        0.2857142857142857, 0.2857142857142857, 0.8571428571428572,
-                        0.5714285714285714, 0.1428571428571429, 0.8571428571428572,
-                        0.4285714285714286, 0.7142857142857143, 0.2857142857142857
-                      ]
                     }
                   }
                 }
