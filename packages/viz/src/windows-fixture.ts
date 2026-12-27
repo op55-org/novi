@@ -9,12 +9,14 @@ import {
   TABLE_VIEW_VERSION,
   type TableView,
   tableViewSchema,
+  VIEW_PIVOT_KEYS,
   type ViewAggregate,
   type ViewGroupValue,
   type ViewWindowAnswer,
   viewColumnProblem,
   viewWindowSchema,
 } from "@novi/core";
+import type { PivotRequest } from "herceg/grid/remote";
 import { compareDigits, digitsOf, sumDigits } from "./exact.ts";
 import type { WindowAsk, WindowReader } from "./remote.ts";
 
@@ -70,6 +72,22 @@ export interface AskedWindow extends WindowAsk {
 export interface FixtureTarget {
   key: string;
   keeps: (row: FixtureRow) => boolean;
+}
+
+/**
+ * The block of keys across a request asks for, as Herceg's grid does: the
+ * first of a snapshot not begun (`across` null), or the one from place
+ * `acrossOffset` of the keys its answers listed.
+ */
+export function blockAcross(
+  across: NonNullable<PivotRequest["acrossKeys"]> | null,
+  acrossOffset = 0,
+): Pick<PivotRequest, "acrossOffset" | "acrossLimit" | "acrossKeys"> {
+  return {
+    acrossOffset,
+    acrossLimit: VIEW_PIVOT_KEYS,
+    acrossKeys: across && across.slice(acrossOffset, acrossOffset + VIEW_PIVOT_KEYS),
+  };
 }
 
 /** Every row, read under no filter. */

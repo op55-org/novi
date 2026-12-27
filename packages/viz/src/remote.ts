@@ -269,6 +269,7 @@ export function tableSchema(
     textOrder: "source",
     textEquality,
     infinities: false,
+    acrossBlockSize: VIEW_PIVOT_KEYS,
   };
 }
 

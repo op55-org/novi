@@ -1,6 +1,6 @@
 import { type ClickedValue, pivotColumns, type ViewWindowAnswer } from "@novi/core";
 import { createPivotGridModel } from "herceg/grid/pivot";
-import type { GridPivotSort } from "herceg/grid/remote";
+import type { GridPivotSort, PivotWindow } from "herceg/grid/remote";
 import { describe, expect, it, vi } from "vitest";
 import { clickedValues } from "../src/click.ts";
 import { type ColumnSpec, makeResult } from "../src/fixtures.ts";
@@ -13,7 +13,7 @@ import {
 } from "../src/remote.ts";
 import { PivotHeadingMismatch, ReadingPivotModel, remotePivotClick } from "../src/remote-pivot.ts";
 import { toHercegTable } from "../src/table.ts";
-import { type FixtureRow, WindowsFixture } from "../src/windows-fixture.ts";
+import { blockAcross, type FixtureRow, WindowsFixture } from "../src/windows-fixture.ts";
 import { draw } from "./helpers.ts";
 
 const down = { name: "down", baseType: "string" } as const;
@@ -743,14 +743,16 @@ function reading(
       return answer;
     },
   });
+  const listed = new Map<string, PivotWindow["across"]>();
   const page = async (
     snapshot: string | null,
     offset: number,
     sort: readonly GridPivotSort[] = [],
   ) => {
     if (!source.pivot) throw new Error("No pivot");
-    return source.pivot(
+    const window = await source.pivot(
       {
+        ...blockAcross(snapshot === null ? null : (listed.get(snapshot) ?? null)),
         snapshot,
         offset,
         limit: 1,
@@ -771,6 +773,8 @@ function reading(
       },
       new AbortController().signal,
     );
+    listed.set(window.snapshot, window.across);
+    return window;
   };
   return { page, server, source };
 }
@@ -916,6 +920,7 @@ it("ends a reading before using two headings returned as the same key", async ()
   await expect(
     source.pivot?.(
       {
+        ...blockAcross(null),
         snapshot: null,
         offset: 0,
         limit: 1,

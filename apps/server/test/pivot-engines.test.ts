@@ -32,8 +32,8 @@ import {
   type TableSourceOptions,
   tableSource,
 } from "@novi/viz";
-import { WindowsFixture } from "@novi/viz/fixtures";
-import type { PivotRequest } from "herceg/grid/remote";
+import { blockAcross, WindowsFixture } from "@novi/viz/fixtures";
+import type { PivotRequest, PivotWindow } from "herceg/grid/remote";
 import mysql2 from "mysql2/promise";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -396,10 +396,12 @@ async function reading(
       return answer;
     },
   });
+  const listed = new Map<string, PivotWindow["across"]>();
   const page = async (snapshot: string | null, offset: number, limit: number, asked = pivot) => {
     if (!source.pivot) throw new Error("No pivot");
-    return source.pivot(
+    const window = await source.pivot(
       {
+        ...blockAcross(snapshot === null ? null : (listed.get(snapshot) ?? null)),
         query: { version: 1, source: "answer", pivot: asked },
         schemaVersion: source.schema.version,
         revision: 1,
@@ -409,6 +411,8 @@ async function reading(
       },
       new AbortController().signal,
     );
+    listed.set(window.snapshot, window.across);
+    return window;
   };
   return { source, page, parts };
 }

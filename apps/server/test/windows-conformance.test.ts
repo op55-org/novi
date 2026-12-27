@@ -12,10 +12,12 @@ import {
   type RunEvent,
   runRoutes,
   type StructuredQuery,
+  VIEW_PIVOT_KEYS,
   type ViewWindowAnswer,
 } from "@novi/core";
 import { sqlite } from "@novi/sql";
 import { tableSource } from "@novi/viz";
+import { blockAcross } from "@novi/viz/fixtures";
 import {
   checkGridSource,
   type FixtureValue,
@@ -46,6 +48,7 @@ import { ServerStage } from "./support/stage.ts";
  * | Every step grouping by a time's calendar bucket or a number's bin, or naming the zone or week start that shape them | The database groups a table by its columns' values only; buckets and bins are not read in it yet (architecture, "Large tables"). |
  * | Every `insert` step | A database queried where it is keeps no snapshot: a reading of it is at most its cache lifetime, and a window not yet read reads the rows as they are then (architecture, "Large tables"). |
  * | Pivots by several keys down | Only one grouping down is offered. |
+ * | Pivots of more than 64 keys across | A view keeps no more (`VIEW_PIVOT_KEYS`). |
  */
 
 /** A fixture without the steps left out (above). */
@@ -58,7 +61,9 @@ function applying(fixture: SourceFixture): SourceFixture {
       if (
         "pivot" in query &&
         query.pivot &&
-        (typeof query.pivot.across !== "string" || query.pivot.by.length > 1)
+        (typeof query.pivot.across !== "string" ||
+          query.pivot.by.length > 1 ||
+          (query.pivot.maxKeys ?? 0) > VIEW_PIVOT_KEYS)
       )
         return false;
       if (query.filter !== undefined) return false;
@@ -265,6 +270,7 @@ for (const database of ["PGlite", "PostgreSQL"] as const) {
               },
               schemaVersion: source.schema.version,
               revision: 1,
+              ...blockAcross(snapshot === null ? null : ["A", "B"]),
               snapshot,
               limit: 1,
               offset,
@@ -327,6 +333,7 @@ it.each([true, false])(
       {
         schemaVersion: source.schema.version,
         revision: 1,
+        ...blockAcross(null),
         snapshot: null,
         offset: 0,
         limit: 2,

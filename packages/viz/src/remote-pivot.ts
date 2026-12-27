@@ -330,6 +330,7 @@ export function pivotBlock(
     across,
     acrossCount,
     truncated: acrossCount > across.length,
+    acrossOffset: request.acrossOffset,
     rows: rows.map(
       ({ key, cells, total }): PivotRow => ({
         key: [key],
