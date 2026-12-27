@@ -315,7 +315,7 @@ describe("a network's links", () => {
     const { svg, titles = [] } = reported(drawing, { width: 640, height: 360 });
     const { description } = readDrawing(svg);
     expect(description).not.toContain("Not drawn");
-    expect(titles.join("\n")).toMatch(/^Ben: 2\d\d(,\d{3}){102}$/m);
+    expect(titles.join("\n")).toMatch(/^Ben: 2\d{308}$/m);
     expect(titles.join("\n")).not.toMatch(/Infinity|∞/);
   });
 

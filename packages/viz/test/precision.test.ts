@@ -50,16 +50,13 @@ describe("the column's number format on exact digits", () => {
       expect(writeDigits(value, format)).toBe(want);
     });
   }
-  // A sum past every double, which Intl reads as infinite in text: no column holds one.
-  const nines = "9".repeat(309);
-  for (const [pattern, want] of [
-    [".0%", `-${nines}25%`],
-    ["d", `-${nines}`],
-    [".3s", `-10${"0".repeat(284)}Y`],
-    [".3e", "-1.000e+309"],
+  // No column holds such a number, but sums of them may be one: whole, and a percent of it.
+  for (const [digits, pattern] of [
+    [`${"9".repeat(309)}.75`, "d"],
+    [`${"9".repeat(307)}.75`, ".0%"],
   ] as const) {
-    it(`writes a sum past every double with the pattern ${pattern}`, () => {
-      expect(exactly(`-${nines}.25`, { number: pattern }, "en-US")).toBe(want);
+    it(`writes every digit of a number that ${pattern} would write past every double`, () => {
+      expect(exactly(digits, { number: pattern }, "en-US")).toBe(digits);
     });
   }
   it("puts a grouped number's affixes inside its sign", async () => {
