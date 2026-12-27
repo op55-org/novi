@@ -152,13 +152,42 @@ export const viewGroupValueSchema = textUse(
 );
 export type ViewGroupValue = z.infer<typeof viewGroupValueSchema>;
 
-/** How many values a pivot keeps across, each with up to `VIEW_PIVOT_MEASURES` measures. */
-export const VIEW_PIVOT_KEYS = 64;
+/**
+ * The most columns a pivot has: a key across for each, and one more for a
+ * totals column, times its measures. As many as a pivot made in the page.
+ */
+export const VIEW_PIVOT_COLUMNS = 1024;
+
+/**
+ * How many keys across one window of a pivot reads the cells of, each with
+ * up to `VIEW_PIVOT_MEASURES` measures: a pivot of more is read in blocks
+ * of so many, which bounds the size of a statement.
+ */
+export const VIEW_PIVOT_BLOCK = 64;
 
 /** How many measures a pivot reads under each value across. */
 export const VIEW_PIVOT_MEASURES = 6;
 
-const pivotKeys = z.array(viewGroupValueSchema).max(VIEW_PIVOT_KEYS);
+/** The most rows of a pivot one window names (`cells`). */
+export const VIEW_PIVOT_ROWS = 512;
+
+/**
+ * The most text the keys of one window hold, in UTF-16 units, across and
+ * down each: they travel with every window, and are bound to its statement
+ * once for each measure.
+ */
+export const VIEW_PIVOT_KEY_TEXT = 256 * 1024;
+
+/** Whether the keys of a window hold no more text than one may carry (`VIEW_PIVOT_KEY_TEXT`). */
+export function pivotKeysFit(keys: readonly ViewGroupValue[]): boolean {
+  let length = 0;
+  for (const key of keys) if (typeof key === "string") length += key.length;
+  return length <= VIEW_PIVOT_KEY_TEXT;
+}
+
+/** Why the keys across of a pivot are not read, and what to do. */
+export const PIVOT_KEYS_TOO_LONG =
+  "The headings of this pivot are too long to read from the database. Choose another column across, or filter it.";
 
 /** A pivot orders by a key down, a cell under a value across, or a total over every value across. */
 export const viewPivotSortSchema = z.strictObject({
@@ -171,17 +200,22 @@ export const viewPivotSortSchema = z.strictObject({
 });
 export type ViewPivotSort = z.infer<typeof viewPivotSortSchema>;
 
-/** The keys, measures, totals and order of a pivot. One grouping down for now. */
+/** The keys, measures, totals and order of a pivot. One grouping down for now. Its columns are bounded (`pivotKeysKept`). */
 export const viewPivotSchema = z.strictObject({
   by: z.array(viewGroupingSchema).length(1),
   across: viewGroupingSchema,
   aggregates: z.array(viewAggregateSchema).min(1).max(VIEW_PIVOT_MEASURES),
   totals: z.strictObject({ row: z.boolean(), columns: z.boolean() }),
   acrossOrder: sortDirectionSchema,
-  maxKeys: z.number().int().min(1).max(VIEW_PIVOT_KEYS),
+  maxKeys: z.number().int().min(1).max(VIEW_PIVOT_COLUMNS),
   sort: z.array(viewPivotSortSchema).max(8),
 });
 export type ViewPivot = z.infer<typeof viewPivotSchema>;
+
+/** The most keys across a pivot keeps, within `VIEW_PIVOT_COLUMNS`. */
+export function pivotKeysKept(measures: number, totalColumns: boolean): number {
+  return Math.floor(VIEW_PIVOT_COLUMNS / measures) - (totalColumns ? 1 : 0);
+}
 
 /** A reading holds the same headings and totals in every row order. Places still bind the order. */
 export function pivotShape({ sort: _sort, ...shape }: ViewPivot) {
@@ -217,15 +251,39 @@ const page = {
 };
 
 /**
+ * A block of a pivot's keys across, whose cells a window reads: some that
+ * follow one another in the order the reading listed them (`across`), up to
+ * `VIEW_PIVOT_BLOCK`. `past` is the key before its first, absent for the
+ * first block, and `last` is set where the answer has no key after its last
+ * one. Between them they say which records a block has to account for: the
+ * window counts those whose key is past `past` and up to the block's last,
+ * whatever keys they have.
+ */
+const pivotBlock = {
+  keys: z
+    .array(viewGroupValueSchema)
+    .max(VIEW_PIVOT_BLOCK)
+    .refine(pivotKeysFit, PIVOT_KEYS_TOO_LONG),
+  past: viewGroupValueSchema.optional(),
+  last: z.literal(true).optional(),
+};
+
+/**
  * Which part of a view a run reads.
  *
  * - `rows`: rows of the answer, or of the open group `parent` names (its
  *   groupings' values, outermost first).
  * - `groups`: the groups of the level below `parent` (`[]` for the first).
- * - `across`: the pivot keys kept so far (`keys`), continued in their order.
- * - `pivot`: rows of the pivot, under those same keys.
+ * - `across`: a pivot's keys across, in their order, each with its records
+ *   and, for a totals row, its totals over every row.
+ * - `pivot`: rows of the pivot in their order, with their cells under a
+ *   block of the keys across.
+ * - `cells`: the cells of rows read before (`rows`, their keys down) under
+ *   another block. They come in no order, and a row that is not there is
+ *   left out: nothing tells a row that went from one that never was.
  * - `totals`: the view's totals over every row, for a pivot its counts too.
- *   The keys across for these totals and rows are bound to the reading.
+ *
+ * The keys across a window names are bound to the reading that listed them.
  *
  * A list is read from the top, or from `after` (a place an earlier window
  * of the same reading and list gave), skipping `skip` rows or groups from
@@ -238,10 +296,39 @@ export const viewWindowSchema = z.discriminatedUnion("part", [
     parent: z.array(viewGroupValueSchema).max(VIEW_GROUP_LEVELS),
     ...page,
   }),
-  z.strictObject({ part: z.enum(["across", "pivot"]), keys: pivotKeys, ...page }),
-  z.strictObject({ part: z.literal("totals"), keys: pivotKeys.optional() }),
+  z.strictObject({ part: z.literal("across"), ...page }),
+  z.strictObject({ part: z.literal("pivot"), ...pivotBlock, ...page }),
+  z.strictObject({
+    part: z.literal("cells"),
+    ...pivotBlock,
+    rows: z
+      .array(viewGroupValueSchema)
+      .min(1)
+      .max(VIEW_PIVOT_ROWS)
+      .refine(pivotKeysFit, "These rows are too long to name. Read them from a place instead."),
+  }),
+  z.strictObject({ part: z.literal("totals") }),
 ]);
 export type ViewWindow = z.infer<typeof viewWindowSchema>;
+
+/** A window only a pivot has. Its totals are a view's. */
+export function ofPivot(
+  window: ViewWindow,
+): window is Extract<ViewWindow, { part: "across" | "pivot" | "cells" }> {
+  return window.part === "across" || window.part === "pivot" || window.part === "cells";
+}
+
+/** A window of some of a pivot's cells. */
+export type ViewPivotBlock = Extract<ViewWindow, { part: "pivot" | "cells" }>;
+
+/**
+ * Whether a window counts the records its block has to account for
+ * (`pivotColumns.within`). A block of every key there is accounts for every
+ * record of a row, which its count of the row's records says already.
+ */
+export function pivotCountsWithin({ past, last }: Pick<ViewPivotBlock, "past" | "last">): boolean {
+  return past !== undefined || last !== true;
+}
 
 /**
  * A window's answer, as a client puts it together from the window's
@@ -249,7 +336,7 @@ export type ViewWindow = z.infer<typeof viewWindowSchema>;
  * The result holds the question's columns for `rows`; for `groups`, the
  * level's grouping (under its column's name) then the view's aggregates by
  * name; for `totals`, one row: how many rows (`__rows`), then the totals by
- * name.
+ * name; for a pivot's parts, the columns `pivotColumns` names.
  */
 export const viewWindowAnswerSchema = viewWindowEndSchema.extend({ result: resultSetSchema });
 export type ViewWindowAnswer = z.infer<typeof viewWindowAnswerSchema>;
@@ -259,12 +346,16 @@ export const pivotColumns = {
   key: "__key",
   rows: "__rows",
   across: "__across",
-  /** Records in the answer, and members of this group down. */
+  /** Records in the answer, and members of this group, down or across. */
   records: "__records",
   members: "__members",
+  /** Records of this group past the key before a block and up to its last (`pivotCountsWithin`). */
+  within: "__within",
+  /** Records under any heading of the block in the whole answer, where the statement groups all of it. */
+  shown: "__shown",
   /** Whether the non-missing inputs disagree. */
   several: (key: number, measure: number) => `__s${key}_${measure}`,
-  /** Records under a heading, whatever their measures: this group's, or beside a totals row every one. */
+  /** This group's records under a heading of the block, whatever their measures. */
   count: (key: number) => `__n${key}`,
   cell: (key: number, measure: number) => `__c${key}_${measure}`,
   total: (measure: number) => `__t${measure}`,
@@ -347,6 +438,8 @@ export function viewColumnProblem(view: TableView, columns: readonly QueryColumn
       if (!column) return missing(grouping.column);
       if (!viewSorts(column)) return `“${column.displayName}” cannot group this pivot.`;
     }
+    if (view.pivot.maxKeys > pivotKeysKept(cells.length, totals.columns))
+      return `This pivot has more than ${VIEW_PIVOT_COLUMNS.toLocaleString("en-US")} columns. Show fewer keys across, or fewer values.`;
     const problem = aggregates(cells);
     if (problem) return problem;
     const named = new Set(cells.map((each) => each.name));

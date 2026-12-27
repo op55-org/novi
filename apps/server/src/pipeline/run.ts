@@ -1410,8 +1410,12 @@ async function prepare(context: RunContext): Promise<void> {
   if (spec.rowLimit !== undefined) maxRows = Math.max(1, Math.min(maxRows, spec.rowLimit));
   if (spec.describes && !context.dialect?.nativeColumns.checkValue) maxRows = 1;
   // A window holds what it asks for, within the server's limit; totals are one row.
-  if (window !== undefined)
-    maxRows = window.window.part === "totals" ? 1 : Math.min(limits.maxRows, window.window.limit);
+  if (window !== undefined) {
+    const asked = window.window;
+    const rows =
+      asked.part === "totals" ? 1 : asked.part === "cells" ? asked.rows.length : asked.limit;
+    maxRows = Math.min(limits.maxRows, rows);
+  }
 
   let root: Query = graph.root.resolved === null ? bound.query : prepared(graph.root.resolved);
   // Over one data source a listing runs as it is; over several it is planned (`planCombined`).
@@ -1707,7 +1711,7 @@ function compileWindow(
   checkPivotReading(reading, run);
   const list = listOf(run.view, window, order);
   let place: Place | null = null;
-  if (window.part !== "totals") {
+  if ("after" in window) {
     if (window.after !== null) {
       if (run.token === null) throw expired();
       place = openPlace(services.secrets, reading.id, list, window.after);

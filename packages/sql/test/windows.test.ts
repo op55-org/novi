@@ -336,9 +336,7 @@ forEachEngine(({ engines, it: test }) => {
         };
         const run = pivotWindows(engine, question, pivot);
         const page = { after: null, skip: 0, limit: 6 };
-        expect((await run({ ...page, part: "across", keys: [] })).rows).toEqual(
-          keys.map((key) => [key]),
-        );
+        expect((await run({ ...page, part: "across" })).rows).toEqual(keys.map((key) => [key]));
         const sum = (members: Value[][]) => {
           const values = members.flatMap((row) => (typeof row[2] === "number" ? [row[2]] : []));
           return values.length ? values.reduce((total, n) => total + n, 0) : null;
@@ -365,14 +363,7 @@ forEachEngine(({ engines, it: test }) => {
         pivot.totals = { row: true, columns: true };
         const kept = keys.slice(0, 2);
         pivot.maxKeys = 2;
-        // The records under each heading, those without an amount too, then its sum.
-        const under = kept.flatMap((key) => {
-          const members = rows.filter((row) => row[1] === key);
-          return [members.length, sum(members)];
-        });
-        expect((await run({ part: "totals", keys: kept })).rows).toEqual([
-          [3, 6, ...under, sum(rows)],
-        ]);
+        expect((await run({ part: "totals" })).rows).toEqual([[3, 6, sum(rows)]]);
         pivot.sort = [{ by: { kind: "cell", name: "amount", across: "a" }, direction: "desc" }];
         const sorted = [false, true, null]
           .map((flag) => {
@@ -416,9 +407,107 @@ forEachEngine(({ engines, it: test }) => {
               matching.length,
             ]);
           }
-          expect((await run({ part: "totals", keys: flags })).rows[0]?.slice(0, 2), column).toEqual(
-            [distinct.length, flags.length],
+          expect((await run({ part: "totals" })).rows[0]?.slice(0, 2), column).toEqual([
+            distinct.length,
+            flags.length,
+          ]);
+        }
+      }
+    });
+
+    test("reads the cells of rows by their keys under a later block, with the records its keys account for", async () => {
+      for (const engine of engines) {
+        const question = structured(questionOf(engine, windowed(engine)));
+        const rows = await rowsOf(engine, question);
+        const at = { grp: 1, x: 2, big: 3, time: 4, day: 6, flag: 7 } as const;
+        const ids = (members: Value[][]) =>
+          members.length ? members.reduce((sum, row) => sum + Number(row[0]), 0) : null;
+        for (const [i, [down, across]] of (
+          [
+            ["flag", "grp"],
+            ["grp", "big"],
+            ["big", "time"],
+            ["time", "day"],
+            ["day", "x"],
+            ["x", "grp"],
+          ] as const
+        ).entries()) {
+          const acrossOrder = i % 2 ? "desc" : "asc";
+          const pivot: NonNullable<TableView["pivot"]> = {
+            by: [{ kind: "value", column: down }],
+            across: { kind: "value", column: across },
+            maxKeys: 64,
+            acrossOrder,
+            sort: [],
+            totals: { row: true, columns: true },
+            aggregates: [{ name: "n", of: { kind: "column", column: "id", function: "sum" } }],
+          };
+          const run = pivotWindows(engine, question, pivot, true);
+          const label = `${engine.name}: ${down} by ${across}, ${acrossOrder}`;
+          const under = (key: Value) => rows.filter((row) => (row[at[across]] ?? null) === key);
+          // Each key with its records and its total, in one statement of its own.
+          const list = await run({ part: "across", after: null, skip: 0, limit: 64 });
+          const keys = list.rows.map((row) => row[0] ?? null);
+          expect(new Set(keys), label).toEqual(new Set(rows.map((row) => row[at[across]] ?? null)));
+          expect(keys.at(-1), label).toBe(keys.includes(null) ? null : keys.at(-1));
+          expect(list.names, label).toEqual(["__key", "__members", "__t0"]);
+          expect(list.rows, label).toEqual(
+            keys.map((key) => [key, under(key).length, ids(under(key))]),
           );
+          // Three rows, the missing one too where there is one, under each two keys: and as if the
+          // second of a block were not listed, whose records the block still has to account for.
+          const downs = [...new Set(rows.map((row) => row[at[down]] ?? null))];
+          const named = [
+            ...downs.filter((key) => key !== null).slice(0, 2),
+            ...downs.filter((key) => key === null),
+          ];
+          for (let from = 0; from < keys.length; from += 3) {
+            const span = keys.slice(from, from + 3);
+            const block = span.filter((_, i) => i !== 1);
+            const last = from + 3 >= keys.length;
+            const read = await run({
+              part: "cells",
+              rows: named,
+              keys: block,
+              ...(from > 0 ? { past: keys[from - 1] } : {}),
+              ...(last ? { last } : {}),
+            });
+            const counted = from > 0 || !last;
+            expect(read.names, label).toEqual([
+              "__key",
+              "__members",
+              ...(counted ? ["__within"] : []),
+              ...block.flatMap((_, i) => [`__n${i}`, `__c${i}_0`]),
+              "__t0",
+            ]);
+            const cells = named.map((key) => {
+              const own = rows.filter((row) => (row[at[down]] ?? null) === key);
+              const of = (key_: Value) => own.filter((row) => (row[at[across]] ?? null) === key_);
+              return [
+                key,
+                own.length,
+                ...(counted ? [span.flatMap(of).length] : []),
+                ...block.flatMap((each) => [of(each).length, ids(of(each))]),
+                ids(own),
+              ];
+            });
+            // They come in no order.
+            expect(new Map(read.rows.map((row) => [row[0], row])), label).toEqual(
+              new Map(cells.map((row) => [row[0], row])),
+            );
+            const page = await run({
+              part: "pivot",
+              after: null,
+              skip: 0,
+              limit: 1,
+              keys: block,
+              ...(from > 0 ? { past: keys[from - 1] } : {}),
+              ...(last ? { last } : {}),
+            });
+            expect(page.rows[0]?.[page.names.indexOf("__shown")], label).toBe(
+              block.flatMap(under).length,
+            );
+          }
         }
       }
     });

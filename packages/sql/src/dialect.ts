@@ -893,10 +893,10 @@ export interface Dialect extends RenderTarget {
    */
   quotient?: ((dividend: Sql, divisor: Sql) => Sql) | undefined;
   /**
-   * How the engine counts a step's rows as a whole number of 64 bits,
-   * where its `COUNT(*)` is narrower and fails past what it holds.
+   * The engine's count that gives a whole number of 64 bits, by name, where
+   * its `COUNT` is narrower and fails past what it holds.
    */
-  countRows?: Sql | undefined;
+  count64?: string | undefined;
   /** Whole-number division of whole numbers, rounding toward zero. */
   intDivide(dividend: Sql, divisor: Sql): Sql;
   /**

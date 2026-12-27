@@ -1734,7 +1734,7 @@ covers. What most often needs care:
   `numberOverflow`. `packages/sql/test/cost.test.ts` holds the plans and
   the size of the statements, and `doubles.test.ts` and `numbers.test.ts` to IEEE 754.
 - **Another shape of a select** (`truth`, `window`, `applies`,
-  `orderByInputs: "always"`, `countRows`, `textConstant`,
+  `orderByInputs: "always"`, `count64`, `textConstant`,
   `nativeColumns.plainSubqueries`): most engines need none. T-SQL needs
   them all, and [the compiler](architecture.md#the-compiler) says what
   each changes. Mark a writer's own predicates (`condition: true`) if

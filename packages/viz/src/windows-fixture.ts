@@ -1,7 +1,11 @@
 import {
   NoviError,
+  ofPivot,
+  PIVOT_KEYS_TOO_LONG,
   pivotColumns,
+  pivotCountsWithin,
   pivotGroupsAll,
+  pivotKeysFit,
   pivotShape,
   RESULT_VERSION,
   type ResultColumn,
@@ -9,10 +13,11 @@ import {
   TABLE_VIEW_VERSION,
   type TableView,
   tableViewSchema,
-  VIEW_PIVOT_KEYS,
+  VIEW_PIVOT_BLOCK,
   type ViewAggregate,
   type ViewGroupValue,
   type ViewWindowAnswer,
+  valueAt,
   viewColumnProblem,
   viewWindowSchema,
 } from "@novi/core";
@@ -85,8 +90,8 @@ export function blockAcross(
 ): Pick<PivotRequest, "acrossOffset" | "acrossLimit" | "acrossKeys"> {
   return {
     acrossOffset,
-    acrossLimit: VIEW_PIVOT_KEYS,
-    acrossKeys: across && across.slice(acrossOffset, acrossOffset + VIEW_PIVOT_KEYS),
+    acrossLimit: VIEW_PIVOT_BLOCK,
+    acrossKeys: across?.slice(acrossOffset, acrossOffset + VIEW_PIVOT_BLOCK) ?? null,
   };
 }
 
@@ -106,7 +111,8 @@ export class WindowsFixture {
   estimate: number | null;
   cells: number | undefined;
   #readings = new Map<string, { expired: boolean; startedAt: string; target: string }>();
-  #pivots = new Map<string, string>();
+  /** The keys across each reading gave out, and where their list goes on from, as the server seals them. */
+  #pivots = new Map<string, { shape: string; keys: Value[]; next: string | null; more: boolean }>();
   #made = 0;
   #holds: Hold[] = [];
 
@@ -166,7 +172,7 @@ export class WindowsFixture {
       estimate: this.estimate,
       maxSkip: this.maxSkip,
     };
-    if ("keys" in window || ask.view.pivot)
+    if (ofPivot(window) || ask.view.pivot)
       return this.#pivot(ask, target, readingId, { token, ...end });
     if (window.part === "totals") {
       this.asked.push({ ...ask, readingId, placeAt: 0 });
@@ -248,7 +254,7 @@ export class WindowsFixture {
     };
   }
 
-  /** A pivot's three reads, over the fixture's whole answer under the same filters. */
+  /** A pivot's reads, over the fixture's whole answer under the same filters. */
   #pivot(
     ask: WindowAsk,
     target: FixtureTarget,
@@ -264,34 +270,42 @@ export class WindowsFixture {
       );
     if (
       !pivot ||
-      !("keys" in window) ||
-      !window.keys ||
-      window.keys.length > pivot.maxKeys ||
+      "parent" in window ||
       !tableViewSchema.safeParse(view).success ||
       !viewWindowSchema.safeParse(window).success
     )
       throw bad();
-    if (
-      window.part === "across" &&
-      (window.skip !== 0 || window.limit + window.keys.length !== pivot.maxKeys)
-    )
-      throw bad();
     const problem = viewColumnProblem(view, this.columns);
     if (problem !== null) throw new NoviError("invalid-request", problem);
-    const keys = window.keys;
     const down = pivot.by[0]?.column ?? "";
     const across = pivot.across.column;
     const columns = new Map(this.columns.map((c) => [c.name, c]));
     const held = this.#pivots.get(readingId);
-    const signature = JSON.stringify([
-      pivotShape(pivot),
-      keys,
-      window.part === "across" ? window.after : null,
-      window.part === "across",
-    ]);
-    if (ask.reading === null) {
-      if (window.part !== "across" || window.after !== null || keys.length) throw bad();
-    } else if (held !== signature) throw bad();
+    const shape = JSON.stringify(pivotShape(pivot));
+    const block = window.part === "pivot" || window.part === "cells" ? window : null;
+    const keys = block?.keys ?? [];
+    if (window.part === "across") {
+      if (window.skip !== 0 || window.limit !== pivot.maxKeys - (held?.keys.length ?? 0))
+        throw bad();
+      if (held ? held.next !== window.after || window.after === null : window.after !== null)
+        throw bad();
+    } else if (held?.next !== null) throw bad();
+    if (held && held.shape !== shape) throw bad();
+    if (block && held) {
+      // The block is one the reading gave out, after the key before it, and the last where it says so.
+      const starts = Array.from(
+        { length: Math.max(1, Math.ceil(held.keys.length / VIEW_PIVOT_BLOCK)) },
+        (_, i) => i * VIEW_PIVOT_BLOCK,
+      );
+      const same = (from: number) =>
+        JSON.stringify([
+          held.keys.slice(from, from + VIEW_PIVOT_BLOCK),
+          from > 0 ? [held.keys[from - 1]] : [],
+          from + VIEW_PIVOT_BLOCK >= held.keys.length && !held.more,
+        ]) ===
+        JSON.stringify([keys, block.past === undefined ? [] : [block.past], block.last === true]);
+      if (!starts.some(same)) throw bad();
+    }
     const rows = this.rows.filter(target.keeps);
     const grouped = new Map<Value, FixtureRow[]>();
     for (const row of rows) {
@@ -314,11 +328,12 @@ export class WindowsFixture {
     if (!keyColumn) throw bad();
     const list = JSON.stringify([readingId, pivot, window.part]);
     const place = (at: number) => JSON.stringify([at, list]);
-    const placeAt = summary || !window.after ? 0 : Number(JSON.parse(window.after)[0]);
-    if (!summary && window.after && place(placeAt) !== window.after) throw bad();
-    if (!summary && window.skip > this.maxSkip) throw bad();
-    const spread = heading || (summary && !pivot.totals.row) ? 0 : keys.length;
-    if (spread * pivot.aggregates.length > (this.cells ?? Number.POSITIVE_INFINITY)) {
+    const after = "after" in window ? window.after : null;
+    const skip = "skip" in window ? window.skip : 0;
+    const placeAt = after === null ? 0 : Number(JSON.parse(after)[0]);
+    if (after !== null && place(placeAt) !== after) throw bad();
+    if (skip > this.maxSkip) throw bad();
+    if (keys.length * pivot.aggregates.length > (this.cells ?? Number.POSITIVE_INFINITY)) {
       const message =
         "This pivot is too large for the database. Choose fewer values or filter the column across to show fewer headings.";
       throw new NoviError("invalid-query", message, {
@@ -329,9 +344,14 @@ export class WindowsFixture {
       });
     }
     this.asked.push({ ...ask, readingId, placeAt });
-    const start = placeAt + (summary ? 0 : window.skip);
-    const limit = summary ? 1 : Math.min(window.limit, this.cut ?? window.limit);
-    const whole = window.part === "pivot" && pivotGroupsAll(pivot, window.after !== null);
+    const start = placeAt + skip;
+    // A number is the same whichever way an answer carried it.
+    const sameKey = (key: Value) =>
+      NUMBER_TYPES.has(columns.get(down)?.baseType ?? "") ? (digitsOf(key) ?? key) : key;
+    const named = window.part === "cells" ? new Set(window.rows.map(sameKey)) : null;
+    const asked = "limit" in window ? window.limit : (named?.size ?? 1);
+    const limit = Math.min(asked, this.cut ?? asked);
+    const whole = window.part === "pivot" && pivotGroupsAll(pivot, after !== null);
     const names: ResultColumn[] = summary
       ? [
           this.#number(pivotColumns.rows),
@@ -339,12 +359,17 @@ export class WindowsFixture {
           this.#number(pivotColumns.records),
         ]
       : [{ ...keyColumn, name: pivotColumns.key }];
-    if (window.part === "pivot") names.push(this.#number(pivotColumns.members));
+    if (!summary) names.push(this.#number(pivotColumns.members));
     if (whole) names.push(this.#number(pivotColumns.rows), this.#number(pivotColumns.records));
-    const indexes =
-      heading || (summary && !pivot.totals.row)
-        ? []
-        : [...keys.keys(), ...(pivot.totals.columns ? [-1] : [])];
+    const counts = whole && block !== null && keys.length > 0;
+    if (counts) names.push(this.#number(pivotColumns.shown));
+    // Yes and no have no order the server compares them by.
+    const accounts =
+      block !== null && pivotCountsWithin(block) && columns.get(across)?.baseType !== "boolean";
+    if (accounts) names.push(this.#number(pivotColumns.within));
+    const { row: totalsRow, columns: totalColumns } = pivot.totals;
+    const totalled = summary ? totalsRow && totalColumns : heading ? totalsRow : totalColumns;
+    const indexes = [...keys.keys(), ...(totalled ? [-1] : [])];
     for (const i of indexes) {
       if (i >= 0) names.push(this.#number(pivotColumns.count(i)));
       for (const [j, each] of pivot.aggregates.entries()) {
@@ -391,9 +416,16 @@ export class WindowsFixture {
         }
         return compare(a, b, "asc", columns.get(down));
       });
+    const end = keys.at(-1);
+    const order = (a: Value, b: Value) => compare(a, b, pivot.acrossOrder, columns.get(across));
+    const within = (value: Value) =>
+      (block?.past === undefined || order(value, block.past) > 0) &&
+      (block?.last === true || end === undefined || order(value, end) <= 0);
     const draw = (key: Value, groupRows: FixtureRow[]) => [
       ...(summary ? [grouped.size, labels.length, rows.length] : [key, groupRows.length]),
       ...(whole ? [grouped.size, rows.length] : []),
+      ...(counts ? [keys.reduce<number>((sum, key) => sum + cells(rows, key).length, 0)] : []),
+      ...(accounts ? [groupRows.filter((row) => within(row[across] ?? null)).length] : []),
       ...indexes.flatMap((i) => {
         const group = members(groupRows, i);
         return [
@@ -407,22 +439,31 @@ export class WindowsFixture {
         ];
       }),
     ];
-    const kept = summary
-      ? [draw(null, rows)]
+    const listed: [Value, FixtureRow[]][] = summary
+      ? [[null, rows]]
       : heading
-        ? labels.slice(start, start + limit).map((key) => [key])
-        : sorted()
-            .slice(start, start + limit)
-            .map(([key, group]) => draw(key, group));
-    const more = !summary && start + limit < (heading ? labels.length : grouped.size);
+        ? labels.map((key) => [key, cells(rows, key)])
+        : named
+          ? [...grouped].filter(([key]) => named.has(sameKey(key)))
+          : sorted();
+    const kept = listed.slice(start, start + limit).map(([key, group]) => draw(key, group));
+    const more = start + limit < listed.length;
     // The last heading within the bound has no place after it, even where more are left out.
-    const full = heading && keys.length + kept.length === pivot.maxKeys;
+    const count = (held?.keys.length ?? 0) + (heading ? kept.length : 0);
+    const full = named !== null || (heading && count === pivot.maxKeys);
     const next = more && !full ? place(start + limit) : null;
+    const result = this.#result(names, kept, more);
     if (heading) {
-      const read = [...keys, ...kept.map((row) => row[0])];
-      this.#pivots.set(readingId, JSON.stringify([pivotShape(pivot), read, next, next !== null]));
+      // As the answer carries them, which is how they come back.
+      const read = [...(held?.keys ?? []), ...kept.map((_, i) => valueAt(result.data[0] ?? [], i))];
+      for (let from = 0; from < read.length; from += VIEW_PIVOT_BLOCK)
+        if (!pivotKeysFit(read.slice(from, from + VIEW_PIVOT_BLOCK)))
+          throw new NoviError("invalid-query", PIVOT_KEYS_TOO_LONG, {
+            details: { reading: "too-large" },
+          });
+      this.#pivots.set(readingId, { shape, keys: read, next, more });
     }
-    return { reading, result: this.#result(names, kept, more), next, more };
+    return { reading, result, next, more };
   }
 
   #open(token: string | null, target: string): string {

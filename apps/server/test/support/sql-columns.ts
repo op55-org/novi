@@ -359,15 +359,15 @@ async function pivotFor(id: string, view = pivot) {
       params: { id },
       body: { revision, view, window, reading },
     });
-  const first = await part({ part: "across", keys: [], limit: 8, skip: 0, after: null }, null);
+  const first = await part({ part: "across", limit: 8, skip: 0, after: null }, null);
   const token = first.find((e) => e.type === "window")?.reading.token;
   const answer = result(first);
   if (!token || !answer) throw Error(JSON.stringify(failure(first)));
   const keys = resultRows(answer).map((row) => row[pivotColumns.key] ?? null);
   expect(keys.map(Number)).toEqual(rid);
   return {
-    rows: () => part({ part: "pivot", keys, after: null, limit: 8, skip: 0 }, token),
-    totals: () => part({ part: "totals", keys }, token),
+    rows: () => part({ part: "pivot", keys, last: true, after: null, limit: 8, skip: 0 }, token),
+    totals: () => part({ part: "totals" }, token),
   };
 }
 

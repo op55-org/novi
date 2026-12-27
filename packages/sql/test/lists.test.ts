@@ -101,6 +101,11 @@ forEachEngine(({ engines, it }) => {
       ids: [1, 2],
     },
     {
+      name: "one identifier past 2^53, the only choice",
+      filter: call("in", [col("w"), exact("9007199254740993")]),
+      ids: [1],
+    },
+    {
       name: "one identifier past 2^53 beside the double that rounds it",
       filter: call("in", [col("w"), exact("9007199254740995"), exact("9007199254740992")]),
       ids: [2],

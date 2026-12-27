@@ -172,7 +172,10 @@ const notEqual: FunctionWriter = (context) => {
 
 /**
  * Constants bound as one list, where the dialect takes a list as one value
- * (`Dialect.bindList`); undefined to bind each as its own.
+ * (`Dialect.bindList`); undefined to bind each as its own, as the only one
+ * of a list is. But for exact digits: an engine that takes a list as one
+ * value reads the choices in the column's type there, and between
+ * parentheses in their own, which it can refuse beside the column's.
  */
 function boundList(
   context: CallContext,
@@ -180,7 +183,7 @@ function boundList(
   subject: ListSubject,
 ): Sql | { refused: string } | undefined {
   const bind = context.dialect.bindList;
-  if (bind === undefined || choices.length < 2) return undefined;
+  if (bind === undefined || (choices.length < 2 && choices[0]?.kind !== "exact")) return undefined;
   return bind(choices, subject);
 }
 

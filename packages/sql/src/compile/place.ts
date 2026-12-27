@@ -131,8 +131,8 @@ export function viewEngine(dialect: Dialect): ViewEngine {
 /** The writer of a place function, or undefined for any other function. */
 export function placeWriter(fn: FunctionDef): FunctionWriter | undefined {
   if (fn.name === PIVOT_COUNT)
-    return ({ call, dialect }) => {
-      const rows = dialect.countRows ?? raw("COUNT(*)");
+    return ({ args: [value], call, dialect }) => {
+      const rows = sql`${raw(dialect.count64 ?? "COUNT")}(${value?.sql ?? raw("*")})`;
       return {
         sql:
           call.options.of === "records"

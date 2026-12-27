@@ -199,9 +199,16 @@ it("pivots exact decimal keys and only values through sealed SQL windows", async
     if (!result || !end) throw new Error(JSON.stringify(events));
     return { rows: resultRows(result.result), end };
   };
-  const axis = { part: "across" as const, after: null, keys: [], limit: 8, skip: 0 };
+  const axis = { part: "across" as const, after: null, limit: 8, skip: 0 };
   const first = await window(axis, null);
-  const page = { part: "pivot" as const, keys: [0, 1], limit: 1, skip: 0, after: null };
+  const page = {
+    part: "pivot" as const,
+    keys: [0, 1],
+    last: true as const,
+    limit: 1,
+    skip: 0,
+    after: null,
+  };
   let answer = await window(page, first.end.reading.token);
   expect(answer.rows[0]).toMatchObject({ __key: 2, __c0_0: b, __c0_1: -62167219200000 });
   const rows = [...answer.rows];

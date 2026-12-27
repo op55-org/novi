@@ -337,12 +337,10 @@ forEachEngine(({ engines, descriptor, it: test }) => {
             totals: { row: false, columns: false },
           });
           const page = { after: null, skip: 0, limit: 64 };
-          const keys = (await run({ ...page, part: "across", keys: [] })).rows.map(
-            (row) => row[0] ?? null,
-          );
+          const keys = (await run({ ...page, part: "across" })).rows.map((row) => row[0] ?? null);
           expect(new Set(keys), type).toEqual(new Set(rows.map((row) => row[1])));
           expect(keys.length, type).toBe(new Set(keys).size);
-          const counts = (await run({ part: "totals", keys })).rows;
+          const counts = (await run({ part: "totals" })).rows;
           expect(counts, type).toEqual([[3, keys.length]]);
           const body = (await run({ ...page, part: "pivot", keys })).rows;
           const expected = [1, 2, 3].map((n) => [

@@ -1968,7 +1968,7 @@ T-SQL is the one that needs all of these:
 | `ORDER BY` reads an output's name only where it stands alone, and takes no key twice | `orderByInputs: "always"` | A step that sorts does so in a select of its own, by names |
 | A subquery takes neither a `WITH` nor an order without a limit | `nativeColumns.plainSubqueries` | A SQL question's `WITH` is moved to the head of the statement, and its order ends in `OFFSET 0 ROWS` (`native/derived.ts`). Two such questions that name a part alike are refused |
 | Text is compared under the database's collation where a parameter stands alone | `textConstant` | Each text of a question built from parts carries the collation text is read under; a tag's value in a hand-written question stays bare |
-| `COUNT(*)` is a number of 32 bits, and fails past it | `countRows` | `COUNT_BIG(*)` |
+| `COUNT(*)` is a number of 32 bits, and fails past it | `count64` | `COUNT_BIG` |
 
 **How the SQL compiler keeps the time rules.** A time the compiler
 computes carries a marker of what kind of reading it is (`Compiled.reading`
@@ -5169,9 +5169,16 @@ for totals, times its measures, and Herceg's grid takes 1,024 of them
 plain table of the answer's columns, with a first notice that says why
 and what to choose less of. That is so of a whole answer and of the first
 rows of one cut short, wherever they are drawn: a card, Expand, the
-question page, a public link, a mailed report. A pivot that reads on
-draws at most 64 headings, so it reads on all the same: `Drawn.drawing`
-is the table of the rows held, and `Drawn.readingDrawing` the pivot.
+question page, a public link, a mailed report. A pivot that reads on has
+as many columns at most (`pivotKeysKept`), and past them leaves keys
+across out and says how many, so it reads on all the same:
+`Drawn.drawing` is the table of the rows held, and `Drawn.readingDrawing`
+the pivot. Its totals are of every key, listed or not.
+
+It lists every key it keeps from the start, and reads their cells in
+blocks of 64 (`VIEW_PIVOT_BLOCK`) as a person scrolls to them: a year by
+day is there whole. A cell not read yet shows "…". One that could not be
+read says "Unread", and the rest of the pivot stays.
 
 The remote grid (`ReadingPivotModel`, `createRemotePivotGrid`)
 shows keys in database order, with missing last, instead of first
@@ -5188,11 +5195,12 @@ measure’s missing text, and a combination no record has is empty. The
 grid says how many keys across are shown when it leaves any out and,
 with total columns, that totals include them all.
 
-The grid takes an aggregate's exact digits for every value of an answer
-or for none, where the database sends them a column at a time. So once
-one amount of a measure needs digits, every amount of it carries them.
-The totals repeat in every window: where a later page is the first to need
-digits, the reading ends once and the next has them from the start.
+A value goes with its exact digits where the database sent digits, and
+without where it sent a double: the grid takes them a value at a time and
+writes either as the number it is. The totals repeat in every window, and
+the grid refuses one that says them otherwise, so a window repeats them as
+they were first read, digits or none. A later page or block can be the
+first to need digits, and the reading goes on.
 
 The page keeps the pivot's sort with its axes and measures as it keeps
 a table's view. A heading sorts the groups in the database. A row label
@@ -5218,7 +5226,7 @@ The contract is `core`'s `view.ts` and `reading.ts`.
 | Part | Holds |
 | --- | --- |
 | View (`TableView`, `version` 1) | `sort`: columns of the result, each ascending or descending, missing values last. `groups`: levels (`by`), each a grouping with a kind (`value`, a column's values as shown; a time's `bucket` and a number's `bin` are to come, in the words of `time.ts` and `bins.ts`), aggregates by name, and the groups' order. `totals`: aggregates by name. A `pivot` has its own groupings, aggregates (including `only`), totals, sort and column bound. An aggregate is how many rows, or `count`, `sum`, `avg`, `min`, or `max` of a column; an aggregation of the question's own by its name (an average, a distinct count, recomputed from the rows it was made of) is to come. |
-| Window (`ViewWindow`) | `rows` or `groups`, of the whole answer or of an open group (`parent`, its groupings' values), from the top or `after` a place the server gave, skipping `skip`, at most `limit` (10,000, and the run's own limits); or `totals`. A pivot reads `across`, `totals` and `pivot`, carrying the ordered keys across. |
+| Window (`ViewWindow`) | `rows` or `groups`, of the whole answer or of an open group (`parent`, its groupings' values), from the top or `after` a place the server gave, skipping `skip`, at most `limit` (10,000, and the run's own limits); or `totals`. A pivot reads `across`, `totals`, `pivot` and `cells`, the last two under a block of its keys across ([A pivot's statements](#large-tables)). |
 | Reading (`ViewReading`) | The windows of one answer, read one after another: a token the server seals, when the reading began, when a synced source's copy was taken, the engine's estimate of the rows, and the most rows a window may skip past a place (`maxSkip`, the server's `NOVI_TABLE_MAX_SKIP_ROWS`). |
 | Answer | The window's rows as a result set (for groups, the grouping and the aggregates; for totals, one row), then where it leaves its list (`ViewWindowEnd`): whether more follow (`more`), the place the next window starts after (`next`), why the list cannot be read on past it (`stop`), and for groups each group's rows and how many rows or groups opening it lists. |
 
@@ -5506,29 +5514,30 @@ asks for Refresh.
 
 | Part | What must hold |
 | --- | --- |
-| Totals row | Each heading has a record at least. The records under the headings are at most the answer's, less one for each heading left out, and exactly the answer's where none is. |
-| Every page | The groups end where counted and none lies beyond. In each group the records under the headings are at most its own, and exactly its own where every heading is shown. The page's records, and one for each group not on it, are at most the answer's. Under each heading the page has no more records than the totals counted there. |
-| A page whose statement groups the whole answer | Its counts of groups and records are the opening's. |
+| The opening | The headings come from one statement with their records and, for a totals row, their totals. How many rows, keys and records there are, and the grand total, come from a second. As many headings are left out as the count of keys says, and the headings' records add up to the answer's, less one at least for each of those. Where every heading is shown, column totals of whole numbers and decimals add up to the grand total. |
+| Every page | The groups end where counted and none lies beyond. The page's records, and one for each group not on it, are at most the answer's. Under each heading the page has no more records than the opening counted there. |
+| A page whose statement groups the whole answer | Its counts of groups and records are the opening's, and the records under the headings of its block are as many as the opening counted there. |
+| Every block of keys across | In each row, the records under the block's headings are all of those whose key is past the heading before the block and up to its last (`pivotColumns.within`), counted by the same statement. Past the last heading of all nothing is left out, or the block ends there. |
+| A block beside another | The rows are those first read, each with as many records. Totals of whole numbers and decimals are what they were. |
 
-The headings and the totals come from two statements, and a heading can
-come, go, or be replaced between them. How much of that is found depends
-on what the opening counts.
+No statement holds every heading, and none has to: a heading that came,
+went, or was replaced is in the span of one block, whose own count does not
+add up. So it is found on the rows that hold its records as soon as they
+are read under that block, whether or not the pivot has totals or leaves
+headings out, and by the first page where it is in the first block.
 
-| The pivot | At the opening | On a page |
-| --- | --- | --- |
-| A totals row, every heading shown | A heading that came, went, or was replaced | |
-| A totals row, headings left out | A shown heading that went or was replaced | Nothing of the headings left out |
-| No totals row, every heading shown | A change in how many headings there are. One replaced by another opens under the old name. | A record of a heading not shown, which ends the reading |
-| No totals row, headings left out | A change to 64 headings or fewer | Nothing: a heading that went stays, its column empty, and a record of a new one counts as one of a heading left out |
+What the counts leave room for is not found:
 
-A continuation narrowed by the key down carries no counts of the whole
-answer, and is held by the room the others leave.
+- A double that changed under the same keys, since doubles added up again
+  need not come out the same, or any measure of a pivot without a totals
+  column.
+- A record added while the groups off the page may still have fewer than
+  they had, or one added to a row as another goes.
+- A group moved in the sort between two windows.
+- A heading of a later block that went, until a row that held its records
+  is read there. Its column total is what it was.
 
-What the counts leave room for is not found: a measure changed under the
-same keys, a record added while the groups off the page may still have
-fewer than they had, one added as another goes, or a group moved in the
-sort between two windows. Novi holds no transaction or grouped copy
-across live windows.
+Novi holds no transaction or grouped copy across live windows.
 
 A key the database groups by and does not find again (a `real` of
 PostgreSQL's, sent as its shortest digits) has no records under its
@@ -5548,14 +5557,18 @@ larger than its engine takes, such as ClickHouse's 128 KiB
 refuses it before it is sent, for a reason of its own (`details.reading`
 is `too-large`), since asking again is refused again. On that reason
 alone (`ReadingTooLarge`) the page draws the bounded pivot from the
-answer's rows, and says their limit and what to choose less of. The
-refusal belongs to the answer it was given for: neither the card nor
-Expand asks again of that one, and the next, which can have fewer
-headings, is asked for once in its turn. A sort a person chose that was
-in the refused statement is not kept, so the next answer is read on
-without it. A pivot of more values than a view takes
-(`VIEW_PIVOT_MEASURES`) is bounded before it asks. Access refused and a
-reading that expired never bring back rows the page holds.
+answer's rows, and says their limit and what to choose less of. A block
+past the first that is too large is refused alone, in the same words,
+and the cells read stay. Headings that hold more text than a window may
+carry (`VIEW_PIVOT_KEY_TEXT`, 262,144 characters to a block) are refused
+for the same reason as they are listed. The refusal belongs to the
+answer it was given for: neither the card nor Expand asks again of that
+one, and the next, which can have fewer headings, is asked for once in
+its turn. A sort a person chose that was in the refused statement is not
+kept, so the next answer is read on without it. A pivot of more values
+than a view takes (`VIEW_PIVOT_MEASURES`) is bounded before it asks.
+Access refused and a reading that expired never bring back rows the page
+holds.
 
 Why a reading ended is decided before anything else about its window,
 as soon as the window is authorized (`openWindowReading`): its source's
@@ -5717,7 +5730,7 @@ drill and the server to the rows they select.
 
 A view can describe a pivot in place of the table's groups, sort and
 totals. It names one grouping down, one across, up to six aggregates and
-the totals to show, the order and bound across (up to 64 values), and
+the totals to show, the order and bound across (up to 1,024 columns), and
 an order by keys down, cells at specific keys across, or totals. Version
 1 remains unambiguous. A reader without this option rejects the extra
 field in the strict view, and a view without it keeps its meaning.
@@ -5730,18 +5743,35 @@ statement when the server reports one. A wait stays visible until
 every window waiting either gets its turn or ends. A restarted engine
 gives the server's message and Retry, as for other failed queries.
 
-- `across` groups by the across key and takes the first keys in order.
-  Missing is a key of its own on either axis and sorts last.
-- `totals` counts records and distinct keys on each axis, including missing. For a
-  totals row it counts the records and computes the measures for each key
-  across. The grand total includes every key, even those past the bound.
+- `across` groups by the across key and takes the first keys in order,
+  each with its records and, for a totals row, its measures over every
+  row. Missing is a key of its own on either axis and sorts last.
+- `totals` counts records and distinct keys on each axis, including
+  missing, and with both totals computes the grand total, which includes
+  every key, even those past the bound. Neither of the two grows with the
+  number of keys.
 - `pivot` counts the records of each group down and those under each
-  heading, and aggregates the values matching each bound key. The row
-  total includes every record in the group. Where the statement groups
-  the whole input, it also counts all groups and sums their counts with
-  window functions before selecting the page. A place on the key down
-  can narrow the input, so a continuation in that order omits both
-  whole counts.
+  heading of a block, and aggregates the values matching each bound key.
+  The row total includes every record in the group. Where the statement
+  groups the whole input, it also counts all groups and sums their
+  counts, and the counts under the block's headings, with window
+  functions before selecting the page. A place on the key down can
+  narrow the input, so a continuation in that order omits these whole
+  counts.
+- `cells` is the same of rows read before, named by their keys down (512
+  at most, `VIEW_PIVOT_ROWS`), under another block. It groups those rows
+  alone and orders nothing.
+
+So a pivot opens in three statements, however many keys it has, and a
+block of its cells is one more. Rows are put in order once: the first block
+read of them (`pivot`) settles which they are, their order and their
+totals, and every other block (`cells`) is of those. An order by a cell or
+a total is the dear part, and doubles a database adds up again can end in
+another digit, which would move a row or change a total between two blocks.
+Rows are read from their place again, in full, where they cannot be named:
+a key down that is a double, which a database need not find by the number
+it gave, more text than a request carries, or more values than the engine
+binds.
 
 The inputs are the values of the answer. Text groups by its exact bytes,
 times by epoch millisecond, exact decimals by value before projecting
@@ -5770,23 +5800,36 @@ A statement past an engine's size or number of parameters is refused in
 words of the pivot, whichever part it reads: the compiler is told what the
 statement is for (`CompileOptions.reads`).
 
-The server seals the axes, measures, totals options, heading order,
-bound and exact ordered keys into the reading. If a limit cuts the list
-before the bound it also seals the place to continue from. A row sort
+A window carries the keys of its block, 64 at most, the key before them,
+and whether any follows. They are what someone sent, so they are bound
+as values, read under the same access and policies as the first window,
+and checked before anything is asked of the source: the server seals the
+axes, measures, totals options, heading order and bound into the
+reading, with a digest of each block it gave out (`PivotKeys`), begun
+with the key before it. Keys it did not give out are refused alike,
+whether the source holds them, a policy hides them from the person, or
+they are nowhere. A row named that is not there, for whichever of these
+reasons, is left out of the answer. So is a key a sort names: it orders
+the rows as one without records. If a limit cuts the list of keys before
+the bound the server also seals the place to continue from. A row sort
 keeps this reading and its totals. Each place still binds the full
-order, so changing the order discards places and loaded blocks. Only
-a sort by the key down reads a block ahead. A cell or total sort waits
-for a block to come into view or receive focus. Refresh starts over
-with the headings and totals.
+order, so changing the order discards places and loaded blocks. Only a
+sort by the key down reads a block of rows ahead. A cell or total sort
+waits for a block of rows to come into view or receive focus, and a
+block across of rows already read does not wait behind it: the grid may
+have more requests than the two statements the model has under way at a
+time. Refresh starts over with the headings and totals.
 
 The grid holds the values. What it has no place for is whether a cell
-stands for one record, which a click opens. The model
-(`ReadingPivotModel`) keeps that beside each block of the grid's, a byte a
-cell, and lets it go when the grid lets the block go. The grid keeps at
-most 16 blocks, within 8 MiB, by how near they are to the rows in view,
-besides those in view, focused or drawn, so there are as many of these:
-32 KiB for a block of 512 rows by 64 headings. If a place is too long the grid
-shows the rows through that place and the footer gives the reason.
+stands for one record, which a click opens, and the rows as they were
+first read, which the next block across names. The model
+(`ReadingPivotModel`) keeps both beside each block of the grid's, a byte
+a cell, and lets them go when the grid lets the block go, or the rows.
+The grid keeps at most 16 blocks, within 8 MiB, by how near they are to
+the cells in view, besides those in view, focused or drawn, so there are
+as many of these: 32 KiB for a block of 512 rows by 64 headings. If a
+place is too long the grid shows the rows through that place and the
+footer gives the reason.
 A grid revision has a fixed length. If a later block reaches a stop,
 the source keeps that block while the grid takes the shorter length
 on the same reading. Totals still cover the whole answer.
@@ -5804,11 +5847,11 @@ limit cut carries (`ResultSet.textEquality`); and no infinities
 `apps/server/test/windows-conformance.test.ts` runs Herceg's fixtures for
 a remote source (`herceg/grid/conformance`) against that source, reading
 through the query window route of a test server on SQLite. Of their 108
-steps, 32 pass, 8 assume UTF-16 order or infinities and do not apply,
-and 68 are left out. The 27 pivot requests account for 8 passes (two
-sets of cells and six invalid requests), one UTF-16 order assumption
-and 18 omissions (11 bucket requests, five with several keys down,
-one with a header filter, one of more than 64 keys across).
+steps, 33 pass, 8 assume UTF-16 order or infinities and do not apply,
+and 67 are left out. The 27 pivot requests account for 9 passes (three
+sets of cells, one of 130 keys across, and six invalid requests), one
+UTF-16 order assumption and 17 omissions (11 bucket requests, five with
+several keys down, one with a header filter).
 
 | Left out | Why |
 | --- | --- |
@@ -5816,7 +5859,6 @@ one with a header filter, one of more than 64 keys across).
 | The check of a source's own text order and equality | It filters by each group's key, which the source refuses: Herceg's fixtures do not check the order and equality the source declares. |
 | Steps grouping by a time's bucket or a number's bin, or naming the zone or week start that shape them | The database groups a table by its columns' values only (below); the source refuses buckets and bins. |
 | Pivots with several keys down | The view has one grouping down. |
-| Pivots of more than 64 keys across | A view keeps no more (`VIEW_PIVOT_KEYS`). |
 | Steps that insert rows | They expect a snapshot to hide rows added after it; a reading of a live database claims no such thing (What a snapshot is, above). |
 
 **Not in this piece**
@@ -5923,6 +5965,22 @@ windows above. Without it, a person who jumps that far reads the
 reading's refusal: the data source cannot reach these rows from the
 last ones read, and to scroll to them from the rows above, sort the
 other way, or filter.
+
+A pivot, through the server: ClickHouse, ten million rows made for it,
+summarized to six sums by store (20,000 of them) and day of a year, read
+as a pivot of stores by days with both totals. Six measures and a totals
+column leave room for 169 days. Windows of 512 rows, past the cache, the
+median of three, on a machine doing other work.
+
+| Step | Statements | Time |
+| --- | --- | --- |
+| Open: the headings, the first 512 rows, the first 64 days | 3 | 5.1 to 8.6 s, of which the headings and the totals are 0.5 to 0.9 s |
+| Days 65 to 128 of those rows | 1 (`cells`) | 1.0 s |
+| Days 129 to 169 of those rows | 1 (`cells`) | 0.4 to 0.7 s |
+| The same days, the rows put in order again | 1 (`pivot`) | 3.0 to 3.6 s |
+| The next 512 rows under the first 64 days, sorted by a day in the third block | 1 (`pivot`) | 4.7 s |
+
+A sort by a day costs the same whichever block the day is in.
 
 ### Summary tables
 

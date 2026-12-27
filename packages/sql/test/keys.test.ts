@@ -274,9 +274,9 @@ async function checkPivot(
   const keys = [...new Set(labels ?? [1])];
   const page = { after: null, skip: 0, limit: 10 };
   const windows: ViewWindow[] = [
-    { part: "across", keys: [], ...page },
-    { part: "pivot", keys, ...page },
-    { part: "totals", keys },
+    { part: "across", ...page },
+    { part: "pivot", keys, last: true, ...page },
+    { part: "totals" },
   ];
   for (const window of windows) {
     const built = windowQuery({
@@ -334,7 +334,8 @@ async function checkPivot(
           : [value === null ? null : Number(value)],
       ),
     );
-    if (window.part === "across") expect(shown).toEqual(keys.map((value) => [value]));
+    const of = (key: number | null) => labels.filter((label) => label === key).length;
+    if (window.part === "across") expect(shown).toEqual(keys.map((key) => [key, of(key), of(key)]));
     // Each source row has its own down key, even for an unmatched lookup.
     if (window.part === "pivot")
       expect(shown).toEqual(
@@ -343,24 +344,13 @@ async function checkPivot(
           1,
           labels.length,
           labels.length,
+          labels.length,
           ...keys.flatMap((key) => (key === label ? [1, 1] : [0, 0])),
           1,
         ]),
       );
     if (window.part === "totals")
-      expect(shown).toEqual([
-        [
-          labels.length,
-          keys.length,
-          labels.length,
-          // The records under each heading, then the measure, which counts them.
-          ...keys.flatMap((key) => {
-            const members = labels.filter((label) => label === key).length;
-            return [members, members];
-          }),
-          labels.length,
-        ],
-      ]);
+      expect(shown).toEqual([[labels.length, keys.length, labels.length, labels.length]]);
   }
 }
 

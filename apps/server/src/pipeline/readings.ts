@@ -3,6 +3,9 @@ import {
   BASE_TYPES,
   type BaseType,
   NoviError,
+  ofPivot,
+  PIVOT_KEYS_TOO_LONG,
+  pivotColumns,
   pivotShape,
   type Query,
   type QueryColumn,
@@ -14,6 +17,9 @@ import {
   type TableAccess,
   type TableSource,
   type TableView,
+  VIEW_PIVOT_BLOCK,
+  VIEW_PIVOT_KEY_TEXT,
+  type ViewGroupValue,
   type ViewReading,
   type ViewSort,
   type ViewWindow,
@@ -86,8 +92,29 @@ export interface Reading {
    * expires it, so no table shows rows read under two policies.
    */
   policies: string;
-  /** The pivot and the exact ordered keys the page has read, including a partial list. */
-  pivot?: string;
+  /** The pivot it reads, and the keys across it gave out. */
+  pivot?: PivotKeys;
+}
+
+/**
+ * The keys across a reading gave out, as its token holds them: not the
+ * keys, which the page sends back a block at a time, but a digest of each
+ * block (`VIEW_PIVOT_BLOCK`). A block's digest begins with the key before
+ * it, so it says where the block stands as well as what it holds.
+ */
+export interface PivotKeys {
+  /** A digest of the pivot but for its order of rows (`pivotShape`). */
+  shape: string;
+  /** How many keys were given out. */
+  count: number;
+  /** The digests of the blocks that are whole; and of the last, once the list is. */
+  blocks: string[];
+  /** The digest of the block the next key goes to, and the text it holds; null once the list is whole. */
+  open: { digest: string; text: number } | null;
+  /** A digest of the place the list goes on from; null once it is whole. */
+  next: string | null;
+  /** Whether the answer holds keys past the list. */
+  more: boolean;
 }
 
 /** What a window run reads, beside what the run reads. */
@@ -309,8 +336,24 @@ export function openReading(
     columns,
     basis,
     policies,
-    ...(typeof record.pivot === "string" ? { pivot: record.pivot } : {}),
+    ...(record.pivot === undefined ? {} : { pivot: pivotKeysOf(record.pivot) }),
   };
+}
+
+const pivotKeysSchema: z.ZodType<PivotKeys> = z.strictObject({
+  shape: z.string(),
+  count: z.number().int().min(0),
+  blocks: z.array(z.string()),
+  open: z.strictObject({ digest: z.string(), text: z.number() }).nullable(),
+  next: z.string().nullable(),
+  more: z.boolean(),
+});
+
+/** What a token says of a pivot's keys; one that says it otherwise is of another release. */
+function pivotKeysOf(held: unknown): PivotKeys {
+  const keys = pivotKeysSchema.safeParse(held);
+  if (!keys.success) throw expired();
+  return keys.data;
 }
 
 /**
@@ -369,7 +412,7 @@ export function readingOf(token: string, reading: Reading, maxSkipRows: number):
  */
 export function listOf(view: TableView, window: ViewWindow, order: ReadingOrder): string {
   if (window.part === "totals") return "totals";
-  if ("keys" in window) return `${window.part}:${digestOf(view.pivot)}`;
+  if (ofPivot(window)) return `${window.part}:${digestOf(view.pivot)}`;
   if (window.part === "groups") return `groups:${digestOf(window.parent, view.groups ?? null)}`;
   const groupings = (view.groups?.by ?? []).slice(0, window.parent.length);
   return `rows:${digestOf(window.parent, order.keys, groupings)}`;
@@ -552,37 +595,56 @@ export function wholeTableEstimate(
   return whole.relation.rowEstimate ?? null;
 }
 
+/** A block of keys across begun after `past`, as `withKey` goes on with it. */
+const blockAfter = (past?: ViewGroupValue): string =>
+  past === undefined ? digestOf("block") : digestOf("block", past);
+
+const withKey = (block: string, key: ViewGroupValue): string => digestOf(block, key);
+
 /**
- * The page carries the keys across. A digest in the reading binds them
- * to the pivot, in order. A continuation may append only what the next
- * window after the last key returns, even when the run's limit is small.
+ * Whether a window is of the pivot its reading is of, and names keys across
+ * the reading gave out. The page sends the block's keys: they are bound to
+ * the statement, so they are checked against the digest the token holds of
+ * the block, in order and after the key before it. Keys nobody was given
+ * are refused alike, whether the source holds them, a policy hides them, or
+ * they are nowhere, before anything is asked of it. The list of keys goes
+ * on only from the place its last window gave.
  */
 export function checkPivotReading(reading: Reading, run: WindowRun): void {
   const {
     view: { pivot },
     window,
   } = run;
-  if (!pivot && !("keys" in window) && reading.pivot === undefined) return;
-  const wrong = () =>
-    new NoviError(
-      "invalid-request",
-      "This window does not belong to this pivot. Refresh the table.",
-    );
-  if (!pivot || !("keys" in window) || !window.keys || window.keys.length > pivot.maxKeys)
-    throw wrong();
+  const held = reading.pivot;
+  if (!pivot && !ofPivot(window) && held === undefined) return;
+  if (!pivot || "parent" in window) throw anotherPivot();
   if (window.part === "across") {
-    if (window.skip !== 0 || window.keys.length + window.limit !== pivot.maxKeys) throw wrong();
-    if (run.token === null && window.after === null && window.keys.length === 0) return;
+    if (window.skip !== 0 || window.limit !== pivot.maxKeys - (held?.count ?? 0))
+      throw anotherPivot();
+    if (run.token === null && window.after === null) return;
   }
-  const after = window.part === "across" ? window.after : null;
-  if (
-    run.token === null ||
-    reading.pivot !== digestOf(pivotShape(pivot), window.keys, after, window.part === "across")
-  )
-    throw wrong();
+  if (run.token === null || held === undefined || held.shape !== digestOf(pivotShape(pivot)))
+    throw anotherPivot();
+  if (window.part === "across") {
+    if (held.next === null || held.next !== digestOf(window.after)) throw anotherPivot();
+    return;
+  }
+  if (held.next !== null) throw anotherPivot();
+  if (window.part === "totals") return;
+  const at = held.blocks.indexOf(window.keys.reduce(withKey, blockAfter(window.past)));
+  if (at < 0 || (window.last === true) !== (at === held.blocks.length - 1 && !held.more))
+    throw anotherPivot();
 }
 
-/** Bind the next part to these keys and, until the list is complete, its place. */
+const anotherPivot = () =>
+  new NoviError("invalid-request", "This window does not belong to this pivot. Refresh the table.");
+
+/**
+ * Bind what follows to the keys across a window gave out and, until the
+ * list is whole, to its place. A block too long to travel with each window
+ * of it is refused here, before the pivot is drawn: its reader draws the
+ * rows it has, and says why.
+ */
 export function keepPivotKeys(
   reading: Reading,
   run: WindowRun,
@@ -594,12 +656,38 @@ export function keepPivotKeys(
     window,
   } = run;
   if (!pivot || window.part !== "across") return;
-  const keys = [
-    ...window.keys,
-    ...Array.from({ length: result.rowCount }, (_, row) => valueAt(result.data[0] ?? [], row)),
-  ];
-  const more = end.more && keys.length < pivot.maxKeys;
-  reading.pivot = digestOf(pivotShape(pivot), keys, more ? end.next : null, more);
+  const at = result.columns.findIndex(({ name }) => name === pivotColumns.key);
+  const keys = Array.from({ length: result.rowCount }, (_, row) =>
+    valueAt(result.data[at] ?? [], row),
+  );
+  const held = reading.pivot;
+  const blocks = [...(held?.blocks ?? [])];
+  let digest = held?.open?.digest ?? blockAfter();
+  let text = held?.open?.text ?? 0;
+  let count = held?.count ?? 0;
+  for (const key of keys) {
+    digest = withKey(digest, key);
+    text += typeof key === "string" ? key.length : 0;
+    if (text > VIEW_PIVOT_KEY_TEXT)
+      throw new NoviError("invalid-query", PIVOT_KEYS_TOO_LONG, {
+        details: { reading: "too-large" },
+      });
+    count++;
+    if (count % VIEW_PIVOT_BLOCK > 0) continue;
+    blocks.push(digest);
+    digest = blockAfter(key);
+    text = 0;
+  }
+  const goesOn = end.more && count < pivot.maxKeys && end.next !== null;
+  if (!goesOn && (count % VIEW_PIVOT_BLOCK > 0 || count === 0)) blocks.push(digest);
+  reading.pivot = {
+    shape: digestOf(pivotShape(pivot)),
+    count,
+    blocks,
+    open: goesOn ? { digest, text } : null,
+    next: goesOn ? digestOf(end.next) : null,
+    more: end.more,
+  };
 }
 
 /** What `windowAnswer` needs of a window's run. */
@@ -656,7 +744,9 @@ export function windowAnswer(
       }),
     };
   }
-  if (window.part === "totals") return { result: read, end: { more: false, next: null } };
+  // Neither has a place. Cells the run's limits cut are asked for again by the rows not there.
+  if (window.part === "totals" || window.part === "cells")
+    return { result: read, end: { more: read.truncated, next: null } };
   const more = read.truncated;
   let next: string | null = null;
   let stop: string | undefined;
@@ -678,7 +768,7 @@ export function windowAnswer(
       const place = placeAfter(rows, types, input.place, window.skip, built.exact);
       // Each pivot key is unique. A jump ending in a single row has
       // passed exactly one equal row, even if the run kept only one.
-      const unique = "keys" in window && rows.length > 0;
+      const unique = run.view.pivot !== undefined && rows.length > 0;
       const nextPlace = place ?? (unique ? placeAfter(rows, types, null, 0, built.exact) : null);
       if (placeStands(rows, types, input.place, built.exact)) stop = UNTOLD;
       else if (nextPlace !== null && nextPlace.equal > input.maxSkipRows) stop = INDISTINCT;
@@ -692,7 +782,7 @@ export function windowAnswer(
   }
   const end = { more, next, ...(stop === undefined ? {} : { stop }) };
   const result = withoutHidden(read, built.hidden);
-  if (window.part === "rows" || "keys" in window) return { result, end };
+  if (window.part !== "groups") return { result, end };
 
   // A level of groups: its counts go to the answer, and its value under the grouping's name.
   const index = (name: string) => result.columns.findIndex((column) => column.name === name);

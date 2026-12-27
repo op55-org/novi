@@ -1101,7 +1101,7 @@ export const sqlserver: Dialect = {
       ? sql`(CASE WHEN ${condition} THEN 0 ELSE 1 END = 1)`
       : sql`(CASE WHEN ${condition} THEN 1 ELSE 0 END = 1)`,
   textConstant: (placeholder) => collate(placeholder),
-  countRows: raw("COUNT_BIG(*)"),
+  count64: "COUNT_BIG",
   applies: true,
   orderByOutputs: "expression",
   orderByInputs: "always",

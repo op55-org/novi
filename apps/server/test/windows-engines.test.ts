@@ -836,15 +836,15 @@ it("keeps real SQLite tables and columns distinct from wrapper and pivot names",
       aggregates: [{ name: "rate", of: { kind: "column", column: "__records", function: "only" } }],
     },
   });
-  const axis = await read({ part: "across", keys: [], limit: 2, skip: 0, after: null });
+  const axis = await read({ part: "across", limit: 2, skip: 0, after: null });
   const keys = axis.rows.map((row) => row.__key ?? null);
   expect(keys).toEqual([false, true]);
-  expect((await read({ part: "totals", keys })).rows[0]).toMatchObject({
+  expect((await read({ part: "totals" })).rows[0]).toMatchObject({
     __rows: 2,
     __across: 2,
     __records: 4,
   });
-  const page = await read({ part: "pivot", keys, limit: 2, skip: 0, after: null });
+  const page = await read({ part: "pivot", keys, last: true, limit: 2, skip: 0, after: null });
   expect(page.rows).toMatchObject([
     { __key: "a", __members: 2, __rows: 2, __records: 4, __c0_0: 10, __c1_0: 20 },
     { __key: "a\0b", __members: 2, __rows: 2, __records: 4, __c0_0: 30, __c1_0: 40 },
@@ -885,15 +885,20 @@ for (const [engine, available, nul] of [
         },
       };
       const read = pivotReader(query, sealed, view);
-      const axis = await read({ part: "across", keys: [], limit: 2, skip: 0, after: null });
+      const axis = await read({ part: "across", limit: 2, skip: 0, after: null });
       const keys = axis.rows.map((row) => row.__key ?? null);
       expect([...keys].sort()).toEqual(["a", value]);
       const i = keys.indexOf(value);
-      expect((await read({ part: "totals", keys })).rows[0]).toMatchObject({
-        [`__c${i}_0`]: 2,
-        __t0: 5,
-      });
-      const page = { part: "pivot" as const, keys, limit: 1, skip: 0, after: null };
+      expect(axis.rows[i]).toMatchObject({ __members: 1, __t0: 2 });
+      expect((await read({ part: "totals" })).rows[0]).toMatchObject({ __t0: 5 });
+      const page = {
+        part: "pivot" as const,
+        keys,
+        last: true as const,
+        limit: 1,
+        skip: 0,
+        after: null,
+      };
       const first = await read(page);
       expect(first.next).toBeTruthy();
       const second = await read({ ...page, after: first.next });

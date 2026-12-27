@@ -173,8 +173,12 @@ describe("a pivot the row limit cut", () => {
     await screen.findByText(OTHERS_UNREAD, { selector: ".viz__notice" });
     expect(answer.querySelector(".viz-reading")).toBeNull();
     expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
-    // One retry, which ended at its totals.
-    expect(windows.asked.slice(asked).map((a) => a.window.part)).toEqual(["across", "totals"]);
+    // One retry, which ended at its first page.
+    expect(windows.asked.slice(asked).map((a) => a.window.part)).toEqual([
+      "across",
+      "totals",
+      "pivot",
+    ]);
   });
 
   /** Six yes or no under three headings, where a statement has room for so many cells. */
