@@ -32,6 +32,7 @@ import {
   runResult,
   type SampleWorld,
 } from "./support/sample-world.ts";
+import { opening } from "./support/waiting.ts";
 
 /**
  * What a question built on SQL, a published answer and a chart keep
@@ -1535,6 +1536,75 @@ describe("a column of values of more than one kind", () => {
     });
   });
 
+  const wide = "9007199254740993";
+  /** What a column is known to hold once an answer of one row was read of each value, in this order. */
+  const learned = async (name: string, values: string[]) => {
+    const ids = values.map((_, index) => index + 1);
+    shop.exec(`CREATE TABLE ${name} (id INTEGER, rank INTEGER, amount)`);
+    for (const id of ids) shop.exec(`INSERT INTO ${name} VALUES (${id}, 0, ${values[id - 1]})`);
+    const source = await save(world.native(`SELECT id, amount FROM ${name} ORDER BY rank`));
+    await cut(async () => {
+      world.server.services.pipeline.limits.maxRows = 1;
+      for (const id of ids) {
+        shop.exec(`UPDATE ${name} SET rank = (id <> ${id})`);
+        expect((await run(source)).truncated).toBe(true);
+      }
+    });
+    const [, column] = (await get(source)).resultColumns;
+    return { source, kind: column?.baseType, mixed: column?.mixed === true };
+  };
+
+  const mix = { kind: "unknown", mixed: true };
+  it.each([
+    ["wide_half", "a number that needs its digits and a fraction", [wide, "0.5"], mix],
+    ["wide_small_half", "the same with a small number between", [wide, "1", "0.5"], mix],
+    ["wide_none_half", "the same with no value between", [wide, "NULL", "0.5"], mix],
+    ["wide_small", "whole numbers of any width", [wide, "1"], { kind: "integer", mixed: false }],
+    [
+      "one_none_half",
+      "a whole number, none and a fraction",
+      ["1", "NULL", "0.5"],
+      { kind: "float", mixed: false },
+    ],
+    ["one_time", "a number and a time", ["1", "'2026-01-02 03:04:05'"], mix],
+    ["one_none_text", "a number, none and a text", ["1", "NULL", "'0008'"], mix],
+  ])(
+    "is known the same whichever cut answer came first: %s, %s",
+    async (table, _, values, kind) => {
+      for (const [name, order] of [
+        [table, values],
+        [`${table}_back`, values.toReversed()],
+      ] as const) {
+        const { source, ...known } = await learned(name, order);
+        expect(known).toEqual(kind);
+        for (const [index, value] of order.entries()) {
+          const one = await save(
+            on(source, {
+              fields: [col("amount")],
+              filters: [call("=", [col("id"), lit(index + 1)])],
+            }),
+          );
+          const [row] = (await outcome(one)) as { amount: unknown }[];
+          expect(String(row?.amount).toUpperCase()).toBe(value.replaceAll("'", ""));
+        }
+      }
+    },
+  );
+
+  it("needs its digits no more once a whole answer holds no such number", async () => {
+    const { source } = await learned("wide_gone", [wide, "2"]);
+    shop.exec("UPDATE wide_gone SET amount = 1 WHERE id = 1");
+    await run(source);
+    shop.exec("UPDATE wide_gone SET amount = 0.5 WHERE id = 1");
+    await cut(async () => {
+      world.server.services.pipeline.limits.maxRows = 1;
+      shop.exec("UPDATE wide_gone SET rank = id");
+      await run(source);
+    });
+    expect((await get(source)).resultColumns[1]).toMatchObject({ baseType: "float" });
+    expect(await outcome(await sum(source))).toEqual([{ total: 2.5 }]);
+  });
+
   it("is of one kind again once a whole answer or other SQL says so", async () => {
     shop.exec("CREATE TABLE yearly (amount); INSERT INTO yearly VALUES ('0008'), (1), (2)");
     const query = world.native("SELECT amount FROM yearly");
@@ -1700,5 +1770,166 @@ describe("a name that was lost", () => {
     await edit(middle, world.native("SELECT 1 AS rid, 300 AS amount"));
     await run(middle);
     expect(await outcome(total)).toEqual([{ total: 300 }]);
+  });
+});
+
+/** Runs that hold what they read of a question while another run of the same revision stores more. */
+describe("what two runs at the same time saw", () => {
+  /** Starts a run of a question that has its answer, and ends once let go: the question's outcome. */
+  const paused = async (id: string) => {
+    const arrived = opening();
+    const gate = opening();
+    let waiting = true;
+    world.server.services.pipeline.hooks.add("afterNormalize", async (view) => {
+      if (!waiting || view.questionId !== id) return undefined;
+      waiting = false;
+      arrived.open();
+      await gate.promise;
+      return undefined;
+    });
+    const first = outcome(id);
+    await Promise.race([
+      arrived.promise,
+      first.then((ended) => {
+        throw Error(`The run did not wait: ${JSON.stringify(ended)}`);
+      }),
+    ]);
+    return () => {
+      gate.open();
+      return first;
+    };
+  };
+  const names = async (id: string) => (await get(id)).resultColumns.map((column) => column.name);
+  /** SQL that gives what its table has, and a builder on it, each run once while that was `rid`. */
+  const growing = async (table: string) => {
+    shop.exec(`CREATE TABLE ${table} (rid INTEGER); INSERT INTO ${table} VALUES (1)`);
+    const source = await save(world.native(`SELECT * FROM ${table}`));
+    await run(source);
+    const middle = await save(on(source));
+    await run(middle);
+    const gain = async (column: string, value: number) => {
+      shop.exec(
+        `ALTER TABLE ${table} ADD COLUMN ${column}; UPDATE ${table} SET ${column} = ${value}`,
+      );
+      await run(source);
+    };
+    const lose = async (column: string) => {
+      shop.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+      await run(source);
+    };
+    return { source, middle, gain, lose };
+  };
+
+  it("is all kept of a builder, so a name that one of them saw stays lost", async () => {
+    const { middle, gain, lose } = await growing("till");
+    await gain("amount", 300);
+    const total = await sum(middle);
+    const others = await save(on(middle, { fields: [col("rid")] }));
+    const end = await paused(total);
+    await lose("amount");
+    await gain("units", 4);
+    await outcome(others);
+    expect(await names(middle)).toEqual(["rid", "units"]);
+    expect(await end()).toEqual([{ total: 300 }]);
+    expect((await names(middle)).toSorted()).toEqual(["amount", "rid", "units"]);
+    await edit(middle, world.native("SELECT 1 AS rid, 20 AS amount"));
+    await run(middle);
+    expect(await outcome(total)).toMatch(/amount.*missing/);
+    expect((await file(total, "csv"))[0]).toBe(422);
+  });
+
+  it("is given up of a builder by its own answer only where the answer saw it go", async () => {
+    const { middle, gain, lose } = await growing("purse");
+    await gain("amount", 300);
+    const total = await sum(middle);
+    await outcome(total);
+    await lose("amount");
+    const end = await paused(middle);
+    await gain("units", 4);
+    const units = await sum(middle, "units");
+    await outcome(units);
+    await end();
+    expect(await names(middle)).toEqual(["rid", "units"]);
+    expect(await outcome(units)).toEqual([{ total: 4 }]);
+    await edit(middle, world.native("SELECT 1 AS rid, 20 AS amount"));
+    await run(middle);
+    expect(await outcome(total)).toMatch(/amount.*missing/);
+  });
+
+  it("does not bring back to a builder a name it gave up meanwhile", async () => {
+    const { middle, gain, lose } = await growing("chest");
+    await gain("amount", 300);
+    await run(middle);
+    const total = await sum(middle);
+    await gain("tax", 5);
+    const end = await paused(total);
+    await lose("amount");
+    await run(middle);
+    expect(await names(middle)).toEqual(["rid", "tax"]);
+    await end();
+    expect(await names(middle)).toEqual(["rid", "tax"]);
+    expect(await outcome(await sum(middle, "tax"))).toEqual([{ total: 5 }]);
+  });
+
+  it("is all known of SQL, so a column chosen from either answer is not taken for a later one", async () => {
+    shop.exec("CREATE TABLE safe (rid INTEGER); INSERT INTO safe VALUES (1)");
+    const query = world.native("SELECT * FROM safe");
+    const source = await save(query);
+    await run(source);
+    shop.exec("ALTER TABLE safe ADD COLUMN amount; UPDATE safe SET amount = 300");
+    const end = await paused(source);
+    shop.exec("ALTER TABLE safe DROP COLUMN amount");
+    shop.exec("ALTER TABLE safe ADD COLUMN units; UPDATE safe SET units = 4");
+    await run(source);
+    expect(await end()).toEqual([{ rid: 1, amount: 300 }]);
+    await edit(source, query, number("amount"));
+    await run(source);
+    shop.exec("ALTER TABLE safe ADD COLUMN amount; UPDATE safe SET amount = 20");
+    expect(await drawn(source)).toMatch(/amount.*no longer/);
+  });
+
+  it("takes from SQL no column that only the other run saw", async () => {
+    shop.exec("CREATE TABLE vault (rid INTEGER); INSERT INTO vault VALUES (1)");
+    const source = await save(world.native("SELECT * FROM vault"));
+    await run(source);
+    const end = await paused(source);
+    shop.exec("ALTER TABLE vault ADD COLUMN amount; UPDATE vault SET amount = 300");
+    await run(source);
+    const total = await sum(source);
+    expect(await end()).toEqual([{ rid: 1 }]);
+    await run(source);
+    expect(await outcome(total)).toEqual([{ total: 300 }]);
+  });
+
+  it("is joined where each saw values of another kind", async () => {
+    const { limits } = world.server.services.pipeline;
+    const { maxRows } = limits;
+    shop.exec(
+      "CREATE TABLE tallies (amount); INSERT INTO tallies VALUES (9007199254740993), (0.5)",
+    );
+    const source = await save(world.native("SELECT amount FROM tallies ORDER BY amount DESC"));
+    try {
+      limits.maxRows = 1;
+      const end = await paused(source);
+      shop.exec("UPDATE tallies SET amount = -amount");
+      await run(source);
+      await end();
+    } finally {
+      limits.maxRows = maxRows;
+    }
+    expect((await get(source)).resultColumns[0]).toMatchObject({
+      baseType: "unknown",
+      mixed: true,
+    });
+  });
+
+  it("is not written to a question that was edited meanwhile", async () => {
+    const { middle, gain } = await growing("coffer");
+    await gain("amount", 300);
+    const end = await paused(await sum(middle));
+    await edit(middle, world.native("SELECT 1 AS rid, 4 AS units"));
+    await run(middle);
+    await end();
+    expect(await names(middle)).toEqual(["rid", "units"]);
   });
 });
