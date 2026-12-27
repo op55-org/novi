@@ -27,7 +27,7 @@ import { isWord, type Node, parse, split } from "./tsql.ts";
  * | `LEN`, without trailing blanks; `DATALENGTH` of UTF-16 | functions/len-transact-sql, functions/datalength-transact-sql |
  * | `+` of text | language-elements/string-concatenation-transact-sql |
  * | `ROUND` of a `float` | functions/round-transact-sql |
- * | `AVG`, a total and a count; a product or a quotient below 2.23E-308, as zero | functions/avg-transact-sql, data-types/float-and-real-transact-sql |
+ * | `AVG`, a total and a count; a product or a quotient too near zero for a double, as zero | functions/avg-transact-sql, data-types/float-and-real-transact-sql |
  *
  * What the stand-ins cannot show, and only a server can: that a comparison
  * leaves out trailing blanks; a `CASE` or a subquery nested too deeply;
@@ -43,12 +43,13 @@ export const STAND_INS = `
 CREATE SCHEMA tsql;
 SET search_path = tsql, pg_catalog, public;
 
--- A product or a quotient nearer zero than the smallest number a float holds is zero.
+-- A product or a quotient of at most 2^-1075, which rounds to zero, is zero, where PostgreSQL's
+-- own fails. SQL Server gives one below 2.23E-308 as it is, though it stores none.
 CREATE FUNCTION tsql_near_zero(a double precision, b double precision, power double precision, product boolean)
 RETURNS double precision LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE
     WHEN power < -1000 THEN 0
-    WHEN abs(held) < 2::double precision ^ (-522) THEN 0
+    WHEN abs(held) <= 2::double precision ^ (-575) THEN 0
     ELSE held OPERATOR(pg_catalog.*) (2::double precision ^ (-500))
   END
   FROM (SELECT CASE WHEN power < -1000 THEN 0

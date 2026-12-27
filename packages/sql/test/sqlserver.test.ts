@@ -825,6 +825,11 @@ forEachEngine(
       baseType: "datetime",
       temporalStorage: storage,
     });
+    const date = (x: Expr) => [
+      call(">=", [x, lit("2020-02-01", "date")]),
+      call("<", [x, lit("2020-02-02", "date")]),
+    ];
+    const id = "00000000-0000-0000-0000-";
     const SOUGHT: readonly [string, string, (x: Expr) => Expr[], Partial<ColumnInfo>?][] = [
       ["datetime", wall("datetime"), day, instants("local")],
       ["smalldatetime", wall("smalldatetime"), day, instants("local")],
@@ -833,6 +838,17 @@ forEachEngine(
       ["datetimeoffset(0)", zoned("datetimeoffset(0)"), day, instants("instant")],
       ["datetimeoffset(7)", zoned("datetimeoffset(7)"), day, instants("instant")],
       ["int", "1577836800 + n * 420", day, instants("epoch-seconds")],
+      [
+        "date",
+        `CAST(DATEADD(day, n, ${STARTS}) AS date)`,
+        date,
+        { baseType: "date", temporalStorage: "date" },
+      ],
+      [
+        "uniqueidentifier",
+        `CAST(CONCAT('${id}', RIGHT(CONCAT('00000000000', n), 12)) AS uniqueidentifier)`,
+        (x) => [call("=", [x, lit(`${id}000000000077`)])],
+      ],
       ["money", "CAST(n AS money) / 100", amount],
       ["smallmoney", "CAST(n AS smallmoney) / 100", amount],
       ["decimal(12,2)", "CAST(n AS decimal(12, 2)) / 100", amount],
@@ -933,6 +949,28 @@ forEachEngine(
         }
       });
     }
+
+    it("computes with a double nearer zero than one it stores", async () => {
+      const table = relationOf("least", [
+        ["x", "float"],
+        ["y", "float"],
+      ]);
+      const quotient = custom("quotient");
+      const { text, params, kinds } = compiledOn(table, {
+        custom: [{ name: "quotient", expr: call("/", [col("x"), col("y")]) }],
+        filters: [call(">", [quotient, lit(0)])],
+        aggregations: [{ name: "sum", expr: call("sum", [quotient]) }],
+      });
+      for (const engine of engines) {
+        await engine.create(
+          "least",
+          table.columns.map(({ name, databaseType }) => [name, databaseType ?? ""]),
+          [[1, 1e308]],
+        );
+        const rows = await engine.raw(text, params, kinds);
+        expect(rows.map(([sum]) => Number(sum))).toEqual([1e-308]);
+      }
+    });
 
     it("shows a group of texts that differ by the blanks at their end without them, and finds all its rows", async () => {
       const table = relationOf("blanks", [

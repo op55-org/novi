@@ -443,7 +443,7 @@ export interface Differences {
    * with quotes, dots, and semicolons in them then make none on it.
    */
   plainNames?: string | undefined;
-  /** The most characters of a name, where the dialect refuses a longer one before it is sent; with why. */
+  /** The most characters of a name Novi writes, where the dialect refuses a longer one before it is sent; with why. */
   longestName?: { characters: number; why: string } | undefined;
   /**
    * The functions of the registry the engine is expected to lack: the
@@ -480,8 +480,9 @@ export interface Differences {
   roundsShown?: { significant: number; why: string } | undefined;
   /**
    * Why a double nearer zero than the smallest normal one (2^-1022) is zero
-   * to the engine, where it is: in a comparison, a group, and a sum,
-   * though a calculation may still give one (`heldDouble`).
+   * where it is stored or bound, where it is (`heldDouble`). One a
+   * calculation gives is itself all the same, in the calculations, the
+   * comparisons, and the sums after it.
    */
   normalDoubles?: string | undefined;
   /**
@@ -550,7 +551,7 @@ export interface QuestionCost {
   why: string;
 }
 
-/** `value` as the engine takes it: zero where it is nearer zero than its doubles go (`Differences.normalDoubles`). */
+/** `value` as the engine stores it or takes it bound: zero where it is nearer zero than its doubles go (`Differences.normalDoubles`). */
 export const heldDouble = ({ differences }: EngineDescriptor, value: number): number =>
   differences.normalDoubles !== undefined && Math.abs(value) < 2 ** -1022 ? 0 : value;
 
