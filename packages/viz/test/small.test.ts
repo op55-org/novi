@@ -181,9 +181,10 @@ describe("Novi's estimate of a legend's depth", () => {
 });
 
 it("lets a legend whose entries a finger presses take half the room of a drawing of any height, and no more", async () => {
-  const legend = async (count: number, height: number, touch: boolean) => {
-    const context = { ...interactiveContext(), width: 343, height, touch };
-    const { drawing } = await draw("bar", manySeries(count), {}, context);
+  const legend = async (count: number, height: number, touch: boolean, xTitle?: string) => {
+    // Titles are drawn from 360 pixels across.
+    const context = { ...interactiveContext(), width: xTitle ? 360 : 343, height, touch };
+    const { drawing } = await draw("bar", manySeries(count), xTitle ? { xTitle } : {}, context);
     if (drawing.kind !== "chart") throw new Error("not a chart");
     return {
       named: drawing.options.legend !== false,
@@ -196,6 +197,9 @@ it("lets a legend whose entries a finger presses take half the room of a drawing
   expect(await legend(12, 215, false)).toEqual(unnamed);
   expect(await legend(12, 215, true)).toEqual(named);
   expect(await legend(12, 205, true)).toEqual(unnamed);
+  // A title of three lines under the plot takes two more of 15 than one of one.
+  expect(await legend(12, 240, true, "Place")).toEqual(named);
+  expect(await legend(12, 240, true, "Town\nCounty\nCountry")).toEqual(unnamed);
   // Eleven rows: 213, and 312 under a finger, of an expanded card's 464.
   expect(await legend(36, 500, false)).toEqual(named);
   expect(await legend(36, 500, true)).toEqual(unnamed);

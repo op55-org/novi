@@ -395,7 +395,8 @@ export type LegendOption =
  * series are drawn without one; their names stay in tooltips, and in a
  * larger drawing. Herceg's `maxShare` holds a share half as large again
  * should a page's fonts lay the legend out deeper, so a plot is never
- * pushed out of its drawing.
+ * pushed out of its drawing. `below` is the axis under the plot, if its title
+ * may have several lines.
  */
 export function legendOption(
   place: "top" | "bottom" | "right" | "none",
@@ -403,14 +404,14 @@ export function legendOption(
   context: Pick<VizContext, "width" | "height" | "touch">,
   said?: LegendSaid,
   keys: readonly LegendKey[] = [],
+  below: ChartConfig["x"] = {},
 ): LegendOption {
   if (place === "none") return false;
   const small = isSmall(context);
   const named = names.length >= 2;
   if (!named && keys.length === 0) return false;
   let side = small && place === "right" ? "bottom" : place;
-  // The plot's height with no legend: the drawing less its padding and an axis.
-  const room = context.height - LEGEND_PADDING - AXIS_DEPTH;
+  const room = legendRoom(context, below);
   const share = legendShare(context);
   // Herceg's own measure, half as much again, should a page's fonts lay
   // the legend out deeper than the estimate.
@@ -450,6 +451,16 @@ const LEGEND_GAP = 8;
 /** The drawing's own padding, above and below what it lays out, and an axis' depth below the plot. */
 const LEGEND_PADDING = 16;
 const AXIS_DEPTH = 20;
+
+/**
+ * The plot's height with no legend: the drawing less its padding, an axis,
+ * and what lines the title of the axis below has past its first.
+ */
+function legendRoom({ height }: Pick<VizContext, "height">, below: ChartConfig["x"]): number {
+  const title = typeof below?.title === "string" ? below.title : "";
+  const more = LEGEND_LINE * (title.split("\n").length - 1);
+  return height - LEGEND_PADDING - AXIS_DEPTH - more;
+}
 
 function textWidth(name: string): number {
   return Math.max(...name.split("\n").map((line) => estimateText(line, LEGEND_FONT)));
@@ -521,7 +532,7 @@ export function fitSizeKeys(drawing: Drawing, input: BuildInput<unknown>): Drawi
     legend && typeof legend === "object" && legend.place && "side" in legend.place
       ? legend.place.side
       : undefined;
-  const room = context.height - LEGEND_PADDING - AXIS_DEPTH;
+  const room = legendRoom(context, drawing.options.x);
   const share = legendShare(context);
   for (const { spec } of marks) {
     if (!spec.id || !("size" in spec) || typeof spec.size !== "string") continue;
