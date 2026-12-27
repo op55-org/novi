@@ -192,7 +192,15 @@
                 "match": "discount_bins"
               },
               { "label": "Count", "match": "count" },
-              { "expectMissing": true, "match": "count" }
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "match": "x end"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "match": "y end"
+              }
             ],
             "locale": "en-US",
             "marks": [
@@ -471,7 +479,15 @@
                 "match": "discount_bins"
               },
               { "label": "Count", "match": "count" },
-              { "expectMissing": true, "match": "count" }
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "match": "x end"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "match": "y end"
+              }
             ],
             "locale": "en-US",
             "marks": [
@@ -751,7 +767,15 @@
                 "match": "discount_bins"
               },
               { "label": "Count", "match": "count" },
-              { "expectMissing": true, "match": "count" }
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "match": "x end"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "match": "y end"
+              }
             ],
             "locale": "en-US",
             "marks": [
@@ -1031,7 +1055,15 @@
                 "match": "discount_bins"
               },
               { "label": "Count", "match": "count" },
-              { "expectMissing": true, "match": "count" }
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "match": "x end"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "match": "y end"
+              }
             ],
             "guides": [
               {
@@ -1353,7 +1385,15 @@
                 "match": "discount_bins"
               },
               { "label": "Count", "match": "count" },
-              { "expectMissing": true, "match": "count" }
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "match": "x end"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "match": "y end"
+              }
             ],
             "locale": "en-US",
             "marks": [
@@ -1632,7 +1672,15 @@
                 "match": "discount_bins"
               },
               { "label": "Count", "match": "count" },
-              { "expectMissing": true, "match": "count" }
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "match": "x end"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "match": "y end"
+              }
             ],
             "locale": "en-US",
             "marks": [

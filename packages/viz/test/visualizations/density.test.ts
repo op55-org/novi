@@ -380,6 +380,10 @@ describe("cells of bins the query made", () => {
     expect(cells[0]).toBe(
       `Total: $20 bins: 0.00 – 20.00 | Discount: $4 bins: 0.00 – 4.00 | Count: ${(result.data[2] as number[])[0]}`,
     );
+    // The description names a cell by its edges, both as their field writes its numbers.
+    expect(reported(drawing, { width: 640, height: 360 }).svg).toContain(
+      "highest 864 at Total: $20 bins 20.00 – 40.00, Discount: $4 bins 0.00 – 4.00",
+    );
     expect(clicked(drawing, result, 0)).toEqual([
       { column: "total_bins", from: 0, to: 20 },
       { column: "discount_bins", from: 0, to: 4 },

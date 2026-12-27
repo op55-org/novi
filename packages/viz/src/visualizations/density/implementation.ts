@@ -42,7 +42,7 @@ import {
   sumDigits,
   writeDigits,
 } from "../../exact.ts";
-import { labelOf, valueWriter } from "../../fields.ts";
+import { formatOf, labelOf, valueWriter } from "../../fields.ts";
 import { columnsOf, countKept, IssueList, type Needed, rowsMeeting } from "../../issues.ts";
 import { recordByName } from "../../records.ts";
 import {
@@ -608,8 +608,18 @@ function squares(
   }
   return {
     marks,
-    // The scale's ends and the description write an amount no double holds by its digits.
-    rules: value === undefined ? [] : digitRules(value, sums),
+    rules: [
+      // The description names a cell by its edges, each written in its own field's format.
+      ...[
+        { from: x.name, to: X_END },
+        { from: y.name, to: Y_END },
+      ].flatMap(({ from, to }) => {
+        const format = formatOf(fields, from);
+        return format === undefined ? [] : [{ match: to, format }];
+      }),
+      // The scale's ends and the description write an amount no double holds by its digits.
+      ...(value === undefined ? [] : digitRules(value, sums)),
+    ],
     info: {
       table: data,
       members: cells.map((cell) => cell.rows),
