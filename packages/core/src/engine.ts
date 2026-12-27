@@ -5,6 +5,7 @@ export {
   type ErrorBody,
   errorBodySchema,
   executionFailureSchema,
+  formulasTooDeep,
   isNoviError,
   NoviError,
 } from "./errors.ts";

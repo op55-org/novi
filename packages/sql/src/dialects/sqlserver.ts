@@ -1,4 +1,4 @@
-import { type BaseType, formatLocal, NoviError, type TimeUnit } from "@novi/core";
+import { type BaseType, formatLocal, formulasTooDeep, NoviError, type TimeUnit } from "@novi/core";
 import {
   binWriter,
   normalExp,
@@ -1031,16 +1031,8 @@ const ERRORS: Readonly<
       "The database user Novi signs in with may not read a column of this. Ask the database's administrator to grant it.",
   },
   // The statement nests CASE, or its parts, deeper than SQL Server reads.
-  125: {
-    code: "query-failed",
-    message:
-      "This question's formulas are nested too deeply for SQL Server. Compute part of them in a custom column of a step before.",
-  },
-  191: {
-    code: "query-failed",
-    message:
-      "This question's formulas are nested too deeply for SQL Server. Compute part of them in a custom column of a step before.",
-  },
+  125: { code: "query-failed", message: formulasTooDeep("SQL Server") },
+  191: { code: "query-failed", message: formulasTooDeep("SQL Server") },
   8631: {
     code: "query-failed",
     message:

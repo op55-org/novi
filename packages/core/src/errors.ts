@@ -132,6 +132,13 @@ export function invalidRequest(
   );
 }
 
+/**
+ * What a person reads when formulas built on each other are past what a
+ * database plans, whether Novi counts so before it asks or the database says so.
+ */
+export const formulasTooDeep = (database: string): string =>
+  `This question's formulas build on each other too deeply for ${database} to compute. Use fewer steps in one formula, or compute part of it in a custom column of a step before.`;
+
 export const isNoviError = (value: unknown): value is NoviError => value instanceof NoviError;
 
 export function httpStatus(code: ErrorCode): number {

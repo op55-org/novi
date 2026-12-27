@@ -11,7 +11,7 @@ import type {
   TableSource,
   TemplateTag,
 } from "@novi/core";
-import { isTemporal, NoviError, SQL_LANGUAGE, storedName } from "@novi/core";
+import { formulasTooDeep, isTemporal, NoviError, SQL_LANGUAGE, storedName } from "@novi/core";
 import {
   hasErrors,
   type JoinColumn,
@@ -1986,7 +1986,7 @@ export class QueryCompiler {
       this.statement.report(
         `stages[${stage.index}]`,
         "too-large",
-        `This question's formulas build on each other too deeply for ${dialect.displayName} to compute. Use fewer steps in one formula, or compute part of it in a custom column of a step before.`,
+        formulasTooDeep(dialect.displayName),
       );
     }
     return {

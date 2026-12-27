@@ -445,7 +445,8 @@ describe("what its errors say", () => {
 
   it.each([
     [229, "forbidden", /may not read this/],
-    [125, "query-failed", /nested too deeply/],
+    [125, "query-failed", /formulas build on each other too deeply for SQL Server/],
+    [191, "query-failed", /formulas build on each other too deeply for SQL Server/],
     [8632, "query-failed", /too large for SQL Server to plan/],
     [8115, "query-failed", /past the largest the database holds/],
     [8134, "query-failed", /divides by zero/],
