@@ -27,6 +27,7 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { isAdditiveMeasure, NEEDS_ADDITIVE } from "../../suitability.ts";
+import type { HercegTable } from "../../table.ts";
 import { paletteColor } from "../../theme.ts";
 
 export interface HistogramSettings extends CommonSettings {
@@ -139,7 +140,13 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
     const needs: Needed[] = [{ column: x.name, need: "value" }];
     if (value) needs.push({ column: value.name, need: "zero-or-more" });
     const kept = rowsMeeting(input.table, needs, issues);
-    let data = input.table;
+    // The rows left out are counted there alone: Herceg would say them again.
+    const rows = keptRows(
+      input.table,
+      kept,
+      needs.map(({ column }) => column),
+    );
+    let data = rows;
     let mark: ChartMark;
     if (x.binning !== undefined) {
       // Each row is a bin already counted: its height is a count or sum,
@@ -151,25 +158,17 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
       // Herceg leaves out values below a fixed start, and an edge lies on
       // the origin's alignment, whichever side of the origin it is.
       const { width, origin } = x.binning;
-      const edges = input.table.numbers(x.name);
-      const weights = input.table.numbers(value.name);
-      const centers = new Float64Array(input.table.length);
-      const heights = new Float64Array(input.table.length);
+      const edges = rows.numbers(x.name);
       let lowest = Number.POSITIVE_INFINITY;
-      for (let row = 0; row < input.table.length; row++) {
-        const edge = edges[row] ?? Number.NaN;
-        centers[row] = edge + width / 2;
-        heights[row] = weights[row] ?? 0;
-        if (Number.isFinite(edge)) lowest = Math.min(lowest, edge);
-      }
+      for (const edge of edges) lowest = Math.min(lowest, edge);
       const start = Number.isFinite(lowest)
         ? origin + Math.floor((lowest - origin) / width) * width
         : origin;
       const columns: Record<string, ColumnInput> = {
-        [x.name]: centers,
-        [value.name]: heights,
+        [x.name]: Float64Array.from(edges, (edge) => edge + width / 2),
+        [value.name]: Float64Array.from(rows.numbers(value.name)),
       };
-      data = tableOf(columns, input.table);
+      data = tableOf(columns, rows);
       mark = histogram(data, {
         id: "histogram",
         x: x.name,
@@ -180,7 +179,6 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
       });
     } else {
       // Rows binned here, each adding its measure where one is chosen.
-      if (value) data = keptRows(input.table, kept, [x.name, value.name]);
       mark = histogram(data, {
         id: "histogram",
         x: x.name,
@@ -190,7 +188,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         fillOpacity: 0.9,
       });
     }
-    const near = value ? approximateSums(input, issues, kept, x, value) : undefined;
+    const near = value ? approximateSums(input, issues, rows, x, value) : undefined;
     const said = value && issues.has("approximate", value.name);
     const xFormat = valueAxisFormat([x], settings.columns, stats);
     const options: ChartConfig = {
@@ -237,12 +235,11 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
 function approximateSums(
   input: BuildInput<HistogramSettings>,
   issues: IssueList,
-  kept: Uint8Array,
+  rows: HercegTable,
   x: VizColumn,
   value: VizColumn,
 ) {
-  const { table, fields, context } = input;
-  const rows = keptRows(table, kept, [x.name, value.name]);
+  const { fields, context } = input;
   const edges = rows.numbers(x.name);
   const write = valueWriter(fields, x, context);
   const bins = {

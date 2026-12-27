@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
+import { noticeTexts } from "../../src/index.ts";
 import { histogram } from "../../src/visualizations/histogram/definition.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { beyond, readDrawing } from "../drawn.ts";
@@ -34,6 +35,30 @@ describe("histogram of bins the query made", () => {
     if (drawing.kind !== "chart") throw new Error("not a chart");
     const { titles } = reported(drawing, { width: 640, height: 360 });
     expect(titles).toContain("Change: 10 bins 10 – 20: 4");
+  });
+
+  it("tells a bin of a negative height once, and draws none of it", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "x", baseType: "decimal", binning: { width: 10, origin: 0 } },
+        {
+          name: "n",
+          displayName: "Amount",
+          baseType: "decimal",
+          kind: "aggregation",
+          additive: true,
+        },
+      ],
+      [
+        [0, 3],
+        [10, -2],
+      ],
+    );
+    const { drawing, notices } = await draw("histogram", result);
+    expect(noticeTexts(notices)).toEqual(["1 row has a negative Amount and is not shown."]);
+    const { description } = readDrawing(render(drawing, result));
+    expect(description).toContain("1 row has a negative Amount and is not shown.");
+    expect(description).not.toMatch(/missing|Not drawn/);
   });
 });
 
