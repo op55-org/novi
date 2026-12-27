@@ -170,9 +170,9 @@ describe("a network's links", () => {
     ]);
     const titles = async (settings: StoredSettings) =>
       reported((await chart(result, settings)).drawing, { width: 640, height: 360 }).titles ?? [];
-    expect((await titles({})).join("\n")).toContain("Messages 8");
+    expect((await titles({})).join("\n")).toContain("Ana: 8");
     // With no measure, a link is as wide as it has rows.
-    expect((await titles({ value: null })).join("\n")).toContain("Rows 3");
+    expect((await titles({ value: null })).join("\n")).toContain("Ana: 3");
     expect(onLink((await chart(result)).drawing, result, [0, 1])).toEqual([
       { column: "from", value: "Ana" },
       { column: "to", value: "Ben" },
@@ -193,8 +193,9 @@ describe("a network's links", () => {
         { names: ["Ana", "Ben"], rows: [1] },
       ]),
     );
+    // Of links both ways, a thing says what each way adds up to: its own to itself is in and out.
     const { titles = [] } = reported(drawing, { width: 640, height: 360 });
-    expect(titles.join("\n")).toMatch(/Ana: .*Size 7/);
+    expect(titles.join("\n")).toContain("Ana: 7 (5 in, 7 out)");
     expect(onLink(drawing, result, [0])).toEqual([
       { column: "from", value: "Ana" },
       { column: "to", value: "Ana" },
@@ -278,6 +279,19 @@ describe("a network's links", () => {
     const { things } = items((await chart(result)).drawing);
     expect(things).toContain("Cleo");
     expect(things).not.toContain("Ben");
+  });
+
+  it("both ways without arrows are said near where doubles add up otherwise, and by their digits beside", async () => {
+    const result = messages([
+      ["Ana", "Ben", 2 ** 53 - 1],
+      ["Ben", "Ana", 2],
+    ]);
+    const { drawn, drawing } = await chart(result, { arrows: false });
+    expect(noticeTexts(drawn.notices).join(" ")).toContain("Ana — Ben 9,007,199,254,740,993");
+    const { titles = [] } = reported(drawing, { width: 640, height: 360 });
+    expect(titles.filter((title) => title.includes("—")).join("\n")).toContain("≈");
+    // What a thing adds up to is Novi's own words, and exact.
+    expect(titles.join("\n")).toContain("Ana: 9,007,199,254,740,993");
   });
 
   it("need a width above zero", async () => {

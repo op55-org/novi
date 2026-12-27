@@ -77,7 +77,6 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" },
               {
                 "mappings": [
                   { "text": "Podgorica", "value": "Podgorica" },
@@ -104,6 +103,9 @@
                   "labels": true,
                   "layout": "force",
                   "node": "node",
+                  "nodeTooltip": {
+                    "content": [{ "series": true }, ": ", { "field": "amount text" }]
+                  },
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -164,6 +166,21 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
+                    "amount text": {
+                      "kind": "category",
+                      "values": [
+                        "3,320 (570 in, 2,750 out)",
+                        "1,770 (1,200 in, 570 out)",
+                        "1,550 (800 in, 750 out)",
+                        "1,120 (720 in, 400 out)",
+                        "830 (480 in, 350 out)",
+                        "120",
+                        "410",
+                        "350 (270 in, 80 out)",
+                        "90",
+                        "240"
+                      ]
+                    },
                     "node": {
                       "kind": "category",
                       "values": [
@@ -290,7 +307,6 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" },
               {
                 "mappings": [
                   { "text": "Podgorica", "value": "Podgorica" },
@@ -317,6 +333,9 @@
                   "labels": true,
                   "layout": "force",
                   "node": "node",
+                  "nodeTooltip": {
+                    "content": [{ "series": true }, ": ", { "field": "amount text" }]
+                  },
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -377,6 +396,21 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
+                    "amount text": {
+                      "kind": "category",
+                      "values": [
+                        "3,320 (570 in, 2,750 out)",
+                        "1,770 (1,200 in, 570 out)",
+                        "1,550 (800 in, 750 out)",
+                        "1,120 (720 in, 400 out)",
+                        "830 (480 in, 350 out)",
+                        "120",
+                        "410",
+                        "350 (270 in, 80 out)",
+                        "90",
+                        "240"
+                      ]
+                    },
                     "node": {
                       "kind": "category",
                       "values": [
@@ -503,7 +537,6 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" },
               {
                 "mappings": [
                   { "text": "Podgorica", "value": "Podgorica" },
@@ -530,6 +563,9 @@
                   "labels": true,
                   "layout": "circular",
                   "node": "node",
+                  "nodeTooltip": {
+                    "content": [{ "series": true }, ": ", { "field": "amount text" }]
+                  },
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -590,6 +626,21 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
+                    "amount text": {
+                      "kind": "category",
+                      "values": [
+                        "3,320 (570 in, 2,750 out)",
+                        "1,770 (1,200 in, 570 out)",
+                        "1,550 (800 in, 750 out)",
+                        "1,120 (720 in, 400 out)",
+                        "830 (480 in, 350 out)",
+                        "120",
+                        "410",
+                        "350 (270 in, 80 out)",
+                        "90",
+                        "240"
+                      ]
+                    },
                     "node": {
                       "kind": "category",
                       "values": [
@@ -716,7 +767,6 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" },
               {
                 "mappings": [
                   { "text": "Podgorica", "value": "Podgorica" },
@@ -743,6 +793,9 @@
                   "labels": true,
                   "layout": "layered",
                   "node": "node",
+                  "nodeTooltip": {
+                    "content": [{ "series": true }, ": ", { "field": "amount text" }]
+                  },
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -803,6 +856,21 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
+                    "amount text": {
+                      "kind": "category",
+                      "values": [
+                        "3,320 (570 in, 2,750 out)",
+                        "1,770 (1,200 in, 570 out)",
+                        "1,550 (800 in, 750 out)",
+                        "1,120 (720 in, 400 out)",
+                        "830 (480 in, 350 out)",
+                        "120",
+                        "410",
+                        "350 (270 in, 80 out)",
+                        "90",
+                        "240"
+                      ]
+                    },
                     "node": {
                       "kind": "category",
                       "values": [
@@ -929,7 +997,6 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" },
               {
                 "mappings": [
                   { "text": "Podgorica", "value": "Podgorica" },
@@ -956,6 +1023,9 @@
                   "labels": true,
                   "layout": "force",
                   "node": "node",
+                  "nodeTooltip": {
+                    "content": [{ "series": true }, ": ", { "field": "amount text" }]
+                  },
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -1016,6 +1086,21 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
+                    "amount text": {
+                      "kind": "category",
+                      "values": [
+                        "3,320 (570 in, 2,750 out)",
+                        "1,770 (1,200 in, 570 out)",
+                        "1,550 (800 in, 750 out)",
+                        "1,120 (720 in, 400 out)",
+                        "830 (480 in, 350 out)",
+                        "120",
+                        "410",
+                        "350 (270 in, 80 out)",
+                        "90",
+                        "240"
+                      ]
+                    },
                     "node": {
                       "kind": "category",
                       "values": [
@@ -1142,7 +1227,6 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" },
               {
                 "mappings": [
                   { "text": "Podgorica", "value": "Podgorica" },
@@ -1169,6 +1253,9 @@
                   "labels": false,
                   "layout": "force",
                   "node": "node",
+                  "nodeTooltip": {
+                    "content": [{ "series": true }, ": ", { "field": "amount text" }]
+                  },
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -1229,6 +1316,21 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
+                    "amount text": {
+                      "kind": "category",
+                      "values": [
+                        "3,320 (570 in, 2,750 out)",
+                        "1,770 (1,200 in, 570 out)",
+                        "1,550 (800 in, 750 out)",
+                        "1,120 (720 in, 400 out)",
+                        "830 (480 in, 350 out)",
+                        "120",
+                        "410",
+                        "350 (270 in, 80 out)",
+                        "90",
+                        "240"
+                      ]
+                    },
                     "node": {
                       "kind": "category",
                       "values": [
@@ -1355,7 +1457,6 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" },
               {
                 "mappings": [
                   { "text": "Podgorica", "value": "Podgorica" },
@@ -1382,6 +1483,9 @@
                   "labels": true,
                   "layout": "force",
                   "node": "node",
+                  "nodeTooltip": {
+                    "content": [{ "series": true }, ": ", { "field": "amount text" }]
+                  },
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -1442,6 +1546,21 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
+                    "amount text": {
+                      "kind": "category",
+                      "values": [
+                        "3,320 (570 in, 2,750 out)",
+                        "1,770 (1,200 in, 570 out)",
+                        "1,550 (800 in, 750 out)",
+                        "1,120 (720 in, 400 out)",
+                        "830 (480 in, 350 out)",
+                        "120",
+                        "410",
+                        "350 (270 in, 80 out)",
+                        "90",
+                        "240"
+                      ]
+                    },
                     "node": {
                       "kind": "category",
                       "values": [
@@ -1568,7 +1687,6 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" },
               {
                 "mappings": [
                   { "text": "Podgorica", "value": "Podgorica" },
@@ -1595,6 +1713,9 @@
                   "labels": true,
                   "layout": "force",
                   "node": "node",
+                  "nodeTooltip": {
+                    "content": [{ "series": true }, ": ", { "field": "amount text" }]
+                  },
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -1655,6 +1776,21 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
+                    "amount text": {
+                      "kind": "category",
+                      "values": [
+                        "3,320",
+                        "1,770",
+                        "1,550",
+                        "1,120",
+                        "830",
+                        "120",
+                        "410",
+                        "350",
+                        "90",
+                        "240"
+                      ]
+                    },
                     "node": {
                       "kind": "category",
                       "values": [
@@ -1781,7 +1917,6 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" },
               {
                 "mappings": [
                   { "text": "Podgorica", "value": "Podgorica" },
@@ -1808,6 +1943,9 @@
                   "labels": true,
                   "layout": "force",
                   "node": "node",
+                  "nodeTooltip": {
+                    "content": [{ "series": true }, ": ", { "field": "amount text" }]
+                  },
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -1868,6 +2006,21 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
+                    "amount text": {
+                      "kind": "category",
+                      "values": [
+                        "3,320 (570 in, 2,750 out)",
+                        "1,770 (1,200 in, 570 out)",
+                        "1,550 (800 in, 750 out)",
+                        "1,120 (720 in, 400 out)",
+                        "830 (480 in, 350 out)",
+                        "120",
+                        "410",
+                        "350 (270 in, 80 out)",
+                        "90",
+                        "240"
+                      ]
+                    },
                     "node": {
                       "kind": "category",
                       "values": [
@@ -1994,7 +2147,6 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" },
               {
                 "mappings": [
                   { "text": "Podgorica", "value": "Podgorica" },
@@ -2021,6 +2173,9 @@
                   "labels": true,
                   "layout": "force",
                   "node": "node",
+                  "nodeTooltip": {
+                    "content": [{ "series": true }, ": ", { "field": "amount text" }]
+                  },
                   "source": "from_shop",
                   "target": "to_shop",
                   "type": "graph",
@@ -2080,6 +2235,21 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
+                    "amount text": {
+                      "kind": "category",
+                      "values": [
+                        "3,320 (570 in, 2,750 out)",
+                        "1,770 (1,200 in, 570 out)",
+                        "1,550 (800 in, 750 out)",
+                        "1,120 (720 in, 400 out)",
+                        "830 (480 in, 350 out)",
+                        "120",
+                        "410",
+                        "350 (270 in, 80 out)",
+                        "90",
+                        "240"
+                      ]
+                    },
                     "node": {
                       "kind": "category",
                       "values": [

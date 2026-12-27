@@ -25,8 +25,8 @@ import {
 import { clickedValues, fromValue } from "../../click.ts";
 import { columnNamed, family, type VizColumn } from "../../columns.ts";
 import type { BuildInput, ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
-import { amountsOf, compareDigits, exactColumn, readsOtherwise, sumDigits } from "../../exact.ts";
-import { formatOf, labelOf } from "../../fields.ts";
+import { amountsOf, compareDigits, exactColumn, sumDigits, writeDigits } from "../../exact.ts";
+import { labelOf } from "../../fields.ts";
 import { IssueList, keptRows, rowsMeeting, tableOf } from "../../issues.ts";
 import { recordByName } from "../../records.ts";
 import {
@@ -163,42 +163,40 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
     const links = keptRows(found.table, kept, [
       ...new Set([source.name, target.name, found.from, found.to, width]),
     ]);
-    const sizes = exactColumn(
-      things.map(({ total }) => total),
-      things.length,
-    );
+    const say = wordsOf(context);
+    const write = value
+      ? amountWriter(input.fields, value, context)
+      : (count: string) => writeDigits(count, undefined, context.locale);
+    // What a thing's links add up to, and of links both ways, what each way does.
+    const amountOf = ({ total, into, out }: Thing) =>
+      settings.arrows && into !== "0" && out !== "0"
+        ? say("{total} ({into} in, {out} out)", {
+            total: write(total),
+            into: write(into),
+            out: write(out),
+          })
+        : write(total);
     const nodes = table(
       recordByName<ColumnInput>([
         [NODE, category(things.map(({ key }) => key))],
-        [SIZE, sizes.values],
+        [
+          SIZE,
+          exactColumn(
+            things.map(({ total }) => total),
+            things.length,
+          ).values,
+        ],
+        [AMOUNT_TEXT, category(things.map(amountOf))],
       ]),
     );
-    const say = wordsOf(context);
-    const format =
-      value === undefined ? { maximumFractionDigits: 0 } : formatOf(input.fields, value.name);
     // A thing is written as the grouping that names it writes its values: "Yes" for true.
     const names = things.map(({ key, name, starts }) => ({
       value: key,
       text: valueNames(input.fields, starts ? source.name : target.name)(name),
     }));
-    // Herceg writes a thing's amount from its double: one that reads as another number is
-    // written from its digits, as every sum is.
-    const write = value && amountWriter(input.fields, value, context);
-    const amounts = things.flatMap(({ total }, at) => {
-      const place = sizes.values[at] ?? 0;
-      return write && readsOtherwise(place, total, format, context.locale)
-        ? [{ value: place, text: write(total) }]
-        : [];
-    });
     const fields: FieldRule[] = [
       ...input.fields,
       { match: ROWS, label: say("Rows"), format: { maximumFractionDigits: 0 } },
-      {
-        match: SIZE,
-        label: say("Size"),
-        ...(format === undefined ? {} : { format }),
-        ...(amounts.length > 0 ? { mappings: amounts } : {}),
-      },
       { match: NODE, mappings: names },
       // Where the ends have fields of their own, those are written as the groupings are.
       ...(found.from === source.name
@@ -209,13 +207,20 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
           ]),
     ];
     if (value) {
-      fields.push(
-        ...layoutAmounts(input, issues, links, value, fields, [
-          [source.name],
-          [target.name],
-          [source.name, target.name],
-        ]),
-      );
+      // Herceg writes a link's amount: of the rows from one end to the other, or both ways.
+      const ends = [found.from, found.to].map((field) => ({
+        write: valueNames(fields, field),
+        at: (row: number) => String(links.value(field, row)),
+      }));
+      const both = {
+        key: (row: number) => {
+          const names = ends.map(({ at }) => at(row));
+          return JSON.stringify(settings.arrows ? names : names.sort());
+        },
+        name: (row: number) =>
+          ends.map((end) => end.write(end.at(row))).join(settings.arrows ? " → " : " — "),
+      };
+      fields.push(...layoutAmounts(input, issues, links, value, fields, [both]));
     }
     const options: ChartConfig = {
       ...baseOptions(input, settings),
@@ -234,6 +239,7 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
           nodes,
           node: NODE,
           ...(settings.sized ? { size: SIZE } : {}),
+          nodeTooltip: { content: [{ series: true }, ": ", { field: AMOUNT_TEXT }] },
         }),
       ],
       ...(context.mode === "interactive" && !isSmall(context) ? { interaction: MOVABLE_VIEW } : {}),
@@ -283,6 +289,7 @@ const FROM = `${MARK}from`;
 const TO = `${MARK}to`;
 const SIZE = `${MARK}size`;
 const NODE = `${MARK}node`;
+const AMOUNT_TEXT = `${MARK}amount text`;
 
 interface Ends {
   source: VizColumn;
@@ -298,8 +305,10 @@ interface Thing {
   name: string;
   /** Whether a row drawn starts from it. */
   starts: boolean;
-  /** What its links drawn add up to, in digits. */
+  /** What its links drawn add up to, in digits, one to itself once; and those into it, and out of it. */
   total: string;
+  into: string;
+  out: string;
   /** The rows of those links; of a thing drawn alone, those that name it and nothing it is linked to. */
   rows: number[];
   /** The end of all those rows it is at, if it is one: they start from it, or go to it. */
@@ -438,10 +447,13 @@ function linksOf(
     things: [...things.values()].map(({ pairs: own, alone, ...thing }) => {
       const links = [...own].flatMap((pair) => pairs.get(pair) ?? []);
       const rows = links.length > 0 ? links.flatMap((link) => link.rows) : alone;
+      const sum = (some: typeof links) => sumDigits(some.map(({ total }) => total));
       const at = (end: typeof from) => rows.every((row) => end.at(row)?.key === thing.key);
       return {
         ...thing,
-        total: sumDigits(links.map(({ total }) => total)),
+        total: sum(links),
+        into: sum(links.filter(({ ends }) => ends[1] === thing.key)),
+        out: sum(links.filter(({ ends }) => ends[0] === thing.key)),
         rows,
         end: at(from) ? "source" : at(to) ? "target" : undefined,
       };

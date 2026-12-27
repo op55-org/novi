@@ -6627,6 +6627,9 @@ thing.
   things, at every size; things with no link take what room is left.
   Notices count the rows of the others. For a larger network, filter the
   question, or group its things into fewer.
+- A thing's tooltip says what its links add up to, by their digits, and of
+  links both ways with arrows what goes in and what goes out: "Podgorica:
+  3,320 (570 in, 2,750 out)".
 - A click on a link stands for its rows. A thing's size is what its links
   drawn add up to, whichever end it is at, and a click on it opens those
   rows and no others: it says their groups. Where links count rows, no
