@@ -454,14 +454,20 @@ class MysqlFamilyConnection implements Connection {
     const secrets = [this.#settings.password];
     const network = networkMessage(error, this.#where);
     if (network !== undefined) return unavailable(network);
+    const code = errorField(error, "code");
+    // Before the messages every driver shares, one of which says to turn encryption off:
+    // the first of these is the answer to that.
+    const encryption =
+      code === "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED"
+        ? KEY_IN_THE_CLEAR
+        : code === "HANDSHAKE_NO_SSL_SUPPORT"
+          ? NO_ENCRYPTION
+          : undefined;
+    if (encryption !== undefined) {
+      return new NoviError("datasource-unavailable", encryption, { details: { field: "tls" } });
+    }
     const tls = tlsMessage(error) ?? handshakeMessage(error);
     if (tls !== undefined) return unavailable(tls);
-    const code = errorField(error, "code");
-    if (code === "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED") {
-      return new NoviError("datasource-unavailable", KEY_IN_THE_CLEAR, {
-        details: { field: "tls" },
-      });
-    }
     const errno = errorField(error, "errno");
     const message = String(errorField(error, "sqlMessage") ?? messageOf(error));
     if (typeof errno === "number" && this.#server.timeoutErrors.includes(errno)) {
@@ -509,10 +515,6 @@ class MysqlFamilyConnection implements Connection {
       case "ER_TOO_MANY_USER_CONNECTIONS":
         return unavailable(
           "The database server has too many connections open. Try again later, or lower the connections other programs use.",
-        );
-      case "HANDSHAKE_NO_SSL_SUPPORT":
-        return unavailable(
-          "The server does not accept encrypted connections. Turn encryption off for this data source, or enable TLS on the server.",
         );
       case "PROTOCOL_CONNECTION_LOST":
       case "PROTOCOL_SEQUENCE_TIMEOUT":
@@ -837,7 +839,15 @@ class MysqlFamilyConnection implements Connection {
  * answer with their own and read it, so it never does.
  */
 const KEY_IN_THE_CLEAR =
-  "This account's password can only be sent over an encrypted connection. Choose “Encrypted, certificate not checked”, which works with the certificate every MySQL server makes for itself, or “Encrypted and verified”.";
+  "This account's password can only be sent over an encrypted connection. Choose “Encrypted, certificate not checked”, which works with the certificate a MySQL server makes for itself, or “Encrypted and verified”. If the server offers no encryption, an administrator must turn TLS on there first.";
+
+/**
+ * Shown where encryption is chosen and the server offers none. Turning it
+ * off is the way on only for an account whose password needs none, which
+ * nothing says before it is tried.
+ */
+const NO_ENCRYPTION =
+  "The server does not accept encrypted connections. An administrator must turn TLS on at the server. “Off (trusted networks only)” connects only an account whose password may be sent without encryption, and data then crosses the network in the clear.";
 
 /**
  * The message for a failed TLS handshake: `mysql2` puts its own code on

@@ -625,7 +625,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
           await expect(source.test()).rejects.toMatchObject({
             code: "datasource-unavailable",
             message: expect.stringMatching(
-              /encrypted connection.*“Encrypted, certificate not checked”/,
+              /encrypted connection.*“Encrypted, certificate not checked”.*administrator must turn TLS on/,
             ),
             details: { field: "tls" },
           });
