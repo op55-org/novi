@@ -461,6 +461,20 @@ describe("a network's things", () => {
     expect(things).not.toMatch(/true|false/);
   });
 
+  it("are named wherever a name covers nothing, however many are drawn", async () => {
+    const ring = messages(
+      Array.from({ length: MOST_THINGS }, (_, at) => [
+        `Name ${at}`,
+        `Name ${(at + 1) % MOST_THINGS}`,
+        1,
+      ]),
+    );
+    const { drawing } = await chart(ring, { layout: "circle" });
+    const { svg } = reported(drawing, { width: 1200, height: 1600 });
+    // Herceg alone names no more than 50, whatever room there is.
+    expect([...svg.matchAll(/>Name \d+</g)].length).toBeGreaterThan(50);
+  });
+
   it("are drawn of rows that name no link at all", async () => {
     const { drawing } = await chart(
       messages([

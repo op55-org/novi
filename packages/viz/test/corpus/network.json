@@ -100,7 +100,7 @@
                 "mark": {
                   "directed": true,
                   "id": "network",
-                  "labels": true,
+                  "labels": { "max": 80 },
                   "layout": "force",
                   "node": "node",
                   "nodeTooltip": {
@@ -330,7 +330,7 @@
                 "mark": {
                   "directed": true,
                   "id": "network",
-                  "labels": true,
+                  "labels": { "max": 80 },
                   "layout": "force",
                   "node": "node",
                   "nodeTooltip": {
@@ -560,7 +560,7 @@
                 "mark": {
                   "directed": true,
                   "id": "network",
-                  "labels": true,
+                  "labels": { "max": 80 },
                   "layout": "circular",
                   "node": "node",
                   "nodeTooltip": {
@@ -790,7 +790,7 @@
                 "mark": {
                   "directed": true,
                   "id": "network",
-                  "labels": true,
+                  "labels": { "max": 80 },
                   "layout": "layered",
                   "node": "node",
                   "nodeTooltip": {
@@ -1020,7 +1020,7 @@
                 "mark": {
                   "directed": true,
                   "id": "network",
-                  "labels": true,
+                  "labels": { "max": 80 },
                   "layout": "force",
                   "node": "node",
                   "nodeTooltip": {
@@ -1480,7 +1480,7 @@
                 "mark": {
                   "directed": true,
                   "id": "network",
-                  "labels": true,
+                  "labels": { "max": 80 },
                   "layout": "force",
                   "node": "node",
                   "nodeTooltip": {
@@ -1710,7 +1710,7 @@
                 "mark": {
                   "directed": false,
                   "id": "network",
-                  "labels": true,
+                  "labels": { "max": 80 },
                   "layout": "force",
                   "node": "node",
                   "nodeTooltip": {
@@ -1940,7 +1940,7 @@
                 "mark": {
                   "directed": true,
                   "id": "network",
-                  "labels": true,
+                  "labels": { "max": 80 },
                   "layout": "force",
                   "node": "node",
                   "nodeTooltip": {
@@ -2170,7 +2170,7 @@
                 "mark": {
                   "directed": true,
                   "id": "network",
-                  "labels": true,
+                  "labels": { "max": 80 },
                   "layout": "force",
                   "node": "node",
                   "nodeTooltip": {

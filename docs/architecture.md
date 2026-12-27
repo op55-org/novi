@@ -6636,9 +6636,9 @@ thing.
   number of the result's says any, so a click names the end the thing is at
   in all of them, or both ends where they are one link's; and where neither
   is exactly them (links from it and to it), nothing.
-- Herceg names at most fifty things, the largest where they are sized, and
-  fewer in larger networks (forty of eighty), and leaves out a name that
-  would cover a thing or another name. The tooltip names every one.
+- Every thing is named where there is room, the largest first where they are
+  sized: a name that would cover a thing or another name is left out. The
+  tooltip names every one.
 - Things stand by their links, around a circle, or in layers from start to
   end. It zooms where it is drawn at 360 by 220 pixels or more: a mouse
   drags it, one finger drawn over it scrolls the page, and two fingers or

@@ -234,7 +234,8 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
           // Links of a row each are alike: a width would say nothing.
           ...(value !== undefined || found.repeated ? { value: width } : {}),
           directed: settings.arrows,
-          labels: settings.labels,
+          // Every thing drawn is named where its name covers nothing; by itself Herceg names fewer.
+          labels: settings.labels && { max: MOST_THINGS },
           layout: LAYOUTS[settings.layout],
           nodes,
           node: NODE,
