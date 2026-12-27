@@ -53,15 +53,18 @@ export interface Around {
  * above the axis, and its title.
  */
 export function plotRoom(
-  { width, height }: Pick<VizContext, "width" | "height">,
+  context: Pick<VizContext, "width" | "height" | "touch">,
   lines: readonly string[],
   { title, legend }: Around = {},
 ): { width: number; height: number } {
+  const { width, height } = context;
   const longest = widest(lines);
   const { option = false, names = [] } = legend ?? {};
   const beside = option !== false && option.place.side === "right" ? legendWidth(names) : 0;
   const above =
-    option !== false && option.place.side !== "right" ? legendDepth(names, width) + LEGEND_GAP : 0;
+    option !== false && option.place.side !== "right"
+      ? legendDepth(names, context) + LEGEND_GAP
+      : 0;
   const under = AXIS + (title === undefined ? 0 : TITLE);
   return {
     width: Math.max(1, width - PADDING - Math.min(longest + 8, width * NAMES_SHARE) - beside),

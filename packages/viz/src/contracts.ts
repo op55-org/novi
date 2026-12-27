@@ -110,6 +110,8 @@ export interface VizContext extends VizResources {
   /** The size it is drawn at, in CSS pixels. */
   width: number;
   height: number;
+  /** Whether a finger is the page's primary pointer, for which what is pressed is drawn larger. */
+  touch?: boolean | undefined;
   /** In the app, where people hover and click, or output without a page (exports). */
   mode: "interactive" | "static";
   /** Follow the page's light or dark mode, or draw in one. Static output needs one. */

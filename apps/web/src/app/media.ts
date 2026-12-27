@@ -13,6 +13,9 @@ export function useMediaQuery(query: string): boolean {
   );
 }
 
+/** A finger is the primary pointer: what is pressed is at least 44 px (docs/design.md). */
+export const TOUCH = "(pointer: coarse)";
+
 /** The window widths the shell changes at (docs/design.md, "Layout"). */
 export const NARROW = "(max-width: 1023px)";
 export const PHONE = "(max-width: 639px)";

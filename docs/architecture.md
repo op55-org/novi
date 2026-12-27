@@ -6218,7 +6218,8 @@ says how.
   of entries in rows, with Herceg's text estimate, which the suite holds
   equal to Herceg's static layout; Herceg's `maxShare`, half as large
   again, keeps the plot in its drawing should a page's fonts lay it out
-  deeper. A legend beside the plot wider than a third of the drawing, or
+  deeper. Where a finger is the page's primary pointer, entries are taller
+  and the estimate is of those (`VizContext.touch`). A legend beside the plot wider than a third of the drawing, or
   taller than it, goes below. Every series is drawn however many there
   are: their rows are the answer, and the notice says what is not named.
   Charts that name their parts where they draw them (funnel, treemap,

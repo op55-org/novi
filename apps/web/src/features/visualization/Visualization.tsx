@@ -24,6 +24,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { TOUCH, useMediaQuery } from "../../app/media.ts";
 import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
@@ -279,6 +280,7 @@ function Chosen({
       ? null
       : state.result;
   const timeZone = result?.timeZone;
+  const touch = useMediaQuery(TOUCH);
   const outcome = useMemo((): DrawOutcome | null => {
     if (state.kind !== "draw" || module.status !== "ready" || implementation.status !== "ready") {
       return null;
@@ -293,6 +295,7 @@ function Chosen({
       locale: locale(),
       width: size.width,
       height: size.height,
+      touch,
       mode: "interactive",
       theme: "auto",
       // The words a drawing writes itself ("(empty)", "Other", rows left
@@ -313,6 +316,7 @@ function Chosen({
     implementation,
     drawnSettings,
     size,
+    touch,
     timeZone,
     read,
     newer,

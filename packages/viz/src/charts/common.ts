@@ -395,7 +395,7 @@ export type LegendOption =
 export function legendOption(
   place: "top" | "bottom" | "right" | "none",
   names: readonly string[],
-  context: Pick<VizContext, "width" | "height">,
+  context: Pick<VizContext, "width" | "height" | "touch">,
   said?: LegendSaid,
   keys: readonly LegendKey[] = [],
 ): LegendOption {
@@ -414,11 +414,11 @@ export function legendOption(
   if (!named) return { place: { side }, maxShare: most };
   if (
     side === "right" &&
-    (legendWidth(names) > context.width * LEGEND_SHARE || verticalDepth(names) > room)
+    (legendWidth(names) > context.width * LEGEND_SHARE || verticalDepth(names, context) > room)
   ) {
     side = "bottom";
   }
-  if (side !== "right" && legendDepth(names, context.width) + LEGEND_GAP > share * room) {
+  if (side !== "right" && legendDepth(names, context) + LEGEND_GAP > share * room) {
     said?.issues.add("unnamed", said.column, said.rows, { count: names.length });
     return false;
   }
@@ -428,8 +428,8 @@ export function legendOption(
 /*
  * A legend as Herceg lays one out (its guide "Legends"): each entry a
  * 10 px swatch, 6 px, and its name written at 12 px; entries 16 px apart
- * in rows as wide as the drawing, rows 4 px apart, each 15 px tall;
- * 8 px from the plot. Herceg exports no measure of a legend, and Novi must
+ * in rows as wide as the drawing, rows 4 px apart, each 15 px tall, or 24
+ * where a finger presses them; 8 px from the plot. Herceg exports no measure of a legend, and Novi must
  * know before drawing whether it leaves one out, to say so; the estimate
  * uses Herceg's text estimate, and the suite holds it to Herceg's own
  * layout (`test/sizes.ts`).
@@ -440,6 +440,7 @@ const LEGEND_LABEL_GAP = 6;
 const LEGEND_ENTRY_GAP = 16;
 const LEGEND_ROW_GAP = 4;
 const LEGEND_LINE = 15;
+const LEGEND_TOUCH_ENTRY = 24;
 const LEGEND_GAP = 8;
 /** The drawing's own padding, above and below what it lays out, and an axis' depth below the plot. */
 const LEGEND_PADDING = 16;
@@ -453,6 +454,14 @@ function entryWidth(name: string): number {
   return LEGEND_SWATCH + LEGEND_LABEL_GAP + textWidth(name);
 }
 
+/** The height of an entry, whose name may be of several lines. */
+function entryHeight(name: string, { touch }: Pick<VizContext, "touch">): number {
+  return (
+    Math.max(LEGEND_LINE, touch ? LEGEND_TOUCH_ENTRY : 0) +
+    LEGEND_LINE * (name.split("\n").length - 1)
+  );
+}
+
 /** The width a legend of `names` takes beside the plot, its gap among it. */
 export function legendWidth(names: readonly string[]): number {
   return Math.max(...names.map(entryWidth)) + LEGEND_GAP;
@@ -460,11 +469,14 @@ export function legendWidth(names: readonly string[]): number {
 
 /**
  * The height a legend of `names` takes above or below the plot of a
- * drawing `width` wide, its gap to the plot aside: its entries flowed
- * into rows as wide as the drawing less its padding.
+ * drawing, its gap to the plot aside: its entries flowed into rows as wide
+ * as the drawing less its padding.
  */
-export function legendDepth(names: readonly string[], width: number): number {
-  const wrap = width - LEGEND_PADDING;
+export function legendDepth(
+  names: readonly string[],
+  context: Pick<VizContext, "width" | "touch">,
+): number {
+  const wrap = context.width - LEGEND_PADDING;
   let depth = 0;
   let height = 0;
   let x = 0;
@@ -475,17 +487,14 @@ export function legendDepth(names: readonly string[], width: number): number {
       x = 0;
       height = 0;
     }
-    height = Math.max(height, LEGEND_LINE * name.split("\n").length);
+    height = Math.max(height, entryHeight(name, context));
     x += entry + LEGEND_ENTRY_GAP;
   }
   return depth + height;
 }
 
-function verticalDepth(names: readonly string[]): number {
-  return names.reduce(
-    (total, name) => total + LEGEND_LINE * name.split("\n").length + LEGEND_ROW_GAP,
-    0,
-  );
+function verticalDepth(names: readonly string[], context: Pick<VizContext, "touch">): number {
+  return names.reduce((total, name) => total + entryHeight(name, context) + LEGEND_ROW_GAP, 0);
 }
 
 /**
@@ -529,9 +538,9 @@ export function fitSizeKeys(drawing: Drawing, input: BuildInput<unknown>): Drawi
     const fits =
       side === "right"
         ? Math.max(textWidth(title), entry) + LEGEND_GAP <= LEGEND_SHARE * context.width &&
-          verticalDepth(names) + titleHeight + 3 * height + 4 * LEGEND_ROW_GAP <= room
+          verticalDepth(names, context) + titleHeight + 3 * height + 4 * LEGEND_ROW_GAP <= room
         : textWidth(title) + 3 * (12 + entry) <= context.width - LEGEND_PADDING &&
-          legendDepth(names, context.width) +
+          legendDepth(names, context) +
             LEGEND_ROW_GAP +
             Math.max(titleHeight, height) +
             LEGEND_GAP <=

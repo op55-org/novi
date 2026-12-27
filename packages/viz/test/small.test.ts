@@ -4,7 +4,7 @@ import { legendDepth } from "../src/charts/common.ts";
 import * as fixtures from "../src/fixtures.ts";
 import { chartToSVG, drawWith, resultStats, type StoredSettings } from "../src/index.ts";
 import { readDrawing } from "./drawn.ts";
-import { fixtureResults, registry, staticContext } from "./helpers.ts";
+import { draw, fixtureResults, interactiveContext, registry, staticContext } from "./helpers.ts";
 import { drawingFaults } from "./read.ts";
 import { legendRoom } from "./sizes.ts";
 
@@ -167,7 +167,7 @@ describe("Novi's estimate of a legend's depth", () => {
           };
           const { legend } = legendRoom(drawing, size);
           // Herceg's measure is of the legend and its 8 px gap to the plot.
-          const estimate = legendDepth(labels, size.width) + 8;
+          const estimate = legendDepth(labels, size) + 8;
           if (Math.abs(estimate - legend) > 1) {
             faults.push(
               `${count} names of ${length} at ${size.width}: estimated ${estimate}, laid out ${Math.round(legend)}`,
@@ -178,6 +178,30 @@ describe("Novi's estimate of a legend's depth", () => {
     }
     expect(faults).toEqual([]);
   });
+});
+
+it("counts a legend's rows as tall as a finger presses them, where one does", async () => {
+  // Three rows of names: 61 of the third a legend may take of a phone's card, 75, and 88 under a finger.
+  const legend = async (touch: boolean) => {
+    const { drawing } = await draw(
+      "bar",
+      manySeries(12),
+      {},
+      {
+        ...interactiveContext(),
+        width: 343,
+        height: 260,
+        touch,
+      },
+    );
+    if (drawing.kind !== "chart") throw new Error("not a chart");
+    return {
+      named: drawing.options.legend !== false,
+      said: drawing.issues?.map(({ reason }) => reason),
+    };
+  };
+  expect(await legend(false)).toEqual({ named: true, said: [] });
+  expect(await legend(true)).toEqual({ named: false, said: ["unnamed"] });
 });
 
 /**
