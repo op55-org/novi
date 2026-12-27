@@ -443,6 +443,8 @@ export interface Differences {
    * with quotes, dots, and semicolons in them then make none on it.
    */
   plainNames?: string | undefined;
+  /** The most characters of a name, where the dialect refuses a longer one before it is sent; with why. */
+  longestName?: { characters: number; why: string } | undefined;
   /**
    * The functions of the registry the engine is expected to lack: the
    * registry's function and why. `supportedFunctions` must leave out

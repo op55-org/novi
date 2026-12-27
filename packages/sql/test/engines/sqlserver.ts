@@ -449,6 +449,7 @@ WHERE c.object_id = OBJECT_ID(@p1)`,
     },
     normalDoubles:
       "SQL Server's float holds 0 and numbers from 2.23E-308 up, so it is sent none nearer zero",
+    longestName: { characters: 128, why: "a name is a sysname, an nvarchar(128)" },
     roundsShown: {
       significant: 15,
       why: "SQL Server reads a double as a decimal of 17 digits, not as its shortest one: it is cut to 15 significant figures first",

@@ -1093,6 +1093,9 @@ function mapError(error: unknown): NoviError {
   return engineError("query-failed", error, details);
 }
 
+/** The most characters of a name (`sysname`), those past the first plane counted twice. */
+const LONGEST_NAME = 128;
+
 const checkedRows = (rows: number): string => {
   if (!Number.isSafeInteger(rows) || rows < 0)
     throw new Error(`A row limit must be a whole number, not ${rows}.`);
@@ -1159,6 +1162,12 @@ export const sqlserver: Dialect = {
       throw new NoviError(
         "invalid-query",
         "A table or column name contains a character that cannot be written.",
+      );
+    }
+    if (name.length > LONGEST_NAME) {
+      throw new NoviError(
+        "invalid-query",
+        `SQL Server takes no name of more than ${LONGEST_NAME} characters. Give “${name.slice(0, 40)}…” a shorter one in the SQL question.`,
       );
     }
     return `[${name.replaceAll("]", "]]")}]`;

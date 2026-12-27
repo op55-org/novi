@@ -129,7 +129,7 @@ function renamed(dialect: Dialect, text: string, names: readonly string[]): stri
   return render(byPlace(raw(text), names.map(raw)), dialect).text;
 }
 
-forEachDialect(({ dialect }) => {
+forEachDialect(({ dialect, differences }) => {
   it("keeps generated names out of the embedded text and its description", () => {
     const text =
       "WITH n3 AS (SELECT 300 AS c0) SELECT t0.c0 AS orders FROM n3 AS t0 /* N1 d0 nv0_n1 nv1_n1 u0 */";
@@ -159,7 +159,8 @@ forEachDialect(({ dialect }) => {
   });
 
   it("quotes every reported name and refuses NUL", () => {
-    for (const name of hostile.filter((name) => name.trim())) {
+    const most = differences.longestName?.characters ?? Number.POSITIVE_INFINITY;
+    for (const name of hostile.filter((name) => name.trim() && name.length <= most)) {
       const { request } = built(dialect, "SELECT 1", [name]);
       expect(request.text).toContain(reference(dialect, name, 0));
     }
@@ -458,6 +459,15 @@ forEachEngine(({ engines, descriptor, it }) => {
     hostileIt(
       `reads a hostile name exactly, case ${index + 1} (${JSON.stringify(name.slice(0, 20))})`,
       async () => {
+        const { longestName } = descriptor.differences;
+        if (longestName !== undefined && name.length > longestName.characters) {
+          // No result has such a name: only a description saved wrong could ask for it.
+          expect(() => built(dialect, "SELECT 300 AS other", [name])).toThrow(
+            `no name of more than ${longestName.characters} characters`,
+          );
+          expect(q(name.slice(0, longestName.characters))).toContain("a");
+          return;
+        }
         for (const engine of engines) {
           const text = `SELECT 300 AS ${q(name)}, 20 AS other`;
           const names = await engine.names(text);
