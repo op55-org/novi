@@ -1629,7 +1629,9 @@ even unused duplicates can prevent the engine from reading the rows.
   was. An answer cut short adds the kinds of its values to those read
   before, by the collector's rules: which rows come first decides
   nothing. A column known to hold more than one kind says so (`mixed`),
-  which tells it from one that held no value. A whole answer or another
+  which tells it from one that held no value. One of whole numbers says
+  whether any was past 2^53 (`digits`), since a fraction read later then
+  makes it mixed, not floating point. A whole answer or another
   SQL text settles the kind anew. This holds for a run of the SQL
   question and for a publication's review alike.
 - The two descriptions must match in full, including unused outputs.

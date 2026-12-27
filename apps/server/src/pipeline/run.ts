@@ -3085,45 +3085,55 @@ function nativeName(name: string, index: number): string {
   return blankColumn(name) ? `column_${index + 1}` : name;
 }
 
-/** An output with the kind it is known by. */
-interface KnownColumn extends CollectedColumn {
-  /** Whether it is known to hold values of more than one kind. */
-  mixed: boolean;
-}
+/** An output of an answer without its values: all that its question's columns learn from. */
+type SeenOutput = Omit<CollectedColumn, "data">;
+
+/** What is known of the values of an output of SQL. */
+type Kind = Pick<QueryColumn, "baseType" | "mixed" | "digits">;
+
+const MIXED: Kind = { baseType: "unknown", mixed: true };
+
+const isNumeric = (type: BaseType): boolean => type === "integer" || type === "float";
 
 /**
- * An output as this run read it, or with the kind already known of the
- * same output of the same SQL where this run saw less. No value to read a
- * kind from says nothing. An answer cut short says nothing of the rows
- * after it, so the kinds of its values join the one seen before: which
- * rows come first does not decide what the column holds.
+ * The kind of an output, from the values this run read and from what is
+ * known already of the same output of the same SQL. No value to read a kind
+ * from says nothing. An answer cut short says nothing of the rows after it,
+ * so what it says joins what was known, and nothing known is dropped: which
+ * rows come first does not decide what the column holds. All that such an
+ * answer teaches is in `Kind`, so what is to be kept of it goes there. A
+ * whole answer with values settles the kind anew.
  */
-function withKnownKind(
-  column: CollectedColumn,
-  known: QueryColumn | undefined,
-  truncated: boolean,
-): KnownColumn {
-  const seen = column.inferredFrom ?? 0;
-  const read = { ...column, mixed: seen > 0 && column.baseType === "unknown" };
-  if (column.inferredFrom === undefined || !known || known.databaseType) return read;
-  const { baseType, mixed = false } = known;
-  if (seen === 0) {
-    const encoding = baseType === "integer" || baseType === "float" ? "f64" : column.encoding;
-    return { ...column, baseType, encoding, mixed };
+function joinedKind(seen: SeenOutput, known: QueryColumn | undefined, truncated: boolean): Kind {
+  const { baseType, encoding, inferredFrom } = seen;
+  if (inferredFrom === undefined) return { baseType };
+  let read: Kind = { baseType };
+  if (inferredFrom > 0) {
+    if (baseType === "unknown") read = MIXED;
+    // Whole numbers travel as text only where one is too wide for a double.
+    else if (baseType === "integer" && encoding !== "f64") read = { baseType, digits: true };
   }
-  if (!truncated || baseType === column.baseType || (baseType === "unknown" && !mixed)) return read;
-  const numeric = (kind: BaseType) => kind === "integer" || kind === "float";
-  // Numbers that travel as text hold one too wide to stand beside a fraction.
-  if (numeric(baseType) && numeric(column.baseType) && column.encoding === "f64")
-    return { ...read, baseType: "float" };
-  return asText({ ...read, baseType: "unknown", mixed: true });
+  if (!known || known.databaseType) return read;
+  const before: Kind = { baseType: known.baseType };
+  if (known.mixed) before.mixed = true;
+  if (known.digits) before.digits = true;
+  if (inferredFrom === 0) return before;
+  if (!truncated || (before.baseType === "unknown" && !before.mixed)) return read;
+  if (before.baseType === baseType) return { ...before, ...read };
+  // A fraction widens whole numbers, unless one of them needs its digits.
+  const widens = isNumeric(before.baseType) && isNumeric(baseType);
+  return widens && !before.digits && !read.digits ? { baseType: "float" } : MIXED;
 }
 
-/** A column of numbers as a column of more than one kind travels. */
-function asText(column: KnownColumn): KnownColumn {
-  if (column.encoding !== "f64") return column;
-  const data = (column.data as (number | null)[]).map((n) => (n === null ? null : String(n)));
-  return { ...column, encoding: "string", data };
+/** An output's values as a column of its joined kind travels. */
+function inKind(column: CollectedColumn, kind: Kind): CollectedColumn {
+  if (kind.mixed && column.encoding === "f64") {
+    const data = (column.data as (number | null)[]).map((n) => (n === null ? null : String(n)));
+    return { ...column, encoding: "string", data };
+  }
+  // It held no value, and is of numbers all the same.
+  if (column.inferredFrom === 0 && isNumeric(kind.baseType)) return { ...column, encoding: "f64" };
+  return column;
 }
 
 /** Whether this run gave a native question's tags a value. Its columns can be others than the question's own. */
@@ -3154,26 +3164,25 @@ function nativeColumns(
     { variables: hasTags(context), withValues: hasTagValues(context) },
   );
   context.reservations = state;
-  const read = collected.columns.map((column, index) =>
-    withKnownKind(column, known.get(keys[index] ?? ""), collected.truncated),
-  );
-  const columns = read.map((column, index) => {
+  const data: ColumnData[] = [];
+  const columns = collected.columns.map((column, index) => {
     const name = keys[index];
     if (name === undefined) throw Error("Missing native column name");
-    const base = nativeName(column.name, index);
+    const kind = joinedKind(column, known.get(name), collected.truncated);
     const description: QueryColumn = {
       name,
       reportedName: column.name,
-      displayName: base,
-      baseType: column.baseType,
+      displayName: nativeName(column.name, index),
       kind: "raw",
-      role: rawRole(column.baseType, null),
+      role: rawRole(kind.baseType, null),
+      ...kind,
     };
-    if (column.mixed) description.mixed = true;
     if (column.databaseType !== "") description.databaseType = column.databaseType;
-    return withEncoding(description, column);
+    const carried = inKind(column, kind);
+    data.push(carried.data);
+    return withEncoding(description, carried);
   });
-  return { columns, data: read.map((column) => column.data) };
+  return { columns, data };
 }
 
 // ---------------------------------------------------------------------------
