@@ -6678,10 +6678,9 @@ for counts or amounts spanning several orders. That is never chosen
 automatically, and it is refused and said where any value is zero or
 below. A map of points is colored by a grouping only, so it has no ramp
 to make logarithmic. On a card or a phone too narrow for the key in one
-line, its two ends are written under the ramp, and the measure's name
-over it where the drawing is high enough (`rampKey`). A card too narrow
-for both ends, or too low to leave 30 pixels under the key, has none, and
-says so ("Color shows Revenue. There is no room for its key.").
+line, Herceg writes the measure's name over it, then its two ends under
+the ramp. A card too narrow for both ends, or too low to leave 30 pixels
+under the key, has none (`rampKey`), and says so ("Color shows Revenue. There is no room for its key.").
 
 **A map of countries** colors each country by a number (Herceg's
 `geoshape` over the outlines the map of points stands on):

@@ -1,4 +1,4 @@
-import { type ChartConfig, colorbar, estimateText } from "herceg";
+import { type ChartConfig, estimateText } from "herceg";
 import type { VizContext } from "../contracts.ts";
 import type { IssueList } from "../issues.ts";
 import type { PanelControl } from "../panel.ts";
@@ -46,41 +46,42 @@ export function readRamp(
   return "linear";
 }
 
-/** CSS pixels of the key Herceg draws of a ramp in one line: the ramp, what is around its words, and the drawing's padding. */
-const RAMP_LENGTH = 120;
+/**
+ * CSS pixels across of the key Herceg draws of a ramp ("Legends" in its
+ * guide): the ramp where it is shortest, what is around its words, and the
+ * drawing's padding.
+ */
+const RAMP_SHORTEST = 60;
 const RAMP_GAPS = 22;
 const RAMP_PADDING = 16;
 const RAMP_FONT = "12px sans-serif";
-const RAMP_THICKNESS = 10;
 /** CSS pixels the two ends under a ramp are apart at least. */
 const RAMP_CLEAR = 8;
-/** CSS pixels a drawing is high at least to give a ramp's name a line of its own. */
-const TITLED_HEIGHT = 220;
 
-/** CSS pixels a key takes over what it is the key of, in one line, and with its ends under its ramp. */
+/** CSS pixels a key takes over what it is the key of, on one line, and for each line more. */
 const RAMP_LINE = 28;
-const RAMP_BELOW = 18;
+const RAMP_LINE_MORE = 18;
 /** CSS pixels an axis' names and the drawing's padding take under that, and what is left for it at least. */
 const RAMP_UNDER = 33;
 const LEAST_KEYED = 30;
 
 /**
  * CSS pixels the key of a ramp takes over what it is the key of at most,
- * for a chart that must know what is left before it knows the values: more
- * on a small card, whose key may have its ends under its ramp, and nothing
- * on one too low for any key (`rampKey`).
+ * for a chart that must know what is left before it knows the values: the
+ * lines there is room for on a small card, whose key may take three, and
+ * nothing on one too low for any key (`rampKey`).
  */
 export function rampRoom(context: Pick<VizContext, "width" | "height">): number {
   const spare = context.height - RAMP_UNDER - LEAST_KEYED;
   if (spare < RAMP_LINE) return 0;
-  return isSmall(context) && spare >= RAMP_LINE + RAMP_BELOW ? RAMP_LINE + RAMP_BELOW : RAMP_LINE;
+  const more = isSmall(context) ? Math.floor((spare - RAMP_LINE) / RAMP_LINE_MORE) : 0;
+  return RAMP_LINE + RAMP_LINE_MORE * Math.min(2, more);
 }
 
 /**
- * The key of a ramp where the line Herceg draws it in, "Revenue 4,120
- * [ramp] 412,300", is wider than the drawing, which would cut its highest
- * value off: the ramp with its two ends written under it, and the
- * measure's name over it where that has room. Nothing where the line fits.
+ * Whether the key of a ramp is left out, which Herceg draws on one line,
+ * "Revenue 4,120 [ramp] 412,300", or where that is wider than the drawing
+ * with the measure's name over the rest, then the two ends under the ramp.
  * A drawing too narrow for both ends, or too low to keep room for what the
  * key is of, has none, and says so of its `rows`. `cells` are the values
  * of the cells, those with none NaN: a column of their table, or
@@ -92,7 +93,7 @@ export function rampKey(
   measure: { name: string; title: string; write: (value: number) => string },
   issues: IssueList,
   rows: number,
-): Pick<ChartConfig, "guides" | "legend"> {
+): Pick<ChartConfig, "legend"> {
   let lowest = Number.POSITIVE_INFINITY;
   let highest = Number.NEGATIVE_INFINITY;
   for (const value of cells) {
@@ -106,28 +107,12 @@ export function rampKey(
   ) as [number, number];
   const title = estimateText(measure.title, RAMP_FONT);
   const wide = context.width - RAMP_PADDING;
-  const line = title + low + high + RAMP_LENGTH + RAMP_GAPS <= wide;
-  const left = context.height - RAMP_UNDER - RAMP_LINE - (line ? 0 : RAMP_BELOW);
-  if (left < LEAST_KEYED || (!line && low + high + RAMP_CLEAR > wide)) {
-    issues.add("color-key", measure.name, rows);
-    return { legend: false };
-  }
-  if (line) return {};
-  // The ends stand under the ramp's, half of each past it, clear of each other.
-  const past = (low + high) / 2;
-  const length = Math.min(wide - past, Math.max(RAMP_LENGTH, past + RAMP_CLEAR));
-  return {
-    guides: [
-      colorbar({
-        place: { side: "top" },
-        length,
-        thickness: RAMP_THICKNESS,
-        ticks: { values: lowest === highest ? [lowest] : [lowest, highest] },
-        labels: { overlap: "hide" },
-        ...(title <= wide && context.height >= TITLED_HEIGHT ? { title: measure.title } : {}),
-      }),
-    ],
-  };
+  const ramp = low + high + RAMP_SHORTEST + RAMP_GAPS;
+  const lines = title + ramp <= wide ? 1 : ramp <= wide ? 2 : 3;
+  const left = context.height - RAMP_UNDER - RAMP_LINE - (lines - 1) * RAMP_LINE_MORE;
+  if (left >= LEAST_KEYED && low + high + RAMP_CLEAR <= wide) return {};
+  issues.add("color-key", measure.name, rows);
+  return { legend: false };
 }
 
 /**

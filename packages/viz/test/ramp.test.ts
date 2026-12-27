@@ -110,12 +110,19 @@ describe("the key of a color ramp", () => {
       });
     }
 
-    it(`names the measure where a ${type} has room, over the ramp on a phone`, async () => {
-      const named = async (width: number, height: number) =>
-        (await written(type, result, width, height)).some(({ text }) => text === title);
-      expect(await named(960, 540)).toBe(true);
-      expect(await named(358, 300)).toBe(true);
-      expect(await named(240, 160)).toBe(false);
+    it(`names the measure of a ${type} wherever its key is drawn`, async () => {
+      for (const [width, height] of [
+        [960, 540],
+        [240, 160],
+        [125, 160],
+      ] as const) {
+        const words = await written(type, result, width, height);
+        const lines = words.map(({ text }) => text.replace("…", "")).filter((text) => text !== "");
+        expect(
+          lines.some((line) => title.startsWith(line)),
+          `${width}`,
+        ).toBe(true);
+      }
     });
   }
 });
