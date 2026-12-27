@@ -35,6 +35,8 @@ export const outlines = (theme: Appearance, { inspect = true }: { inspect?: bool
     labelField: "name",
     stroke: chromeColors(theme).card,
     strokeWidth: 0.6,
+    // Drawn for looks, under what the map is of.
+    description: false,
     ...(inspect ? {} : { inspect }),
   });
 

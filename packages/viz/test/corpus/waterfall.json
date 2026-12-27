@@ -147,6 +147,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -381,6 +382,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -615,6 +617,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -849,6 +852,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -1083,6 +1087,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -1311,6 +1316,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -1522,6 +1528,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -1935,6 +1942,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -2169,6 +2177,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -2403,6 +2412,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -2637,6 +2647,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -2871,6 +2882,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -3105,6 +3117,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -3339,6 +3352,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -3573,6 +3587,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -3807,6 +3822,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -4041,6 +4057,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -4268,6 +4285,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -4502,6 +4520,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },
@@ -4736,6 +4755,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values",
                   "inspect": false,
                   "label": { "field": "value text", "overlap": "hide" },

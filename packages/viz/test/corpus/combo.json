@@ -2211,6 +2211,7 @@
               {
                 "mark": {
                   "axis": "right",
+                  "description": false,
                   "id": "values-count",
                   "inspect": false,
                   "label": { "field": "count", "overlap": "move", "overlapGroup": "values" },

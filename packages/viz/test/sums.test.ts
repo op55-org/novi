@@ -171,7 +171,7 @@ it("leaves sums that doubles hold as they are drawn", async () => {
  * rows stand at; the numbers a chart may say are the rows' own, those of
  * its marks, its running totals, and the whole, all worked out here from
  * the digits. A number Herceg can only write from a double is marked "≈",
- * or is the histogram's own sentence, and the true one stands beside it.
+ * and the true one stands beside it.
  */
 const SAID: Record<
   string,
@@ -289,7 +289,7 @@ const saidIn = (words: string) =>
   [
     ...words
       .replace(/\(of [-\d,]+ to [\d,]+\)|from [-\d,]+ at the center to [\d,]+ at the rim/g, "")
-      .matchAll(/(?:(≈) ?)?-?(\d{1,3}(?:,\d{3}){4,})(?!\d|,\d|T|%)/g),
+      .matchAll(/(≈)?-?(\d{1,3}(?:,\d{3}){4,})(?!\d|,\d|T|%)/g),
   ].map((match) => ({
     near: match[1] === "≈",
     number: match[2] ?? "",

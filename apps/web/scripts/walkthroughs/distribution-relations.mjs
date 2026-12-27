@@ -80,7 +80,6 @@ const TYPES = [
     stage: { breakouts: [by("country"), by("city")], aggregations: [count] },
     drawn: /Count by Country, the 10 largest: United States [\d,]+/,
     setting: { label: "Order", option: "Largest first" },
-    changed: /Total \(x 0[^)]*\), United States \(/,
     hovered: /Count: [\d,]+/,
   },
 ];

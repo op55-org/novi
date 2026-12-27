@@ -1,6 +1,6 @@
 import { NoviError } from "@novi/core";
 import { type ChartConfig, type ChartMark, type ColumnInput, histogram } from "herceg";
-import { layoutAmounts } from "../../charts/amounts.ts";
+import { amountWriter, layoutAmounts, partsOf } from "../../charts/amounts.ts";
 import {
   axisTitle,
   baseOptions,
@@ -29,6 +29,7 @@ import {
 import { isAdditiveMeasure, NEEDS_ADDITIVE } from "../../suitability.ts";
 import type { HercegTable } from "../../table.ts";
 import { paletteColor } from "../../theme.ts";
+import { wordsOf } from "../../words.ts";
 
 export interface HistogramSettings extends CommonSettings {
   /** The number binned: a grouping already binned, or a column of rows. */
@@ -146,6 +147,11 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
       kept,
       needs.map(({ column }) => column),
     );
+    const near = value ? approximateSums(input, issues, rows, x, value) : undefined;
+    const said =
+      value && issues.has("approximate", value.name)
+        ? { description: exactTotal(input, rows, x, value) }
+        : {};
     let data = rows;
     let mark: ChartMark;
     if (x.binning !== undefined) {
@@ -176,6 +182,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         bins: { step: width, start },
         fill: color,
         fillOpacity: 0.9,
+        ...said,
       });
     } else {
       // Rows binned here, each adding its measure where one is chosen.
@@ -186,18 +193,13 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         ...(settings.bins !== null ? { bins: settings.bins } : {}),
         fill: color,
         fillOpacity: 0.9,
+        ...said,
       });
     }
-    const near = value ? approximateSums(input, issues, rows, x, value) : undefined;
-    const said = value && issues.has("approximate", value.name);
     const xFormat = valueAxisFormat([x], settings.columns, stats);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      // The description writes sums from doubles, in no format of the field's or the axis': after
-      // the field's name, which is where it can say they are near.
-      fields: said
-        ? [...input.fields, { match: value.name, label: `${labelOf(input.fields, value)} ≈` }]
-        : input.fields,
+      fields: input.fields,
       marks: [mark],
       legend: false,
       // The bin's range is in its line; the heading would be its middle.
@@ -225,6 +227,26 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
     };
   },
 };
+
+/** What the description says of the bars where Herceg, which adds doubles, would say another total. */
+function exactTotal(
+  input: BuildInput<HistogramSettings>,
+  rows: HercegTable,
+  x: VizColumn,
+  value: VizColumn,
+): string {
+  const { fields, context } = input;
+  const write = valueWriter(fields, x, context);
+  const [from, to] = rows.extent(x.name) ?? [0, 0];
+  const total = partsOf(input, rows, [], value.name)[0]?.amount ?? "0";
+  return wordsOf(context)("Histogram of {column}, {from} to {to}: {measure} {total} in all.", {
+    column: write.label,
+    from: write.text(from),
+    to: write.text(to + (x.binning?.width ?? 0)),
+    measure: labelOf(fields, value),
+    total: amountWriter(fields, value, context)(total),
+  });
+}
 
 /**
  * Says the sums of bins that Herceg, which adds doubles and writes what it

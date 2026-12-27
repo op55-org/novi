@@ -59,8 +59,6 @@ describe("a line's values written on it", () => {
     );
     const drawn = await draw("line", result, { labels: true });
     const svg = render(drawn.drawing, result);
-    const description = /<desc[^>]*>([^<]*)</.exec(svg)?.[1] ?? "";
-    expect(description).toContain("10 (x (empty), y 10)");
     expect(svg).not.toContain(EMPTY);
     // The empty group's value is written in its band, at its point.
     const { labels, runs } = readDrawing(svg);

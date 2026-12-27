@@ -6250,10 +6250,8 @@ says how.
     measure's format, a share on a stack to 100% ("Goal for Conversion:
     15.0%"). The line's label says it all where there is room, and the
     goal's name alone where there is not. Where values are written on the
-    marks it leaves out the value ("Goal for Conversion"), and there is no
-    label where only Novi's own line, which keeps off no other text, can
-    say the goal: on a stack to 100%, beside another format, or without
-    room for the measure. The chart's description, the keyboard's reading
+    marks it leaves out the value ("Goal for Conversion"). The chart's
+    description, the keyboard's reading
     of a place (`i`), a picture's description, and a report's text say it
     whole, once.
 - **A pair of a number and a value** is a series of its own: its key is
@@ -6292,7 +6290,8 @@ says how.
   again, keeps the plot in its drawing should a page's fonts lay it out
   deeper. For a finger the estimate is of the taller entries
   (`VizContext.touch`), but for a key of colors that only explains (bars
-  colored by a grouping, a waterfall's), whose entries nobody presses. A legend beside the plot wider than a third of the drawing, or
+  colored by a grouping, a waterfall's), whose entries nobody presses. A
+  legend beside the plot wider than a third of the drawing, or
   taller than it, goes below. Every series is drawn however many there
   are: their rows are the answer, and the notice says what is not named.
   Charts that name their parts where they draw them (funnel, treemap,
@@ -6423,10 +6422,10 @@ says how.
   pictures say one sum one way. Where Herceg writes an amount itself it
   has only the double: a layout's native labels and description, tooltips
   for trees of several levels and flows, whose nodes can span several
-  rows, a histogram's bins, a waterfall's opening and closing and the ends
+  rows, a histogram's bins (its description gives the exact total alone),
+  a waterfall's opening and closing and the ends
   of arrows in its description, and the place the keyboard says an arrow
-  starts at. There the amount bears “≈” in the default format (in a
-  histogram's description, after the measure's name), and the original
+  starts at. There the amount bears “≈” in the default format, and the original
   values stand beside it, up to six, those that read otherwise
   first, the whole among them where the chart says one: in a notice, or in
   the description alone (`ChartDrawing.said`) where nothing drawn is

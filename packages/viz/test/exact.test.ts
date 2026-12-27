@@ -222,12 +222,8 @@ describe("numbers carried as their digits", () => {
           : render(drawn.drawing, result);
       const messages = noticeTexts(drawn.notices).join(" ");
       const approximate = messages.includes("approximate");
-      // Herceg's text alternative says where each text mark stands ("Labels:
-      // +5 (x A, y 5)") in the axis' format, which reads no digits: the
-      // places of values written over marks are left out of this reading.
-      const read = written.replace(/ Labels: [^<]*/g, "");
       for (const text of atDoubles) {
-        if (read.includes(text))
+        if (written.includes(text))
           expect(approximate, `${definition.id} writes ${text} without a notice`).toBe(true);
       }
       expect(

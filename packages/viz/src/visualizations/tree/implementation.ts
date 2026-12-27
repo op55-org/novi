@@ -307,10 +307,11 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
           clip: false,
           pick: false,
           inspect: false,
+          description: false,
         },
       );
-    // To the library a tree is points and segments at places, which say
-    // nothing to someone who cannot see it: the groups and amounts do.
+    // Points and segments at places say nothing to someone who cannot see
+    // them: the groups and amounts do.
     const outer = branches.filter((branch) => branch.keys.length === 1);
     const largestOuter = [...outer]
       .sort((a, b) => compareDigits(b.total, a.total))
@@ -365,6 +366,7 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
             width: 1,
             pick: false,
             inspect: false,
+            description: false,
           },
         ),
         point(drawn, {
@@ -375,6 +377,7 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
           radiusRange: [2, largest],
           series: TOP,
           legend: false,
+          description: false,
           tooltip: { heading: [{ field: PATH }], content: [{ field: AMOUNT_TEXT }] },
         }),
         ...(named ? [names(true), names(false)] : []),
