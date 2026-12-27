@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
-import { noticeTexts } from "../../src/index.ts";
+import { noticeTexts, type StoredSettings } from "../../src/index.ts";
 import { histogram } from "../../src/visualizations/histogram/definition.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { beyond, readDrawing } from "../drawn.ts";
@@ -59,6 +59,86 @@ describe("histogram of bins the query made", () => {
     const { description } = readDrawing(render(drawing, result));
     expect(description).toContain("1 row has a negative Amount and is not shown.");
     expect(description).not.toMatch(/missing|Not drawn/);
+  });
+});
+
+/** What the description says of the bars, after any notice. */
+const saidOf = async (
+  binning: { width: number; origin: number } | undefined,
+  rows: readonly (readonly [number, string, number | string])[],
+  settings: StoredSettings = {},
+) => {
+  const kind = binning ? "breakout" : "raw";
+  const digits = typeof rows[0]?.[2] === "string";
+  const result = fixtures.makeResult(
+    [
+      {
+        name: "size",
+        displayName: "Size",
+        baseType: "float",
+        kind,
+        ...(binning ? { binning } : { role: "measure" as const }),
+      },
+      { name: "region", displayName: "Region", baseType: "string", kind },
+      {
+        name: "amount",
+        displayName: "Amount",
+        baseType: digits ? "integer" : "float",
+        ...(digits ? { encoding: "string" as const } : {}),
+        kind: binning ? "aggregation" : "raw",
+        role: "measure",
+        additive: true,
+      },
+    ],
+    rows,
+  );
+  const { drawing, notices } = await draw("histogram", result, { value: "amount", ...settings });
+  const svg = render(drawing, result);
+  const { description } = readDrawing(svg);
+  return {
+    said: /Histogram of .*? to [\d,.]+\./.exec(description)?.[0],
+    description,
+    notices,
+  };
+};
+
+describe("histogram whose sums doubles cannot hold", () => {
+  const past = "9007199254740993";
+
+  it("says the ends of the bins the query made, and of the values where it makes the bins", async () => {
+    expect(
+      (
+        await saidOf({ width: 2, origin: 0 }, [
+          [0, "N", past],
+          [4, "S", "2"],
+        ])
+      ).said,
+    ).toBe("Histogram of Size: Amount 9,007,199,254,740,995 in all, in bins from 0 to 6.");
+    // About two bins of 1 to 5 reach from 0 to 6: these are the values' own ends.
+    const own = await saidOf(
+      undefined,
+      [
+        [1, "N", past],
+        [5, "S", "2"],
+      ],
+      { x: "size", bins: 2 },
+    );
+    expect(own.said).toBe(
+      "Histogram of Size: Amount 9,007,199,254,740,995 in all, of values from 1 to 5.",
+    );
+  });
+
+  it("says a sum past every double by its digits, and what is not drawn", async () => {
+    const { said, description, notices } = await saidOf({ width: 2, origin: 0 }, [
+      [0, "North", 1e308],
+      [0, "South", 1e308],
+    ]);
+    expect(description).not.toContain("Infinity");
+    expect(said).toMatch(
+      /^Histogram of Size: Amount 2,?0[\d,]{300,} in all, in bins from 0 to 2\.$/,
+    );
+    expect(noticeTexts(notices)).toEqual([]);
+    expect(description).toContain("Not drawn: 2 rows adding up to a total too large");
   });
 });
 

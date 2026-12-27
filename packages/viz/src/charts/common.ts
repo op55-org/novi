@@ -518,8 +518,8 @@ function verticalDepth(names: readonly string[], context: Pick<VizContext, "touc
 
 /**
  * Budget a point key once the marks supply its field and range of radii.
- * Herceg reports no omitted legends. Allow for a separate row holding
- * the title and up to three labelled circles, each at the largest radius.
+ * What is left out is counted before the chart is drawn, so that the
+ * drawing says so itself. Allow for a separate row holding the title and up to three labelled circles, each at the largest radius.
  * If that would crowd out the names, keep the names alone.
  */
 export function fitSizeKeys(drawing: Drawing, input: BuildInput<unknown>): Drawing {

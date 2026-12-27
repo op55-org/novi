@@ -148,8 +148,12 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
       needs.map(({ column }) => column),
     );
     const near = value ? approximateSums(input, issues, rows, x, value) : undefined;
+    // A sum past every double would read "Infinity".
+    const past =
+      value &&
+      Array.from(rows.numbers(value.name)).reduce((sum, one) => sum + one, 0) > Number.MAX_VALUE;
     const said =
-      value && issues.has("approximate", value.name)
+      value && (past || issues.has("approximate", value.name))
         ? { description: exactTotal(input, rows, x, value) }
         : {};
     let data = rows;
@@ -238,14 +242,21 @@ function exactTotal(
   const { fields, context } = input;
   const write = valueWriter(fields, x, context);
   const [from, to] = rows.extent(x.name) ?? [0, 0];
+  const width = x.binning?.width;
   const total = partsOf(input, rows, [], value.name)[0]?.amount ?? "0";
-  return wordsOf(context)("Histogram of {column}, {from} to {to}: {measure} {total} in all.", {
-    column: write.label,
-    from: write.text(from),
-    to: write.text(to + (x.binning?.width ?? 0)),
-    measure: labelOf(fields, value),
-    total: amountWriter(fields, value, context)(total),
-  });
+  return wordsOf(context)(
+    // Bins Herceg makes reach past the values in them.
+    width === undefined
+      ? "Histogram of {column}: {measure} {total} in all, of values from {from} to {to}."
+      : "Histogram of {column}: {measure} {total} in all, in bins from {from} to {to}.",
+    {
+      column: write.label,
+      from: write.text(from),
+      to: write.text(to + (width ?? 0)),
+      measure: labelOf(fields, value),
+      total: amountWriter(fields, value, context)(total),
+    },
+  );
 }
 
 /**
