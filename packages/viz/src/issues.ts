@@ -78,7 +78,7 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
     "{count} rows are not shown: their {column} is not among the {limit} with the most rows.",
   folded: "{count} rows are of smaller groups, drawn as part of the group around them.",
   "thin-link": "{count} rows are not shown: their links are not among the {limit} widest.",
-  "no-link": "{count} rows have no {column}: what they name is drawn with no link.",
+  "no-link": "{count} rows have no {column} and add no link.",
   "rounded-shares": "Shares of {column} in the chart are approximate.",
   approximate:
     "Some {column} labels and totals are approximate. From the original values: {examples}.",

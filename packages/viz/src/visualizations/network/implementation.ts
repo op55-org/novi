@@ -181,10 +181,11 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
         [NODE, category(things.map(({ key }) => key))],
         [
           SIZE,
+          // Past every double, as large as a thing can be.
           exactColumn(
             things.map(({ total }) => total),
             things.length,
-          ).values,
+          ).values.map((size) => (Number.isNaN(size) ? Number.MAX_VALUE : size)),
         ],
         [AMOUNT_TEXT, category(things.map(amountOf))],
       ]),
@@ -197,14 +198,10 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
     const fields: FieldRule[] = [
       ...input.fields,
       { match: ROWS, label: say("Rows"), format: { maximumFractionDigits: 0 } },
+      // A thing has one name at either end of a link: where they differ, Herceg writes none.
       { match: NODE, mappings: names },
-      // Where the ends have fields of their own, those are written as the groupings are.
-      ...(found.from === source.name
-        ? []
-        : [
-            { match: found.from, label: labelOf(input.fields, source), mappings: names },
-            { match: found.to, label: labelOf(input.fields, target), mappings: names },
-          ]),
+      { match: found.from, label: labelOf(input.fields, source), mappings: names },
+      { match: found.to, label: labelOf(input.fields, target), mappings: names },
     ];
     if (value) {
       // Herceg writes a link's amount: of the rows from one end to the other, or both ways.
@@ -331,11 +328,12 @@ interface Found {
 /**
  * Reads the rows flagged as drawn as links, and flags off those that are
  * none, or are past the most there is room for, counting each: a row that
- * names neither end, and the thinnest links past `MOST_LINKS`, or past the
- * widest whose ends are `MOST_THINGS`. A row that names one end alone is no
- * link to an "(empty)" thing, which would tie together what has nothing in
- * common: the thing it names is drawn alone, while there is room, and
- * Herceg, which would count the row as left out, is not handed it.
+ * names neither end, links that add up past every double, and the thinnest
+ * past `MOST_LINKS`, or past the widest whose ends are `MOST_THINGS`. A row
+ * that names one end alone is no link to an "(empty)" thing, which would tie
+ * together what has nothing in common: the thing it names is drawn alone,
+ * while there is room, and Herceg, which would count the row as left out, is
+ * not handed it.
  */
 function linksOf(
   input: BuildInput<NetworkSettings>,
@@ -374,7 +372,17 @@ function linksOf(
     else held.rows.push(row);
     order.push({ ...a, starts: true, row, pair }, { ...b, starts: false, row, pair });
   }
-  for (const pair of pairs.values()) {
+  const leaveOut = (key: string, rows: readonly number[]) => {
+    pairs.delete(key);
+    for (const row of rows) kept[row] = 0;
+  };
+  for (const [key, pair] of pairs) {
+    // Added as Herceg adds them, which has no width for such a link.
+    if (value && each && pair.rows.reduce((sum, row) => sum + (each[row] ?? 0), 0) === Infinity) {
+      leaveOut(key, pair.rows);
+      issues.add("too-large", value.name, pair.rows.length);
+      continue;
+    }
     pair.total =
       each && digits
         ? sumDigits(pair.rows.map((row) => digits(each[row] ?? 0)))
@@ -392,8 +400,7 @@ function linksOf(
     shown++;
   }
   for (const [key, pair] of widest.slice(shown)) {
-    pairs.delete(key);
-    for (const row of pair.rows) kept[row] = 0;
+    leaveOut(key, pair.rows);
     issues.add("thin-link", value?.name ?? target.name, pair.rows.length, {
       words: { limit: String(shown) },
     });

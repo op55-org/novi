@@ -369,7 +369,14 @@ function decimal(digits: string, options: Intl.NumberFormatOptions, locale?: str
     writer = new Intl.NumberFormat(locale, options);
     writers.set(key, writer);
   }
-  return writer.format(digits as unknown as number);
+  return writer.format(readable(digits) as unknown as number);
+}
+
+/** Digits as Intl reads them: past every double it takes text for infinite, and a whole number as it is. */
+function readable(digits: string): string | bigint {
+  if (Number.isFinite(Number(digits))) return digits;
+  const [number = "0", power = "0"] = digits.split("e");
+  return BigInt(number.split(".")[0] ?? "0") * 10n ** BigInt(power);
 }
 
 const PATTERN = /^([+( -])?(,)?(?:\.(\d+))?(~)?([dfegs%])?$/;

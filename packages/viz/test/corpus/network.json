@@ -91,6 +91,38 @@
                   { "text": "Ulcinj", "value": "Ulcinj" }
                 ],
                 "match": "node"
+              },
+              {
+                "label": "From shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "from_shop"
+              },
+              {
+                "label": "To shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "to_shop"
               }
             ],
             "legend": false,
@@ -321,6 +353,38 @@
                   { "text": "Ulcinj", "value": "Ulcinj" }
                 ],
                 "match": "node"
+              },
+              {
+                "label": "From shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "from_shop"
+              },
+              {
+                "label": "To shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "to_shop"
               }
             ],
             "legend": false,
@@ -551,6 +615,38 @@
                   { "text": "Ulcinj", "value": "Ulcinj" }
                 ],
                 "match": "node"
+              },
+              {
+                "label": "From shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "from_shop"
+              },
+              {
+                "label": "To shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "to_shop"
               }
             ],
             "legend": false,
@@ -781,6 +877,38 @@
                   { "text": "Ulcinj", "value": "Ulcinj" }
                 ],
                 "match": "node"
+              },
+              {
+                "label": "From shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "from_shop"
+              },
+              {
+                "label": "To shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "to_shop"
               }
             ],
             "legend": false,
@@ -1011,6 +1139,38 @@
                   { "text": "Ulcinj", "value": "Ulcinj" }
                 ],
                 "match": "node"
+              },
+              {
+                "label": "From shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "from_shop"
+              },
+              {
+                "label": "To shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "to_shop"
               }
             ],
             "legend": false,
@@ -1241,6 +1401,38 @@
                   { "text": "Ulcinj", "value": "Ulcinj" }
                 ],
                 "match": "node"
+              },
+              {
+                "label": "From shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "from_shop"
+              },
+              {
+                "label": "To shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "to_shop"
               }
             ],
             "legend": false,
@@ -1471,6 +1663,38 @@
                   { "text": "Ulcinj", "value": "Ulcinj" }
                 ],
                 "match": "node"
+              },
+              {
+                "label": "From shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "from_shop"
+              },
+              {
+                "label": "To shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "to_shop"
               }
             ],
             "legend": false,
@@ -1701,6 +1925,38 @@
                   { "text": "Ulcinj", "value": "Ulcinj" }
                 ],
                 "match": "node"
+              },
+              {
+                "label": "From shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "from_shop"
+              },
+              {
+                "label": "To shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "to_shop"
               }
             ],
             "legend": false,
@@ -1931,6 +2187,38 @@
                   { "text": "Ulcinj", "value": "Ulcinj" }
                 ],
                 "match": "node"
+              },
+              {
+                "label": "From shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "from_shop"
+              },
+              {
+                "label": "To shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "to_shop"
               }
             ],
             "legend": false,
@@ -2161,6 +2449,38 @@
                   { "text": "Ulcinj", "value": "Ulcinj" }
                 ],
                 "match": "node"
+              },
+              {
+                "label": "From shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "from_shop"
+              },
+              {
+                "label": "To shop",
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "to_shop"
               }
             ],
             "legend": false,

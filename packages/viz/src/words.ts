@@ -144,9 +144,9 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} row is not shown: its link is not among the {limit} widest.",
     other: "{count} rows are not shown: their links are not among the {limit} widest.",
   },
-  "{count} rows have no {column}: what they name is drawn with no link.": {
-    one: "{count} row has no {column}: what it names is drawn with no link.",
-    other: "{count} rows have no {column}: what they name is drawn with no link.",
+  "{count} rows have no {column} and add no link.": {
+    one: "{count} row has no {column} and adds no link.",
+    other: "{count} rows have no {column} and add no link.",
   },
   "Showing the first {count} rows.": {
     one: "Showing the first row.",

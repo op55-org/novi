@@ -11,6 +11,7 @@ import {
 import { network } from "../../src/visualizations/network/definition.ts";
 import { MOST_LINKS, MOST_THINGS } from "../../src/visualizations/network/implementation.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
+import { readDrawing } from "../drawn.ts";
 import { draw, interactiveContext, itemClick, registry } from "../helpers.ts";
 import { reported } from "../omissions.ts";
 
@@ -249,7 +250,7 @@ describe("a network's links", () => {
     expect(items(mixed.drawing).things).toContain("Ben");
     expect(noticeTexts(mixed.drawn.notices)).toEqual([
       `${MOST_THINGS + 2} rows are not shown, for want of room.`,
-      `${MOST_THINGS - 2} rows have no To: what they name is drawn with no link.`,
+      `${MOST_THINGS - 2} rows have no To and add no link.`,
     ]);
   });
 
@@ -294,6 +295,30 @@ describe("a network's links", () => {
     expect(titles.join("\n")).toContain("Ana: 9,007,199,254,740,993");
   });
 
+  it("that add up past every double are left out once, before the widest are chosen, and what is drawn is said in digits", async () => {
+    const huge = 10 ** 308;
+    const result = messages([
+      ["Ana", "Ana", huge],
+      ["Ana", "Ana", huge],
+      ["Ben", "Cleo", huge],
+      ["Ben", "Dan", huge],
+      // As many as are drawn beside those two.
+      ...many(MOST_LINKS - 2, 1),
+    ]);
+    const { drawn, drawing } = await chart(result);
+    const notices = noticeTexts(drawn.notices);
+    expect(notices[0]).toBe("2 rows have a Messages too large to draw and are not shown.");
+    expect(notices.join()).not.toContain("widest");
+    const { things, links } = items(drawing);
+    expect(links).toHaveLength(MOST_LINKS);
+    expect(things).not.toContain("Ana");
+    const { svg, titles = [] } = reported(drawing, { width: 640, height: 360 });
+    const { description } = readDrawing(svg);
+    expect(description).not.toContain("Not drawn");
+    expect(titles.join("\n")).toMatch(/^Ben: 2\d\d(,\d{3}){102}$/m);
+    expect(titles.join("\n")).not.toMatch(/Infinity|∞/);
+  });
+
   it("need a width above zero", async () => {
     const { drawn } = await chart(
       messages([
@@ -310,6 +335,31 @@ describe("a network's links", () => {
 });
 
 describe("a network's things", () => {
+  it("have one name everywhere, though one of the groupings writes them otherwise", async () => {
+    const result = messages([["A", "A", 2 ** 60]]);
+    const { drawn, drawing } = await chart(result, {
+      columns: { from: { display: { mappings: [{ value: "A", text: "Ana" }] } } },
+    });
+    const { svg, titles = [] } = reported(drawing, { width: 640, height: 360 });
+    const { description } = readDrawing(svg);
+    expect(noticeTexts(drawn.notices).join()).toContain("Ana → Ana 1,152,921,504,606,846,976");
+    expect(description).toContain("Strongest link: Ana → Ana");
+    expect(titles.map((title) => title.split("\n").at(-1)?.split(":")[0]).sort()).toEqual([
+      "Ana",
+      "Ana → Ana",
+    ]);
+  });
+
+  it("with a link of their own are not said to be without, where another row names no other end", async () => {
+    const { drawn } = await chart(
+      messages([
+        ["Ana", "Ana", 1],
+        ["Ana", null, 1],
+      ]),
+    );
+    expect(noticeTexts(drawn.notices)).toEqual(["1 row has no To and adds no link."]);
+  });
+
   it("that a row links to nothing are drawn alone, and said; never tied to an empty one", async () => {
     const result = messages([
       ["Ana", "Ben", 5],
@@ -323,8 +373,8 @@ describe("a network's things", () => {
     expect(links).toHaveLength(1);
     expect(noticeTexts(drawn.notices)).toEqual([
       "1 row has no From and is not shown.",
-      "1 row has no To: what it names is drawn with no link.",
-      "1 row has no From: what it names is drawn with no link.",
+      "1 row has no To and adds no link.",
+      "1 row has no From and adds no link.",
     ]);
   });
 

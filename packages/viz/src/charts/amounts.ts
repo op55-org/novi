@@ -111,10 +111,15 @@ export function amountWriter(
 ): (amount: string) => string {
   const format = formatOf(fields, column.name);
   const write = valueWriter(fields, column, context);
-  return (amount) =>
-    carriedAsDigits(column) || readsOtherwise(Number(amount), amount, format, context.locale)
+  return (amount) => {
+    const value = Number(amount);
+    // Past every double an amount has its digits alone.
+    return carriedAsDigits(column) ||
+      !Number.isFinite(value) ||
+      readsOtherwise(value, amount, format, context.locale)
       ? writeDigits(amount, format, context.locale)
-      : write.amount(Number(amount));
+      : write.amount(value);
+  };
 }
 
 /**

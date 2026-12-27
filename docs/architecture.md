@@ -6622,8 +6622,9 @@ thing.
 - With arrows, a link each way between two things is two, bowed apart.
   Without, it is one, of the rows both ways.
 - A link from a thing to itself is drawn as a loop, and counts once in what
-  the thing adds up to. A row that names one thing alone draws it with no
-  link.
+  the thing adds up to. A row that names one thing alone draws it and adds
+  no link. A link that adds up past every double is not drawn, and its rows
+  are counted.
 - The 100 widest links are drawn, or as many of the widest as join 80
   things, at every size; things with no link take what room is left.
   Notices count the rows of the others. For a larger network, filter the

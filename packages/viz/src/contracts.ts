@@ -224,7 +224,7 @@ export interface BuildInput<S> {
  * | `small-group` | Are of a group past the most a drawing has room for: the groups with the most rows are drawn. |
  * | `folded` | Are of a tree's smaller groups, past those there is room for: they are drawn as part of the group around theirs, which adds them up, and not apart. |
  * | `thin-link` | Are of a link past the most a drawing has room for: the widest are drawn. |
- * | `no-link` | Name one thing and nothing it is linked to: the thing is drawn, with no link. |
+ * | `no-link` | Name one thing and nothing it is linked to: the thing is drawn, and they add no link. |
  * | `goal-outside` | Are drawn without the goal set for them, which their axis cannot show. |
  */
 export type DrawingIssueReason =

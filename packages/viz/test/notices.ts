@@ -690,7 +690,7 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: {},
   },
   {
-    source: "{count} rows have no {column}: what they name is drawn with no link.",
+    source: "{count} rows have no {column} and add no link.",
     where: "beside",
     type: "network",
     result: () =>
