@@ -354,12 +354,12 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
             label: { field: VALUE_TEXT, overlap: "hide" },
             pick: false,
             inspect: false,
+            description: false,
           },
         ),
       );
     }
-    // The description reads the balance it opens at, the one it closes at,
-    // and where each value written stands, off the places drawn.
+    // The description reads the balance it opens at and the one it closes at off the places drawn.
     const nameOf = valueNames(fields, x.name);
     const carriedAt = carriedPlaces(values, roles);
     const near = nearPlaces(
@@ -368,12 +368,10 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       named.fields,
       bodies
         .map((body, at) => ({
-          places: [
-            ...(at === 0 || at === bodies.length - 1
+          places:
+            at === 0 || at === bodies.length - 1
               ? [{ value: carriedAt[at] ?? 0, amount: body.after }]
-              : []),
-            ...(written.length > 0 ? [{ value: Number(topOf(body)), amount: topOf(body) }] : []),
-          ],
+              : [],
           words: () => `${nameOf(steps[stepCodes[at] ?? -1] ?? "")} ${write(body.after)}`,
         }))
         // The balance it closes at is said first.
@@ -390,6 +388,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         { issues, column: y.name, rows: result.rowCount },
         [],
         axisTitle(settings.xTitle, context),
+        false,
       ),
       x: {
         show: settings.showXAxis,

@@ -289,6 +289,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
           },
           pick: false,
           inspect: false,
+          description: false,
         }),
       );
     }

@@ -97,6 +97,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "countries",
                   "labelField": "name",
                   "stroke": "#ffffff",
@@ -307,6 +308,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "countries",
                   "labelField": "name",
                   "stroke": "#ffffff",
@@ -517,6 +519,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "countries",
                   "labelField": "name",
                   "stroke": "#ffffff",
@@ -727,6 +730,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "countries",
                   "labelField": "name",
                   "stroke": "#ffffff",
@@ -937,6 +941,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "countries",
                   "labelField": "name",
                   "stroke": "#ffffff",
@@ -1147,6 +1152,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "countries",
                   "labelField": "name",
                   "stroke": "#ffffff",
@@ -1357,6 +1363,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "countries",
                   "labelField": "name",
                   "stroke": "#ffffff",

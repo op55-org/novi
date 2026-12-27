@@ -75,6 +75,7 @@
               {
                 "mark": {
                   "at": { "x": { "fraction": 0.5 }, "y": { "fraction": 0.5 } },
+                  "description": false,
                   "id": "total",
                   "inspect": false,
                   "label": {
@@ -212,6 +213,7 @@
               {
                 "mark": {
                   "at": { "x": { "fraction": 0.5 }, "y": { "fraction": 0.5 } },
+                  "description": false,
                   "id": "total",
                   "inspect": false,
                   "label": {
@@ -466,6 +468,7 @@
               {
                 "mark": {
                   "at": { "x": { "fraction": 0.5 }, "y": { "fraction": 0.5 } },
+                  "description": false,
                   "id": "total",
                   "inspect": false,
                   "label": {
@@ -603,6 +606,7 @@
               {
                 "mark": {
                   "at": { "x": { "fraction": 0.5 }, "y": { "fraction": 0.5 } },
+                  "description": false,
                   "id": "total",
                   "inspect": false,
                   "label": {
@@ -740,6 +744,7 @@
               {
                 "mark": {
                   "at": { "x": { "fraction": 0.5 }, "y": { "fraction": 0.5 } },
+                  "description": false,
                   "id": "total",
                   "inspect": false,
                   "label": {
@@ -994,6 +999,7 @@
               {
                 "mark": {
                   "at": { "x": { "fraction": 0.5 }, "y": { "fraction": 0.5 } },
+                  "description": false,
                   "id": "total",
                   "inspect": false,
                   "label": {
@@ -1131,6 +1137,7 @@
               {
                 "mark": {
                   "at": { "x": { "fraction": 0.5 }, "y": { "fraction": 0.5 } },
+                  "description": false,
                   "id": "total",
                   "inspect": false,
                   "label": {
@@ -1268,6 +1275,7 @@
               {
                 "mark": {
                   "at": { "x": { "fraction": 0.5 }, "y": { "fraction": 0.5 } },
+                  "description": false,
                   "id": "total",
                   "inspect": false,
                   "label": {
@@ -1405,6 +1413,7 @@
               {
                 "mark": {
                   "at": { "x": { "fraction": 0.5 }, "y": { "fraction": 0.5 } },
+                  "description": false,
                   "id": "total",
                   "inspect": false,
                   "label": {

@@ -644,16 +644,6 @@ interface HeldCells {
   single: Uint8Array;
 }
 
-/** How many statements a pivot has under way at a time. */
-const STATEMENTS = 2;
-
-/**
- * How many blocks the grid may ask for at a time. More than the statements:
- * a request that waits for its rows to come into view, or for another to
- * read them, keeps none from those that do not.
- */
-const REQUESTS = 24;
-
 /** `promise`, or the end of `signal` where that comes first. */
 function until<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(signal.reason);
@@ -666,15 +656,15 @@ function until<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 
 /** The grid's model of a pivot read from the database. */
 export class ReadingPivotModel extends RemotePivotModel {
-  #waiting = 0;
-  #running = 0;
-  readonly #queue: (() => void)[] = [];
   readonly #held = new Map<number, HeldRows>();
   constructor(options: RemotePivotModelOptions & { source: TableSource }) {
     const table = options.source;
     super({
       ...options,
-      maxRequests: REQUESTS,
+      // Sorted by a cell or a total, each block of rows orders the whole
+      // input again: none is asked for before someone comes to it. The grid
+      // takes this once, whatever it is sorted by later.
+      ahead: false,
       source: {
         ...table,
         pivot: async (request, signal) => {
@@ -692,11 +682,6 @@ export class ReadingPivotModel extends RemotePivotModel {
       },
     });
     this.subscribe(() => this.#prune());
-  }
-
-  override get status() {
-    const status = super.status;
-    return { ...status, loading: Math.max(0, status.loading - this.#waiting) };
   }
 
   /**
@@ -720,9 +705,7 @@ export class ReadingPivotModel extends RemotePivotModel {
    * for them where they are still being read.
    */
   async #read(table: TableSource, request: PivotRequest, signal: AbortSignal): Promise<PivotBlock> {
-    const { offset, revision, snapshot } = request;
-    const first = request.query.pivot.sort?.[0];
-    let seen = snapshot === null || !first || "field" in first;
+    const { offset, revision } = request;
     for (;;) {
       if (signal.aborted) throw signal.reason;
       const held = this.#held.get(offset);
@@ -735,14 +718,9 @@ export class ReadingPivotModel extends RemotePivotModel {
           if (!signal.aborted && held.reader.aborted) continue;
           throw error;
         }
-        return this.#hold(held, request, signal, await this.#turn(table, request, signal, rows));
+        return this.#hold(held, request, signal, await table.pivotBlock(request, signal, rows));
       }
-      if (!seen) {
-        await this.#inView(request, signal);
-        seen = true;
-        continue;
-      }
-      const reading = this.#turn(table, request, signal);
+      const reading = table.pivotBlock(request, signal);
       const made: HeldRows = {
         revision,
         read: reading.then(({ rows }) => rows),
@@ -777,43 +755,6 @@ export class ReadingPivotModel extends RemotePivotModel {
     return block;
   }
 
-  /** Asks the source once one of the statements a pivot has at a time ends. */
-  async #turn(
-    table: TableSource,
-    request: PivotRequest,
-    signal: AbortSignal,
-    rows?: PivotRows,
-  ): Promise<PivotBlock> {
-    if (this.#running < STATEMENTS) this.#running++;
-    else {
-      let go = () => {};
-      const turn = new Promise<void>((resolve) => {
-        go = resolve;
-      });
-      this.#queue.push(go);
-      try {
-        await until(turn, signal);
-      } catch (error) {
-        const at = this.#queue.indexOf(go);
-        // Dropped as its turn came, it hands the turn on.
-        if (at < 0) this.#next();
-        else this.#queue.splice(at, 1);
-        throw error;
-      }
-    }
-    try {
-      return await table.pivotBlock(request, signal, rows);
-    } finally {
-      this.#next();
-    }
-  }
-
-  #next() {
-    const go = this.#queue.shift();
-    if (go) go();
-    else this.#running--;
-  }
-
   // The grid keeps blocks by how far they are from the cells in view, and
   // those in view, focused or mounted whatever their distance. So one of
   // these goes when the grid lets its block go, never by an order of its
@@ -842,38 +783,5 @@ export class ReadingPivotModel extends RemotePivotModel {
         else if (block.loaded || block.signal.aborted) held.blocks.delete(place);
       }
     }
-  }
-
-  // The grid asks one block of rows ahead. Wait to order the whole input
-  // until that block is visible or focused. A jump or a new query drops the
-  // wait.
-  #inView({ offset, limit }: PivotRequest, signal: AbortSignal) {
-    return new Promise<void>((resolve, reject) => {
-      this.#waiting++;
-      const finish = () => {
-        this.#waiting--;
-        unsubscribe();
-        signal.removeEventListener("abort", check);
-      };
-      const check = () => {
-        if (signal.aborted) {
-          finish();
-          reject(signal.reason);
-          return;
-        }
-        const { rowStart, rowEnd } = this.visibleRange({ rows: 0, columns: 0 });
-        const focus = this.focus?.rowIndex ?? -1;
-        if (
-          (rowStart < offset + limit && rowEnd > offset) ||
-          (focus >= offset && focus < offset + limit)
-        ) {
-          finish();
-          resolve();
-        }
-      };
-      const unsubscribe = this.subscribe(check);
-      signal.addEventListener("abort", check);
-      check();
-    });
   }
 }

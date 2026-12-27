@@ -181,10 +181,17 @@ describe("Novi's estimate of a legend's depth", () => {
 });
 
 it("lets a legend whose entries a finger presses take half the room of a drawing of any height, and no more", async () => {
-  const legend = async (count: number, height: number, touch: boolean, xTitle?: string) => {
+  const legend = async (
+    count: number,
+    height: number,
+    touch: boolean,
+    xTitle?: string,
+    result = manySeries(count),
+  ) => {
     // Titles are drawn from 360 pixels across.
     const context = { ...interactiveContext(), width: xTitle ? 360 : 343, height, touch };
-    const { drawing } = await draw("bar", manySeries(count), xTitle ? { xTitle } : {}, context);
+    const settings = { x: "place", series: "series", ...(xTitle ? { xTitle } : {}) };
+    const { drawing } = await draw("bar", result, settings, context);
     if (drawing.kind !== "chart") throw new Error("not a chart");
     return {
       named: drawing.options.legend !== false,
@@ -203,6 +210,12 @@ it("lets a legend whose entries a finger presses take half the room of a drawing
   // Eleven rows: 213, and 312 under a finger, of an expanded card's 464.
   expect(await legend(36, 500, false)).toEqual(named);
   expect(await legend(36, 500, true)).toEqual(unnamed);
+  // Colors of bars, which hide nothing when pressed, keep their text's height under a finger too.
+  const colors = Array.from({ length: 12 }, (_, i) => [`Place ${i}`, `Series ${i}`, i + 1]);
+  const { columns } = manySeries(1);
+  expect(await legend(12, 205, true, undefined, fixtures.makeResult([...columns], colors))).toEqual(
+    named,
+  );
 });
 
 /**

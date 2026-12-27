@@ -1,4 +1,4 @@
-import { type ChartMark, custom, estimateText, rule, table } from "herceg";
+import { type ChartMark, estimateText, rule } from "herceg";
 import type { VizColumn } from "../columns.ts";
 import type { BuildInput, DrawnLine, SettingIssue } from "../contracts.ts";
 import { formatOf, valueWriter } from "../fields.ts";
@@ -100,13 +100,10 @@ export function goalOf(
     own === undefined || measures.size < 2
       ? title
       : say("{goal} for {measure}", { goal: title, measure: own });
-  const written = axisText(input, axis.measures, value);
   const owner = axis.measures.find((column) => column.name === settings.goalFor);
   const text = axis.shares
     ? goalShare(value, input.context.locale)
-    : owner === undefined
-      ? written
-      : valueWriter(input.fields, owner, input.context).amount(value);
+    : amountOf(input, owner ? [owner] : axis.measures, value);
   if (!shows(axis, value)) {
     const column = (owner ?? axis.measures[0])?.name ?? "";
     issues.add("goal-outside", column, input.result.rowCount, {
@@ -122,14 +119,7 @@ export function goalOf(
   const fits =
     !isSmall(input.context) && estimateText(whole, LABEL_FONT) <= input.context.width / 2;
   const longest = name !== title && label !== "" && fits ? whole : label;
-  // Herceg describes a rule by its label and its value as the axis writes it, and takes no other
-  // words for it: a rule is drawn where that says the goal's name and value, each once. Elsewhere
-  // (a name cut to "Goal", a value on the label too, a share beside counts) the line is a mark of
-  // Novi's own, described by the goal's words. Its label keeps off nothing, so it is left out among
-  // values. A rule that took a description would do for both.
-  const ruled = text === written && longest === name;
-  const shown = ruled || !axis.values ? longest : "";
-  const line: DrawnLine = { id: GOAL, label: shown, words };
+  const line: DrawnLine = { id: GOAL, label: longest, words };
   const moved: SettingIssue[] =
     settings.goalMoved === null
       ? []
@@ -142,77 +132,26 @@ export function goalOf(
         ];
   const along = axis.along ?? "y";
   const side = axis.side === "left" ? {} : { axis: axis.side };
-  if (ruled) {
-    const mark = rule({
-      id: GOAL,
-      ...side,
-      ...(along === "x" ? { x: value } : { y: value }),
-      dash: "--",
-      contributeDomain: true,
-      pick: false,
-      label: { ...placed, text: shown, style: LABEL_STYLE },
-    });
-    return { mark, line, moved };
-  }
-  return { mark: ownLine(value, along, side, shown, `${words}.`), line, moved };
-}
-
-/** The line and its label as a rule draws them, described in words of its own. */
-function ownLine(
-  value: number,
-  along: "x" | "y",
-  side: { axis?: string },
-  label: string,
-  description: string,
-): ChartMark {
-  return custom(table({ [GOAL]: Float64Array.of(value) }), {
+  const mark = rule({
     id: GOAL,
     ...side,
-    ...(along === "x" ? { x: GOAL } : { y: GOAL }),
-    series: false,
-    description,
+    ...(along === "x" ? { x: value } : { y: value }),
+    dash: "--",
+    contributeDomain: true,
     pick: false,
-    inspect: false,
-    draw({ x, y, plot, theme, line, text }) {
-      const look = { stroke: theme.muted, dash: "--" as const };
-      const half = theme.fontSize / 2;
-      const width = estimateText(label, LABEL_FONT);
-      // A custom mark's text has no halo: a wide stroke of the card's color, which the tooltip's
-      // is, keeps the label readable over bars.
-      const write = (left: number, middle: number) => {
-        if (label === "") return;
-        const card = { stroke: theme.style.tooltip.fill, strokeWidth: 2 * half + 2, opacity: 0.8 };
-        line(left, middle, left + width, middle, card);
-        text(left, middle, label, { anchor: "start", fill: theme.muted });
-      };
-      if (along === "x") {
-        const at = x(value);
-        line(at, plot.y, at, plot.y + plot.height, look);
-        const right = at + LABEL_GAP + width <= plot.x + plot.width;
-        write(right ? at + LABEL_GAP : at - LABEL_GAP - width, plot.y + half + LABEL_GAP);
-        return;
-      }
-      const at = y(value);
-      line(plot.x, at, plot.x + plot.width, at, look);
-      const over = at - 2 * half - LABEL_GAP >= plot.y;
-      write(plot.x + LABEL_GAP, at + (over ? -1 : 1) * (half + LABEL_GAP));
-    },
+    description: `${words}.`,
+    label: { ...placed, text: longest, style: LABEL_STYLE },
   });
+  return { mark, line, moved };
 }
 
 /** The font a chart writes a line's label in, as Herceg's estimate of its width takes it. */
 const LABEL_FONT = "12px sans-serif";
 /** Keeps a label over bars readable. */
 const LABEL_STYLE = { halo: "auto" } as const;
-/** Pixels between the line and its label. */
-const LABEL_GAP = 4;
 
-/**
- * A value as Herceg writes it where a mark names it by its axis alone (a
- * rule's description): in the format of the fields read on that axis where
- * they agree on one, else as a plain number.
- */
-function axisText(
+/** A value of some measures: in their format where they agree on one, else as a plain number. */
+function amountOf(
   { fields, context }: Pick<BuildInput<unknown>, "fields" | "context">,
   measures: readonly VizColumn[],
   value: number,

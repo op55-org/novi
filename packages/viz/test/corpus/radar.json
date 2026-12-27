@@ -13,6 +13,7 @@
             "radar": {
               "dimensions": ["product__category", "created_at_year"],
               "measures": ["sum_total"],
+              "rowOf": "(a function)",
               "table": {
                 "rows": 15,
                 "fields": {
@@ -205,6 +206,7 @@
             "radar": {
               "dimensions": ["product__category", "created_at_year"],
               "measures": ["sum_total"],
+              "rowOf": "(a function)",
               "table": {
                 "rows": 15,
                 "fields": {
@@ -397,6 +399,7 @@
             "radar": {
               "dimensions": ["product__category", "created_at_year"],
               "measures": ["sum_total"],
+              "rowOf": "(a function)",
               "table": {
                 "rows": 15,
                 "fields": {
@@ -589,6 +592,7 @@
             "radar": {
               "dimensions": ["product__category", "created_at_year"],
               "measures": ["sum_total"],
+              "rowOf": "(a function)",
               "table": {
                 "rows": 15,
                 "fields": {
@@ -781,6 +785,7 @@
             "radar": {
               "dimensions": ["product__category", "created_at_year"],
               "measures": ["sum_total"],
+              "rowOf": "(a function)",
               "table": {
                 "rows": 15,
                 "fields": {

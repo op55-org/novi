@@ -1512,6 +1512,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "values-sum_total",
                   "inspect": false,
                   "label": { "field": "sum_total", "overlap": "hide" },

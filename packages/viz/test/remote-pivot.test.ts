@@ -923,7 +923,7 @@ describe("a pivot read in blocks of its keys across", () => {
     }
   });
 
-  it("reads a block across while rows ahead wait to come into view", async () => {
+  it("reads a block across of the rows in view, and no rows ahead of them", async () => {
     const data = Array.from({ length: 1100 }, (_, r) => ({
       down: String(r).padStart(4, "0"),
       across: key(r % 200),
@@ -956,7 +956,7 @@ describe("a pivot read in blocks of its keys across", () => {
       }
       // The sort is the dear part: it was done for the rows in view, and for no others.
       const last = partsOf(server).lastIndexOf("pivot");
-      expect(partsOf(server).filter((part) => part === "pivot")).toHaveLength(3);
+      expect(partsOf(server).filter((part) => part === "pivot")).toHaveLength(2);
       expect(
         partsOf(server)
           .slice(last + 1)

@@ -295,7 +295,7 @@ describe("a dashboard card's table the row limit cut", () => {
     const { router } = openDashboard(api);
     const region = await card();
     await waitFor(() =>
-      expect(windows.asked.filter((a) => a.window.part === "pivot")).toHaveLength(2),
+      expect(windows.asked.filter((a) => a.window.part === "pivot")).toHaveLength(1),
     );
     await within(region).findByText(/3,000 rows/);
     const before = windows.asked.length;
@@ -331,7 +331,7 @@ describe("a dashboard card's table the row limit cut", () => {
     openDashboard(api);
     const region = await card();
     await waitFor(() =>
-      expect(windows.asked.filter((a) => a.window.part === "pivot")).toHaveLength(2),
+      expect(windows.asked.filter((a) => a.window.part === "pivot")).toHaveLength(1),
     );
     const dialog = await expandCard(userEvent.setup());
     await within(dialog).findByText(/3,000 rows/);
@@ -378,7 +378,7 @@ describe("a dashboard card's table the row limit cut", () => {
     openDashboard(api);
     const region = await card();
     await waitFor(() =>
-      expect(windows.asked.filter((a) => a.window.part === "pivot")).toHaveLength(2),
+      expect(windows.asked.filter((a) => a.window.part === "pivot")).toHaveLength(1),
     );
     const user = userEvent.setup();
     const dialog = await expandCard(user);

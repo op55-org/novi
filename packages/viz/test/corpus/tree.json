@@ -129,6 +129,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "branches",
                   "inspect": false,
                   "pick": false,
@@ -170,6 +171,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "groups",
                   "legend": false,
                   "radiusRange": [2, 12],
@@ -232,6 +234,7 @@
               {
                 "mark": {
                   "clip": false,
+                  "description": false,
                   "id": "names",
                   "inspect": false,
                   "label": {
@@ -278,6 +281,7 @@
               {
                 "mark": {
                   "clip": false,
+                  "description": false,
                   "id": "group-names",
                   "inspect": false,
                   "label": {
@@ -495,6 +499,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "branches",
                   "inspect": false,
                   "pick": false,
@@ -536,6 +541,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "groups",
                   "legend": false,
                   "radiusRange": [2, 12],
@@ -598,6 +604,7 @@
               {
                 "mark": {
                   "clip": false,
+                  "description": false,
                   "id": "names",
                   "inspect": false,
                   "label": {
@@ -644,6 +651,7 @@
               {
                 "mark": {
                   "clip": false,
+                  "description": false,
                   "id": "group-names",
                   "inspect": false,
                   "label": {
@@ -861,6 +869,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "branches",
                   "inspect": false,
                   "pick": false,
@@ -902,6 +911,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "groups",
                   "legend": false,
                   "radiusRange": [2, 12],
@@ -1144,6 +1154,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "branches",
                   "inspect": false,
                   "pick": false,
@@ -1185,6 +1196,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "groups",
                   "legend": false,
                   "radiusRange": [2, 12],
@@ -1247,6 +1259,7 @@
               {
                 "mark": {
                   "clip": false,
+                  "description": false,
                   "id": "names",
                   "inspect": false,
                   "label": {
@@ -1293,6 +1306,7 @@
               {
                 "mark": {
                   "clip": false,
+                  "description": false,
                   "id": "group-names",
                   "inspect": false,
                   "label": {
@@ -1510,6 +1524,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "branches",
                   "inspect": false,
                   "pick": false,
@@ -1551,6 +1566,7 @@
               },
               {
                 "mark": {
+                  "description": false,
                   "id": "groups",
                   "legend": false,
                   "radiusRange": [2, 12],
@@ -1613,6 +1629,7 @@
               {
                 "mark": {
                   "clip": false,
+                  "description": false,
                   "id": "names",
                   "inspect": false,
                   "label": {
@@ -1659,6 +1676,7 @@
               {
                 "mark": {
                   "clip": false,
+                  "description": false,
                   "id": "group-names",
                   "inspect": false,
                   "label": {

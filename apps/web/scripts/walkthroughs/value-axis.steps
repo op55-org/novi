@@ -51,7 +51,7 @@
   focus=role=region[name="Rates by month"] >> css=.viz-chart [role="figure"]
   press=Home
   press=i
-  until=(() => { const figure = document.activeElement; const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes('Value axis "Margin" omitted for width.')) throw new Error(description); if (!figure.textContent.includes("Margin 28.4%")) throw new Error(figure.outerHTML.slice(-1400)); if (![...figure.querySelectorAll('[aria-hidden=true]')].some(el => el.offsetWidth && el.textContent.includes("28.4%"))) throw new Error(figure.outerHTML.slice(-1600)); })()
+  until=(() => { const figure = document.activeElement; const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes('Value axes omitted for width: "Margin".')) throw new Error(description); if (!figure.textContent.includes("Margin 28.4%")) throw new Error(figure.outerHTML.slice(-1400)); if (![...figure.querySelectorAll('[aria-hidden=true]')].some(el => el.offsetWidth && el.textContent.includes("28.4%"))) throw new Error(figure.outerHTML.slice(-1600)); })()
   tree=margin::role=region[name="Rates by month"] >> css=.viz-chart
   shot=margin
   press=Escape

@@ -18,8 +18,6 @@ export const UNLISTED: Readonly<Record<string, readonly string[]>> = {
   // Bars too many for the width, drawn in columns of pixels.
   bar: ["bar: crowded"],
   row: ["bar: crowded"],
-  gauge: ["gauge: unsupported-mark"],
-  radar: ["radar: unsupported-mark"],
 };
 
 describe("Herceg's list of the items a chart drew", () => {

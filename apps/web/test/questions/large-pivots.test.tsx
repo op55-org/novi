@@ -419,9 +419,10 @@ describe("a pivot the row limit cut", () => {
     await idsShown();
     const answer = await answerRegion();
     await waitFor(() =>
-      expect(windows.asked.filter((a) => a.window.part === "pivot").length).toBeGreaterThan(1),
+      expect(answer.querySelector(".viz__footer")?.textContent).not.toMatch(
+        /Waiting for|Running in/,
+      ),
     );
-    expect(answer.querySelector(".viz__footer")?.textContent).not.toMatch(/Waiting for|Running in/);
     const held = windows.hold();
     api.heartbeats = [{ type: "heartbeat", state: "waiting" }];
     press(header("Paid"));
@@ -469,9 +470,6 @@ describe("a pivot the row limit cut", () => {
       const { api, windows } = tickets();
       openQuestion(api, `/question/${ID}`);
       await idsShown();
-      await waitFor(() =>
-        expect(windows.asked.filter((a) => a.window.part === "pivot").length).toBeGreaterThan(1),
-      );
       const revision = api.questions.get(ID)?.revision ?? 0;
       const far =
         "The data source cannot reach these rows from the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.";
@@ -543,9 +541,6 @@ describe("a pivot the row limit cut", () => {
     const { api, windows } = tickets();
     openQuestion(api, `/question/${ID}`);
     await idsShown();
-    await waitFor(() =>
-      expect(windows.asked.filter((a) => a.window.part === "pivot").length).toBeGreaterThan(1),
-    );
     const first = windows.hold();
     const count = api.windowCalls.length;
     press(header("Paid"));

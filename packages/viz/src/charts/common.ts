@@ -396,7 +396,8 @@ export type LegendOption =
  * larger drawing. Herceg's `maxShare` holds a share half as large again
  * should a page's fonts lay the legend out deeper, so a plot is never
  * pushed out of its drawing. `below` is the axis under the plot, if its title
- * may have several lines.
+ * may have several lines; `pressed`, whether pressing an entry hides its
+ * series: a key of colors that only explains stays as tall as its text.
  */
 export function legendOption(
   place: "top" | "bottom" | "right" | "none",
@@ -405,11 +406,13 @@ export function legendOption(
   said?: LegendSaid,
   keys: readonly LegendKey[] = [],
   below: ChartConfig["x"] = {},
+  pressed = true,
 ): LegendOption {
   if (place === "none") return false;
   const small = isSmall(context);
   const named = names.length >= 2;
   if (!named && keys.length === 0) return false;
+  const flow = pressed ? context : { ...context, touch: false };
   let side = small && place === "right" ? "bottom" : place;
   const room = legendRoom(context, below);
   const share = legendShare(context);
@@ -420,11 +423,11 @@ export function legendOption(
   if (!named) return { place: { side }, maxShare: most };
   if (
     side === "right" &&
-    (legendWidth(names) > context.width * LEGEND_SHARE || verticalDepth(names, context) > room)
+    (legendWidth(names) > context.width * LEGEND_SHARE || verticalDepth(names, flow) > room)
   ) {
     side = "bottom";
   }
-  if (side !== "right" && legendDepth(names, context) + LEGEND_GAP > share * room) {
+  if (side !== "right" && legendDepth(names, flow) + LEGEND_GAP > share * room) {
     said?.issues.add("unnamed", said.column, said.rows, { count: names.length });
     return false;
   }
@@ -435,10 +438,10 @@ export function legendOption(
  * A legend as Herceg lays one out (its guide "Legends"): each entry a
  * 10 px swatch, 6 px, and its name written at 12 px; entries 16 px apart
  * in rows as wide as the drawing, rows 4 px apart, each 15 px tall, or 24
- * where a finger presses them; 8 px from the plot. Herceg exports no measure of a legend, and Novi must
- * know before drawing whether it leaves one out, to say so; the estimate
- * uses Herceg's text estimate, and the suite holds it to Herceg's own
- * layout (`test/sizes.ts`).
+ * where a finger presses them; 8 px from the plot. Herceg exports no measure
+ * of a legend, and Novi must know before drawing whether it leaves one out,
+ * to say so; the estimate uses Herceg's text estimate, and the suite holds it
+ * to Herceg's own layout (`test/sizes.ts`).
  */
 const LEGEND_FONT = "12px sans-serif";
 const LEGEND_SWATCH = 10;
@@ -515,8 +518,8 @@ function verticalDepth(names: readonly string[], context: Pick<VizContext, "touc
 
 /**
  * Budget a point key once the marks supply its field and range of radii.
- * Herceg reports no omitted legends. Allow for a separate row holding
- * the title and up to three labelled circles, each at the largest radius.
+ * What is left out is counted before the chart is drawn, so that the
+ * drawing says so itself. Allow for a separate row holding the title and up to three labelled circles, each at the largest radius.
  * If that would crowd out the names, keep the names alone.
  */
 export function fitSizeKeys(drawing: Drawing, input: BuildInput<unknown>): Drawing {

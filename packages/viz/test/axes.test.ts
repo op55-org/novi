@@ -359,8 +359,6 @@ describe("a measure on its own axis", () => {
     label: string;
     /** Its value, in its measure's own format. */
     written: string;
-    /** Whether the axis would write that value otherwise, so the line brings its own words. */
-    otherwise?: boolean;
     /** Said where the goal was set for a measure the chart does not draw. */
     moved?: string;
   }[] = [
@@ -480,7 +478,6 @@ describe("a measure on its own axis", () => {
       reads: ["rate", "left"],
       label: "Target for Conversion: 15.0%",
       written: "15.0%",
-      otherwise: true,
     },
     {
       name: "a measure the chart no longer draws",
@@ -523,7 +520,6 @@ describe("a measure on its own axis", () => {
       reads: [null, "left"],
       label: "Target",
       written: "50%",
-      otherwise: true,
     },
   ];
   /** The sentences of a chart's description that say something of its goal, by its name. */
@@ -536,7 +532,7 @@ describe("a measure on its own axis", () => {
 
   it.each(cases)(
     "draws a goal for its measure, on that measure's axis: $type, $name",
-    async ({ type, y, goal, goalFor, series, stack, reads, label, written, otherwise, moved }) => {
+    async ({ type, y, goal, goalFor, series, stack, reads, label, written, moved }) => {
       const result = sales("names");
       const stored = {
         ...measured(type, y),
@@ -564,23 +560,12 @@ describe("a measure on its own axis", () => {
       if (name === undefined) throw new Error("The goal's name is not written");
       const pixel = (goal - map(0)) / (map(1) - map(0));
       expect(Math.abs((type === "row" ? name.x : name.y) - pixel)).toBeLessThan(20);
-      // It is readable over a bar: in a halo, or on a stroke of the card's color.
-      const card = pictureColors("light").card.toLowerCase();
-      const onCard = read.runs.some(
-        ({ stroke, points }) =>
-          stroke.toLowerCase() === card &&
-          points.every(([, y]) => Math.abs(y - name.y) < 6) &&
-          Math.abs(Math.min(...points.map(([x]) => x)) - name.x) < 1,
-      );
-      const several = label.includes(":");
-      const own = several || otherwise === true;
-      expect({ halo: name.halo, onCard }).toEqual({ halo: !own, onCard: own });
+      // It is readable over a bar.
+      expect(name.halo).toBe(true);
       // Everything said of it says the measure, among several, and the value as that measure's.
-      const whole = several ? label : `${label}: ${written}`;
+      const whole = label.includes(":") ? label : `${label}: ${written}`;
       expect(drawing.lines).toEqual([{ id: "goal", label, words: whole }]);
-      expect(saidOf("Target", read.description)).toEqual([
-        own ? `${whole}.` : `Rule: ${label} (${type === "row" ? "x" : "y"} ${written}).`,
-      ]);
+      expect(saidOf("Target", read.description)).toEqual([`${whole}.`]);
       const picture = drawPicture(await registry.load(type), type, result, stored, {
         title: "Sales",
         theme: "light",
@@ -759,13 +744,13 @@ describe("a measure on its own axis", () => {
     },
   );
 
-  it("leaves the name off a goal's own line among values written on the marks, and says it", async () => {
+  it("writes the name alone of a goal on a stack to 100% among values, and says its share", async () => {
     const result = sales("names");
     const stored = { y: ["revenue", "orders"], stack: "normalized", goal: 0.5, labels: true };
     const drawing = (await draw("bar", result, stored)).drawing as ChartDrawing;
-    expect(drawing.lines).toEqual([{ id: "goal", label: "", words: "Goal: 50%" }]);
+    expect(drawing.lines).toEqual([{ id: "goal", label: "Goal", words: "Goal: 50%" }]);
     const read = readDrawing(render(drawing, result));
-    expect(read.texts).not.toContain("Goal");
+    expect(read.texts).toContain("Goal");
     expect(saidOf("Goal", read.description)).toEqual(["Goal: 50%."]);
   });
 
@@ -778,7 +763,7 @@ describe("a measure on its own axis", () => {
     ]);
     const read = readDrawing(render(drawing, result));
     expect(read.texts).toContain("Goal for Conversion");
-    expect(saidOf("Goal", read.description)).toEqual(["Rule: Goal for Conversion (y 15.0%)."]);
+    expect(saidOf("Goal", read.description)).toEqual(["Goal for Conversion: 15.0%."]);
   });
 
   it("calls a goal whose label was emptied a goal, and writes nothing on its line", async () => {
@@ -1048,7 +1033,7 @@ describe("a measure on its own axis", () => {
     expect(omissionNotices(report, drawing, result, english()).map((n) => n.text)).toEqual([
       "The Win rate axis does not fit. Its values are still shown.",
     ]);
-    expect(readDrawing(output).description).toContain('Value axis "Win rate" omitted for width.');
+    expect(readDrawing(output).description).toContain('Value axes omitted for width: "Win rate".');
     expect(items.filter((item) => item.markId === "line-Win rate")).toHaveLength(3);
     expect(output).toContain("Win rate: 25.0%");
     const picture = drawPicture(await registry.load("line"), "line", result, stored, {

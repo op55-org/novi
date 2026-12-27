@@ -1255,12 +1255,6 @@ export function buildCartesian(
   // Values written on lines and areas, a combo's too: text at each point,
   // on the measure's own axis. A combo's bars write theirs where they
   // stand, and a line's keep off them (one group of labels, VALUES).
-  // The empty group's values are written at its band's index: Herceg's
-  // text alternative names a text's band placed by index through the
-  // field's text, and one placed by its key by the key. The bands are then
-  // the axis' domain, so the index is the band's.
-  const emptyBand = categoryX ? bands.indexOf(EMPTY) : -1;
-  let labelBands = false;
   const valued =
     kind === "line" || kind === "area"
       ? yNames
@@ -1272,56 +1266,32 @@ export function buildCartesian(
   const writtenOnBars = settings.labels && valued.length < yNames.length;
   if (written) {
     const fields = [...dimensions, ...yNames];
-    const groups: { rows: HercegTable; at: string | { data: number }; id: string }[] = [];
-    if (filled) {
-      // Rows filled in are no rows of the result: no value is written there.
-      groups.push({
-        rows: keptRows(
+    // Rows filled in are no rows of the result: no value is written there.
+    const rows = filled
+      ? keptRows(
           data,
           filled.map((flag) => 1 - flag),
           fields,
-        ),
-        at: x.name,
-        id: "",
-      });
-    } else if (emptyBand >= 0) {
-      const { codes, dictionary } = data.categories(x.name);
-      const code = dictionary.indexOf(EMPTY);
-      const empty = Uint8Array.from(codes, (each) => (each === code ? 1 : 0));
-      groups.push(
-        {
-          rows: keptRows(
-            data,
-            empty.map((flag) => 1 - flag),
-            fields,
-          ),
-          at: x.name,
-          id: "",
-        },
-        { rows: keptRows(data, empty, fields), at: { data: emptyBand }, id: "-empty" },
-      );
-      labelBands = true;
-    } else {
-      groups.push({ rows: data, at: x.name, id: "" });
-    }
+        )
+      : data;
     for (const name of valued) {
       const side = axes.of(name);
-      for (const group of groups) {
-        drawn.marks.push(
-          text(group.rows, {
-            id: `values-${name}${group.id}`,
-            x: group.at,
-            y: { field: name, offset: -10 },
-            ...(side === "left" ? {} : { axis: side }),
-            label:
-              kind === "combo"
-                ? { field: name, overlap: "move", overlapGroup: VALUES }
-                : { field: name, overlap: "hide" },
-            pick: false,
-            inspect: false,
-          }),
-        );
-      }
+      drawn.marks.push(
+        text(rows, {
+          id: `values-${name}`,
+          x: x.name,
+          y: { field: name, offset: -10 },
+          ...(side === "left" ? {} : { axis: side }),
+          label:
+            kind === "combo"
+              ? { field: name, overlap: "move", overlapGroup: VALUES }
+              : { field: name, overlap: "hide" },
+          pick: false,
+          inspect: false,
+          // The marks say these values themselves.
+          description: false,
+        }),
+      );
     }
   }
 
@@ -1383,8 +1353,6 @@ export function buildCartesian(
       : undefined;
   if (sorted) {
     groupAxis.domain = sorted;
-  } else if (labelBands) {
-    groupAxis.domain = bands;
   }
 
   const legend = legendOption(
@@ -1398,6 +1366,7 @@ export function buildCartesian(
     },
     [],
     kind === "row" ? valueAxis : groupAxis,
+    !colorOnly,
   );
   const options: ChartConfig = {
     ...baseOptions(input, settings),
@@ -1427,7 +1396,7 @@ export function buildCartesian(
   ) {
     const nameOf = valueNames(fields, x.name);
     const { title } = valueAxis;
-    const plot = plotRoom(context, [], {
+    const plot = plotRoom(colorOnly ? { ...context, touch: false } : context, [], {
       ...(typeof title === "string" && title !== "" ? { title } : {}),
       legend: { option: legend, names: series.map((one) => one.label) },
     });

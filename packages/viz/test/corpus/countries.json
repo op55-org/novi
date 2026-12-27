@@ -46,6 +46,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "countries",
                   "inspect": false,
                   "labelField": "name",
@@ -174,6 +175,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "countries",
                   "inspect": false,
                   "labelField": "name",
@@ -302,6 +304,7 @@
             "marks": [
               {
                 "mark": {
+                  "description": false,
                   "id": "countries",
                   "inspect": false,
                   "labelField": "name",

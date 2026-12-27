@@ -5826,12 +5826,11 @@ reasons, is left out of the answer. So is a key a sort names: it orders
 the rows as one without records. If a limit cuts the list of keys before
 the bound the server also seals the place to continue from. A row sort
 keeps this reading and its totals. Each place still binds the full
-order, so changing the order discards places and loaded blocks. Only a
-sort by the key down reads a block of rows ahead. A cell or total sort
-waits for a block of rows to come into view or receive focus, and a
-block across of rows already read does not wait behind it: the grid may
-have more requests than the two statements the model has under way at a
-time. Refresh starts over with the headings and totals.
+order, so changing the order discards places and loaded blocks. A block
+is read once it comes into view or receives focus, never ahead, two at a
+time: a sort by a cell or a total orders the whole input for each block
+of rows, and the grid is told once, for every sort, whether it reads
+ahead. Refresh starts over with the headings and totals.
 
 The grid holds the values. What it has no place for is whether a cell
 stands for one record, which a click opens, and the rows as they were
@@ -6251,10 +6250,8 @@ says how.
     measure's format, a share on a stack to 100% ("Goal for Conversion:
     15.0%"). The line's label says it all where there is room, and the
     goal's name alone where there is not. Where values are written on the
-    marks it leaves out the value ("Goal for Conversion"), and there is no
-    label where only Novi's own line, which keeps off no other text, can
-    say the goal: on a stack to 100%, beside another format, or without
-    room for the measure. The chart's description, the keyboard's reading
+    marks it leaves out the value ("Goal for Conversion"). The chart's
+    description, the keyboard's reading
     of a place (`i`), a picture's description, and a report's text say it
     whole, once.
 - **A pair of a number and a value** is a series of its own: its key is
@@ -6292,7 +6289,9 @@ says how.
   equal to Herceg's static layout; Herceg's `maxShare`, half as large
   again, keeps the plot in its drawing should a page's fonts lay it out
   deeper. For a finger the estimate is of the taller entries
-  (`VizContext.touch`). A legend beside the plot wider than a third of the drawing, or
+  (`VizContext.touch`), but for a key of colors that only explains (bars
+  colored by a grouping, a waterfall's), whose entries nobody presses. A
+  legend beside the plot wider than a third of the drawing, or
   taller than it, goes below. Every series is drawn however many there
   are: their rows are the answer, and the notice says what is not named.
   Charts that name their parts where they draw them (funnel, treemap,
@@ -6423,10 +6422,10 @@ says how.
   pictures say one sum one way. Where Herceg writes an amount itself it
   has only the double: a layout's native labels and description, tooltips
   for trees of several levels and flows, whose nodes can span several
-  rows, a histogram's bins, a waterfall's opening and closing and the ends
+  rows, a histogram's bins (its description gives the exact total alone),
+  a waterfall's opening and closing and the ends
   of arrows in its description, and the place the keyboard says an arrow
-  starts at. There the amount bears “≈” in the default format (in a
-  histogram's description, after the measure's name), and the original
+  starts at. There the amount bears “≈” in the default format, and the original
   values stand beside it, up to six, those that read otherwise
   first, the whole among them where the chart says one: in a notice, or in
   the description alone (`ChartDrawing.said`) where nothing drawn is
@@ -6436,7 +6435,9 @@ says how.
   column values an item stands for (a value, a range for a time bucket
   or a bin, or null for the empty group); `drills` in `@novi/query` turns
   them into actions. A mark's click names every grouping that makes its
-  row its own, including groupings absent from the drawing. A filtered
+  row its own, including groupings absent from the drawing. Where Herceg
+  names an item by its key alone (a radar's vertex, a dial's value), the
+  mark says which row of its table that is (`MarkInfo.rowOf`). A filtered
   table remembers each row's original position. An item combining rows
   names their shared groupings and, with its number, the groups that
   number counts (`of`), up to 2,000 of them, and whether they are every

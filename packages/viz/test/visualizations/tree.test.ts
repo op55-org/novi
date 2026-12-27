@@ -12,7 +12,8 @@ import { branchesOf, placeBranches, walk } from "../../src/visualizations/tree/b
 import { tree } from "../../src/visualizations/tree/definition.ts";
 import { MOST_LEAVES } from "../../src/visualizations/tree/implementation.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
-import { draw, itemClick, registry } from "../helpers.ts";
+import { readDrawing } from "../drawn.ts";
+import { draw, itemClick, registry, render } from "../helpers.ts";
 import { reported } from "../omissions.ts";
 
 describeVisualization(tree, {
@@ -145,7 +146,7 @@ describe("a tree's groups", () => {
 
   it("are said with their amounts to someone who cannot see them, the outermost ones", async () => {
     const { drawing } = await chart(SHOPS, { description: "Sales so far." });
-    expect(drawing.options.description).toBe(
+    expect(readDrawing(render(drawing, SHOPS)).description).toBe(
       "Sales so far. Sales by Region: North 15.5, South 4, (empty) 1.",
     );
     const many = await chart(
