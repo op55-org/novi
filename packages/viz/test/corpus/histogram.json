@@ -95,6 +95,7 @@
               }
             },
             "timeZone": "UTC",
+            "tooltip": { "heading": false },
             "x": { "format": { "maximumFractionDigits": 2 }, "title": "Total: 20 bins" },
             "y": { "ticks": { "finest": 1 }, "title": "Count" }
           },

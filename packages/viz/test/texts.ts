@@ -1001,8 +1001,8 @@ function titleNumberFaults(
     const lines = title.split("\n");
     let wrong = false;
     for (const line of lines.length > 1 ? lines.slice(1) : lines) {
-      let rest = line;
-      // Names wherever they stand.
+      // A range of numbers whole, whose one end may be a value's name; then names wherever they stand.
+      let rest = line.replace(/[\d.,]+\s*–\s*[-+−]?[$€£¥]?[\d.,]+/g, " ");
       for (const name of namesIn(line)) rest = rest.replace(name, " ");
       // A bin's range places its item.
       rest = rest.replace(/\S+\s*–\s*\S+/g, " ");

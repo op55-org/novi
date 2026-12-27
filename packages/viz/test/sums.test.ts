@@ -289,7 +289,7 @@ const saidIn = (words: string) =>
   [
     ...words
       .replace(/\(of [-\d,]+ to [\d,]+\)|from [-\d,]+ at the center to [\d,]+ at the rim/g, "")
-      .matchAll(/(≈?)-?(\d{1,3}(?:,\d{3}){4,})(?!\d|,\d|T|%)/g),
+      .matchAll(/(?:(≈) ?)?-?(\d{1,3}(?:,\d{3}){4,})(?!\d|,\d|T|%)/g),
   ].map((match) => ({
     near: match[1] === "≈",
     number: match[2] ?? "",
@@ -349,12 +349,7 @@ for (const [type, { columns, places, settings, whole }] of Object.entries(SAID))
       const wrong: string[] = [];
       const everywhere = Object.values(forms).join(" ");
       for (const [form, words] of Object.entries(forms)) {
-        // A histogram's sentence writes its sums from doubles in no format of ours.
-        const own =
-          type === "histogram"
-            ? words.replace(/amount [\d,]+/g, (one) => one.replace(" ", " ≈"))
-            : words;
-        for (const { near, number } of saidIn(own)) {
+        for (const { near, number } of saidIn(words)) {
           const close = [...truths].filter((truth) => {
             const off = BigInt(truth.replaceAll(",", "")) - BigInt(number.replaceAll(",", ""));
             return off < 2048n && off > -2048n;

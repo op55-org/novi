@@ -36,6 +36,7 @@ describe("the words of Novi's grids", () => {
     const words = gridMessages();
     const sentence = `Some rows could not be read. ${busy}`;
     expect(words.someRowsFailed(busy)).toBe(sentence);
+    expect(words.someCellsFailed(busy)).toBe(`Some cells could not be read. ${busy}`);
     expect(words.queryRefused(busy)).toBe(sentence);
     expect(words.totalsFailed(busy)).toBe(`The totals could not be read. ${busy}`);
     expect(words.someRowsFailed("")).toBe("Some rows could not be read.");

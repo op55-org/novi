@@ -4,6 +4,7 @@ import { histogram } from "../../src/visualizations/histogram/definition.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { beyond, readDrawing } from "../drawn.ts";
 import { draw, render } from "../helpers.ts";
+import { reported } from "../omissions.ts";
 
 describeVisualization(histogram, {
   fits: fixtures.ordersByTotalBins,
@@ -26,6 +27,13 @@ describe("histogram of bins the query made", () => {
     // Each bin is as wide as the others, and they meet: none is cut.
     for (const bar of bars) expect(beyond(bar, bar.plot)).toBe(0);
     expect(drawn.drawing.issues).toEqual([]);
+  });
+
+  it("names a bin by its range alone, never by its middle, which is no edge of it", async () => {
+    const { drawing } = await draw("histogram", fixtures.binsAroundOrigin());
+    if (drawing.kind !== "chart") throw new Error("not a chart");
+    const { titles } = reported(drawing, { width: 640, height: 360 });
+    expect(titles).toContain("Change: 10 bins 10 – 20: 4");
   });
 });
 

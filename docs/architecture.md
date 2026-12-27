@@ -5096,7 +5096,8 @@ view; the database does the work.
   the settings), or that came or went, is given anew (`keptColumns`).
 - Read what went wrong once, in the grid's notice under its rows, in
   Novi's words: a part that could not be read says "Some rows could not
-  be read." and why, with Retry; a reading that ended says "These rows
+  be read." and why, with Retry (of a pivot, "Some cells", since a row
+  may have others that were read); a reading that ended says "These rows
   are out of date." with Refresh, and the line offers no second Refresh
   meanwhile. A window the engine cannot reach says why and what to do,
   with no button, and is asked again as its rows come back into view.
@@ -6350,8 +6351,9 @@ says how.
   for trees of several levels and flows, whose nodes can span several
   rows, a histogram's bins, a waterfall's opening and closing and the ends
   of arrows in its description, and the place the keyboard says an arrow
-  starts at. There the amount bears “≈” in the default format, and the
-  original values stand beside it, up to six, those that read otherwise
+  starts at. There the amount bears “≈” in the default format (in a
+  histogram's description, after the measure's name), and the original
+  values stand beside it, up to six, those that read otherwise
   first, the whole among them where the chart says one: in a notice, or in
   the description alone (`ChartDrawing.said`) where nothing drawn is
   approximate. The reading tests reckon sums from the input rows in

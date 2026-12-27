@@ -189,6 +189,11 @@ export class IssueList {
     } else this.#found.push({ reason, column, rows, detail: { ...detail } });
   }
 
+  /** Whether rows are counted for a reason, by a column. */
+  has(reason: DrawingIssueReason, column: string): boolean {
+    return this.#found.some((entry) => entry.reason === reason && entry.column === column);
+  }
+
   /** How many rows are counted as not drawn: those cut off or gathered aside. */
   get left(): number {
     return this.#found.reduce(

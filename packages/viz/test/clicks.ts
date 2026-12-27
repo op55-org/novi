@@ -21,8 +21,17 @@ import {
   toHercegTable,
 } from "../src/index.ts";
 import { originalRow } from "../src/issues.ts";
-import { FALSE_LABEL, MARK, TRUE_LABEL } from "../src/table.ts";
-import { fieldOf, fieldsOf, type Spec, unseen } from "./accounting.ts";
+import { FALSE_LABEL, TRUE_LABEL } from "../src/table.ts";
+import {
+  fieldOf,
+  fieldsOf,
+  loneRows,
+  NO_NAME,
+  type Spec,
+  thingNames,
+  typedName,
+  unseen,
+} from "./accounting.ts";
 import { isBranching } from "./branches.ts";
 import { dayOf } from "./days.ts";
 import type { Rect } from "./drawn.ts";
@@ -214,34 +223,26 @@ function nodeFaults(
   const built = drawing.options.marks[index] as unknown as { nodes?: DataMark["table"] };
   const named = built.nodes;
   if (named === undefined) return [`${id} hands Herceg no table of its things`];
-  // The rows of the result by their ends, and those of them that are drawn.
+  // The rows of the result by their ends: those drawn as links, and those that name a thing alone.
   const ends = Array.from({ length: result.rowCount }, (_, row) =>
-    [from, to].map((field) => typedKey(valueIn(result, field, row))),
+    [from, to].map((field) => typedName(valueIn(result, field, row))),
   );
-  const drawnRows = new Set(
-    Array.from({ length: table.length }, (_, row) => originalRow(table, row)),
-  );
-  const isLink = ([a, b]: readonly string[]) => a !== b && a !== NONE_HELD && b !== NONE_HELD;
   const linked = new Map<string, number[]>();
   const alone = new Map<string, number[]>();
-  ends.forEach((pair, row) => {
-    if (!drawnRows.has(row)) return;
-    for (const name of new Set(pair)) {
-      if (name === NONE_HELD) continue;
-      const own = isLink(pair) ? linked : alone;
-      own.set(name, [...(own.get(name) ?? []), row]);
+  const note = (rows: readonly number[], own: Map<string, number[]>) => {
+    for (const row of rows) {
+      for (const name of new Set(ends[row])) {
+        if (name !== NO_NAME) own.set(name, [...(own.get(name) ?? []), row]);
+      }
     }
-  });
-  const inTwo = [from, to].map((field) => columnOf(result, field)?.baseType === "boolean");
-  const typed = inTwo[0] !== inTwo[1];
-  const column = String(spec.node);
-  const drawn = nodes.map((node) => {
-    const key = tableKey(named, column, node.rows[0] ?? -1);
-    // Of a text and a yes or no that read alike, the second is under a key of Novi's own.
-    const own = String(named.value(column, node.rows[0] ?? -1));
-    const yes = typed ? own.startsWith(MARK) && !own.startsWith(MARK + MARK) : inTwo[0] === true;
-    return typedKey(yes ? own.replace(MARK, "") === TRUE_LABEL : key);
-  });
+  };
+  note(
+    Array.from({ length: table.length }, (_, row) => originalRow(table, row)),
+    linked,
+  );
+  note(loneRows(spec, named, mark.info, result), alone);
+  const things = thingNames(spec, named, [from, to], result);
+  const drawn = nodes.map((node) => things[node.rows[0] ?? -1] ?? NO_NAME);
   const names = new Set(ends.flat());
   const missing = [...linked.keys(), ...alone.keys()].filter((name) => !drawn.includes(name));
   const strays = drawn.filter((name) => !names.has(name));
@@ -254,7 +255,7 @@ function nodeFaults(
   let wrong = 0;
   let first: string | undefined;
   nodes.forEach((node, at) => {
-    const name = drawn[at] ?? NONE_HELD;
+    const name = drawn[at] ?? NO_NAME;
     const target = {
       kind: "item",
       mark: index,
@@ -296,11 +297,6 @@ function nodeFaults(
   if (wrong > 0) faults.push(`${wrong} clicks on things of ${id} select other rows (${first})`);
   return faults;
 }
-
-/** A name with its type, so the text "true" and a yes are two; none for a missing one. */
-const typedKey = (value: unknown): string =>
-  value === null || value === undefined ? NONE_HELD : `${typeof value}:${String(value)}`;
-const NONE_HELD = "none";
 
 /** The value axis a mark draws along. */
 const axisOf = (spec: Spec): string => (typeof spec.axis === "string" ? spec.axis : "left");

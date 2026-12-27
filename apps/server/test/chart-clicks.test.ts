@@ -566,7 +566,12 @@ function chartClicks(
         : shape?.type === "radar"
           ? radarRows(result, original, shape)
           : shape?.type === "graph"
-            ? linkRows(result, original, shape)
+            ? // A row that names one end is a thing's, and no link's.
+              linkRows(result, original, shape).filter((row) =>
+                [shape.source, shape.target].every(
+                  (end) => valueIn(result, String(end), row) !== null,
+                ),
+              )
             : typeof shape?.date === "string"
               ? calendarRows(result, original, shape, info.table)
               : comparesRows(result, shape)

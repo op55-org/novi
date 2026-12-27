@@ -435,7 +435,7 @@ describe("a pivot the row limit cut", () => {
     windows.fail(new NoviError("query-failed", restart));
     openQuestion(api, `/question/${ID}`);
     const notice = await noticeShown();
-    expect(notice.words).toBe(`Some rows could not be read. ${restart}`);
+    expect(notice.words).toBe(`Some cells could not be read. ${restart}`);
     expect(notice.button?.textContent).toBe("Retry");
     if (notice.button) fireEvent.click(notice.button);
     expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);

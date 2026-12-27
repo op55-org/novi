@@ -322,11 +322,12 @@ interface Found {
 /**
  * Reads the rows flagged as drawn as links, and flags off those that are
  * none, or are past the most there is room for, counting each: a row that
- * names neither end; one from a thing to itself, which Herceg does not
- * draw; and the thinnest links past `MOST_LINKS`, or past the widest whose
- * ends are `MOST_THINGS`. A row that names one end alone is no link to an
- * "(empty)" thing, which would tie together what has nothing in common:
- * the thing it names is drawn alone, while there is room.
+ * names neither end; one from a thing to itself; and the thinnest links
+ * past `MOST_LINKS`, or past the widest whose ends are `MOST_THINGS`. A row
+ * that names one end alone is no link to an "(empty)" thing, which would
+ * tie together what has nothing in common: the thing it names is drawn
+ * alone, while there is room, and Herceg, which would count the row as left
+ * out, is not handed it.
  */
 function linksOf(
   input: BuildInput<NetworkSettings>,
@@ -353,6 +354,7 @@ function linksOf(
         issues.add("missing", source.name, 1);
         continue;
       }
+      kept[row] = 0;
       order.push({ ...only, starts: a !== undefined, row });
       continue;
     }
@@ -405,7 +407,6 @@ function linksOf(
     if (pair === undefined && row >= 0) {
       const absent = starts ? target.name : source.name;
       issues.add(room ? "no-link" : "no-room", absent, 1);
-      if (!room) kept[row] = 0;
     }
     if (!room) continue;
     let thing = things.get(key);

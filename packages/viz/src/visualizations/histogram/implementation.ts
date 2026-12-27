@@ -15,7 +15,7 @@ import type {
   StoredSettings,
   VisualizationImplementation,
 } from "../../contracts.ts";
-import { valueWriter } from "../../fields.ts";
+import { labelOf, valueWriter } from "../../fields.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting, tableOf } from "../../issues.ts";
 import {
   axisTitlesSection,
@@ -191,12 +191,19 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
       });
     }
     const near = value ? approximateSums(input, issues, kept, x, value) : undefined;
+    const said = value && issues.has("approximate", value.name);
     const xFormat = valueAxisFormat([x], settings.columns, stats);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields: input.fields,
+      // The description writes sums from doubles, in no format of the field's or the axis': after
+      // the field's name, which is where it can say they are near.
+      fields: said
+        ? [...input.fields, { match: value.name, label: `${labelOf(input.fields, value)} ≈` }]
+        : input.fields,
       marks: [mark],
       legend: false,
+      // The bin's range is in its line; the heading would be its middle.
+      tooltip: { heading: false },
       x: {
         ...axisTitle(settings.xTitle, context),
         ...(xFormat ? { format: xFormat } : {}),

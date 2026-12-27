@@ -62,6 +62,13 @@ function failedText(reason: string): string {
     : t("Some rows could not be read. {reason}", { reason });
 }
 
+/** Where some of a pivot's cells could not be read: a row of it may have others that were. */
+function cellsFailedText(reason: string): string {
+  return reason === ""
+    ? t("Some cells could not be read.")
+    : t("Some cells could not be read. {reason}", { reason });
+}
+
 /** Where the totals row alone could not be read. */
 function totalsFailedText(reason: string): string {
   return reason === ""
@@ -240,6 +247,7 @@ export function gridMessages({
     tryAgain: t("Retry"),
     refresh: t("Refresh"),
     someRowsFailed: failedText,
+    someCellsFailed: cellsFailedText,
     totalsFailed: totalsFailedText,
     rowsChanged: t("These rows are out of date."),
     queryRefused: failedText,

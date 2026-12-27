@@ -1,7 +1,8 @@
 import { type ColumnData, isNoviError, type ResultSet, valueAt } from "@novi/core";
 import type { ChartConfig } from "herceg";
-import { columnNamed, type Drawing, type HercegTable } from "../src/index.ts";
+import { columnNamed, type Drawing, type HercegTable, type MarkInfo } from "../src/index.ts";
 import { DRAWN_OTHERWISE } from "../src/issues.ts";
+import { MARK, TRUE_LABEL } from "../src/table.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { addsUp } from "./adds.ts";
 import { dayOf } from "./days.ts";
@@ -340,9 +341,9 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       const target = fieldOf(spec, "target");
       const value = fieldOf(spec, "value");
       if (source === undefined || target === undefined) break;
-      // A row joins the things it names; one that names a single thing
-      // draws it alone. Herceg draws no link from a thing to itself.
-      each((row) => placed(table, source, row) || placed(table, target, row));
+      // A row joins the two things it names; those that name a single one
+      // are drawn as that thing alone (`loneRows`).
+      each((row) => placed(table, source, row) && placed(table, target, row));
       each((row) => String(table.value(source, row)) !== String(table.value(target, row)));
       if (value !== undefined) each((row) => amount(table, value, row, true));
       break;
@@ -491,6 +492,57 @@ function rowsHoldingSeveral(
   return shared;
 }
 
+/** A name with its type, so the text "true" and a yes are two; `NO_NAME` for a missing one. */
+export const typedName = (value: unknown): string =>
+  value === null || value === undefined ? NO_NAME : `${typeof value}:${String(value)}`;
+export const NO_NAME = "none";
+
+/** What each row of a network's table of things names, as `typedName` writes the result's values. */
+export function thingNames(
+  spec: Spec,
+  things: HercegTable,
+  [from, to]: readonly string[],
+  result: ResultSet,
+): string[] {
+  const [one, other] = [from, to].map(
+    (field) => field !== undefined && columnNamed(result.columns, field)?.baseType === "boolean",
+  );
+  return Array.from({ length: things.length }, (_, row) => {
+    const key = String(things.value(String(spec.node), row));
+    // Of a text and a yes or no that read alike, the second is under a key of Novi's own.
+    const own = one !== other && key.startsWith(MARK) && !key.startsWith(MARK + MARK);
+    if (own || (one && other)) return typedName(key.replace(MARK, "") === TRUE_LABEL);
+    return typedName(heldText(key) ?? key);
+  });
+}
+
+/**
+ * The rows of a result a network draws as a thing with no link: those that
+ * name one thing drawn and nothing it is linked to, with a width where links
+ * have one. Herceg is handed the thing, and none of these as links.
+ */
+export function loneRows(
+  spec: Spec,
+  things: HercegTable,
+  { dimensions, measures }: Pick<MarkInfo, "dimensions" | "measures">,
+  result: ResultSet,
+): number[] {
+  const drawn = new Set(thingNames(spec, things, dimensions, result));
+  const held = (name: string) =>
+    result.data[result.columns.findIndex((column) => column.name === name)] ?? [];
+  const ends = dimensions.map(held);
+  const widths = measures.map(held);
+  return Array.from({ length: result.rowCount }, (_, row) => row).filter((row) => {
+    const names = ends.map((data) => typedName(valueAt(data, row))).filter((n) => n !== NO_NAME);
+    const wide = widths.map((data) => Number(valueAt(data, row) ?? 0));
+    return (
+      names.length === 1 &&
+      drawn.has(names[0] ?? NO_NAME) &&
+      wide.every((width) => Number.isFinite(width) && width > 0)
+    );
+  });
+}
+
 /** What a drawing shows of its result's rows, and what its issues say it leaves out. */
 export function account(drawing: Drawing, result: ResultSet): Account {
   // Rows cut off at an end a person set, or gathered into one part, are drawn.
@@ -552,10 +604,10 @@ export function account(drawing: Drawing, result: ResultSet): Account {
         const info = id === undefined ? undefined : drawing.marks[id];
         const table = handed(mark)?.table;
         return spec && id && info && table
-          ? [{ spec, id, info, table, reads: fieldsRead(spec) }]
+          ? [{ mark, spec, id, info, table, reads: fieldsRead(spec) }]
           : [];
       });
-      for (const { spec, id, info, table, reads } of marks) {
+      for (const { mark, spec, id, info, table, reads } of marks) {
         // An issue is about the marks reading its column (a combo's measure
         // is one mark's), or about every mark where none reads it.
         const own = issues
@@ -586,7 +638,9 @@ export function account(drawing: Drawing, result: ResultSet): Account {
           for (const member of members ?? []) held.add(member);
           return members === undefined ? count + 1 : count;
         }, 0);
-        const drawn = alone + held.size;
+        const things = (mark as { nodes?: HercegTable }).nodes;
+        const lone = things === undefined ? 0 : loneRows(spec, things, info, result).length;
+        const drawn = alone + held.size + lone;
         shown.push({ mark: id, rows: drawn, left: own });
       }
       return { rows, shown };
