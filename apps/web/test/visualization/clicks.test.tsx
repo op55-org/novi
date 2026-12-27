@@ -53,6 +53,37 @@ const figureOf = (container: HTMLElement) => {
 describe("the click contract", () => {
   useBoxes();
 
+  // Herceg names a radar's vertex and a dial's value by a key alone.
+  it.each(["bar", "radar", "gauge"])("a %s's first value, by Enter and pressed", async (type) => {
+    const teams = makeResult(
+      [
+        { name: "team", baseType: "string" },
+        { name: "count", baseType: "integer", kind: "aggregation", additive: true },
+      ],
+      [
+        ["A", 1],
+        ["B", 2],
+        ["C", 3],
+      ],
+    );
+    const { container, clicks } = await drawn(teams, type);
+    const figure = figureOf(container);
+    figure.focus();
+    const user = userEvent.setup();
+    await user.keyboard("{ArrowRight}{Enter}");
+    const values = [
+      { column: "team", value: "A" },
+      { column: "count", value: 1 },
+    ];
+    expect(clicks().map((click) => [click.cause, click.values])).toEqual([["keyboard", values]]);
+    const { x, y, width, height } = clicks()[0]?.anchor ?? { x: 0, y: 0, width: 0, height: 0 };
+    const svg = figure.querySelector("svg");
+    if (!svg) throw new Error("No drawing.");
+    clickAt(svg, x + width / 2, y + height / 2);
+    await waitFor(() => expect(clicks()).toHaveLength(2));
+    expect(clicks()[1]).toMatchObject({ cause: "pointer", values });
+  });
+
   it("a chart's item: its grouping's value and the measure, from the keyboard too", async () => {
     const { container, clicks } = await drawn("orders-by-status", "bar");
     figureOf(container).focus();

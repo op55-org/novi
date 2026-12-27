@@ -578,8 +578,8 @@ function chartClicks(
     // of the values that say its rows.
     const gathers = shape?.type === "point" || typeof shape?.x1 === "string";
     const clicks: { what: string; values: ClickedValue[]; rows: number[] }[] = [];
-    // A dial's and a radar's values are listed without the rows their click
-    // reads: a radar's key names its series and spoke, a dial has one.
+    // A dial's and a radar's values are listed, and clicked, without their
+    // rows: a radar's key names its series and spoke, a dial has one.
     const valued = (key: string | null): number[] => {
       const names = (key === null ? undefined : referenceOf("item", key, marks)?.item) ?? [];
       const fields = [shape?.category, shape?.series].filter((one) => typeof one === "string");
@@ -588,13 +588,7 @@ function chartClicks(
       );
     };
     const own = listed
-      ? items
-          .filter((item) => item.markId === id && item.rowTable === "data")
-          .map((item) => {
-            if (item.kind !== "value") return item;
-            const rows = valued(item.key);
-            return { ...item, row: rows[0], rows };
-          })
+      ? items.filter((item) => item.markId === id && item.rowTable === "data")
       : Array.from({ length: info.table.length }, (_, row) => ({
           key: null,
           seriesKey: undefined,
@@ -602,7 +596,7 @@ function chartClicks(
           rows: [row],
         }));
     for (const item of own) {
-      const positions = [...item.rows];
+      const positions = "kind" in item && item.kind === "value" ? valued(item.key) : [...item.rows];
       const groups: unknown[] = [];
       const reference =
         item.key === null ? undefined : (referenceOf("item", item.key, marks)?.item ?? []);
@@ -613,7 +607,9 @@ function chartClicks(
       const node = shape?.type === "sankey" && "kind" in item && item.kind === "node";
       // Nor does it name any of a point, which is a row of its table (its
       // guide, "What a clicked item stands for").
-      for (const field of node || shape?.type === "point" ? [] : info.dimensions) {
+      for (const field of node || shape?.type === "point" || item.rows.length === 0
+        ? []
+        : info.dimensions) {
         if (interval !== undefined && spec(drawing, id)?.type === "histogram") {
           const last = Math.max(
             ...items
@@ -646,7 +642,7 @@ function chartClicks(
         panel: "",
         box: { x: 0, y: 0, width: 1, height: 1 },
         provenance: { groups, condition: null },
-        rows: () => ({ table: info.table, positions: Uint32Array.from(positions) }),
+        rows: () => ({ table: info.table, positions: Uint32Array.from(item.rows) }),
       } as unknown as ItemTarget;
       const values = clickedValues({ target }, { drawing, result });
       // A dial shows the first row; a bin the rows in its range (closed at

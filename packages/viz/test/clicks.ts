@@ -347,8 +347,15 @@ function listedFaults(
   let outside = 0;
   for (const drawn of own) {
     const value = drawn.kind === "value";
-    // A dial with no value to turn to is listed too, and stands for nothing.
-    if (value && mark.spec.type === "gauge" && items.length === 0) continue;
+    // A dial of no value is listed too; one of no row stands for nothing.
+    if (value && mark.spec.type === "gauge" && items.length === 0) {
+      const target = valueTarget(mark, index, drawn);
+      const clicked = clickedValues({ target }, { result: sourceResult(result), drawing });
+      if (mark.table.length === 0 && clicked.length > 0) {
+        faults.push(`a click on the empty ${id} stands for ${written(clicked)}`);
+      }
+      continue;
+    }
     const candidates = value
       ? valuesNamed(drawn, items, drawing)
       : (byRows.get(JSON.stringify(drawn.rows)) ?? []);
@@ -400,20 +407,20 @@ function listedFaults(
   let wrong = 0;
   let first: string | undefined;
   for (const { drawn, item } of spread(pairs)) {
-    const [row, rows] =
-      drawn.kind === "value" ? [item.row, item.positions] : [drawn.row, drawn.rows];
-    const target = {
+    const row = drawn.kind === "value" ? item.row : drawn.row;
+    const own = {
       kind: "item",
       mark: index,
       markId: id,
       item: drawn.key,
       series: drawn.seriesKey,
-      row,
+      row: drawn.row,
       panel: drawn.panel,
       box: drawn.box,
       provenance: { groups: item.groups, condition: null, source: undefined },
-      rows: () => ({ table: mark.table, positions: Uint32Array.from(rows) }),
+      rows: () => ({ table: mark.table, positions: Uint32Array.from(drawn.rows) }),
     } as unknown as ItemTarget;
+    const target = drawn.kind === "value" ? valueTarget(mark, index, drawn) : own;
     const clicked = clickedValues({ target }, { result: sourceResult(result), drawing });
     const fault = clickFault(mark, { ...item, row }, clicked, result, rowsOf);
     if (fault === "nothing") nothing++;
@@ -430,6 +437,19 @@ function listedFaults(
   }
   return faults;
 }
+
+/** The click a browser gives on a radar's or a gauge's value: its key, with no row and no groups. */
+const valueTarget = ({ spec, table }: DataMark, index: number, drawn: DrawnItem): ItemTarget =>
+  ({
+    kind: "item",
+    mark: index,
+    markId: String(spec.id),
+    item: drawn.key,
+    panel: drawn.panel,
+    box: drawn.box,
+    provenance: { groups: [], condition: null },
+    rows: () => ({ table, positions: new Uint32Array() }),
+  }) as unknown as ItemTarget;
 
 /**
  * The items a listed value may be. Herceg lists a radar's and a gauge's

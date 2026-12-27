@@ -6435,7 +6435,9 @@ says how.
   column values an item stands for (a value, a range for a time bucket
   or a bin, or null for the empty group); `drills` in `@novi/query` turns
   them into actions. A mark's click names every grouping that makes its
-  row its own, including groupings absent from the drawing. A filtered
+  row its own, including groupings absent from the drawing. Where Herceg
+  names an item by its key alone (a radar's vertex, a dial's value), the
+  mark says which row of its table that is (`MarkInfo.rowOf`). A filtered
   table remembers each row's original position. An item combining rows
   names their shared groupings and, with its number, the groups that
   number counts (`of`), up to 2,000 of them, and whether they are every

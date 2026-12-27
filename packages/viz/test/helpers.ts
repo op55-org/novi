@@ -144,13 +144,20 @@ type Group =
  */
 export function itemClick(
   table: HercegTable,
-  item: { markId: string; row?: number; series?: string; groups: Group[]; positions?: number[] },
+  item: {
+    markId: string;
+    key?: string;
+    row?: number;
+    series?: string;
+    groups: Group[];
+    positions?: number[];
+  },
 ): ChartClick {
   const target = {
     kind: "item",
     mark: 0,
     markId: item.markId,
-    item: `${item.markId}:${item.row ?? "aggregate"}`,
+    item: item.key ?? `${item.markId}:${item.row ?? "aggregate"}`,
     series: item.series,
     row: item.row,
     panel: 0,

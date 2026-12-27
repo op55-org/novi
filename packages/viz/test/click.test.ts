@@ -1,5 +1,5 @@
 import { addUnits, type ResultSet, valueAt, zonedToEpoch } from "@novi/core";
-import { category } from "herceg";
+import { category, renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import { type ChartDrawing, clickedValues } from "../src/index.ts";
@@ -549,14 +549,21 @@ describe("the result rows behind a mark", () => {
             [skill, february, (i + 1) * 10],
           ]),
         );
-        const drawing = chartOf((await draw("radar", result)).drawing);
+        // Named otherwise than its value, which the click stands for.
+        const mappings = [{ value: "Speed", text: "Quickness" }];
+        const settings = { columns: { skill: { display: { mappings } } } };
+        const drawing = chartOf((await draw("radar", result, settings)).drawing);
         const mark = drawing.marks.radar;
         if (!mark) throw new Error("no radar");
         if (additive) expect(mark.members?.[0]).toEqual([0, 1]);
+        const { items } = renderToSVG(
+          { ...drawing.options, width: 640, height: 360 },
+          { report: "items" },
+        );
         const click = itemClick(mark.table, {
           markId: "radar",
+          key: items[0]?.key ?? "",
           groups: [],
-          row: 0,
         });
         expect(clickedValues(click, { result, drawing })).toEqual([
           { column: "skill", value: "Speed" },

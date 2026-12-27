@@ -433,23 +433,25 @@ describe("groups that read alike", () => {
         const clicked = new Set<string>();
         for (const [id, info] of Object.entries(drawing.marks)) {
           if (!info.dimensions.includes("category")) continue;
-          const own = items.filter((item) => item.markId === id && item.rowTable === "data");
-          // A radar's values are listed without their rows.
-          const each = own.some((item) => item.rows.length > 0)
-            ? own
-            : Array.from({ length: info.table.length }, (_, row) => ({ row, rows: [row] }));
-          for (const item of each) {
+          for (const item of items) {
+            if (item.markId !== id || item.rowTable !== "data") continue;
             const positions = [...item.rows];
             const row = item.row ?? positions[0];
-            if (row === undefined) continue;
             // The groupings its rows share, as Herceg's provenance names them.
             const groups = info.dimensions.flatMap((field) => {
+              if (row === undefined) return [];
               const value = info.table.value(field, row);
               return positions.every((at) => info.table.value(field, at) === value)
                 ? [{ field, value }]
                 : [];
             });
-            const click = itemClick(info.table, { markId: id, row, groups, positions });
+            const click = itemClick(info.table, {
+              markId: id,
+              ...(item.key === null ? {} : { key: item.key }),
+              ...(row === undefined ? {} : { row }),
+              groups,
+              positions,
+            });
             const named = clickedValues(click, { result, drawing }).find(
               (value) => value.column === "category",
             );
