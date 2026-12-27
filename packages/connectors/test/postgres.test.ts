@@ -420,7 +420,13 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
         { stdio: ["pipe", "pipe", "inherit"] },
       );
       try {
-        child.stdin.end(JSON.stringify(fixture.settings()));
+        child.stdin.end(
+          JSON.stringify({
+            engine: "postgres",
+            settings: fixture.settings(),
+            text: "SELECT pg_sleep(3600) AS novi_dead_client",
+          }),
+        );
         await new Promise<void>((resolve, reject) => {
           child.stdout.on("data", (chunk: Buffer) => {
             if (chunk.toString().includes("RUNNING")) resolve();

@@ -41,7 +41,7 @@ export const sqlserverContext = (options: Parameters<typeof contextFor>[1] = {})
   contextFor("sqlserver", { session: DIALECT_SESSION, ...options });
 
 /** The numbers from 1 to `count` as `g`, from the fixture's `digits`: made as they are read, in no order's sort. */
-const numbers = (count: number): string => {
+export const numbers = (count: number): string => {
   const places = Math.max(1, String(count - 1).length);
   const tables = Array.from({ length: places }, (_, place) => `digits AS d${place}`).join(
     " CROSS JOIN ",
@@ -57,7 +57,7 @@ const unevenRows = (count: number, most: number) =>
   `SELECT n.g AS x, REPLICATE(CAST('x' AS varchar(max)), n.g * 7919 % ${most}) AS label FROM ${numbers(count)}`;
 const denseRows = (count: number) => `SELECT CAST(n.g % 2 AS bigint) AS x FROM ${numbers(count)}`;
 /** Ten thousand million rows of a join, counted: no row before it ends. */
-const SLOW = `SELECT COUNT_BIG(*) AS n FROM ${Array.from({ length: 10 }, (_, place) => `digits AS d${place}`).join(" CROSS JOIN ")} WHERE ${Array.from({ length: 10 }, (_, place) => `d${place}.d`).join(" + ")} = 95`;
+export const SLOW = `SELECT COUNT_BIG(*) AS n FROM ${Array.from({ length: 10 }, (_, place) => `digits AS d${place}`).join(" CROSS JOIN ")} WHERE ${Array.from({ length: 10 }, (_, place) => `d${place}.d`).join(" + ")} = 95`;
 
 /** A table or a view of the fixture's: what makes it, what fills it, and what removes it. */
 interface Fixture {
@@ -283,8 +283,11 @@ async function onServer(address: SqlServerAddress, admin: SqlServerAdmin): Promi
     schema,
     running: async (runId) => {
       const [[count, rows] = []] = await admin.rows(
-        `SELECT COUNT(*), CAST(MAX(row_count) AS int) FROM sys.dm_exec_requests
-WHERE CONVERT(varchar(128), context_info) LIKE @p1 + '%' AND session_id <> @@SPID`,
+        // What undoes a run, once it has stopped, still carries its label for a moment.
+        `SELECT COUNT(*), CAST(MAX(r.row_count) AS int) FROM sys.dm_exec_requests AS r
+CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) AS t
+WHERE CONVERT(varchar(128), r.context_info) LIKE @p1 + '%' AND r.session_id <> @@SPID
+  AND t.text <> 'IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION'`,
         [runLabel(runId)],
       );
       return Number(count) === 0 ? null : Math.max(1, Number(rows));

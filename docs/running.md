@@ -1175,7 +1175,7 @@ ends in exactly `?trust=1`:
 export NOVI_TEST_SQLSERVER_URL='mssql://novi_test:Passw0rd@sql.example.com:1433/novi_test'
 pnpm --filter @novi/sql exec vitest run test/sqlserver.test.ts        # the dialect's own cases
 pnpm --filter @novi/sql test                                          # the compiler's suites
-pnpm --filter @novi/connectors exec vitest run test/conformance test/sqlserver.test.ts
+pnpm --filter @novi/connectors exec vitest run test/conformance test/sqlserver
 pnpm --filter @novi/server exec vitest run test/sqlserver.live.test.ts  # questions, through the driver
 ```
 

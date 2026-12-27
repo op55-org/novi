@@ -9790,7 +9790,9 @@ packages named in configuration is on the [roadmap](roadmap.md).
   (`packages/connectors/test/support/tds-standin.ts`): sign-in, TLS,
   redirects, types, stops, and errors as the protocol's specification
   says them, each statement's parameters held to what it declares, with
-  recorded answers and no SQL of its own. Questions compiled and sent by
+  recorded answers and no SQL of its own. How a statement stops as the
+  server sorts or waits is seen on one
+  (`packages/connectors/test/sqlserver.live.test.ts`). Questions compiled and sent by
   its production driver run only on a real server
   (`apps/server/test/sqlserver.live.test.ts`).
   PostgreSQL needs its programs (`NOVI_TEST_POSTGRES`, or Homebrew's or
