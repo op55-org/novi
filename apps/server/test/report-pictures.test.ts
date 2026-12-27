@@ -325,9 +325,12 @@ it.each([
  * `counts` settles once a limit is being counted: `startMs` as a part is asked for, `drawingMs` as
  * the thread begins it.
  */
-async function threadOf(module: string, { startMs, drawingMs }: DrawingLimits = DRAWING_LIMITS) {
+async function threadOf(
+  module: string,
+  { startMs, drawingMs }: DrawingLimits = DRAWING_LIMITS,
+  signal = new AbortController().signal,
+) {
   const visualizations = new URL(module, new URL("./support/", import.meta.url));
-  const signal = new AbortController().signal;
   const input = { title: "Sales", locale: "en", result: await exampleOf("bar") };
   const counts = { startMs: opening(), drawingMs: opening() };
   const limits: DrawingLimits = {
@@ -409,6 +412,27 @@ it("goes on with another thread where one fails after it has drawn", async () =>
     expect((await pictures.answer(part("bar"))).kind).toBe("picture");
   } finally {
     await pictures.close();
+  }
+});
+
+it("gives no drawing once its sending is cancelled, though one is on its way", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "novi-charts-"));
+  const drawn = join(folder, "drawn");
+  const sending = new AbortController();
+  const module = `./endless-visualizations.ts?${new URLSearchParams({ drawn })}`;
+  const { pictures, counts, part } = await threadOf(module, PATIENT_DRAWING, sending.signal);
+  try {
+    const refused = expect(pictures.answer(part("telling"))).rejects.toThrow("Cancelled.");
+    await counts.drawingMs;
+    // Nothing the thread sends is read while this one stands still, for a minute at most.
+    const still = new Int32Array(new SharedArrayBuffer(4));
+    for (let i = 0; i < 12_000 && !existsSync(drawn); i++) Atomics.wait(still, 0, 0, 5);
+    expect(existsSync(drawn)).toBe(true);
+    sending.abort(new Error("Cancelled."));
+    await refused;
+  } finally {
+    await pictures.close();
+    await rm(folder, { recursive: true, force: true });
   }
 });
 

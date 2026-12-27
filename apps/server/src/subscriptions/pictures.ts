@@ -139,6 +139,8 @@ export class Pictures {
         stop();
       }
     });
+    // One on its way as its sending was cancelled comes all the same.
+    this.#signal.throwIfAborted();
     const bytes = serialize(part).length;
     if (this.#bytes + bytes <= REPORT_LIMITS.messageBytes) {
       this.#cache.set(key, part);
