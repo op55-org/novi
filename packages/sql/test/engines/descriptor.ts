@@ -479,8 +479,9 @@ export interface Differences {
    */
   roundsShown?: { significant: number; why: string } | undefined;
   /**
-   * Why its tables hold no double nearer zero than the smallest normal one
-   * (2^-1022), where they do not: a result nearer zero is zero.
+   * Why a double nearer zero than the smallest normal one (2^-1022) is zero
+   * to the engine, where it is: in a comparison, a group, and a sum,
+   * though a calculation may still give one (`heldDouble`).
    */
   normalDoubles?: string | undefined;
   /**
@@ -548,6 +549,10 @@ export interface QuestionCost {
   /** Why the numbers above are what they are. */
   why: string;
 }
+
+/** `value` as the engine takes it: zero where it is nearer zero than its doubles go (`Differences.normalDoubles`). */
+export const heldDouble = ({ differences }: EngineDescriptor, value: number): number =>
+  differences.normalDoubles !== undefined && Math.abs(value) < 2 ** -1022 ? 0 : value;
 
 /**
  * The doubles that are not finite an engine stores, as constants of its

@@ -8,6 +8,7 @@ import {
   FLOAT32,
   FLOAT64,
   float,
+  heldDouble,
   int,
 } from "./descriptor.ts";
 import { PARSERS, postgresPlan } from "./postgres.ts";
@@ -244,15 +245,18 @@ async function open(): Promise<Engine> {
       const zoneless = columns.map(([, type]) =>
         /^(?:datetime2?|smalldatetime)\b(?!offset)/i.test(type),
       );
+      const doubles = columns.map(([, type]) => /^(?:float|real)$/i.test(type));
       const values = rows.map((row) =>
         row.map((value, index) =>
           value === null || value === undefined
             ? null
             : zoneless[index] && typeof value === "string"
               ? value.replace(instant, "$1")
-              : typeof value === "number"
-                ? String(value)
-                : value,
+              : doubles[index]
+                ? heldDouble(SQLSERVER, Number(value))
+                : typeof value === "number"
+                  ? String(value)
+                  : value,
         ),
       );
       // Each value as text its column's type reads; 2,096 values in a statement, 1,000 rows in a list.
@@ -263,7 +267,11 @@ async function open(): Promise<Engine> {
           (_, row) =>
             `(${columns.map(([, type], index) => cell(type, row * columns.length + index + 1)).join(", ")})`,
         );
-        await session.query(`INSERT INTO ${full} VALUES ${tuples.join(", ")}`, part.flat());
+        // A double is bound as it is: text of seventeen digits may be read as the one beside it.
+        const kinds = part.flatMap(() =>
+          doubles.map((double): ParamKind => (double ? "number" : "text")),
+        );
+        await session.query(`INSERT INTO ${full} VALUES ${tuples.join(", ")}`, part.flat(), kinds);
       }
     },
     names: async (text, params = []) => (await session.query(text, params)).names,
@@ -448,7 +456,7 @@ WHERE c.object_id = OBJECT_ID(@p1)`,
       why: "TRANSLATE replaces the halves SQL Server keeps a character past U+FFFF in, which other characters share",
     },
     normalDoubles:
-      "SQL Server's float holds 0 and numbers from 2.23E-308 up, so it is sent none nearer zero",
+      "SQL Server's float is documented to hold 0 and numbers from 2.23E-308 up, and it takes one nearer zero for 0",
     longestName: { characters: 128, why: "a name is a sysname, an nvarchar(128)" },
     roundsShown: {
       significant: 15,

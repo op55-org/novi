@@ -540,9 +540,9 @@ forEachEngine(({ engines, it }) => {
               filters: [call("=", [col("id"), lit(index + 1)])],
             });
             const result = operation(a, b);
+            const got = Array.isArray(outcome) ? answer(outcome[0]?.[1] ?? null) : undefined;
             const fine = Number.isFinite(result)
-              ? outcome === NUMBER_UNDERFLOW ||
-                (Array.isArray(outcome) && answer(outcome[0]?.[1] ?? null) === 0)
+              ? outcome === NUMBER_UNDERFLOW || got === 0 || got === result
               : outcome === NUMBER_OVERFLOW;
             if (!fine) failing.push({ a, b, outcome });
           }

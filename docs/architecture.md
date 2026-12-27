@@ -969,7 +969,7 @@ large. Which, depends on where it is computed:
 
 | Computed | Engines that hold infinity (SQLite, DuckDB, ClickHouse, Databricks, and Snowflake as far as its documentation says) | Engines that fail (PostgreSQL, Redshift, MySQL, MariaDB, SQL Server) |
 | --- | --- | --- |
-| For each row: `+`, `-`, `*`, `/` of doubles | The engine's own operator; past the range, missing; too near zero, zero | The engine's own operator; past the range, the question fails (`NUMBER_OVERFLOW`); too near zero, it fails on PostgreSQL and Redshift (`NUMBER_UNDERFLOW`) and is zero on MySQL and MariaDB; what SQL Server gives is not documented |
+| For each row: `+`, `-`, `*`, `/` of doubles | The engine's own operator; past the range, missing; too near zero, zero | The engine's own operator; past the range, the question fails (`NUMBER_OVERFLOW`); too near zero, it fails on PostgreSQL and Redshift (`NUMBER_UNDERFLOW`) and is zero on MySQL and MariaDB, and on SQL Server the nearest double, however small |
 | For each row: `to-number`, `power`, `exp`, `log`, `sqrt` | Missing past the range, zero below it | The same, never failing |
 | Once for each group: arithmetic on aggregates (a ratio, a margin, growth) | Missing past the range, zero below it | The same, never failing: guarded exactly (`guardedSum`, `guardedProduct`, `exactDivide` in `dialects/doubles.ts`) |
 | `sum`, `avg` of doubles | The engine's own; missing where a running total leaves the range | The engine's own; where a running total leaves the range, the question fails on PostgreSQL, Redshift, and SQL Server, and the answer is missing on MySQL and MariaDB |
