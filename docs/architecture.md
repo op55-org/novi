@@ -5520,7 +5520,7 @@ was read before. A contradiction ends the reading and asks for Refresh.
 | Records, which a record without a value is one of | What an answer leaves of the records counted at the opening is on the rows it does not hold. They hold one each at least, and what it leaves under its headings is among theirs. So an answer of every row leaves none, under any heading; of some rows, what it finds is a part of what was counted. |
 | Keys across | In each row, the records under a block's headings are all of those whose key is past the heading before the block and up to its last (`pivotColumns.within`), counted by the same statement. Past the last heading of all nothing is left out, or the block ends there. A page whose statement groups the whole answer counts its rows, its records and those under its headings again: they are the opening's. |
 | Rows | They end where counted. Under another block they are the same rows, each with as many records and the same totals. |
-| Totals of whole numbers and decimals | The grand total is what the headings' add up to, where every heading is shown, and what the rows' add up to, where every row was read. A heading's is what its cells add up to, where every row was read. Missing is what no value adds up to, and is not zero. |
+| Sums of whole numbers and decimals | The grand total is what the headings' add up to, where every heading is shown, and what the rows' add up to, once every record was read. A heading's is what its cells add up to, once every record counted under it was read. Missing is what no value adds up to, and is not zero: a missing total has no value in any part of it, on whatever page. |
 
 Totals of doubles are held to nothing: added up in another order they end
 in another digit. A row's total is not held to its cells, which the same
@@ -5530,22 +5530,25 @@ A change is told at the latest:
 
 | The change | By |
 | --- | --- |
-| A count or an exact total of a row or a heading, in a pivot with totals whose rows are one block (512 at most) | The first page, where it came before that and changes the count of rows, keys, or records, or the grand total. Otherwise the next block across, where it changed a row, and the heading's own block, where it changed a heading. |
-| A key across that came, went, or was replaced | The first page, where it is in the first block. Otherwise the rows that hold its records, read under its block. |
+| A count or an exact total of a row or a heading, in a pivot with both totals whose rows are one block (512 at most) | The first page, where it came before that and changes the count of rows, keys, or records, or the grand total. Otherwise the next block across, where it changed a row, and the heading's own block, where it changed a heading. |
+| A key across that came or was replaced | The first page, where it is in the first block. Otherwise the rows that hold its records, read under its block. |
+| A key across that went | The first page, where it is in the first block. Otherwise its own block, where the rows are one block, or where the row that held its records has another number of them. |
 | Another number of records in a row, or another total of its own, once it was read | The next block across read of that row |
 
 What cannot be told without a snapshot, for which Novi holds no
 transaction or grouped copy:
 
 - A double that changed under the same keys, and any amount in a pivot
-  without totals.
+  without totals. With totals of the rows alone or of the headings alone,
+  what leaves those the same.
 - What leaves every row and every heading as many records and the same
   total: an amount of one row that moves to another key as the same amount
   of another row moves back.
 - Where a block holds a part of the rows, what leaves each of its rows as
   many records and the same total: amounts that change places, or a record
-  that comes as another goes. And what changed in a row before it was
-  first read, where the records counted leave room for it.
+  that comes as another goes, even where that leaves a heading none. And
+  what changed in a row before it was first read, where the records counted
+  leave room for it.
 - A group moved in the sort between two windows.
 - What changed under a block already read, or not read yet.
 

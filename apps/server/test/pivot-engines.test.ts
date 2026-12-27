@@ -748,6 +748,26 @@ describe("a table that changes under a pivot being read", () => {
       row({ 66: 5 }, 67, 1),
     ],
     [
+      "an amount comes where all were missing, on a page of some of the rows",
+      bare,
+      "totals",
+      [["A", "x", 7], ...bare.slice(1)],
+      1,
+    ],
+    [
+      "an amount changes on a page of some of the rows, the only one under its key",
+      [
+        ["A", "x", 1],
+        ["B", "y", 1],
+      ],
+      "totals",
+      [
+        ["A", "x", 5],
+        ["B", "y", 1],
+      ],
+      1,
+    ],
+    [
       "more records leave their keys than the rows not read can hold",
       [...row({}, 66, 1), ["B", key(0), 1]],
       "pivot",

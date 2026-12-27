@@ -177,15 +177,20 @@ function addedUp(measure: Measure, values: readonly Result[]): string | null | u
   return digits.length ? sumDigits(digits) : null;
 }
 
-/** Ends the reading where totals known exactly are not what their parts add up to. */
+/**
+ * Ends the reading where totals known exactly are not what their parts add
+ * up to. Of `some` of the parts, all that is known is that none has a value
+ * where the total is missing.
+ */
 function holdTotals(
   measures: readonly Measure[],
   totals: readonly Result[],
   parts: readonly (readonly Result[] | null)[],
+  some = false,
 ) {
   measures.forEach((measure, j) => {
     const whole = addedUp(measure, [totals[j] ?? null]);
-    if (whole === undefined) return;
+    if (whole === undefined || (some && whole !== null)) return;
     const sum = addedUp(
       measure,
       parts.map((each) => each?.[j] ?? null),
@@ -489,29 +494,34 @@ export function takePivotCells(
 }
 
 /**
- * Holds the totals to the amounts read, where these are of every row there
- * is: a heading's to its cells, and the grand total, which is of keys left
- * out too, to the rows' own. A row's total is held to nothing here: the
- * statement that read it read its cells.
+ * Holds the totals to the amounts read: a heading's to its cells, and the
+ * grand total, which is of keys left out too, to the rows' own. They add up
+ * to it once every record counted there was read. A row's total is held to
+ * nothing here: the statement that read it read its cells.
  */
-function holdAmounts(held: PivotReading, { offset }: PivotAcross, rows: PivotRows, cells: Cells) {
-  const { measures, columnTotals, grandTotal } = held;
-  if (rows.keys.length < held.count) return;
-  if (grandTotal) holdTotals(measures, grandTotal, rows.totals);
-  columnTotals?.slice(offset, offset + VIEW_PIVOT_BLOCK).forEach((totals, i) => {
-    holdTotals(
-      measures,
-      totals,
-      cells.map((own) => own?.[i] ?? null),
-    );
-  });
+function holdAmounts(
+  held: PivotReading,
+  { offset }: PivotAcross,
+  rows: PivotRows,
+  { cells, tally }: PivotCells,
+) {
+  const { measures, columnTotals, grandTotal, headings, records } = held;
+  if (grandTotal) holdTotals(measures, grandTotal, rows.totals, tally.records !== records);
+  if (columnTotals)
+    tally.under.forEach((each, i) => {
+      holdTotals(
+        measures,
+        columnTotals[offset + i] ?? [],
+        cells.map((own) => own?.[i] ?? null),
+        each !== headings[offset + i],
+      );
+    });
 }
 
 /**
  * Rows for the grid with their cells under a block across, and what every
  * window of the reading repeats: every heading, the totals of the block's,
- * and the grand total, as the opening read them, held to the cells where
- * these are of every row.
+ * and the grand total, as the opening read them, held to the cells.
  *
  * A value the database gave as digits goes with them, and one it gave as a
  * double without: the grid writes either as the number it is, a value at a
@@ -523,9 +533,10 @@ export function pivotBlock(
   held: PivotReading,
   read: PivotAcross,
   rows: PivotRows,
-  { cells, single }: PivotCells,
+  own: PivotCells,
 ): PivotBlock {
-  holdAmounts(held, read, rows, cells);
+  holdAmounts(held, read, rows, own);
+  const { cells, single } = own;
   const { offset, block } = read;
   const { measures, across, acrossCount, grandTotal } = held;
   const columnTotals = held.columnTotals?.slice(offset, offset + block.keys.length);
