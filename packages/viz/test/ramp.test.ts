@@ -110,6 +110,30 @@ describe("the key of a color ramp", () => {
       });
     }
 
+    it(`counts each line of the name in a ${type}'s key`, async () => {
+      const named = {
+        ...result,
+        columns: result.columns.map((column) => ({
+          ...column,
+          displayName: column.displayName === title ? "Sales\nRevenue" : column.displayName,
+        })),
+      };
+      for (const [width, height] of [
+        [125, 127],
+        [240, 109],
+      ] as const) {
+        const { drawing, notices } = await draw(
+          type,
+          named,
+          {},
+          { ...staticContext(), width, height },
+        );
+        if (drawing.kind !== "chart") throw new Error("not a chart");
+        expect(readDrawing(chartToSVG(drawing, { width, height })).ramps).toEqual([]);
+        expect(noticeTexts(notices).join()).toContain("There is no room for its key.");
+      }
+    });
+
     it(`names the measure of a ${type} wherever its key is drawn`, async () => {
       for (const [width, height] of [
         [960, 540],

@@ -6,7 +6,7 @@ import { baseOptions, requireColumn, weeksFrom } from "../../charts/common.ts";
 import { type RampScale, rampControl, rampKey, rampRoom, readRamp } from "../../charts/ramp.ts";
 import { isAdditive, isMeasure } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation, VizContext } from "../../contracts.ts";
-import { timeFormat, valueWriter } from "../../fields.ts";
+import { labelOf, timeFormat, valueWriter } from "../../fields.ts";
 import { countKept, IssueList, keptRows, originalRow, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
@@ -134,7 +134,12 @@ export const implementation: VisualizationImplementation<CalendarSettings> = {
       const from =
         settings.layout === "weeks"
           ? shiftBucket(last, 1 - weeksThatFit(context), "week", zone, weekStart)
-          : shiftBucket(last, 1 - monthsThatFit(context), "month", zone);
+          : shiftBucket(
+              last,
+              1 - monthsThatFit(context, labelOf(input.fields, color)),
+              "month",
+              zone,
+            );
       const earlier = new Set<number>();
       let rows = 0;
       days.forEach((day, row) => {
@@ -281,8 +286,9 @@ const MOST_CELLS = 4096;
 const weeksThatFit = ({ width }: Pick<VizContext, "width">): number =>
   Math.max(1, Math.min(Math.floor((width - BESIDE) / WEEK_WIDTH), Math.floor(MOST_CELLS / 7)));
 
-const monthsThatFit = (context: Pick<VizContext, "width" | "height">): number => {
-  const rows = Math.floor((context.height - UNDER - rampRoom(context)) / MONTH_HEIGHT);
+/** As many months as fit under the key of a measure of this name. */
+const monthsThatFit = (context: Pick<VizContext, "width" | "height">, title: string): number => {
+  const rows = Math.floor((context.height - UNDER - rampRoom(context, title)) / MONTH_HEIGHT);
   return Math.max(1, Math.min(rows, Math.floor(MOST_CELLS / 31)));
 };
 

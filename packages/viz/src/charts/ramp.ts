@@ -65,17 +65,21 @@ const RAMP_LINE_MORE = 18;
 const RAMP_UNDER = 33;
 const LEAST_KEYED = 30;
 
+/** CSS pixels a measure's name takes in a key past its first line. */
+const titleMore = (title: string): number => (title.split("\n").length - 1) * RAMP_LINE_MORE;
+
 /**
  * CSS pixels the key of a ramp takes over what it is the key of at most,
  * for a chart that must know what is left before it knows the values: the
  * lines there is room for on a small card, whose key may take three, and
  * nothing on one too low for any key (`rampKey`).
  */
-export function rampRoom(context: Pick<VizContext, "width" | "height">): number {
-  const spare = context.height - RAMP_UNDER - LEAST_KEYED;
+export function rampRoom(context: Pick<VizContext, "width" | "height">, title: string): number {
+  const named = titleMore(title);
+  const spare = context.height - RAMP_UNDER - LEAST_KEYED - named;
   if (spare < RAMP_LINE) return 0;
   const more = isSmall(context) ? Math.floor((spare - RAMP_LINE) / RAMP_LINE_MORE) : 0;
-  return RAMP_LINE + RAMP_LINE_MORE * Math.min(2, more);
+  return RAMP_LINE + named + RAMP_LINE_MORE * Math.min(2, more);
 }
 
 /**
@@ -109,7 +113,8 @@ export function rampKey(
   const wide = context.width - RAMP_PADDING;
   const ramp = low + high + RAMP_SHORTEST + RAMP_GAPS;
   const lines = title + ramp <= wide ? 1 : ramp <= wide ? 2 : 3;
-  const left = context.height - RAMP_UNDER - RAMP_LINE - (lines - 1) * RAMP_LINE_MORE;
+  const key = RAMP_LINE + (lines - 1) * RAMP_LINE_MORE + titleMore(measure.title);
+  const left = context.height - RAMP_UNDER - key;
   if (left >= LEAST_KEYED && low + high + RAMP_CLEAR <= wide) return {};
   issues.add("color-key", measure.name, rows);
   return { legend: false };
