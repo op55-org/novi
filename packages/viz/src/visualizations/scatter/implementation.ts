@@ -345,6 +345,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         context,
         color ? { issues, column: color.name, rows: result.rowCount } : undefined,
         size ? [{ mark: "points", channel: "size" }] : [],
+        axisTitle(settings.xTitle, context),
       ),
       x: {
         show: settings.showXAxis,

@@ -360,17 +360,8 @@ export function ratio(a: string, b: string): number {
 
 const writers = new Map<string, Intl.NumberFormat>();
 
-/**
- * Exact decimal input to Intl.NumberFormat, whose TypeScript signature only
- * names numbers: `digits` times ten to the `power`, a percent's or an SI
- * prefix's.
- */
-function decimal(
-  digits: string,
-  options: Intl.NumberFormatOptions,
-  locale?: string,
-  power = 0,
-): string {
+/** Exact decimal input to Intl.NumberFormat, whose TypeScript signature only names numbers. */
+function decimal(digits: string, options: Intl.NumberFormatOptions, locale?: string): string {
   // Making one takes far longer than writing with it, and a drawing writes many amounts alike.
   const key = JSON.stringify([locale, options]);
   let writer = writers.get(key);
@@ -378,22 +369,7 @@ function decimal(
     writer = new Intl.NumberFormat(locale, options);
     writers.set(key, writer);
   }
-  return writer.format(scaled(digits, power) as unknown as number);
-}
-
-/**
- * Digits times a power of ten, as Intl reads them. Past every double it takes
- * text for infinite, and a whole number as it is: the point is moved, and
- * what still follows it left out. Digits hold no power of their own
- * (`canonicalDigits`, `sumDigits`), so none is read from data.
- */
-function scaled(digits: string, power: number): string | bigint {
-  const text = `${digits}e${power}`;
-  if (Number.isFinite(Number(text))) return text;
-  const [whole = "0", fraction = ""] = digits.split(".");
-  return BigInt(
-    power < 0 ? whole.slice(0, power) : whole + fraction.slice(0, power).padEnd(power, "0"),
-  );
+  return writer.format(digits as unknown as number);
 }
 
 const PATTERN = /^([+( -])?(,)?(?:\.(\d+))?(~)?([dfegs%])?$/;
@@ -407,10 +383,12 @@ function patternText(
 ): string {
   const [, sign, comma, count, trim, kind] = PATTERN.exec(format.number) ?? [];
   const precision = kind === "d" ? 0 : Number(count ?? (kind ? 6 : 12));
+  // A percent is past every double sooner than its digits are (`writeDigits`).
+  if (kind === "%" && isPast(digits, 2)) return digits;
   const compact = !!trim || !kind;
   const abs = digits.replace(/^-/, "");
   const useGrouping = !!comma;
-  const fixed = (value: string, places: number, power = 0) =>
+  const fixed = (value: string, places: number) =>
     decimal(
       value,
       {
@@ -419,12 +397,12 @@ function patternText(
         minimumFractionDigits: compact ? 0 : places,
       },
       locale,
-      power,
     );
   let text: string;
   let zero = abs === "0";
   if (kind === "d" || kind === "f" || kind === "%") {
-    text = fixed(abs, precision, kind === "%" ? 2 : 0);
+    const value = kind === "%" ? `${abs}e2` : abs;
+    text = fixed(value, precision);
     zero = text === fixed("0", precision);
     if (kind === "%") text += "%";
   } else {
@@ -442,14 +420,13 @@ function patternText(
     } else {
       const scale = kind === "s" ? Math.max(-8, Math.min(8, Math.floor(exponent / 3))) : 0;
       text = decimal(
-        abs,
+        `${abs}e${-3 * scale}`,
         {
           useGrouping,
           minimumSignificantDigits: compact ? 1 : significant,
           maximumSignificantDigits: significant,
         },
         locale,
-        -3 * scale,
       );
       if (scale !== 0) text += PREFIXES[scale + 8];
     }
@@ -474,12 +451,18 @@ function inUnits(format: unknown): boolean {
   );
 }
 
+/** Whether digits, times a power of ten, are past every double. */
+const isPast = (digits: string, power = 0): boolean =>
+  !Number.isFinite(Number(`${digits}e${power}`));
+
 /**
  * A number written from its decimal digits. Patterns and Intl options
  * round the digits directly. Unit conversions would round through a
- * double, so unit formats keep the input digits as remote grids do.
+ * double, so unit formats keep the input digits as remote grids do; so does
+ * a number past every double, which Intl writes as infinite.
  */
 export function writeDigits(digits: string, format: unknown, locale: string | undefined): string {
+  if (isPast(digits)) return digits;
   if (format && typeof format === "object") {
     if ("number" in format && typeof format.number === "string")
       return patternText(digits, format as { number: string }, locale);

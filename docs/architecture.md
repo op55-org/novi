@@ -6267,7 +6267,7 @@ says how.
   includes the size title, its formatted numbers and up to three circles.
   A notice names the size field when its key does not fit. A legend above or below
   the plot takes at most a third of the room the plot would have without
-  it in a card, and half in a drawing as tall as an expanded card or a
+  it (less where the title of the axis below has several lines) in a card, and half in a drawing as tall as an expanded card or a
   page, or where a finger is the page's primary pointer, whose entries are
   taller (`legendOption`); one that would take more is left out, so the
   plot keeps its room at every size, and the drawing says so: "200 series

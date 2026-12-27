@@ -1396,6 +1396,8 @@ export function buildCartesian(
       column: seriesColumn?.name ?? measures[0]?.name ?? x.name,
       rows: result.rowCount,
     },
+    [],
+    kind === "row" ? valueAxis : groupAxis,
   );
   const options: ChartConfig = {
     ...baseOptions(input, settings),

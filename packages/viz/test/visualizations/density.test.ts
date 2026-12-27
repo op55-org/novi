@@ -118,6 +118,12 @@ describe("cells cut from rows", () => {
     const { description } = readDrawing(render(drawing, result));
     expect(description).toContain("lowest 2 at X 0.001 – 0.002, Y 0 – 1");
     expect(description).toContain("highest 3 at X 0 – 0.001, Y 0 – 1");
+    // Whatever else the column's display makes of an edge.
+    const mapped = await chart(result, {
+      columns: { x: { display: { mappings: [{ value: 0, text: "None" }] } } },
+    });
+    expect(said(mapped.drawing)[0]).toContain("X: 0 – 0.001");
+    expect(readDrawing(render(mapped.drawing, result)).description).toContain("X 0 – 0.001");
   });
 
   it("add up a measure in decimals where one is chosen", async () => {
