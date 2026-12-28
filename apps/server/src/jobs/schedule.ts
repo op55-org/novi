@@ -1,7 +1,12 @@
 import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import { HISTORY_JOB, pruneHistoryOf, pruneOldHistory } from "../content/history.ts";
 import { queueDueReads, READS_JOB, refreshQuestionReads } from "../content/reads.ts";
-import { queueDueSyncs, SYNC_JOB_TIMEOUT_MS, syncDatasource } from "../datasources/sync.ts";
+import {
+  queueDueSyncs,
+  SYNC_JOB_TIMEOUT_MS,
+  SYNCS_AT_ONCE,
+  syncDatasource,
+} from "../datasources/sync.ts";
 import { maySync, showWorkingCopies, syncCopy, tidyCopies } from "../datasources/synced.ts";
 import { DB_NOW } from "../db/now.ts";
 import {
@@ -61,7 +66,11 @@ export function registerJobs(services: Services): void {
       }
       await syncDatasource(services, id, { signal: run.signal });
     },
-    { timeoutMs: SYNC_JOB_TIMEOUT_MS, mayTake: () => maySync(services) },
+    {
+      concurrency: SYNCS_AT_ONCE,
+      timeoutMs: SYNC_JOB_TIMEOUT_MS,
+      mayTake: () => maySync(services),
+    },
   );
   services.membership?.onBeat(() => showWorkingCopies(services));
 

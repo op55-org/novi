@@ -198,7 +198,8 @@ export function registerPipeline(router: Router, services: Services): void {
       if (typeof id !== "string") throw new Error("A profile job needs a datasourceId.");
       await profileDatasource(services, id, undefined, run.signal);
     },
-    // A pass stops itself at its budget; the deadline is the backstop.
-    { timeoutMs: PASS_BUDGET_MS + 5 * 60_000 },
+    // One at a time, beside the other work, which a pass over a slow source would hold up. A
+    // pass stops itself at its budget; the deadline is the backstop.
+    { concurrency: 1, timeoutMs: PASS_BUDGET_MS + 5 * 60_000 },
   );
 }

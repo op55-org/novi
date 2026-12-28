@@ -8,8 +8,13 @@ import {
 } from "@novi/core";
 import { postgres } from "@novi/sql";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { queueDueSyncs, SYNC_ROUND_MS, syncDatasource } from "../src/datasources/sync.ts";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  queueDueSyncs,
+  queueSync,
+  SYNC_ROUND_MS,
+  syncDatasource,
+} from "../src/datasources/sync.ts";
 import { dataSources, fields, jobs, tables } from "../src/db/schema.ts";
 import { createFakeDriver, type FakeTable, fakeState } from "./support/fake-driver.ts";
 import {
@@ -19,6 +24,7 @@ import {
   type TestServer,
 } from "./support/server.ts";
 import { readField, tablesWithFields } from "./support/tables.ts";
+import { opening, waitFor } from "./support/waiting.ts";
 
 /**
  * Sync in passes: a pass that stops early (out of time, stopped, or the
@@ -94,6 +100,54 @@ async function columnsOf(id: string, schema: string, name: string): Promise<stri
     .map((row) => row.name)
     .sort();
 }
+
+describe("syncs of several sources", () => {
+  it("run two at a time, the others waiting, and hold up no other work", async () => {
+    server.fake.tables = [...SIX];
+    const { services } = server;
+    const ids: string[] = [];
+    for (const name of ["Slow", "Slower", "Quick"]) ids.push(await addSource(name));
+    const [slow, slower, quick] = ids as [string, string, string];
+    const release = opening();
+    const held: string[] = [];
+    const lease = services.connections.lease.bind(services.connections);
+    const spy = vi.spyOn(services.connections, "lease").mockImplementation(async (id, ...rest) => {
+      if (id !== quick) {
+        held.push(id);
+        await release.promise;
+      }
+      return lease(id, ...rest);
+    });
+    let working: Promise<number> | null = null;
+    try {
+      for (const id of ids) {
+        await queueSync(services, services.db, id);
+        server.clock.advance(1);
+      }
+      const other = await services.jobs.enqueue(services.db, { kind: "prune" });
+      working = services.jobs.runDue();
+      const status = async (id: string | null) =>
+        (
+          await services.db
+            .select()
+            .from(jobs)
+            .where(eq(jobs.id, id ?? ""))
+        )[0]?.status;
+      await waitFor(async () => (await status(other)) === "done", "the other work");
+      await waitFor(() => held.length === 2, "both slow syncs");
+      expect(held.sort()).toEqual([slow, slower].sort());
+      expect((await sync(quick)).status).toBe("pending");
+      release.open();
+      await working;
+      for (const id of ids) expect((await sync(id)).status).toBe("ok");
+    } finally {
+      release.open();
+      await working;
+      spy.mockRestore();
+      await services.db.delete(jobs);
+    }
+  });
+});
 
 describe("a sync in passes", () => {
   it("keeps what a pass that ran out of time has not read, and later passes finish the round", async () => {

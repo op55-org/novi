@@ -9725,8 +9725,10 @@ startup.
   once more as its worker ends, however many it was told of. Servers also
   look every 5 seconds: for jobs due later, those whose server died, and
   those whose signal was lost. Kinds may declare their own
-  concurrency beside the default worker. Two workers per server handle
-  reports while the scheduler and other jobs continue independently. A claim counts an attempt and
+  concurrency beside the default worker, so that slow work of one kind
+  holds up no other: on each server two workers sync data sources (never
+  one source twice at once), one profiles them, two send reports, and one
+  does the rest. A claim counts an attempt and
   holds a lease its server renews while the job runs, written and judged
   on the database's clock (`now()`), so servers whose clocks differ agree
   on it; a job whose lease runs out (its server died or stalled) is

@@ -587,8 +587,9 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     return true;
   }
 
-  async function runDue(wait = true): Promise<number> {
-    if (!(await mayWork())) return 0;
+  /** Runs the schedules that are due, and hands on the jobs whose server died; false while no work may begin. */
+  async function upkeep(): Promise<boolean> {
+    if (!(await mayWork())) return false;
     const now = clock.now();
     for (const schedule of schedules) {
       if (now.getTime() < schedule.nextAt) continue;
@@ -603,12 +604,27 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       }
     }
     await reclaimExpired(clock.now());
-    // Poll on schedule even when every worker of one kind is occupied.
-    const begun = lanes().flatMap((lane) =>
-      Array.from({ length: lane.limit - lane.busy }, () => begin(lane)),
-    );
-    if (!wait) for (const task of begun) void task.catch(runnerFailed);
-    return wait ? (await Promise.all(begun)).reduce((a, b) => a + b, 0) : 0;
+    return true;
+  }
+
+  /** Every free worker looks for a job; the number each ran, once it ends. */
+  const beginAll = () =>
+    lanes().flatMap((lane) => Array.from({ length: lane.limit - lane.busy }, () => begin(lane)));
+
+  /** One look of the runner's own, which waits for no job: it comes again even while every worker of a kind is busy. */
+  async function poll(): Promise<void> {
+    if (await upkeep()) for (const task of beginAll()) void task.catch(runnerFailed);
+  }
+
+  async function runDue(): Promise<number> {
+    if (!(await upkeep())) return 0;
+    // A job may queue one for another lane, whose worker has ended by then.
+    for (let ran = 0; ; ) {
+      const counts = await Promise.all(beginAll());
+      const more = counts.reduce((sum, count) => sum + count, 0);
+      if (more === 0) return ran;
+      ran += more;
+    }
   }
 
   /**
@@ -679,7 +695,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       if (stopping.signal.aborted) stopping = new AbortController();
       deafen = signals.subscribe("novi_jobs", toldOf);
       const tick = () => {
-        running = runDue(false)
+        running = poll()
           .catch(runnerFailed)
           .finally(() => {
             if (!stopped) timer = setTimeout(tick, pollMs);

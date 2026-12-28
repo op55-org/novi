@@ -474,7 +474,7 @@ to the application's own process and memory.
 | DuckDB file or data files | One per open source pool | 1 GiB plus the source's memory setting, 2,048 MiB by default |
 | Reading a synced copy | One per open copy pool | 2 GiB |
 | Running apart on either of the two above | Up to two extra per data source, including pools finishing work | The same as the ordinary host, 3 GiB each at DuckDB's default or 2 GiB each for a synced copy |
-| Writing a synced copy | One per active sync pass | 1 GiB plus 500 MiB for the widest tables |
+| Writing a synced copy | One per active sync pass, two at most | 1 GiB plus 500 MiB for the widest tables |
 | Combining a question | One per simultaneous step, 2 by default | 1 GiB plus `NOVI_COMBINE_MEMORY_MB`, 256 MiB by default |
 | Creating sample data or checking the combining engine's version | One per operation, only while it runs | 1 GiB |
 

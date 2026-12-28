@@ -13,7 +13,7 @@ import { openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { POSTGRES_URL } from "./support/cluster.ts";
 import { freePort } from "./support/ports.ts";
-import { hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
+import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
 
 /**
  * What whoever runs Novi reads when it cannot start: one line saying what
@@ -162,6 +162,49 @@ describe.skipIf(!hasPostgres)(`starting ${ON_REAL_SESSIONS}`, () => {
     expect(failure(output)).toBe(
       `Novi could not start: connecting to the database at ${url.host}/novi_no_such_database failed: there is no such database. Create it, or check its name in NOVI_DATABASE_URL. Nothing was changed.`,
     );
+  });
+});
+
+describe("a server that never looks for work by itself again", () => {
+  const TOLD = fileURLToPath(new URL("./support/told-jobs.ts", import.meta.url));
+
+  /** Starts it on an empty database, until it has profiled the sample, which the sample's sync queues. */
+  async function profiles(env: Record<string, string>): Promise<void> {
+    const child = spawn(process.execPath, [TOLD], {
+      env: { ...OUTSIDE, NOVI_HOST: "127.0.0.1", NOVI_PORT: String(await freePort()), ...env },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    let output = "";
+    const ended = new Promise<void>((resolve) => child.on("exit", () => resolve()));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        child.stdout.on("data", (chunk: Buffer) => {
+          output += chunk.toString();
+          if (output.includes("Profiled a data source.")) resolve();
+        });
+        void ended.then(() => reject(new Error(`The server ended: ${output}`)));
+      });
+    } finally {
+      child.kill();
+      await ended;
+    }
+  }
+
+  it("is told of the work it queues, embedded", async () => {
+    await profiles({ NOVI_DATA_DIR: join(await scratch(), "data") });
+  });
+
+  it.skipIf(!hasPostgres)(`is told of the work it queues, ${ON_REAL_SESSIONS}`, async () => {
+    const database = await freshDatabase();
+    try {
+      await profiles({
+        NOVI_DATA_DIR: join(await scratch(), "data"),
+        NOVI_DATABASE_URL: database.url,
+        NOVI_SECRET_KEY: KEY,
+      });
+    } finally {
+      await database.drop();
+    }
   });
 });
 
