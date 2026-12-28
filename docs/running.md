@@ -163,6 +163,7 @@ still works):
 | A statement (`statement_timeout`) | 60 seconds; 5 for a heartbeat, which the server also gives up itself | No statement holds a connection or a lock indefinitely |
 | A transaction left idle (`idle_in_transaction_session_timeout`) | 5 seconds | A server frozen inside a transaction (a paused virtual machine, a stopped process) loses its session, and the locks it held |
 | Isolation (`default_transaction_isolation`) | `read committed`, whatever the database's default | What a server reads after taking a lock or a row is what is committed then |
+| Compiling statements (`jit`) | Off, on Novi's own database only | PostgreSQL does not compile for over a second a list's statement that runs in less than a millisecond |
 | Waiting for a data source's lock while dividing places | 2 seconds, then tried again | A stuck rebalance holds up no other |
 | Opening a connection | 10 seconds | |
 | Keepalive | Probes after 10 seconds of silence | A connection to a database that went away is found lost |

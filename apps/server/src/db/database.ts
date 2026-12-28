@@ -457,7 +457,11 @@ interface PoolOptions {
  * A pool whose every connection keeps alive and carries the session limits
  * of `DATABASE_LIMITS`, and reads what is committed (`read committed`) unless
  * a transaction asks otherwise, whatever the database's default: what Novi
- * reads after taking a lock or a row must be what is committed then.
+ * reads after taking a lock or a row must be what is committed then. No
+ * statement is compiled (`jit`): PostgreSQL does so by what it estimates one
+ * to cost, and takes the statements that find what a person may see, with a
+ * condition for each rule and a recursion, for a million times what they are.
+ * It would then compile for over a second what runs in less than a millisecond.
  */
 function limitedPool(url: string, options: PoolOptions): pg.Pool {
   const pool = new pg.Pool({
@@ -472,7 +476,7 @@ function limitedPool(url: string, options: PoolOptions): pg.Pool {
     // front of PostgreSQL may refuse.
     onConnect: async (client) => {
       await client.query(
-        "select set_config('statement_timeout', $1, false), set_config('idle_in_transaction_session_timeout', $2, false), set_config('default_transaction_isolation', 'read committed', false)",
+        "select set_config('statement_timeout', $1, false), set_config('idle_in_transaction_session_timeout', $2, false), set_config('default_transaction_isolation', 'read committed', false), set_config('jit', 'off', false)",
         [String(options.statementMs), String(DATABASE_LIMITS.idleInTransactionMs)],
       );
     },

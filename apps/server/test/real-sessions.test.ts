@@ -655,6 +655,12 @@ describe.skipIf(!hasPostgres)(`waits that run out ${ON_REAL_SESSIONS}`, () => {
     },
   };
 
+  it("has none of its statements compiled first, which would take longer than any of them", async () => {
+    // On is PostgreSQL's own default, whether or not this one was built with a compiler.
+    const session = await server.services.db.execute(sql`show jit`);
+    expect(rowsOf(session)).toEqual([{ jit: "off" }]);
+  });
+
   it("answers a statement cancelled while it waited with try again", async () => {
     // As the statement limit cancels one (`57014`).
     const answer = await renameWhileHeld(async (pid) => {
