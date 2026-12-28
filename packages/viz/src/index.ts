@@ -110,7 +110,6 @@ export {
   drawVisualization,
   drawWith,
   loadChosen,
-  resolveSettings,
   type StaleSetting,
   staleSettings,
   type VisualizationChoice,
@@ -221,6 +220,7 @@ export {
   ReadingPivotModel,
   remotePivotClick,
 } from "./remote-pivot.ts";
+export { resolveSettings } from "./resolve.ts";
 export type { SeriesSettings } from "./settings.ts";
 export {
   axesSection,
