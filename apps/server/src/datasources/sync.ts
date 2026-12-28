@@ -97,9 +97,7 @@ export const SYNC_JOB_TIMEOUT_MS = 15 * 60_000;
 /**
  * How many syncs of different sources one server runs at a time, so that a
  * slow source does not hold up the others; a source's own are one after
- * another (`syncKey`). Each may have a process of its own that writes a
- * copy, of 1 to 1.5 GiB at most ("Engine hosts" in `docs/running.md`), so
- * they are few.
+ * another (`syncKey`), and so are those that write a copy (`maySync`).
  */
 export const SYNCS_AT_ONCE = 2;
 

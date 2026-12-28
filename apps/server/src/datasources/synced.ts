@@ -35,6 +35,7 @@ import {
   type SyncProgress,
 } from "@novi/core";
 import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { inIds, inTexts } from "../db/arrays.ts";
 import { type Executor, RELEASE, rowsOf } from "../db/database.ts";
 import { interval } from "../db/now.ts";
 import { dataSources, jobs, servers, syncedCopies } from "../db/schema.ts";
@@ -285,10 +286,15 @@ const serverOf = (services: Services, work: WorkPlace): string | undefined =>
 
 /**
  * Which `sync` jobs this server may take, as a condition on their rows in
- * `jobs`; undefined where every server may take any, their working copies
- * being in the folder servers share.
+ * `jobs`, given the payloads of the syncs it is running; undefined where it
+ * may take any.
  *
- * A round's next pass is its working copy's server's: another server
+ * A server writes one copy at a time: the process that writes one may use
+ * 1.5 GiB ("Engine hosts" in `docs/running.md`). While it does, it leaves
+ * the other synced sources' jobs alone, so a copy that waits takes no
+ * worker, and syncs of databases go on beside it.
+ *
+ * With working copies on each server's own disk, a round's next pass is its working copy's server's: another server
  * leaves the job alone, from when the pass before let the working copy go
  * and the job was queued, for as long as one pass may take (that server may
  * be busy with another job), and no longer, up or not. A server that is not
@@ -297,7 +303,29 @@ const serverOf = (services: Services, work: WorkPlace): string | undefined =>
  * long as a stalled server keeps a job it runs, from when that server was
  * last seen (`showWorkingCopies`). All of it on the database's clock.
  */
-export function maySync(services: Services): SQL | undefined {
+export function maySync(
+  services: Services,
+  running: readonly Record<string, Json>[] = [],
+): SQL | undefined {
+  return and(oneCopy(services, running), ownWorkingCopy(services));
+}
+
+/** That the job's source is not a synced one while one is among the syncs `running`. */
+function oneCopy(services: Services, running: readonly Record<string, Json>[]): SQL | undefined {
+  const kinds = services.syncedKinds.list().map((kind) => kind.id);
+  const ids = running.flatMap(({ datasourceId }) =>
+    typeof datasourceId === "string" ? [datasourceId] : [],
+  );
+  if (kinds.length === 0 || ids.length === 0) return undefined;
+  const synced = (id: SQL) => sql`exists (
+    select 1 from ${dataSources} where ${id} and ${inTexts(dataSources.engine, kinds)}
+  )`;
+  return sql`not (${synced(inIds(dataSources.id, ids))}
+    and ${synced(sql`${dataSources.id} = (${jobs.payload} ->> 'datasourceId')::uuid`)})`;
+}
+
+/** That the job's working copy is not on another server's own disk, or has waited for it long enough. */
+function ownWorkingCopy(services: Services): SQL | undefined {
   const { membership } = services;
   if (services.config.syncWorkDir === null || membership === null) return undefined;
   const server = sql`${syncedCopies.working} ->> 'server'`;

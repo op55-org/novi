@@ -69,7 +69,7 @@ export function registerJobs(services: Services): void {
     {
       concurrency: SYNCS_AT_ONCE,
       timeoutMs: SYNC_JOB_TIMEOUT_MS,
-      mayTake: () => maySync(services),
+      mayTake: (running) => maySync(services, running),
     },
   );
   services.membership?.onBeat(() => showWorkingCopies(services));
