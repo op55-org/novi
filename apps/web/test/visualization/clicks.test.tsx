@@ -1,15 +1,17 @@
 import type { ResultSet } from "@novi/core";
+import { drawVisualization } from "@novi/viz";
 import { makeResult } from "@novi/viz/fixtures";
 import { fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { sample } from "../../src/features/dev/visualizationSamples.ts";
+import { takenItems, takenValues } from "../../src/features/visualization/drawing/clicks.ts";
 import {
   type TakesClick,
   Visualization,
   type VisualizationClickEvent,
 } from "../../src/features/visualization/index.ts";
-import { renderWithRegistry, useBoxes } from "./harness.tsx";
+import { registry, renderWithRegistry, useBoxes } from "./harness.tsx";
 
 /** A sample, or a result, drawn as `type`, with every click it reports collected. */
 async function drawn(of: string | ResultSet, type: string, takesClick?: TakesClick) {
@@ -39,6 +41,22 @@ function clickAt(element: Element, x: number, y: number) {
   fireEvent.pointerUp(element, { clientX: x, clientY: y, button: 0 });
   fireEvent.click(element, { clientX: x, clientY: y });
 }
+
+/** Amounts of two regions, each of several cities. */
+const cities = () =>
+  makeResult(
+    [
+      { name: "region", baseType: "string", kind: "breakout" },
+      { name: "city", baseType: "string", kind: "breakout" },
+      { name: "sales", baseType: "integer", kind: "aggregation", additive: true },
+    ],
+    [
+      ["North", "Oslo", 5],
+      ["North", "Bergen", 3],
+      ["South", "Rome", 4],
+      ["South", "Naples", 2],
+    ],
+  );
 
 const figureOf = (container: HTMLElement) => {
   const figure = container.querySelector<HTMLElement>("[role=figure]");
@@ -332,7 +350,7 @@ describe("which clicks are taken", () => {
   async function pointerAcross(container: HTMLElement, seen: () => boolean): Promise<boolean> {
     const figure = figureOf(container);
     for (let x = 20; x < 640; x += 20) {
-      for (let y = 380; y > 20; y -= 20) {
+      for (let y = 380; y > 0; y -= 20) {
         fireEvent.pointerMove(figure, { clientX: x, clientY: y, pointerType: "mouse" });
         await new Promise((resolve) => requestAnimationFrame(resolve));
         if (seen()) return true;
@@ -392,6 +410,83 @@ describe("which clicks are taken", () => {
     };
     expect(await said(true)).toContain("Press Enter to activate.");
     expect(await said(false)).not.toContain("Press Enter to activate.");
+  });
+
+  // The page takes a group's number and no one city's, so only a group can show it acts.
+  it.each([
+    { type: "tree", group: "Total" },
+    { type: "tree", group: "North" },
+    { type: "treemap", group: "North" },
+  ])(
+    "a $type's group of several rows, $group, shows the pointer and says Enter acts",
+    async ({ type, group }) => {
+      const isGroup: TakesClick = (values) =>
+        !values.some(({ column }) => column === "city") &&
+        values.some((value) => "of" in value) &&
+        values.some((value) => "value" in value && value.value === "North") === (group === "North");
+      const { container, clicks } = await drawn(cities(), type, isGroup);
+      await waitFor(async () => {
+        expect(await pointerAcross(container, () => pointerShows(container))).toBe(true);
+      });
+      figureOf(container).focus();
+      const user = userEvent.setup();
+      const words = () =>
+        [...container.querySelectorAll("[aria-live]")].map((one) => one.textContent).join(" ");
+      for (let step = 0; step < 8 && !words().includes("Press Enter to activate."); step++) {
+        await user.keyboard("{ArrowRight}");
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      expect(words()).toContain(group);
+      expect(words()).toContain("Press Enter to activate.");
+      await user.keyboard("{Enter}");
+      expect(clicks()).toHaveLength(1);
+    },
+  );
+
+  it("the pointer reads an item's rows only where its groups do not say enough, once", async () => {
+    const result = cities();
+    const { drawing } = await drawVisualization(
+      registry,
+      result,
+      { type: "tree", settings: {} },
+      {
+        timeZone: "UTC",
+        locale: "en-US",
+        width: 640,
+        height: 400,
+        mode: "interactive",
+        theme: "light",
+      },
+    );
+    if (drawing.kind !== "chart") throw new Error("not a chart");
+    const { table } = drawing.marks.tree ?? {};
+    if (table === undefined) throw new Error("no tree");
+    const reads = { North: 0, Total: 0 };
+    const item = (name: keyof typeof reads, positions: number[], groups: object[]) =>
+      ({
+        kind: "item",
+        mark: 0,
+        markId: "tree",
+        item: name,
+        panel: "",
+        provenance: { groups, condition: null },
+        rows: () => {
+          reads[name]++;
+          return { table, positions: Uint32Array.from(positions) };
+        },
+      }) as unknown as Parameters<ReturnType<typeof takenItems>>[0];
+    const north = item("North", [0, 1], [{ field: "region", value: "North" }]);
+    const total = item("Total", [0, 1, 2, 3], []);
+    const over = takenItems({ result, drawing });
+    expect([north, north, total, total].map(over)).toEqual([true, true, true, true]);
+    expect(reads).toEqual({ North: 0, Total: 1 });
+    // A page that takes no number whose groups it is not told, as a drill of a period's: the rows say them.
+    const takes: TakesClick = (values) =>
+      values.every((value) => !("of" in value) || value.of === undefined || value.of.length > 0);
+    const asked = takenItems({ result, drawing, takes });
+    expect([north, north, total].map(asked)).toEqual([true, true, true]);
+    expect(reads).toEqual({ North: 1, Total: 2 });
+    expect(takenValues({ target: north }, { result, drawing, takes })).not.toBeNull();
   });
 
   it("a tile whose click is not taken is no button", async () => {

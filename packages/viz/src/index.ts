@@ -30,6 +30,7 @@ export {
   clickedValues,
   type DrawingContext,
   type ElementClick,
+  namedValues,
   type PivotCellClick,
   type RowClick,
   type TileClick,

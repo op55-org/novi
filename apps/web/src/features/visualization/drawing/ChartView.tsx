@@ -7,7 +7,7 @@ import { t } from "../../../i18n/index.ts";
 import { watchCoverage } from "../../../ui/floating.tsx";
 import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { pointAt, rectOf, within } from "./anchor.ts";
-import { causeOf, clickEvent, takenValues } from "./clicks.ts";
+import { causeOf, clickEvent, takenItems } from "./clicks.ts";
 import type { ReportFailure } from "./DrawBoundary.tsx";
 
 export interface ChartViewProps {
@@ -112,7 +112,7 @@ export function ChartView({
   // and Herceg asks again when the drawing changes.
   const clickable = useMemo((): ClickablePredicate | undefined => {
     if (onClick === undefined) return undefined;
-    return (target) => takenValues({ target }, { result, drawing, takes: takesClick }) !== null;
+    return takenItems({ result, drawing, takes: takesClick });
   }, [onClick, result, drawing, takesClick]);
   const interaction = useMemo(
     () =>

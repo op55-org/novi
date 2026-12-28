@@ -175,20 +175,30 @@ export function clickedValues(click: VisualizationClick, context: DrawingContext
   return itemValues(target, mark, context.result, options.marks, truncated);
 }
 
-function itemValues(
-  target: ItemTarget,
-  mark: MarkInfo,
-  result: DrawingContext["result"],
-  marks: readonly ChartMark[],
-  truncated: boolean,
+/**
+ * What an item names by its groups alone, its rows unread: the groupings a
+ * click on it says too, and its number as of groups not known. A page that
+ * takes these takes the click, which only says more of the number; one that
+ * does not may take the click still. Empty where its rows alone say what it
+ * stands for: no grouping of the mark's names it, or the mark reads its own
+ * clicks.
+ */
+export function namedValues(
+  target: { readonly kind: string },
+  { result, drawing }: DrawingContext,
 ): ClickedValue[] {
-  const out: ClickedValue[] = [];
-  const seen = new Set<string>();
-  const add = (value: ClickedValue | undefined) => {
-    if (value === undefined || seen.has(value.column)) return;
-    seen.add(value.column);
-    out.push(value);
-  };
+  if (!isItem(target) || drawing.kind !== "chart" || target.markId === undefined) return [];
+  const mark = drawing.marks[target.markId];
+  if (mark === undefined || mark.click !== undefined) return [];
+  const named = groupValues(target, mark, result);
+  const measure = columnNamed(result.columns, clickedMeasure(target, mark, drawing.options.marks));
+  return named.length === 0 || measure === undefined
+    ? named
+    : [...named, { column: measure.name, of: [] }];
+}
+
+/** How values of a mark's groupings are read as the columns' own. */
+function groupingsOf(mark: MarkInfo, result: DrawingContext["result"]) {
   // A grouping's value as it is drawn: a time drawn by a coarser unit than
   // its column's is that whole period.
   const placeOf = <T extends string | number | boolean | null>(name: string, value: T) => {
@@ -204,18 +214,45 @@ function itemValues(
   // From a value of the mark's table, which holds it as a chart does.
   const standsFor = (column: ResultColumn, value: string | number | null) =>
     drawnAs(column, exactly(result, column, fromKey(placeOf(column.name, value))));
-  // What Herceg says the item groups by, where it is one of the mark's groupings.
+  return { placeOf, drawnAs, standsFor };
+}
+
+/** What Herceg says an item groups by, where it is one of its mark's groupings: each column once. */
+function groupValues(
+  target: ItemTarget,
+  mark: MarkInfo,
+  result: DrawingContext["result"],
+): ClickedValue[] {
+  const { standsFor } = groupingsOf(mark, result);
+  const named = new Map<string, ClickedValue>();
   for (const group of target.provenance?.groups ?? []) {
-    if (!mark.dimensions.includes(group.field)) continue;
+    if (!mark.dimensions.includes(group.field) || named.has(group.field)) continue;
     const column = columnNamed(result.columns, group.field);
-    if (column) {
-      add(
-        "value" in group
-          ? standsFor(column, group.value)
-          : fromGroup(group, column, result.timeZone),
-      );
-    }
+    const value =
+      column &&
+      ("value" in group
+        ? standsFor(column, group.value)
+        : fromGroup(group, column, result.timeZone));
+    if (value) named.set(group.field, value);
   }
+  return [...named.values()];
+}
+
+function itemValues(
+  target: ItemTarget,
+  mark: MarkInfo,
+  result: DrawingContext["result"],
+  marks: readonly ChartMark[],
+  truncated: boolean,
+): ClickedValue[] {
+  const out = groupValues(target, mark, result);
+  const seen = new Set(out.map(({ column }) => column));
+  const add = (value: ClickedValue | undefined) => {
+    if (value === undefined || seen.has(value.column)) return;
+    seen.add(value.column);
+    out.push(value);
+  };
+  const { placeOf, drawnAs, standsFor } = groupingsOf(mark, result);
   // A range stands for the entire bin even when only one row falls in it.
   const ranged = target.provenance?.groups.some(
     (group) => "from" in group && mark.dimensions.includes(group.field),
