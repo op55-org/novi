@@ -13,11 +13,11 @@ import {
   typeFamily,
   valueAt,
 } from "@novi/core";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, type SQL, sql } from "drizzle-orm";
 import { accessFor } from "../access/checker.ts";
 import { holdRound } from "../datasources/metadata.ts";
 import type { Executor } from "../db/database.ts";
-import { dataSources, fields, tables } from "../db/schema.ts";
+import { dataSources, fields, jobs, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { systemSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
@@ -68,7 +68,11 @@ export const PASS_BUDGET_MS = 10 * 60_000;
 /** The job kind. */
 export const PROFILE_JOB = "profile";
 
-/** Queues profiling of a source, unless it is already waiting or running. */
+/**
+ * Queues profiling of a source, unless it is already waiting. One asked for
+ * while a pass runs follows it: a pass frees its key as it begins, for it
+ * may have read tables as they were before the sync that asks.
+ */
 export async function queueProfile(
   services: Pick<Services, "jobs">,
   executor: Executor,
@@ -81,6 +85,13 @@ export async function queueProfile(
     maxAttempts: 1,
   });
 }
+
+/** The jobs a server may take: of a source whose pass is running, on any server, the next one waits. */
+export const profilesApart = (): SQL => sql`not exists (
+  select 1 from ${jobs} as running
+  where running.kind = ${PROFILE_JOB} and running.status = 'running'
+    and running.payload ->> 'datasourceId' = ${jobs.payload} ->> 'datasourceId'
+)`;
 
 /** Types whose values are counted; minimums and maximums are kept for numbers and times. */
 function profiled(type: BaseType): "range" | "count" | null {

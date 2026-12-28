@@ -1,13 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
 import { call, col, metadataRoutes, runRoutes } from "@novi/core";
 import { and, eq, isNotNull } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { queueSync } from "../src/datasources/sync.ts";
-import { dataSources, fields, tables } from "../src/db/schema.ts";
-import { profileDatasource } from "../src/pipeline/profile.ts";
+import { dataSources, fields, jobs, tables } from "../src/db/schema.ts";
+import { PROFILE_JOB, profileDatasource, queueProfile } from "../src/pipeline/profile.ts";
 import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
 import { changeSource } from "./support/server.ts";
 import { tablesWithFields } from "./support/tables.ts";
+import { opening } from "./support/waiting.ts";
 
 /**
  * Field profiles: what a sample says it covers, which sources are sampled
@@ -103,6 +104,43 @@ describe("profiling", () => {
     await profileDatasource(world.server.services, world.ids.source);
     expect(await fingerprintOf("products", "category")).toBeNull();
     await changeSource(world.clients.admin, world.ids.source, { profiling: true });
+  });
+
+  it("follows a pass with one more where it was asked for meanwhile, and not beside it", async () => {
+    const { services } = world.server;
+    const { source } = world.ids;
+    await services.db.delete(jobs);
+    await unprofile();
+    const [reading, release] = [opening(), opening()];
+    const lease = services.connections.lease.bind(services.connections);
+    const spy = vi.spyOn(services.connections, "lease").mockImplementation(async (...args) => {
+      reading.open();
+      await release.promise;
+      return lease(...args);
+    });
+    let pass: Promise<boolean> | null = null;
+    try {
+      await queueProfile(services, services.db, source);
+      pass = services.jobs.runNext();
+      await reading.promise;
+      // Two syncs end while it reads.
+      await queueProfile(services, services.db, source);
+      await queueProfile(services, services.db, source);
+      const states = async () =>
+        (await services.db.select().from(jobs).where(eq(jobs.kind, PROFILE_JOB)))
+          .map((job) => job.status)
+          .sort();
+      expect(await states()).toEqual(["queued", "running"]);
+      expect(await services.jobs.runNext()).toBe(false);
+      release.open();
+      await pass;
+      expect(await services.jobs.runNext()).toBe(true);
+      expect(await states()).toEqual(["done", "done"]);
+    } finally {
+      release.open();
+      await pass;
+      spy.mockRestore();
+    }
   });
 
   it("takes a number of tables per pass, each pass continuing where the last stopped", async () => {

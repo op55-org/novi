@@ -9730,7 +9730,8 @@ startup.
   concurrency beside the default worker, so that slow work of one kind
   holds up no other: on each server two workers sync data sources (never
   one source twice at once),
-  one profiles them, two send reports, and one does the rest. A server that
+  one profiles them, two send reports, and one does the rest. A profile
+  asked for while the source's last one runs follows it. A server that
   has seen a newer release's schema claims nothing more, however busy. A
   claim counts an attempt and
   holds a lease its server renews while the job runs, written and judged

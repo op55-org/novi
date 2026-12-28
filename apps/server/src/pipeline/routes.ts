@@ -12,7 +12,7 @@ import {
   runQuestion,
   statementOf,
 } from "./operations.ts";
-import { PASS_BUDGET_MS, PROFILE_JOB, profileDatasource } from "./profile.ts";
+import { PASS_BUDGET_MS, PROFILE_JOB, profileDatasource, profilesApart } from "./profile.ts";
 import type { RunEnvironment } from "./run.ts";
 import { scopeFor } from "./scope.ts";
 import { eventStream } from "./stream.ts";
@@ -196,10 +196,11 @@ export function registerPipeline(router: Router, services: Services): void {
     async (payload, run) => {
       const id = payload.datasourceId;
       if (typeof id !== "string") throw new Error("A profile job needs a datasourceId.");
+      await services.jobs.release(services.db, run.id);
       await profileDatasource(services, id, undefined, run.signal);
     },
     // One at a time, beside the other work, which a pass over a slow source would hold up. A
     // pass stops itself at its budget; the deadline is the backstop.
-    { concurrency: 1, timeoutMs: PASS_BUDGET_MS + 5 * 60_000 },
+    { concurrency: 1, timeoutMs: PASS_BUDGET_MS + 5 * 60_000, mayTake: profilesApart },
   );
 }
