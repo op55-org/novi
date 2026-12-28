@@ -31,6 +31,8 @@ const ODD = [
 type Row = typeof fields.$inferSelect;
 function row(tableId: string, text: string, position: number): Row {
   const plain = position % 2 === 0;
+  // No two times the same, of a row or between rows.
+  const time = (after: number) => new Date(at.getTime() + position * 60_000 + after);
   return {
     id: newId(),
     tableId,
@@ -54,8 +56,8 @@ function row(tableId: string, text: string, position: number): Row {
     active: true,
     edited: [text],
     found: { description: text },
-    createdAt: at,
-    updatedAt: at,
+    createdAt: time(0),
+    updatedAt: time(1_001),
   };
 }
 
