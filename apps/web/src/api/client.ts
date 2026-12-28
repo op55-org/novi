@@ -320,7 +320,10 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
           }
         }
         ended = true;
-        handle(buffer + decoder.decode());
+        // A last line without its end is whole, or was cut in its middle: the stream broke there.
+        const last = buffer + decoder.decode();
+        if (isJson(last)) handle(last);
+        else if (last.trim() !== "") finished = false;
       } finally {
         signal?.removeEventListener("abort", close);
         // Leaving early (aborted, or a line that is not an event): close the connection now.
@@ -358,6 +361,16 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       ending.abort(reason);
     },
   };
+}
+
+/** Whether a text is a whole JSON document. */
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The file name a `Content-Disposition` header gives, if any. */

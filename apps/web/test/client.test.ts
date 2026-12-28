@@ -398,6 +398,17 @@ describe("runStream", () => {
     expect(isUnreachable(error)).toBe(true);
   });
 
+  it("says the connection closed when it did in the middle of a line, after what came whole", async () => {
+    const events: RunStreamEvent[] = [];
+    const client = createApiClient({
+      fetch: async () => new Response('{"type":"started","runId":"r","key":"a"}\n{"type":"resu'),
+    });
+    await expect(
+      client.runStream("/run", {}, { onEvent: (event) => events.push(event) }),
+    ).rejects.toSatisfy(isUnreachable);
+    expect(events).toHaveLength(1);
+  });
+
   it("closes the connection when the signal aborts", async () => {
     const { response, state } = streamOf([`${JSON.stringify({ type: "started", runId: "r" })}\n`], {
       hold: true,
