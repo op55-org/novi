@@ -94,7 +94,7 @@ import {
   templatePlace,
   viewEngine,
 } from "@novi/sql";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { unseen, unseenSource } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
@@ -104,7 +104,6 @@ import {
   currentLayout,
   previousColumns,
   type Reservations,
-  reservations,
   type StoredColumns,
   withReservations,
 } from "../db/result-columns.ts";
@@ -163,6 +162,7 @@ import {
 import { type MemoryPerson, MemoryRefusal } from "./memory.ts";
 import { readKey } from "./metadata.ts";
 import {
+  agreed,
   availableColumns,
   builderConflict,
   columnsSeen,
@@ -483,7 +483,7 @@ export interface RunContext {
   fromCache: boolean;
   result: ResultSet | null;
   /** What an answer of SQL says of its outputs, which its question learns its columns from. */
-  seen?: { outputs: SeenOutput[]; truncated: boolean };
+  outputs?: SeenOutput[];
   /** For a download: the rows written, and the limit that ended them before the answer's last. */
   downloaded: number | null;
   cut: DownloadCut | null;
@@ -3103,9 +3103,9 @@ const isNumeric = (type: BaseType): boolean => type === "integer" || type === "f
  * so what it says joins what was known, and nothing known is dropped: which
  * rows come first does not decide what the column holds. All that such an
  * answer teaches is in `Kind`, so what is to be kept of it goes there. A
- * whole answer with values settles the kind anew.
+ * `whole` answer with values settles the kind anew.
  */
-function joinedKind(seen: SeenOutput, known: QueryColumn | undefined, truncated: boolean): Kind {
+function joinedKind(seen: SeenOutput, known: QueryColumn | undefined, whole: boolean): Kind {
   const { baseType, encoding, inferredFrom } = seen;
   if (inferredFrom === undefined) return { baseType };
   let read: Kind = { baseType };
@@ -3119,7 +3119,7 @@ function joinedKind(seen: SeenOutput, known: QueryColumn | undefined, truncated:
   if (known.mixed) before.mixed = true;
   if (known.digits) before.digits = true;
   if (inferredFrom === 0) return before;
-  if (!truncated || (before.baseType === "unknown" && !before.mixed)) return read;
+  if (whole || (before.baseType === "unknown" && !before.mixed)) return read;
   if (before.baseType === baseType) return { ...before, ...read };
   // A fraction widens whole numbers, unless one of them needs its digits.
   const widens = isNumeric(before.baseType) && isNumeric(baseType);
@@ -3147,34 +3147,18 @@ const hasTags = (context: RunContext): boolean => {
   return query?.type === "native" && query.tags.length > 0;
 };
 
-/** One output of SQL as a column called `name`, of which `known` is known already. */
-function sqlColumn(
-  output: SeenOutput,
-  index: number,
-  name: string,
-  known: QueryColumn | undefined,
-  truncated: boolean,
-): QueryColumn {
-  const kind = joinedKind(output, known, truncated);
-  const column: QueryColumn = {
-    name,
-    reportedName: output.name,
-    displayName: nativeName(output.name, index),
-    kind: "raw",
-    role: rawRole(kind.baseType, null),
-    ...kind,
-  };
-  if (output.databaseType !== "") column.databaseType = output.databaseType;
-  return column;
-}
-
-/** The columns of the run's answer of SQL, joined to what `before` knows of them, and the names given up. */
+/**
+ * The columns of the run's answer of SQL, joined to what `before` knows of
+ * them, and the names given up. `whole` says that the answer settles the
+ * kind of each column anew.
+ */
 function sqlColumns(
   context: RunContext,
   before: StoredColumns,
+  whole: boolean,
 ): { columns: QueryColumn[]; state: Reservations } {
   const { namedAs } = context.spec;
-  const { outputs, truncated } = need(context.seen ?? null, "normalize");
+  const outputs = need(context.outputs ?? null, "normalize");
   const known = new Map(currentLayout(before).map((column) => [column.name, column]));
   const { keys, state } = nativeNames(
     outputs.map((output) => output.name),
@@ -3188,7 +3172,17 @@ function sqlColumns(
   const columns = outputs.map((output, index) => {
     const name = keys[index];
     if (name === undefined) throw Error("Missing native column name");
-    return sqlColumn(output, index, name, known.get(name), truncated);
+    const kind = joinedKind(output, known.get(name), whole);
+    const column: QueryColumn = {
+      name,
+      reportedName: output.name,
+      displayName: nativeName(output.name, index),
+      kind: "raw",
+      role: rawRole(kind.baseType, null),
+      ...kind,
+    };
+    if (output.databaseType !== "") column.databaseType = output.databaseType;
+    return column;
   });
   return { columns, state };
 }
@@ -3198,10 +3192,9 @@ function nativeColumns(
   collected: Collected,
   context: RunContext,
 ): { columns: ResultColumn[]; data: ColumnData[] } {
-  const { truncated } = collected;
-  context.seen = { outputs: collected.columns.map(({ data: _, ...output }) => output), truncated };
+  context.outputs = collected.columns.map(({ data: _, ...output }) => output);
   const before = context.question?.resultColumns ?? context.spec.namedAs?.columns ?? [];
-  const { columns } = sqlColumns(context, before);
+  const { columns } = sqlColumns(context, before, !collected.truncated);
   const carried = columns.map((column, index) =>
     inKind(collected.columns[index] as CollectedColumn, column),
   );
@@ -3552,7 +3545,14 @@ async function rememberColumns(context: RunContext): Promise<void> {
   }
   if (hasTagValues(context)) return;
   if (question.query.type === "native") {
-    await keepColumns(context, question, (now) => sqlColumnsKept(context, question, now));
+    await keepColumns(context, question, ({ resultColumns }) => {
+      // Another answer that this one overlapped was stored first. Which of them read last is not
+      // known, so neither settles a name or a kind over the other.
+      const late = resultColumns !== question.resultColumns;
+      const before = late ? agreed(question.id, resultColumns, result.columns) : resultColumns;
+      const { columns, state } = sqlColumns(context, before, !late && !result.truncated);
+      return withReservations(columns, state, Array.isArray(before) ? "known" : "saved");
+    });
     return;
   }
   const read = await unchosen(question, result.columns.map(asQueryColumn));
@@ -3563,76 +3563,48 @@ async function rememberColumns(context: RunContext): Promise<void> {
 }
 
 /**
- * What a SQL question holds once the run's answer of it joins what it holds
- * `now`: the layout of this answer. Where another run has stored more columns
- * since this one `began`, and this one saw none go, the columns stay and only
- * their kinds are joined: nothing says which of the two read last.
- */
-function sqlColumnsKept(context: RunContext, began: QuestionRow, now: QuestionRow): StoredColumns {
-  const layout = Array.isArray(now.resultColumns) ? "known" : "saved";
-  const held = currentLayout(now.resultColumns);
-  const { columns: read } = need(context.result, "normalize");
-  const places = new Map(read.map((column, index) => [column.name, index]));
-  const more =
-    held.length > read.length &&
-    held.filter((column) => places.has(column.name)).length === read.length &&
-    previousColumns(began.resultColumns).every((column) => places.has(column.name));
-  if (!more) {
-    const { columns, state } = sqlColumns(context, now.resultColumns);
-    return withReservations(columns, state, layout);
-  }
-  const { outputs, truncated } = need(context.seen ?? null, "normalize");
-  const columns = held.map((column, index) => {
-    const output = outputs[places.get(column.name) ?? -1];
-    return output ? sqlColumn(output, index, column.name, column, truncated) : column;
-  });
-  return withReservations(columns, reservations(now.resultColumns), layout);
-}
-
-/** How often a run joins what it saw to what others stored meanwhile, before it leaves it. */
-const KEEP_TRIES = 8;
-
-/**
  * Stores a question's columns as `join` makes them of the columns it holds
  * and of what this run read, only for the revision it read: a query changed
  * meanwhile keeps its own. The write is made only over the columns that were
  * joined. Where another run of that revision, on this server or another,
- * stored others first, what this one saw joins those instead.
+ * stored others first, the row is locked and what this one saw joins those.
+ * `join` waits for nothing, and no other lock is taken beside the row's.
  */
 async function keepColumns(
   context: RunContext,
   question: QuestionRow,
   join: (now: QuestionRow) => StoredColumns,
 ): Promise<void> {
-  const { db, logger } = context.env.services;
-  const { id, revision } = question;
-  const sameRevision = and(eq(questions.id, id), eq(questions.revision, revision));
-  let now = question;
-  for (let tries = 0; tries < KEEP_TRIES; tries++) {
-    const { resultColumns } = now;
-    const columns = join(now);
-    if (sameJson(columns, resultColumns)) return;
-    // Take the database release fence too. A migration can start while
-    // the source is answering, before this request learns the layout.
-    const missed = await transaction(db, async (tx) => {
-      const written = await tx
-        .update(questions)
-        .set({ resultColumns: columns })
-        .where(and(sameRevision, eq(questions.resultColumns, resultColumns)))
-        .returning({ id: questions.id });
-      if (written.length) return undefined;
-      const [row] = await tx
-        .select({ resultColumns: questions.resultColumns })
-        .from(questions)
-        .where(sameRevision);
-      return row;
-    });
-    if (!missed) return;
-    now = { ...question, ...missed };
+  const { db } = context.env.services;
+  const { id, revision, resultColumns } = question;
+  const same = and(eq(questions.id, id), eq(questions.revision, revision));
+  const columns = join(question);
+  if (sameJson(columns, resultColumns)) {
+    // It learned nothing over what it began with, which leaves a builder's question as it is. An
+    // answer of SQL may not agree with what is there by now.
+    if (question.query.type !== "native") return;
+    const others = and(same, ne(questions.resultColumns, resultColumns));
+    if (!(await db.select({ id: questions.id }).from(questions).where(others)).length) return;
   }
-  logger.warn("What a query run saw of a question's columns was not kept: others kept changing.", {
-    runId: context.runId,
-    questionId: id,
+  // Take the database release fence too. A migration can start while
+  // the source is answering, before this request learns the layout.
+  await transaction(db, async (tx) => {
+    const written = await tx
+      .update(questions)
+      .set({ resultColumns: columns })
+      .where(and(same, eq(questions.resultColumns, resultColumns)))
+      .returning({ id: questions.id });
+    if (written.length) return;
+    const [now] = await tx
+      .select({ resultColumns: questions.resultColumns })
+      .from(questions)
+      .where(same)
+      .for("update");
+    if (!now) return;
+    await tx
+      .update(questions)
+      .set({ resultColumns: join({ ...question, ...now }) })
+      .where(same);
   });
 }
 

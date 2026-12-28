@@ -401,6 +401,23 @@ export function nativeNames(
   return { keys, state: book.state() };
 }
 
+/**
+ * What a SQL question holds, for an answer of it (`read`) that overlapped
+ * the one stored. Which of the two read last cannot be known, so a name that
+ * one gives and the other does not may be gone, and is given up: here those
+ * of `read` alone, with the generation of any key it issued, and by
+ * `nativeNames` those stored alone. Answers with the same names agree.
+ */
+export function agreed(id: string, stored: StoredColumns, read: QueryColumn[]): StoredColumns {
+  const held = currentLayout(stored);
+  if (sameLayout(held.map(label), read.map(label))) return stored;
+  const book = history(id, stored);
+  const names = new Set(held.map((column) => column.name));
+  for (const { name } of read) if (!names.has(name)) book.retire(name);
+  book.giveUp();
+  return withReservations(held, book.state(), "saved");
+}
+
 type Owner = Pick<QuestionRow, "id" | "query" | "resultColumns">;
 
 /** A saved array can still contain a reserved key, for example after

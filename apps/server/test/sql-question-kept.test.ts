@@ -18,7 +18,7 @@ import {
 } from "@novi/core";
 import { builtinVisualizations, createVisualizationRegistry, drawVisualization } from "@novi/viz";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { previousColumns, reservations, type StoredColumns } from "../src/db/result-columns.ts";
 import { drafts, questions } from "../src/db/schema.ts";
 import { builtinEngines } from "../src/engines.ts";
@@ -1788,11 +1788,14 @@ describe("a name that was lost", () => {
 /** Runs that hold what they read of a question while another run of the same revision stores more. */
 describe("what two runs at the same time saw", () => {
   /** Starts a run of a question that has its answer, and ends once let go: the question's outcome. */
-  const paused = async (id: string) => {
+  const paused = async (
+    id: string,
+    point: "afterNormalize" | "afterCompile" = "afterNormalize",
+  ) => {
     const arrived = opening();
     const gate = opening();
     let waiting = true;
-    world.server.services.pipeline.hooks.add("afterNormalize", async (view) => {
+    world.server.services.pipeline.hooks.add(point, async (view) => {
       if (!waiting || view.questionId !== id) return undefined;
       waiting = false;
       arrived.open();
@@ -1832,24 +1835,6 @@ describe("what two runs at the same time saw", () => {
     return { source, middle, gain, lose };
   };
 
-  it("is all kept of a builder, so a name that one of them saw stays lost", async () => {
-    const { middle, gain, lose } = await growing("till");
-    await gain("amount", 300);
-    const total = await sum(middle);
-    const others = await save(on(middle, { fields: [col("rid")] }));
-    const end = await paused(total);
-    await lose("amount");
-    await gain("units", 4);
-    await outcome(others);
-    expect(await names(middle)).toEqual(["rid", "units"]);
-    expect(await end()).toEqual([{ total: 300 }]);
-    expect((await names(middle)).toSorted()).toEqual(["amount", "rid", "units"]);
-    await edit(middle, world.native("SELECT 1 AS rid, 20 AS amount"));
-    await run(middle);
-    expect(await outcome(total)).toMatch(/amount.*missing/);
-    expect((await file(total, "csv"))[0]).toBe(422);
-  });
-
   it("is given up of a builder by its own answer only where the answer saw it go", async () => {
     const { middle, gain, lose } = await growing("purse");
     await gain("amount", 300);
@@ -1883,47 +1868,132 @@ describe("what two runs at the same time saw", () => {
     expect(await outcome(await sum(middle, "tax"))).toEqual([{ total: 5 }]);
   });
 
-  it("is all known of SQL, so a column chosen from either answer is not taken for a later one", async () => {
-    shop.exec("CREATE TABLE safe (rid INTEGER); INSERT INTO safe VALUES (1)");
-    const query = world.native("SELECT * FROM safe");
-    const source = await save(query);
-    await run(source);
-    shop.exec("ALTER TABLE safe ADD COLUMN amount; UPDATE safe SET amount = 300");
-    const end = await paused(source);
-    shop.exec("ALTER TABLE safe DROP COLUMN amount");
-    shop.exec("ALTER TABLE safe ADD COLUMN units; UPDATE safe SET units = 4");
-    await run(source);
-    expect(await end()).toEqual([{ rid: 1, amount: 300 }]);
-    await edit(source, query, number("amount"));
-    await run(source);
-    shop.exec("ALTER TABLE safe ADD COLUMN amount; UPDATE safe SET amount = 20");
-    expect(await drawn(source)).toMatch(/amount.*no longer/);
+  it("is kept however often others write between, and where an edit asked before it was noted", async () => {
+    const { middle, gain, lose } = await growing("drawer");
+    await gain("amount", 300);
+    const total = await sum(middle);
+    const end = await paused(total);
+    await lose("amount");
+    const [rid] = previousColumns(await stored(middle));
+    if (!rid) throw Error("Missing the first column");
+    const { db } = world.server.services;
+    const begin = db.transaction.bind(db);
+    let others = 0;
+    const spy = vi.spyOn(db, "transaction").mockImplementation(async (work, options) => {
+      const { stack } = new Error();
+      // Another run writes before each try of this one to keep what it saw.
+      if (stack?.includes("keepColumns"))
+        await store(middle, [rid, { ...rid, name: `other_${++others}` }]);
+      // The edit has asked what was lost, and has not locked the question.
+      else if (others === 0 && stack?.includes("treeChange")) await end();
+      return begin(work, options);
+    });
+    try {
+      await edit(middle, world.native("SELECT 1 AS rid, 20 AS amount"));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(others).toBe(1);
+    await run(middle);
+    expect(await outcome(total)).toMatch(/amount.*missing/);
+    expect((await file(total, "csv"))[0]).toBe(422);
   });
 
-  it("takes from SQL no column that only the other run saw", async () => {
-    shop.exec("CREATE TABLE vault (rid INTEGER); INSERT INTO vault VALUES (1)");
-    const source = await save(world.native("SELECT * FROM vault"));
+  it.each([
+    ["never", "vault"],
+    ["without it", "cellar"],
+  ])(
+    "is given up of SQL that had run %s, where only the first to be stored gave it",
+    async (ran, table) => {
+      const gain = (value: number) =>
+        shop.exec(`ALTER TABLE ${table} ADD COLUMN amount; UPDATE ${table} SET amount = ${value}`);
+      shop.exec(`CREATE TABLE ${table} (rid INTEGER); INSERT INTO ${table} VALUES (1)`);
+      const source = await save(world.native(`SELECT * FROM ${table}`));
+      if (ran !== "never") await run(source);
+      gain(300);
+      const end = await paused(source, "afterCompile");
+      await run(source);
+      const total = await sum(source);
+      expect(await outcome(total)).toEqual([{ total: 300 }]);
+      shop.exec(`ALTER TABLE ${table} DROP COLUMN amount`);
+      expect(await end()).toEqual([{ rid: 1 }]);
+      gain(20);
+      await run(source);
+      expect(await outcome(total)).toMatch(/amount.*missing/);
+      expect((await file(total, "csv"))[0]).toBe(422);
+    },
+  );
+
+  it.each([
+    ["the only one of its name", "safe", "SELECT * FROM safe"],
+    ["one of two of its name", "chute", "SELECT 7 AS amount, * FROM chute"],
+  ])("is given up of SQL where only the last to be stored gave it: %s", async (_, view, text) => {
+    const shows = (columns: string) =>
+      shop.exec(`DROP VIEW IF EXISTS ${view}; CREATE VIEW ${view} AS SELECT 1 AS rid${columns}`);
+    shows("");
+    const source = await save(world.native(text));
     await run(source);
+    shows(", 300 AS amount");
     const end = await paused(source);
-    shop.exec("ALTER TABLE vault ADD COLUMN amount; UPDATE vault SET amount = 300");
+    shows(", 4 AS units");
     await run(source);
-    const total = await sum(source);
-    expect(await end()).toEqual([{ rid: 1 }]);
-    await run(source);
-    expect(await outcome(total)).toEqual([{ total: 300 }]);
+    const [row] = (await end()) as Record<string, unknown>[];
+    const chosen = Object.entries(row ?? {}).find(([, value]) => value === 300)?.[0];
+    if (!chosen) throw Error("Missing the column");
+    shows(", 20 AS amount");
+    for (let round = 0; round < 2; round++) {
+      const held = await names(source);
+      expect(held).toHaveLength(Object.keys(row ?? {}).length);
+      expect(held).not.toContain(chosen);
+      await expect(sum(source, chosen)).rejects.toThrow();
+      await run(source);
+    }
   });
 
-  it("is joined where each saw values of another kind", async () => {
+  it.each([
+    ["one name each", "SELECT 1 AS rid, 300 AS amount", []],
+    ["the same name twice", "SELECT 20 AS amount, 300 AS amount", []],
+    [
+      "a variable",
+      "SELECT 20 AS amount, 300 AS amount [[, {{other}} AS amount]]",
+      [{ name: "other", kind: "value" as const, type: "number" as const }],
+    ],
+  ])("changes nothing where the answers give the same names: %s", async (_, text, tags) => {
+    const source = await save(world.native(text, tags));
+    const first = await paused(source);
+    const second = await paused(source);
+    const { columns } = await run(source);
+    const amount = columns[1]?.name;
+    const before = await stored(source);
+    await first();
+    await second();
+    expect(await stored(source)).toEqual(before);
+    await edit(source, world.native(text, tags), number(amount));
+    expect(await drawn(source)).toBe(300);
+  });
+
+  it.each([
+    [
+      "two cut answers",
+      "tallies",
+      "(9007199254740993), (0.5)",
+      "UPDATE tallies SET amount = -amount",
+    ],
+    [
+      "a whole answer and a cut one",
+      "tolls",
+      "(0.5)",
+      "INSERT INTO tolls VALUES (9007199254740993)",
+    ],
+  ])("is joined where each saw values of another kind: %s", async (_, table, values, change) => {
     const { limits } = world.server.services.pipeline;
     const { maxRows } = limits;
-    shop.exec(
-      "CREATE TABLE tallies (amount); INSERT INTO tallies VALUES (9007199254740993), (0.5)",
-    );
-    const source = await save(world.native("SELECT amount FROM tallies ORDER BY amount DESC"));
+    shop.exec(`CREATE TABLE ${table} (amount); INSERT INTO ${table} VALUES ${values}`);
+    const source = await save(world.native(`SELECT amount FROM ${table} ORDER BY amount DESC`));
     try {
       limits.maxRows = 1;
       const end = await paused(source);
-      shop.exec("UPDATE tallies SET amount = -amount");
+      shop.exec(change);
       await run(source);
       await end();
     } finally {

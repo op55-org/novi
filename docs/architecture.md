@@ -1525,13 +1525,13 @@ save a new question. Comparing a layout takes work linear in the
 columns and the reserved digests, using a map for lookups.
 
 Runs of one revision can overlap, on one server or several. Each
-writes the columns only over those it joined its answer to. Where
-another run stored others first, it reads them again and joins its
-answer to them, a bounded number of times, so what either saw is kept:
-a name given up stays so, and kinds add up. An answer of a SQL question
-then takes over the layout, as the later one, and the other's names
-retire, unless the other only added columns: those stay. A run whose
-question has another revision by then writes nothing.
+writes the columns only over those it began with. Where another run
+stored others first, it locks the row and joins its answer to them.
+Which of the two read last cannot be known, so what they do not agree
+on is not settled. The layout of a SQL question is then the later
+write's, every name that only one of the answers gave is given up, and
+kinds add up even where the answer is whole. A run whose question has
+another revision by then writes nothing.
 
 A saved layout that contains a reserved key is withheld as a whole,
 since removing one column could shift another column's position.
