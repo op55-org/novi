@@ -24,6 +24,8 @@ export class Channel<Remote extends Methods<Remote>> {
   #next = 0;
   #waiting = new Map<number, { resolve(value: unknown): void; reject(error: NoviError): void }>();
   #send: ((message: Message) => void) | null;
+  /** Why the process ended, for calls made after, where there is more to say than that it did. */
+  #why: NoviError | undefined;
 
   constructor(send: (message: Message) => void) {
     this.#send = send;
@@ -36,7 +38,7 @@ export class Channel<Remote extends Methods<Remote>> {
   ): Promise<Awaited<ReturnType<Remote[K]>>> {
     const id = ++this.#next;
     return new Promise<unknown>((resolve, reject) => {
-      if (!this.#send) return reject(restarted());
+      if (!this.#send) return reject(this.#why ?? restarted());
       this.#waiting.set(id, { resolve, reject });
       this.#send({ id, method, args });
     }) as Promise<Awaited<ReturnType<Remote[K]>>>;
@@ -68,11 +70,12 @@ export class Channel<Remote extends Methods<Remote>> {
     this.#waiting.delete(id);
   }
 
-  /** Reject every unanswered call, including those made while starting. Returns how many. */
-  end(): number {
+  /** Reject every unanswered call, including those made while starting, and later ones, with `why`. Returns how many. */
+  end(why?: NoviError): number {
     this.#send = null;
+    this.#why = why;
     const unanswered = this.#waiting.size;
-    for (const { reject } of this.#waiting.values()) reject(restarted());
+    for (const { reject } of this.#waiting.values()) reject(why ?? restarted());
     this.#waiting.clear();
     return unanswered;
   }

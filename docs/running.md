@@ -566,6 +566,8 @@ A SQLite statement has a process of its own.
   Once the allowance runs out the run is refused as busy.
 - Signed-in readers whose engine ends see “This data source’s engine
   was restarted. Run the question again.” with advice if it persists.
+  Where the system ended it for want of memory they see “The server ran
+  out of memory while this ran.” with advice to narrow the question.
   A person who cancelled or ran out of time keeps that outcome.
   Visitors to a public address see only “This question cannot be shown.”
   A download already streaming can break and must be started again.

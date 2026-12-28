@@ -2692,7 +2692,8 @@ No attempt is made to identify which statement caused the exit.
   Only work already there can fail with it, including the answers
   of runs joined to that work.
   Signed-in readers see “This data source’s engine was restarted. Run
-  the question again.” with advice if it persists. Visitors see only
+  the question again.” with advice if it persists, or that the server ran
+  out of memory where the system ended it for that. Visitors see only
   “This question cannot be shown.”
 - A process with an unanswered stop accepts no more statements.
   This includes a cursor closed early, a cancellation and a time limit.

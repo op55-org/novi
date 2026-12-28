@@ -1,5 +1,6 @@
 import { fork } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
+import { EngineRestarted } from "../errors.ts";
 import type { EngineEnd, EngineWork } from "../types.ts";
 import { Channel, type Methods, restarted } from "./channel.ts";
 import { type IdleHosts, idleHosts } from "./idle.ts";
@@ -27,6 +28,9 @@ const heapFlags = () => [
   `--max-old-space-size=${HEAP_MB}`,
   ...(memoryLimit() < SMALL_MACHINE ? ["--max-semi-space-size=2"] : []),
 ];
+/** What everyone with a statement in a process hears where the system ended it for want of memory. */
+export const OUT_OF_MEMORY =
+  "The server ran out of memory while this ran. Narrow the question, with a filter or fewer rows: run again as it is, it may run out again. Whoever runs Novi can give the server more memory.";
 /** Long enough to interrupt a statement, within the server's stop grace. */
 export const GRACE_MS = 2000;
 /** Idle lifetime of an open pool member in milliseconds. */
@@ -80,11 +84,13 @@ export class EngineHost<Remote extends Methods<Remote>> {
     this.exited = new Promise<void>((resolve) => {
       const end = (code: number | null, signal: NodeJS.Signals | null) => {
         this.#ending = true;
-        const waiting = this.pipe.end();
         let cause = this.#cause ?? "ended";
         // The pipe can break before the exit is known, so "ended" may be set already.
         if (cause === "ended" && signal === "SIGKILL" && endedForMemory() > before)
           cause = "memory";
+        const waiting = this.pipe.end(
+          cause === "memory" ? new EngineRestarted(OUT_OF_MEMORY) : undefined,
+        );
         if (cause !== "asked") ended?.({ cause, code, signal, waiting });
         // Tell the owner while the leases still name this process, before
         // releasing any turn that could admit work to its replacement.

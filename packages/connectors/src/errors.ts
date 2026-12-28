@@ -45,7 +45,7 @@ export function executionFailure(error: NoviError): ExecutionFailure {
 /** Restore the error type before any caller tries to diagnose the statement. */
 export function readExecutionFailure(value: unknown): NoviError {
   const { engine, error } = executionFailureSchema.parse(value);
-  if (engine === "restarted") return new EngineRestarted();
+  if (engine === "restarted") return new EngineRestarted(error.message);
   if (engine === "interrupted") return new EngineInterrupted();
   return new NoviError(error.code, error.message, { details: error.details });
 }
