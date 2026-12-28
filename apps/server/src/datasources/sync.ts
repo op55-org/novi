@@ -23,7 +23,7 @@ import { dataSources, fields, jobs, syncedCopies, tables } from "../db/schema.ts
 import { transaction } from "../db/transactions.ts";
 import { queueProfile } from "../pipeline/profile.ts";
 import type { Services } from "../services.ts";
-import { failFiles, finishPublishedFiles, UPLOAD_UNFINISHED } from "../uploads/copy.ts";
+import { finishPublishedFiles } from "../uploads/copy.ts";
 import { wordsOf } from "./connections.ts";
 import { uploadedFields } from "./field.ts";
 import { addUntyped, asksKinds, readPageKinds, untypedWords } from "./kinds.ts";
@@ -1030,30 +1030,6 @@ export async function queueDueSyncs(services: Services): Promise<void> {
       source.startedAt.getTime() + source.interval * 60_000 <= now;
     if (due) await queueSync(services, services.db, source.id);
   }
-}
-
-/**
- * Says on a source, and to the sender of a file it was to bring in, that its
- * sync failed: the server stopped at the last attempt before it said how that
- * ended. A source that says how it ended is left so.
- */
-export async function syncLost(tx: Executor, datasourceId: string): Promise<void> {
-  const source = eq(dataSources.id, datasourceId);
-  await tx
-    .update(dataSources)
-    .set({
-      syncStatus: "failed",
-      syncProgress: null,
-      lastSyncError:
-        "The server stopped before the sync could say how it ended (it ran out of memory, or something stopped it), and Novi had tried the sync as often as it tries one. Sync now to try again.",
-    })
-    .where(and(source, inArray(dataSources.syncStatus, ["pending", "running"])));
-  // One whose earlier attempt failed says so already, with its file kept for this attempt.
-  const [ended] = await tx
-    .select({ status: dataSources.syncStatus })
-    .from(dataSources)
-    .where(source);
-  if (ended?.status === "failed") await failFiles(tx, datasourceId, UPLOAD_UNFINISHED);
 }
 
 /** The key that keeps one sync of a source waiting or running at a time. */

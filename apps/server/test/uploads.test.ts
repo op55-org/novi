@@ -488,40 +488,12 @@ it("says a preview's process ended in a file's words, and in the log with its so
   expect(again.reading.columns.map((c) => c.name)).toEqual(["secret_heading", "qty"]);
 });
 
-it.each([
-  { died: "before it marked the source", syncStatus: "pending" },
-  { died: "after an attempt that failed", syncStatus: "failed" },
-  { died: "as it read the file", syncStatus: "running" },
-] as const)(
-  "tells the sender of an upload whose server was killed at the last try, $died, and takes the next",
-  async ({ syncStatus }) => {
-    const id = await ready("name,n\nNorth,1");
-    const params = { id };
-    const { token } = await admin.ok(routes.preview, { params, body: { header: true } });
-    await admin.ok(routes.confirm, { params, body: { name: "Stopped", token } });
-    const { db } = server.services;
-    await db
-      .update(queue)
-      .set({ status: "running", attempts: 3, leaseExpiresAt: new Date("2999-01-01") })
-      .where(eq(queue.status, "queued"));
-    await db.update(dataSources).set({ syncStatus });
-    await server.start();
-    expect(await admin.ok(routes.status, { params })).toMatchObject({
-      stage: "failed",
-      error: "This upload could not finish. Ask an administrator to check the data source.",
-    });
-    await server.services.jobs.runDue();
-    const next = await save(await ready("name,n\nNorth,1"), `After ${syncStatus}`);
-    expect(next).toMatchObject({ stage: "done", error: null });
-  },
-);
-
 describe("an upload that stops its server each time it is read", () => {
   /**
    * Confirms a file and has the server killed in as many passes of it, each
    * leaving its claim and its count. Returns its id, as the server starts again.
    */
-  async function killer(name: string, kills: number, attempts = kills): Promise<string> {
+  async function killer(name: string, kills: number): Promise<string> {
     const id = await ready("name,n\nNorth,1");
     const params = { id };
     const { token } = await admin.ok(routes.preview, { params, body: { header: true } });
@@ -531,7 +503,12 @@ describe("an upload that stops its server each time it is read", () => {
     await db.update(dataSources).set({ syncStatus: "running" });
     await db
       .update(queue)
-      .set({ status: "running", attempts, leaseExpiresAt: new Date("2999-01-01") })
+      .set({
+        status: "running",
+        attempts: kills,
+        // A first attempt is taken up as the server starts, and a second when its lease has run out.
+        leaseExpiresAt: new Date(kills === 1 ? "2999-01-01" : 0),
+      })
       .where(eq(queue.status, "queued"));
     await server.start();
     return id;
@@ -578,14 +555,11 @@ describe("an upload that stops its server each time it is read", () => {
     expect(await db.select().from(queue).where(eq(queue.kind, "sync"))).toEqual([]);
   });
 
-  it.each([
-    { how: "its second pass, with an attempt left", attempts: 2 },
-    { how: "its last attempt", attempts: 3 },
-  ])("does not fail the next file, killed in $how", async ({ attempts }) => {
-    const id = await killer(`Killer ${attempts}`, 2, attempts);
+  it("does not fail the next file", async () => {
+    const id = await killer("Killer", 2);
     expect(await copiesBegun()).toBe(0);
     expect(await admin.ok(routes.status, { params: { id } })).toMatchObject(failed);
-    const next = await save(await ready("name,n\nNorth,1"), `Next ${attempts}`);
+    const next = await save(await ready("name,n\nNorth,1"), "Next");
     expect(next).toMatchObject({ stage: "done", error: null });
   });
 });

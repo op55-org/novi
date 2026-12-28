@@ -8,9 +8,9 @@ import { startCluster } from "./support/cluster.ts";
 import { type CountedDatabase, openCountedDatabase } from "./support/counted-database.ts";
 
 /**
- * The jobs of a server that was killed, as the next one starts: taken up at
- * once by a server alone on its database, and left to their leases, which
- * outlast these tests, where others may be up.
+ * The jobs of a server that was killed, as the next one starts: first
+ * attempts are taken up at once by a server alone on its database; all others
+ * are left to their leases, which outlast these tests.
  */
 
 const KIND = "test";
@@ -30,30 +30,24 @@ const takesJob = (queue: JobQueue) =>
     void queue.runDue();
   });
 
-it.each([1, 3])(
-  "a job that stops the server at each start, though a schedule asks for it too, runs only the %i times it may be tried",
-  async (maxAttempts) => {
+it.each([
+  { attempts: 1, maxAttempts: 3, runs: 1 },
+  // Either may be what stopped the server, so its lease is waited out.
+  { attempts: 2, maxAttempts: 3, runs: 0 },
+  { attempts: 1, maxAttempts: 1, runs: 0 },
+])(
+  "runs a job killed in attempt $attempts of $maxAttempts $runs times as the server starts",
+  async ({ attempts, maxAttempts, runs }) => {
     const { db } = counted.database;
     await db.delete(jobs);
-    const start = async () => {
-      await giveUpClaims({ db });
-      const queue = createJobQueue({ db, logger: memoryLogger() });
-      queue.schedule("ask", 60_000, async () => {
-        await queue.enqueue(db, { kind: KIND, dedupeKey: KIND, maxAttempts });
-      });
-      return queue;
-    };
-    for (let attempt = 1; attempt <= maxAttempts; attempt++)
-      expect(await takesJob(await start())).toBe(attempt);
-
-    const last = await start();
-    last.register(KIND, async () => {
-      throw new Error("It has no attempts left.");
-    });
-    expect(await last.runDue()).toBe(0);
-    expect(await db.select().from(jobs)).toMatchObject([
-      { status: "failed", attempts: maxAttempts, lockedBy: null },
-    ]);
+    const before = createJobQueue({ db, logger: memoryLogger() });
+    await before.enqueue(db, { kind: KIND, maxAttempts });
+    await takesJob(before);
+    await db.update(jobs).set({ attempts });
+    await giveUpClaims({ db });
+    const next = createJobQueue({ db, logger: memoryLogger() });
+    next.register(KIND, async () => {});
+    expect(await next.runDue()).toBe(runs);
   },
 );
 

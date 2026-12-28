@@ -548,41 +548,6 @@ describe("a round that cannot finish", () => {
     columns: [...each.columns, { name: column, baseType: "string" }],
   });
 
-  it.each([
-    { was: "running", is: "failed", says: /^The server stopped before the sync .* Sync now/ },
-    { was: "ok", is: "ok", says: null },
-  ] as const)(
-    "whose server was killed at its last attempt, the source $was, is told so where the attempt did not say, and waits for its interval",
-    async ({ was, is, says }) => {
-      const id = await addSource(`Killed while ${was}`);
-      const { db } = server.services;
-      const job = await queueSync(server.services, db, id);
-      await db
-        .update(jobs)
-        .set({ status: "running", attempts: 3, leaseExpiresAt: new Date("2999-01-01") })
-        .where(eq(jobs.id, job ?? ""));
-      // Where it had got to would have it go on within a minute, to stop the server again.
-      const syncProgress =
-        was === "ok"
-          ? null
-          : ({ tables: 1, schemas: 0, through: null, stoppedBy: "time-limit" } as const);
-      await db
-        .update(dataSources)
-        .set({ syncStatus: was, syncStartedAt: server.clock.now(), syncProgress })
-        .where(eq(dataSources.id, id));
-      await server.start();
-      await db.delete(jobs);
-      await queueDueSyncs(server.services);
-      expect(await sync(id)).toMatchObject({
-        status: is,
-        lastError: says === null ? null : expect.stringMatching(says),
-      });
-      const queued = await db.select().from(jobs).where(eq(jobs.kind, "sync"));
-      expect(queued.map((each) => each.payload.datasourceId)).not.toContain(id);
-      await db.delete(jobs);
-    },
-  );
-
   it("goes on from where its round stopped, rather than listing from the start", async () => {
     server.fake.tables = [...SIX];
     server.fake.pageSize = 2;

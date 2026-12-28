@@ -61,7 +61,7 @@ import type { StopStep } from "../platform/stopping.ts";
  * | Its handler returns | Done |
  * | Its handler throws `WouldRepeat` (a failure another attempt would meet again) | Failed at once, its attempts left unused: what runs it next is whatever queues it (a schedule, a person) |
  * | Its handler throws anything else, or passes its deadline | Queued again after 30 s, then 2 minutes (the square of the attempt, in half minutes); failed once its attempts (3 unless enqueued with others) are used up |
- * | Its server dies or stalls past the lease (2 minutes, the database's clock; in embedded mode until the server starts again, `giveUpClaims`) | Queued again at once by the next server to look, or failed once its attempts are used up |
+ * | Its server dies or stalls past the lease (2 minutes, the database's clock; for a first attempt in embedded mode, until the server starts again: `giveUpClaims`) | Queued again at once by the next server to look, or failed once its attempts are used up |
  * | It lost its lease while it ran | Nothing: the run that has the job records how it ends |
  *
  * **A job may be another server's to take**: a kind can say which of its
@@ -662,12 +662,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     return schema;
   }
 
-  /**
-   * Runs the schedules that are due, and hands on the jobs whose server
-   * died; false while no work may begin. In that order: a schedule's job
-   * that stopped the server still has its key as the server starts again, so
-   * it is not queued anew at each start, to stop that one too.
-   */
+  /** Runs the schedules that are due, and hands on the jobs whose server died; false while no work may begin. */
   async function upkeep(): Promise<boolean> {
     if (!(await readiness()).ok) return false;
     const at = clock.now().getTime();
