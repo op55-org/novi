@@ -16,9 +16,9 @@ import {
   UPLOAD_PART_BYTES,
 } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { canUpload } from "../src/access/uploads.ts";
-import { dataSources, jobs as queue, tables, uploads } from "../src/db/schema.ts";
+import { dataSources, jobs as queue, syncedCopies, tables, uploads } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { filePath, tidyUploads } from "../src/uploads/files.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
@@ -490,3 +490,77 @@ it.each([
     expect(next).toMatchObject({ stage: "done", error: null });
   },
 );
+
+describe("an upload that stops its server each time it is read", () => {
+  /**
+   * Confirms a file and has the server killed in as many passes of it, each
+   * leaving its claim and its count. Returns its id, as the server starts again.
+   */
+  async function killer(name: string, kills: number, attempts = kills): Promise<string> {
+    const id = await ready("name,n\nNorth,1");
+    const params = { id };
+    const { token } = await admin.ok(routes.preview, { params, body: { header: true } });
+    await admin.ok(routes.confirm, { params, body: { name, token } });
+    const { db } = server.services;
+    await db.update(syncedCopies).set({ claim: "killed", unendedPasses: kills });
+    await db.update(dataSources).set({ syncStatus: "running" });
+    await db
+      .update(queue)
+      .set({ status: "running", attempts, leaseExpiresAt: new Date("2999-01-01") })
+      .where(eq(queue.status, "queued"));
+    await server.start();
+    return id;
+  }
+  /** Does the work that is due, and says how many copies were begun. */
+  async function copiesBegun(): Promise<number> {
+    const requests = channel("novi.engine.request");
+    let begun = 0;
+    const count = (event: unknown) => {
+      if ((event as { method: string }).method === "declare") begun++;
+    };
+    requests.subscribe(count);
+    try {
+      await server.services.jobs.runDue();
+      return begun;
+    } finally {
+      requests.unsubscribe(count);
+    }
+  }
+  const failed = {
+    stage: "failed",
+    error: "This upload could not finish. Ask an administrator to check the data source.",
+  };
+
+  it("is read once more after the first, and not after the second", async () => {
+    const once = await killer("Once", 1);
+    expect(await copiesBegun()).toBe(1);
+    expect(await admin.ok(routes.status, { params: { id: once } })).toMatchObject({
+      stage: "done",
+    });
+    const twice = await killer("Twice", 2);
+    expect(await copiesBegun()).toBe(0);
+    expect(await admin.ok(routes.status, { params: { id: twice } })).toMatchObject(failed);
+  });
+
+  it("is followed by no sync of the files that are kept, however long nobody asks", async () => {
+    await killer("Kept out", 2);
+    await copiesBegun();
+    const { db } = server.services;
+    await db.delete(queue);
+    server.clock.advance(24 * 60 * 60_000);
+    expect(await copiesBegun()).toBe(0);
+    // Not even one that would find it held back.
+    expect(await db.select().from(queue).where(eq(queue.kind, "sync"))).toEqual([]);
+  });
+
+  it.each([
+    { how: "its second pass, with an attempt left", attempts: 2 },
+    { how: "its last attempt", attempts: 3 },
+  ])("does not fail the next file, killed in $how", async ({ attempts }) => {
+    const id = await killer(`Killer ${attempts}`, 2, attempts);
+    expect(await copiesBegun()).toBe(0);
+    expect(await admin.ok(routes.status, { params: { id } })).toMatchObject(failed);
+    const next = await save(await ready("name,n\nNorth,1"), `Next ${attempts}`);
+    expect(next).toMatchObject({ stage: "done", error: null });
+  });
+});

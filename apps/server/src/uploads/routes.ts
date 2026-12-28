@@ -22,7 +22,14 @@ import { engineWarning } from "../datasources/engine-hosts.ts";
 import { advanceMetadataGeneration, holdSource } from "../datasources/metadata.ts";
 import { queueSync } from "../datasources/sync.ts";
 import type { Executor } from "../db/database.ts";
-import { dataSources, tables, uploadGrants, uploadSettings, uploads } from "../db/schema.ts";
+import {
+  dataSources,
+  syncedCopies,
+  tables,
+  uploadGrants,
+  uploadSettings,
+  uploads,
+} from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -177,6 +184,12 @@ async function schedule(services: Services, tx: Executor, actor: UserActor, row:
     .where(and(inArray(uploads.stage, ["reading", "published"]), ne(uploads.id, row.id)))
     .limit(1);
   if (other || !(await queueSync(services, tx, row.source))) throw busy();
+  // The passes that stopped their servers were of another change. This one is a person's, who
+  // is owed its own attempts, and no sync is under way whose count this would forget.
+  await tx
+    .update(syncedCopies)
+    .set({ unendedPasses: 0 })
+    .where(eq(syncedCopies.datasourceId, row.source));
   await tx
     .update(dataSources)
     .set({ syncStatus: "pending", syncProgress: null })

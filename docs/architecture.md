@@ -3189,7 +3189,9 @@ asks its questions there.
   round ends, its working copy is let go, the source's last sync says the
   sync stopped the server running it twice and that questions read the
   copy before, and no schedule reads it again until an administrator
-  syncs it now or starts the copy over.
+  syncs it now or starts the copy over. For uploaded files, the count begins
+  again with each change a person confirms, so one that stopped its server
+  twice has failed and holds up no other.
 - **A failure the next pass would meet again** (one the store marks
   `discardWorking`: a value its column cannot hold, the copy's largest
   size, a full disk, a statement of its own that DuckDB refuses) ends the
