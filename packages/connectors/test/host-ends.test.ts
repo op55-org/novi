@@ -42,7 +42,7 @@ it("tells an end by the system for want of memory from any other, and starts ano
   }
 });
 
-it.runIf(platform() === "linux")("is ended by the system before the server is", async () => {
+it.runIf(platform() === "linux")("asks the system to end it before the server", async () => {
   const connection = await connect();
   try {
     const { version } = await connection.test();

@@ -177,10 +177,10 @@ export class HostLauncher<Remote extends Methods<Remote>> {
     if (Date.now() < (this.#delays.get(of)?.retryAt ?? 0)) throw restarted();
     let host: EngineHost<Remote> | undefined;
     const abort = () => void host?.kill();
-    const started = this.#idle.starting(mostBytes(nativeMb) * ROOM_SHARE);
+    const started = this.#idle.starting(mostBytes(nativeMb) * ROOM_SHARE, signal);
     try {
       if (this.#idle.short) {
-        await this.#idle.makeRoom();
+        await this.#idle.makeRoom(signal);
         signal?.throwIfAborted();
       }
       host = new EngineHost<Remote>(this.#entry, nativeMb, local, ended);

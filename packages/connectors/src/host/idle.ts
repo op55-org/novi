@@ -12,6 +12,8 @@ export class IdleHosts {
   readonly #free: () => number;
   /** What ends each, in the order they became idle. */
   readonly #idle = new Set<() => Promise<void>>();
+  /** Those told to end, which hold their memory until they are gone. */
+  readonly #ending = new Set<Promise<void>>();
   /** Bytes that processes now starting may need, which the system does not count as theirs yet. */
   #starting = 0;
 
@@ -31,32 +33,47 @@ export class IdleHosts {
     };
     const end = () => {
       wake();
-      return close();
+      const gone = close().finally(() => this.#ending.delete(gone));
+      this.#ending.add(gone);
+      return gone;
     };
     const timer = setTimeout(() => void end(), ms).unref();
     this.#idle.add(end);
     return wake;
   }
 
-  /** Counts a process about to start, until what it returns is called: it has begun to hold memory, or ended. */
-  starting(bytes: number): () => void {
+  /**
+   * Counts a process about to start, until what it returns is called (it has
+   * begun to hold memory, or ended) or `signal` says it is wanted no more.
+   */
+  starting(bytes: number, signal?: AbortSignal): () => void {
     this.#starting += bytes;
-    return () => {
+    const done = () => {
       this.#starting -= bytes;
       bytes = 0;
     };
+    signal?.addEventListener("abort", done, { once: true });
+    return done;
   }
 
-  /** Whether something idle should end before those starting do. */
+  /** Whether something idle should end, or be gone, before those starting do. */
   get short(): boolean {
-    return this.#idle.size > 0 && this.#free() < this.#starting;
+    return this.#idle.size + this.#ending.size > 0 && this.#free() < this.#starting;
   }
 
-  /** Ends idle processes, each gone before the next is chosen, until there is room or none is idle. */
-  async makeRoom(): Promise<void> {
-    while (this.short) {
+  /**
+   * Ends idle processes, each gone before the next is chosen by whichever
+   * start needs it, until there is room, none is idle, or `signal` says
+   * that the room is wanted no more.
+   */
+  async makeRoom(signal?: AbortSignal): Promise<void> {
+    const unwanted = new Promise<void>((resolve) => {
+      signal?.addEventListener("abort", () => resolve(), { once: true });
+    });
+    while (this.short && !signal?.aborted) {
+      const [ending] = this.#ending;
       const [longest] = this.#idle;
-      await longest?.();
+      await Promise.race([ending ?? longest?.(), unwanted]);
     }
   }
 }

@@ -2,10 +2,11 @@ import { channel } from "node:diagnostics_channel";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { createConnectContext } from "../src/context.ts";
 import { IdleHosts } from "../src/host/idle.ts";
-import { freeMemory } from "../src/host/memory.ts";
+import { endedForMemory, freeMemory } from "../src/host/memory.ts";
 import { type Connection, hostedDriver, sqliteDriver } from "../src/index.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
@@ -123,6 +124,58 @@ it("answers work that comes as its idle process is chosen to end", async () => {
   expect(running.alive(before)).toBe(false);
 });
 
+/** Two idle processes, and memory for `spare` more; each is gone once its `leave` is called. */
+function crowded(spare: number) {
+  const machine = { spare, told: [false, false] };
+  const hosts = new IdleHosts(() => machine.spare);
+  const leave = machine.told.map((_, which) => {
+    let left = () => {};
+    const gone = new Promise<void>((resolve) => {
+      left = resolve;
+    });
+    hosts.rest(() => {
+      machine.told[which] = true;
+      return gone;
+    }, 60_000);
+    return () => {
+      machine.spare++;
+      left();
+    };
+  });
+  return { hosts, machine, leave };
+}
+
+it("has a second start wait for the process a first is ending", async () => {
+  const { hosts, machine, leave } = crowded(0);
+  const ready: string[] = [];
+  hosts.starting(1);
+  const first = hosts.makeRoom().then(() => ready.push("first"));
+  hosts.starting(1);
+  const second = hosts.makeRoom().then(() => ready.push("second"));
+  await setImmediate();
+  expect([machine.told, ready]).toEqual([[true, false], []]);
+  leave[0]?.();
+  await setImmediate();
+  expect([machine.told, ready]).toEqual([[true, true], []]);
+  leave[1]?.();
+  await Promise.all([first, second]);
+});
+
+it("waits no more, and ends no more, for a start that was cancelled", async () => {
+  const { hosts, machine, leave } = crowded(0);
+  const run = new AbortController();
+  hosts.starting(1, run.signal);
+  const cancelled = hosts.makeRoom(run.signal);
+  hosts.starting(1);
+  const other = hosts.makeRoom();
+  run.abort();
+  await cancelled;
+  expect(machine.told).toEqual([true, false]);
+  leave[0]?.();
+  await other;
+  expect(machine.told).toEqual([true, false]);
+});
+
 it("reads what a container has left from its own group's files, without what is only cache", () => {
   const root = mkdtempSync(join(tmpdir(), "novi-memory-"));
   const write = (files: Record<string, string>) => {
@@ -132,33 +185,48 @@ it("reads what a container has left from its own group's files, without what is 
       writeFileSync(join(root, path), text);
     }
   };
-  const limit = vi.spyOn(process, "constrainedMemory").mockReturnValue(512 * MB);
   const v2 = `anon ${200 * MB}\ninactive_file ${50 * MB}\nactive_file ${30 * MB}\nslab_reclaimable ${20 * MB}\n`;
   const v1 = `inactive_file 1\ntotal_inactive_file ${60 * MB}\ntotal_active_file ${40 * MB}\n`;
+  const group = (at: string, max: number | "max", current: number, stat?: string) => ({
+    [`sys/fs/cgroup${at}/memory.max`]: `${max === "max" ? max : max * MB}\n`,
+    [`sys/fs/cgroup${at}/memory.current`]: `${current * MB}\n`,
+    ...(stat && { [`sys/fs/cgroup${at}/memory.stat`]: stat }),
+  });
   try {
     // A container's own namespace, as Docker gives one.
+    const container = { "proc/self/cgroup": "0::/\n", ...group("", 512, 400, v2) };
+    write({ ...container, "sys/fs/cgroup/memory.events": "oom 3\noom_kill 2\n" });
+    expect(freeMemory(root)).toBe(212 * MB);
+    expect(endedForMemory(root)).toBe(2);
+    // One that does not say which of it is cache, nor what the system ended there.
     write({
       "proc/self/cgroup": "0::/\n",
-      "sys/fs/cgroup/memory.current": `${400 * MB}\n`,
-      "sys/fs/cgroup/memory.stat": v2,
+      ...group("", 512, 400),
+      "proc/vmstat": "nr_free_pages 9\noom_kill 7\n",
     });
-    expect(freeMemory(root)).toBe(212 * MB);
-    // A service of the machine's, whose group has a path.
-    write({
-      "proc/self/cgroup": "0::/system.slice/novi.service\n",
-      "sys/fs/cgroup/system.slice/novi.service/memory.current": `${700 * MB}\n`,
-      "sys/fs/cgroup/system.slice/novi.service/memory.stat": v2,
-    });
+    expect(freeMemory(root)).toBe(112 * MB);
+    expect(endedForMemory(root)).toBe(7);
+    // A service of the machine's, whose group has a path, over its limit.
+    const service = "/system.slice/novi.service";
+    write({ "proc/self/cgroup": `0::${service}\n`, ...group(service, 512, 700, v2) });
     expect(freeMemory(root)).toBe(0);
+    // One without a limit in a group that has one, which others fill.
+    write({
+      "proc/self/cgroup": `0::${service}\n`,
+      ...group(service, "max", 100),
+      ...group("/system.slice", 512, 500),
+    });
+    expect(freeMemory(root)).toBe(12 * MB);
     // Version 1, where a container sees its group at the root and reads the machine's path of it.
     write({
       "proc/self/cgroup": "5:cpu,cpuacct:/docker/a1\n4:memory:/docker/a1\n0::/system.slice\n",
+      "sys/fs/cgroup/memory/memory.limit_in_bytes": `${512 * MB}\n`,
       "sys/fs/cgroup/memory/memory.usage_in_bytes": `${400 * MB}\n`,
       "sys/fs/cgroup/memory/memory.stat": v1,
     });
     expect(freeMemory(root)).toBe(212 * MB);
     // No limit: the machine's own, whatever the group holds.
-    limit.mockReturnValue(0);
+    write({ "proc/self/cgroup": "0::/\n", ...group("", "max", 400, v2) });
     expect(freeMemory(root)).toBeGreaterThan(212 * MB);
   } finally {
     rmSync(root, { recursive: true, force: true });

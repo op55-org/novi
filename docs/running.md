@@ -515,7 +515,7 @@ spikes and use OS or container limits for a hard budget. All processes
 in a container share its memory and process limits.
 
 If the machine or container runs out of memory first, Linux ends one of
-the engine processes and not the server. The person whose work it was is
+the engine processes before the server, where Novi may ask it to. The person whose work it was is
 told to try again, and the log has a line at `warn` level with
 `"cause":"memory"`. The server itself can still be ended where it alone
 needs more than there is. Kubernetes ends the whole container instead
