@@ -3,6 +3,13 @@ import { type EngineEnd, HostGroup, type SourceEngineEnd } from "@novi/connector
 import type { Clock } from "../platform/clock.ts";
 import type { Logger } from "../platform/logger.ts";
 
+/** What an engine's exit says to do, beside its cause: nothing where only the engine knows why. */
+export function engineAdvice({ cause }: EngineEnd): string {
+  return cause === "memory"
+    ? " The system ended it because no memory was left: give the server more, or have it do less at once."
+    : "";
+}
+
 /** An engine's exit for the operator, without the work's key, paths, statements or values. */
 export function engineWarning(
   logger: Logger,
@@ -13,13 +20,13 @@ export function engineWarning(
     | "combining data sources",
   datasourceId?: string,
 ) {
-  return ({ cause, signal, code, waiting }: EngineEnd) =>
-    logger.warn(`An engine process ended while ${work}.`, {
+  return (end: EngineEnd) =>
+    logger.warn(`An engine process ended while ${work}.${engineAdvice(end)}`, {
       datasourceId,
-      cause,
-      signal,
-      code,
-      waiting,
+      cause: end.cause,
+      signal: end.signal,
+      code: end.code,
+      waiting: end.waiting,
     });
 }
 

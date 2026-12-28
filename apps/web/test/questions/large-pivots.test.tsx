@@ -437,7 +437,7 @@ describe("a pivot the row limit cut", () => {
   it("gives the engine restart message and retries the pivot against the same question", async () => {
     const { api, windows } = tickets();
     const restart =
-      "This data source’s engine was restarted. Run the question again. If it keeps happening, narrow the question or ask an administrator to check the engine’s memory limit.";
+      "This data source’s engine was restarted. Run the question again. If it keeps happening, narrow the question or ask an administrator to check the memory of the engine and of the server.";
     windows.fail(new NoviError("query-failed", restart));
     openQuestion(api, `/question/${ID}`);
     const notice = await noticeShown();

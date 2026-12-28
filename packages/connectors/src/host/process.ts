@@ -2,6 +2,7 @@ import { fork } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
 import type { EngineEnd, EngineWork } from "../types.ts";
 import { Channel, type Methods, restarted } from "./channel.ts";
+import { endedForMemory } from "./memory.ts";
 
 const events = channel("novi.engine.host");
 const requests = channel("novi.engine.request");
@@ -27,6 +28,7 @@ export class EngineHost<Remote extends Methods<Remote>> {
     // No inherited inspector, loader, environment, or output (even an
     // abort's diagnostics could quote a statement or a value).
     const bytes = (HEAP_MB + 512 + nativeMb) * 1024 * 1024;
+    const before = endedForMemory();
     const child = fork(
       new URL("./child.ts", import.meta.url),
       [entry.href, String(process.pid), String(bytes)],
@@ -60,7 +62,10 @@ export class EngineHost<Remote extends Methods<Remote>> {
       const end = (code: number | null, signal: NodeJS.Signals | null) => {
         this.#ending = true;
         const waiting = this.pipe.end();
-        const cause = this.#cause ?? "ended";
+        let cause = this.#cause ?? "ended";
+        // The pipe can break before the exit is known, so "ended" may be set already.
+        if (cause === "ended" && signal === "SIGKILL" && endedForMemory() > before)
+          cause = "memory";
         if (cause !== "asked") ended?.({ cause, code, signal, waiting });
         // Tell the owner while the leases still name this process, before
         // releasing any turn that could admit work to its replacement.

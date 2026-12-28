@@ -501,8 +501,15 @@ cursor paused after its first rows.
 A watchdog checks resident memory every 100 ms and ends a host over
 its threshold. Usage can overshoot between checks. Leave headroom for
 spikes and use OS or container limits for a hard budget. All processes
-in a container share its memory and process limits. If the container
-runs out first, the OS can still stop the server.
+in a container share its memory and process limits.
+
+If the machine or container runs out of memory first, Linux ends one of
+the engine processes and not the server. The person whose work it was is
+told to try again, and the log has a line at `warn` level with
+`"cause":"memory"`. The server itself can still be ended where it alone
+needs more than there is. Kubernetes ends the whole container instead
+where its nodes use version 2 of control groups, unless the kubelet is
+set to `singleProcessOOMKill: true`.
 
 An engine failure ends the affected statements. Run the question again
 to start another host. If it keeps failing, check available memory and

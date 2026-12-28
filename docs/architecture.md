@@ -2616,11 +2616,18 @@ the signal and clock, and counts the stop until it is confirmed.
   the host exits on disconnect. A separate thread watches the parent
   and resident memory even when a native call blocks the event loop.
   See [running Novi](running.md#engine-hosts) for capacity planning.
+- On Linux each host makes itself the system's first choice when memory
+  runs out (`oom_score_adj`), before it loads its engine. The server
+  stays: the work in that host fails like any other lost with its engine,
+  a sync or an upload is recorded as failed, and the next request starts
+  another host.
 - A data source's host that ends without a run or its pool ending it,
   or that the server ends for not answering, is told to the server
   (`ConnectContext.engineEnded`). The server logs the source, how
   the process ended, the counts of calls waiting and people running,
-  and whether the host ran apart. A stop that kills an exclusive
+  and whether the host ran apart. On Linux it says too where the system
+  ended the process because no memory was left (`cause: "memory"`, by the
+  system's own count of such ends). A stop that kills an exclusive
   member is an ordinary end and is not written.
 
 **Running apart.** When a shared engine ends unexpectedly, every

@@ -196,10 +196,11 @@ export interface DriverCapabilities {
  */
 export interface EngineEnd {
   /**
-   * `ended`: on its own, by its own watch on its memory, or by the system. `unresponsive`:
-   * by the server, which had waited for an answer as long as it waits.
+   * `ended`: on its own, by its own watch on its memory, or by the system. `memory`: by the
+   * system, which had no memory left (told on Linux alone). `unresponsive`: by the server,
+   * which had waited for an answer as long as it waits.
    */
-  cause: "ended" | "unresponsive";
+  cause: "ended" | "memory" | "unresponsive";
   /** The process's exit code; null when a signal ended it. */
   code: number | null;
   /** The signal that ended it; null when it exited. */

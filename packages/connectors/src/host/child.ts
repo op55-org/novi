@@ -1,5 +1,9 @@
 import { Worker } from "node:worker_threads";
 import { Channel } from "./channel.ts";
+import { endFirst } from "./memory.ts";
+
+// Before anything of the engine is loaded, which is what takes memory.
+endFirst();
 
 // Never wait for native work to finish once the server has gone.
 const quit = () => process.kill(process.pid, "SIGKILL");

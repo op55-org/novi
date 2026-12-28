@@ -26,10 +26,11 @@ export class EngineInterrupted extends EngineFailure {
 
 /** An engine process ended, including while another statement was running beside this one. */
 export class EngineRestarted extends EngineFailure {
-  constructor() {
-    super(
-      "This data source’s engine was restarted. Run the question again. If it keeps happening, narrow the question or ask an administrator to check the engine’s memory limit.",
-    );
+  /** `message` where what was lost is no question's: it says what to do again. */
+  constructor(
+    message = "This data source’s engine was restarted. Run the question again. If it keeps happening, narrow the question or ask an administrator to check the memory of the engine and of the server.",
+  ) {
+    super(message);
   }
 }
 

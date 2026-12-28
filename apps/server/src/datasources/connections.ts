@@ -25,7 +25,7 @@ import type { Logger } from "../platform/logger.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
 import type { StopStep } from "../platform/stopping.ts";
 import { connectDriver, type SourceConnection } from "./driver-words.ts";
-import { type EngineRun, SourceHosts } from "./engine-hosts.ts";
+import { type EngineRun, engineAdvice, SourceHosts } from "./engine-hosts.ts";
 import { copyNotFound } from "./sync-folder.ts";
 
 /**
@@ -250,7 +250,7 @@ export function createConnectionManager(deps: {
       engineEnded: (end) => {
         const people = source?.ended(end) ?? 0;
         deps.logger.warn(
-          "A data source's engine process ended; what was running in it failed. It starts again when the data source is next asked.",
+          `A data source's engine process ended; what was running in it failed. It starts again when the data source is next asked.${engineAdvice(end)}`,
           {
             datasourceId,
             engine: engine.driver.id,

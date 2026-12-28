@@ -1244,7 +1244,7 @@ describe("losing a copy's host", () => {
   afterAll(() => {
     hosts.within = true;
   });
-  async function killAt(method: string, work: () => Promise<unknown>) {
+  async function killAt(method: string, words: RegExp, work: () => Promise<unknown>) {
     const requests = channel("novi.engine.request");
     let killed = false;
     const watch = (event: unknown) => {
@@ -1258,7 +1258,7 @@ describe("losing a copy's host", () => {
     try {
       await expect(work()).rejects.toMatchObject({
         code: "query-failed",
-        message: expect.stringContaining("engine was restarted"),
+        message: expect.stringMatching(words),
       });
       expect(killed).toBe(true);
     } finally {
@@ -1271,7 +1271,7 @@ describe("losing a copy's host", () => {
     const connection = await open();
     try {
       const read = () => rows(connection, "SELECT count(*) FROM people");
-      await killAt("next", read);
+      await killAt("next", /engine was restarted/, read);
       expect(await read()).toEqual([[3n]]);
     } finally {
       await connection.close();
@@ -1281,7 +1281,7 @@ describe("losing a copy's host", () => {
     seed();
     await pass();
     feed.put("people", { id: 4, name: "Di" });
-    await killAt("write", () => pass());
+    await killAt("write", /^The data could not be written.*Try again/, () => pass());
     expect(await query("SELECT count(*) FROM people")).toEqual([[3n]]);
     expect(await pass()).toMatchObject({ finished: true });
     expect(await query("SELECT count(*) FROM people")).toEqual([[4n]]);

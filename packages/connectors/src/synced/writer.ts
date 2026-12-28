@@ -1,4 +1,5 @@
 import { NoviError } from "@novi/core";
+import { EngineRestarted } from "../errors.ts";
 import { type EngineHost, GRACE_MS, HostLauncher } from "../host/process.ts";
 import type { EngineWork } from "../types.ts";
 import type { SampleOptions } from "./delimited.ts";
@@ -15,6 +16,14 @@ import type writer from "./writer-host.ts";
 type Writer = ReturnType<typeof writer>;
 type Progress = Awaited<ReturnType<Writer["open"]>>;
 const launcher = new HostLauncher<Writer>(new URL("./writer-host.ts", import.meta.url));
+
+/** A lost writer's own words are about a question. Here a sync or an upload was under way. */
+function lost(error: unknown): never {
+  if (!(error instanceof EngineRestarted)) throw error;
+  throw new EngineRestarted(
+    "The data could not be written: the process writing it ended, as it does when the server runs out of memory. Try again. If it keeps happening, bring in less at once or ask an administrator to give the server more memory.",
+  );
+}
 
 /**
  * A pass owns one writer. A process failure ends the pass. Only a later
@@ -43,14 +52,16 @@ export class WorkingCopy {
     report?: (rows: number) => void,
   ): Promise<WorkingCopy> {
     let progress: Progress = { rows: 0, tablesDone: 0 };
-    const host = await launcher.start(
-      Math.max(WIDEST_WRITER_MB, options.memoryLimitMb ?? 0),
-      { progress: (rows: number) => report?.(rows) },
-      async (child) => {
-        progress = await child.pipe.call("open", options);
-      },
-      work,
-    );
+    const host = await launcher
+      .start(
+        Math.max(WIDEST_WRITER_MB, options.memoryLimitMb ?? 0),
+        { progress: (rows: number) => report?.(rows) },
+        async (child) => {
+          progress = await child.pipe.call("open", options);
+        },
+        work,
+      )
+      .catch(lost);
     return new WorkingCopy(options.file, host, progress);
   }
 
@@ -62,7 +73,7 @@ export class WorkingCopy {
   }
 
   async #step<T extends Progress>(answer: Promise<T>): Promise<T> {
-    const reply = await this.#host.within(300_000, answer);
+    const reply = await this.#host.within(300_000, answer).catch(lost);
     this.#progress = reply;
     return reply;
   }
@@ -87,13 +98,13 @@ export class WorkingCopy {
   }
 
   marks() {
-    return this.#host.within(30_000, this.#host.pipe.call("marks"));
+    return this.#host.within(30_000, this.#host.pipe.call("marks")).catch(lost);
   }
 
   /** The checkpoint and file close must succeed before the file can be published. */
   async finish(): Promise<CopyDeclaration> {
     try {
-      return await this.#host.within(300_000, this.#host.pipe.call("finish"));
+      return await this.#host.within(300_000, this.#host.pipe.call("finish")).catch(lost);
     } finally {
       await this.close();
     }
