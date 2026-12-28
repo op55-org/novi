@@ -18,9 +18,9 @@ const browser = await chromium.launch({ channel: "chrome" });
 const errors = [];
 try {
   const admin = await browser.newContext({ baseURL: base });
-  const send = async (path, data) => {
+  const send = async (path, data, method = data ? "POST" : "GET") => {
     const response = await admin.request.fetch(`/api/v1/${path}`, {
-      method: data ? "POST" : "GET",
+      method,
       data,
       headers: { Origin: base, "X-Novi-Request": "1" },
     });
@@ -60,6 +60,30 @@ try {
   }
   const wide = await warehouse("A warehouse", 501);
   const other = await warehouse("B warehouse", 30);
+  // Everyone's own access to 120 of its tables, and a group's to one of those.
+  const everyone = "00000000-0000-7000-8000-000000000001";
+  const { id: readers } = await send("groups", { name: "Readers" });
+  const { tables } = await send(`datasources/${wide}/table-list?limit=100&q=t03`);
+  const more = await send(`datasources/${wide}/table-list?limit=20&q=t02`);
+  const { revision, grants } = await send(`permissions/data/${wide}`);
+  const access = (groupId, table) => ({
+    groupId,
+    datasourceId: wide,
+    scope: { kind: "table", tableId: table.id },
+    level: "query",
+  });
+  await send(
+    `permissions/data/${wide}`,
+    {
+      revision,
+      grants: [
+        ...grants,
+        ...[...tables, ...more.tables].map((table) => access(everyone, table)),
+        ...tables.map((table) => access(readers, table)),
+      ],
+    },
+    "PUT",
+  );
   const storageState = await admin.storageState();
   for (const viewport of [
     { width: 1280, height: 820 },
@@ -276,6 +300,53 @@ try {
     assert.deepEqual(reads, [null, reads[1], reads[1]]);
     assert.ok(await input.evaluate((e) => e === document.activeElement));
     await shot("retry");
+    // A group's long list ends in a button: scrolling past it reaches the next group.
+    await page.goto(`/admin/permissions?source=${wide}`);
+    const differs = page.getByRole("list", { name: "Where Everyone's access differs" });
+    const rows = differs.locator(".perm-exception");
+    await rows.nth(49).waitFor();
+    await page.keyboard.press("End");
+    await stable();
+    await wait(500);
+    assert.equal(await rows.count(), 50);
+    assert.ok(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      "The page is wider than the window.",
+    );
+    await shot("permissions-end");
+    // Showing more leaves what was on screen where it was, and the keyboard on the button.
+    const last = rows.nth(49);
+    const showMore = page
+      .locator(".perm-differs", { has: differs })
+      .getByRole("button", { name: "Show more" });
+    await showMore.focus();
+    await stable();
+    const before = await last.boundingBox();
+    await page.keyboard.press("Enter");
+    await rows.nth(99).waitFor();
+    await stable();
+    assert.ok(Math.abs((await last.boundingBox()).y - before.y) < 1);
+    assert.ok(await showMore.evaluate((e) => e === document.activeElement));
+    await page.reload();
+    await rows.nth(49).waitFor();
+    // Readers' lines lead to Everyone's grants, whichever of them the list has drawn.
+    const drawn = await rows.locator(".perm-place").allTextContents();
+    const line = page
+      .getByRole("list", { name: "Where Readers's access differs" })
+      .locator(".perm-exception");
+    await line.first().waitFor();
+    const places = await line.locator(".perm-place").allTextContents();
+    const far = places.findIndex((place) => !drawn.includes(place));
+    assert.notEqual(far, -1);
+    await line.nth(far).getByRole("button", { name: "Go to Everyone" }).click();
+    const control = page.getByRole("combobox", {
+      name: `What Everyone may do on ${places[far]}`,
+      exact: true,
+    });
+    await control.and(page.locator(":focus")).waitFor();
+    const box = await control.boundingBox();
+    assert.ok(box.y >= 0 && box.y + box.height <= viewport.height, `It is at ${box.y}.`);
+    await shot("permissions-found");
     if (viewport.width === 390) {
       await page.goto("/question/new?mode=sql");
       await button("Tables").click();
