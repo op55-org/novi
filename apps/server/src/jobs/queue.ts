@@ -212,6 +212,8 @@ class RunEnded extends Error {
   }
 }
 
+type Refusal = Extract<Readiness, { ok: false }>;
+
 /** The workers of one kind on this server, or those of every kind without its own (`kind` is null). */
 interface Lane {
   kind: string | null;
@@ -260,8 +262,10 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
   let waking: Promise<unknown> | null = null;
   let deafen = () => {};
   let stopped = false;
-  /** What pauses the work, once it has been said: a database that does not answer, or its schema. */
-  let paused: "database" | "schema" | null = null;
+  /** Why no work begins: the last refusal of `readiness`, until a later question is answered otherwise. */
+  let paused: Refusal | null = null;
+  /** How many times the server has asked whether it may work. */
+  let asked = 0;
   /** Aborts the run in hand when the server stops. */
   let stopping = new AbortController();
 
@@ -574,9 +578,9 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
    * and none was told of since that look began. It claims nothing once the
    * server knows it may not work (`paused`), whichever worker or renewal
    * learned it. Where another worker is looking, it leaves the looking to
-   * that one. Workers begun by it are added to `begun`.
+   * that one. Workers begun by it are added to `begun`, where that is given.
    */
-  async function work(lane: Lane, begun: Promise<number>[]): Promise<number> {
+  async function work(lane: Lane, begun?: Promise<number>[]): Promise<number> {
     lane.busy++;
     try {
       for (let count = 0; ; ) {
@@ -603,40 +607,47 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     }
   }
 
-  /** Begins a worker, added to `begun`: how many jobs it ran, once it ends. A failure of it is logged. */
-  function begin(lane: Lane, begun: Promise<number>[] = []): void {
+  /**
+   * Begins a worker; a failure of it is logged. Whoever counts the jobs run
+   * gives `begun`, which is given how many it ran, once it ends: a runner,
+   * whose workers may never all be idle, keeps none of them.
+   */
+  function begin(lane: Lane, begun?: Promise<number>[]): void {
     const task = work(lane, begun).finally(() => active.delete(task));
     active.add(task);
-    begun.push(task);
+    begun?.push(task);
     void task.catch(runnerFailed);
   }
 
   /** Begins a worker where one is free and none is looking, for each lane `which` names. */
-  function beginFree(which: (lane: Lane) => boolean): Promise<number>[] {
-    const begun: Promise<number>[] = [];
+  function beginFree(which: (lane: Lane) => boolean, begun?: Promise<number>[]): void {
     for (const lane of lanes())
       if (which(lane) && !lane.looking && lane.busy < lane.limit) begin(lane, begun);
-    return begun;
   }
 
   /**
    * Whether the database answers with this release's schema: while it does
-   * not, no work begins (`paused`). Says when that changes.
+   * not, no work begins (`paused`). Says when that changes. Several may ask
+   * at once and be answered in any order: a refusal always stands, and only
+   * the answer to the last question asked ends it. An older one that comes
+   * late says what stands now.
    */
   async function readiness(): Promise<Readiness> {
+    const question = ++asked;
     const schema: Readiness = (await deps.ready?.()) ?? { ok: true };
     if (schema.ok) {
-      if (paused !== null) logger.info("Background work resumes.");
+      if (paused === null) return schema;
+      if (question !== asked) return paused;
+      logger.info("Background work resumes.");
       paused = null;
       return schema;
     }
-    const by = schema.unreachable ? "database" : "schema";
-    if (paused !== by) {
+    if (paused === null || paused.unreachable !== schema.unreachable) {
       const { reason } = schema;
-      if (by === "database") logger.warn("Background work is paused.", { reason });
+      if (schema.unreachable) logger.warn("Background work is paused.", { reason });
       else logger.error("Background work is paused.", { reason });
     }
-    paused = by;
+    paused = schema;
     return schema;
   }
 
@@ -670,8 +681,10 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     // A job may queue one for another lane, whose worker has ended by then.
     for (let ran = 0; ; ) {
       let more = 0;
+      const begun: Promise<number>[] = [];
+      beginFree(() => true, begun);
       // Those that begin others add them before they end.
-      for (const task of beginFree(() => true)) more += await task;
+      for (const task of begun) more += await task;
       if (more === 0) return ran;
       ran += more;
     }

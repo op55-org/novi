@@ -763,6 +763,46 @@ describe("a job told of as it is queued", () => {
     expect(await row(id)).toMatchObject({ status: "queued", attempts: 0 });
   });
 
+  it("is not claimed on an answer about the schema older than a refusal", async () => {
+    const name = kind();
+    const hand = byHand();
+    const [asking, answer, refused] = [opening(), opening(), opening()];
+    let questions = 0;
+    let ran = false;
+    const runner = queue({
+      signals: hand,
+      ready: async () => {
+        if (++questions > 1) {
+          refused.open();
+          return { ok: false, reason: "Upgraded.", needs: { release: "9.9.9" } };
+        }
+        asking.open();
+        await answer.promise;
+        return { ok: true };
+      },
+    });
+    runner.register(name, async () => {
+      ran = true;
+    });
+    runner.start(NEVER_MS);
+    try {
+      await asking.promise;
+      const id = await runner.enqueue(server.services.db, { kind: name });
+      hand.tell(name);
+      await refused.promise;
+      await waitFor(() => runner.logger.lines.length > 0, "the refusal, said");
+      answer.open();
+      // Stopping waits for whatever the older answer had begun.
+      await new Promise((resolve) => setImmediate(resolve));
+      await runner.stop();
+      expect(ran).toBe(false);
+      expect(await row(id)).toMatchObject({ status: "queued", attempts: 0 });
+    } finally {
+      answer.open();
+      await runner.stop();
+    }
+  });
+
   it("is not claimed by a busy worker once the server knows of a newer release's schema", async () => {
     const { db } = server.services;
     const [busy, other] = [kind(), kind()];
