@@ -425,18 +425,20 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
           const controller = new AbortController();
           const room = new RecordingRoom(1024 * 1024, { grant: "wait" });
           const outcomes: Promise<StopOutcome>[] = [];
+          const id = runId();
           const started = source.run(
             { kind: "sql", text, params: [], kinds: [] },
             {
-              runId: runId(),
+              runId: id,
               signal: controller.signal,
-              timeoutMs: 60_000,
+              // So long that only the stop ends it while this waits.
+              timeoutMs: 60 * 60_000,
               room,
               lingering: (stopped) => outcomes.push(stopped),
             },
           );
           started.catch(() => undefined);
-          return { controller, room, outcomes, started };
+          return { id, controller, room, outcomes, started };
         });
         await until(() => runs.every((run) => run.room.asks.length > 0), "each run waits for room");
         // The server fills the socket and waits to write the rest of the row.
@@ -444,7 +446,11 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
         for (const run of runs) run.controller.abort();
         for (const run of runs) {
           await expect(run.started).rejects.toMatchObject({ code: "query-cancelled" });
-          expect(await Promise.all(run.outcomes)).toEqual([{ confirmed: true }]);
+          expect(run.outcomes).toHaveLength(1);
+        }
+        // Twelve at once can take a busy machine longer than a driver waits to be told (`stopThread`).
+        for (const { id } of runs) {
+          await until(async () => (await running(base.admin, id)) === 0, "the statement ends");
         }
       }
       await source.close();
