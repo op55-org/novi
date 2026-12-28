@@ -459,9 +459,11 @@ interface PoolOptions {
  * a transaction asks otherwise, whatever the database's default: what Novi
  * reads after taking a lock or a row must be what is committed then. No
  * statement is compiled (`jit`): PostgreSQL does so by what it estimates one
- * to cost, and takes the statements that find what a person may see, with a
- * condition for each rule and a recursion, for a million times what they are.
- * It would then compile for over a second what runs in less than a millisecond.
+ * to cost, and guesses high for the statements that find what a person may
+ * see, which run in milliseconds. While the tables have no statistics it would
+ * compile them for some 60 ms in a new installation and for a second from
+ * about 200 questions; with statistics, only where hundreds of questions are
+ * built on others.
  */
 function limitedPool(url: string, options: PoolOptions): pg.Pool {
   const pool = new pg.Pool({
