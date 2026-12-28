@@ -59,7 +59,10 @@ describe("the start", () => {
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), "novi-start-"));
     // Says what Node would be started with.
-    await put("bin/node", '#!/bin/sh\nprintf "%s\\n" "$NODE_OPTIONS" "$MALLOC_ARENA_MAX" "$*"\n');
+    await put(
+      "bin/node",
+      '#!/bin/sh\nprintf "%s\\n" "$NODE_OPTIONS" "$MALLOC_ARENA_MAX" "$*" "$MALLOC_MMAP_THRESHOLD_"\n',
+    );
     await chmod(join(root, "bin/node"), 0o755);
   });
   afterAll(() => rm(root, { recursive: true, force: true }));
@@ -88,19 +91,21 @@ describe("the start", () => {
       env: { PATH: `${join(root, "bin")}:${process.env.PATH}`, ...env },
     });
     expect(stderr).toBe("");
-    const [options, arenas, command] = stdout.split("\n");
-    return { options, arenas, command };
+    const [options, arenas, command, apart] = stdout.split("\n");
+    return { options, arenas, command, apart };
   }
 
   const small = {
     options: "--max-semi-space-size=2",
     command: "--wasm-num-compilation-tasks=1 server/main.js serve",
+    apart: "32768",
   };
   const smallest = {
     options: "--max-semi-space-size=2",
     command: "--no-wasm-tier-up --no-wasm-dynamic-tiering server/main.js serve",
+    apart: "131072",
   };
-  const large = { options: "", command: "server/main.js serve" };
+  const large = { options: "", command: "server/main.js serve", apart: "32768" };
 
   it.each([
     ["a small container", 16_000, { [V2]: mb(384) }, small],
@@ -116,12 +121,25 @@ describe("the start", () => {
     expect(await started(machine, limits)).toEqual({ arenas: "2", ...settings });
   });
 
+  it("maps as much apart as the embedded database needs only where there is one", async () => {
+    const env = { NOVI_DATABASE_URL: "postgres://novi@db.internal/novi" };
+    expect(await started(16_000, {}, { env })).toEqual({ arenas: "2", ...large, apart: "131072" });
+    // Blanks are no address: the server is embedded.
+    env.NOVI_DATABASE_URL = " ";
+    expect(await started(16_000, {}, { env })).toEqual({ arenas: "2", ...large });
+  });
+
   it("leaves the last word to the operator, and hands on the command", async () => {
-    const env = { NODE_OPTIONS: "--max-semi-space-size=8", MALLOC_ARENA_MAX: "4" };
+    const env = {
+      NODE_OPTIONS: "--max-semi-space-size=8",
+      MALLOC_ARENA_MAX: "4",
+      MALLOC_MMAP_THRESHOLD_: "65536",
+    };
     const args = ["recovery-link", "ada@example.com"];
     expect(await started(16_000, { [V2]: mb(256) }, { env, args })).toEqual({
       options: `${small.options} --max-semi-space-size=8`,
       arenas: "4",
+      apart: "65536",
       command:
         "--no-wasm-tier-up --no-wasm-dynamic-tiering server/main.js recovery-link ada@example.com",
     });

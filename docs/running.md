@@ -340,6 +340,7 @@ the machine's where that is less:
 | Memory | Set at each start |
 | --- | --- |
 | Any | `MALLOC_ARENA_MAX=2`, `MALLOC_TRIM_THRESHOLD_=131072`, and `MALLOC_MMAP_THRESHOLD_=131072`: freed memory goes back to the system |
+| 320 MB or more, embedded | `MALLOC_MMAP_THRESHOLD_=32768` in place of that one. Compiling and running the embedded database otherwise leaves the system's allocator with memory nothing uses. The server holds 60 to 90 MB less at rest and 70 to 100 less at its most, for about 6 % more of the processor over a day's work, most of it as the server starts and first uses its database. It changes nothing with PostgreSQL |
 | 384 MB or less | Also `--max-semi-space-size=2` in `NODE_OPTIONS`: Node keeps 6 MB for new objects and not 48. It holds about 30 MB less, and takes more of the processor: about a quarter on long lists, three quarters on a download of a million rows. And `--wasm-num-compilation-tasks=1`: the embedded database's code is compiled by one task at a time |
 | Less than 320 MB | `--max-semi-space-size=2` too, and in place of the other `--no-wasm-tier-up --no-wasm-dynamic-tiering`: the embedded database's code stays as it was first compiled. Everyday work takes about the same time. Long lists take about a third more, and counting a large table twice as long |
 
