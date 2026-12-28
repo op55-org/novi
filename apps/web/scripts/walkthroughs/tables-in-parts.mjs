@@ -329,15 +329,17 @@ try {
     assert.ok(await showMore.evaluate((e) => e === document.activeElement));
     await page.reload();
     await rows.nth(49).waitFor();
-    // Readers' lines lead to Everyone's grants, whichever of them the list has drawn.
+    // All 100 of Readers' lines lead to Everyone's grants, of which only 50 are drawn.
     const drawn = await rows.locator(".perm-place").allTextContents();
-    const line = page
-      .getByRole("list", { name: "Where Readers's access differs" })
-      .locator(".perm-exception");
-    await line.first().waitFor();
+    assert.equal(drawn.length, 50);
+    const theirs = page.locator(".perm-differs", {
+      has: page.getByRole("list", { name: "Where Readers's access differs" }),
+    });
+    const line = theirs.locator(".perm-exception");
+    await theirs.getByRole("button", { name: "Show more" }).click();
+    await line.nth(99).waitFor();
     const places = await line.locator(".perm-place").allTextContents();
     const far = places.findIndex((place) => !drawn.includes(place));
-    assert.notEqual(far, -1);
     await line.nth(far).getByRole("button", { name: "Go to Everyone" }).click();
     const control = page.getByRole("combobox", {
       name: `What Everyone may do on ${places[far]}`,
