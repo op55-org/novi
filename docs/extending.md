@@ -2676,14 +2676,19 @@ kind keeps. In short:
 | Says what changed, not what was deleted | `{ kind: "rows", sweep: true }`, `rows`, and every key it still has in `keys` |
 | Has no change feed (a DynamoDB scan, a spreadsheet) | `{ kind: "table" }`: a full read each time |
 | Gives days (snapshots, counts by day) | `{ kind: "from", column: "day", value }`: the days from `value` on |
+| Is made of files that are only added to | `{ kind: "nothing" }`: the files after those its mark names (below) |
 
 Given no mark (a first pull, or one whose columns changed), a pull reads
 in full.
 
 **Full pulls from files.** A table with fixed columns and no key can
-declare `allRows: true` and `key: []` to keep duplicates. It must replace
-the whole table. It cannot split, discover columns or have lookups.
-A batch with `rows: []` can give a `file` with an opaque `id` and a
+declare `allRows: true` and `key: []` to keep duplicates. A pull of it
+replaces the whole table, or adds files' rows to it
+(`{ kind: "nothing" }`), and is told how many `rows` the copy holds. A
+kind whose pulls add says so of the published copy's marks in `addsTo`:
+where it leaves a table out, the next copy is a new file with only the
+other tables' rows copied into it. The table cannot split, discover
+columns or have lookups. A batch with `rows: []` can give a `file` with an opaque `id` and a
 versioned `FileReading`. Give no keys, deletes or column changes in that
 batch. The server alone supplies the mapping of ids to immutable local
 files in `WorkingCopyOptions.files`. The kind has no way to name a path.

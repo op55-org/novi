@@ -3081,7 +3081,9 @@ asks its questions there.
   for writing. It begins as a copy of the published file, which a pull
   of changes builds on, or empty with the same tables where every table
   will be read whole (none has a mark), so nothing of the copy before is
-  in its blocks. When it has read every table it publishes the working copy
+  in its blocks. A copy made of [uploaded files](#uploaded-files) that
+  loses rows begins empty too, and takes the tables it keeps from the
+  published copy one by one. When it has read every table it publishes the working copy
   under a new name (`copy-<token>.duckdb`, with its tables' declaration
   beside it) and, in one transaction, makes it the copy questions read and
   raises the source's metadata generation, so no result kept from the copy
@@ -3547,14 +3549,60 @@ Appends require matching names and types in any order, including the number
 of decimal places. A mismatch prevents adding rows and leaves the schema
 alone. A replacement with the same named columns and types keeps the
 table's order. The confirmed file retains that order separately from its
-input positions. Every rebuild reads each file into those columns by name.
+input positions. Each file is read into those columns by name.
 Renaming keeps the physical identity for saved questions. Reusing
 a removed table's display name gives a different table neither its grants
 nor its questions.
 
 One pending change at a time goes through the source's sync job. The
-ordered file ids enter the round's digest. A full pull reads the retained
-files in order, preserving duplicate rows. Under the publish claim Novi
+ordered files and their readings enter the round's digest. Each table
+holds the rows of its files in order, duplicates too.
+
+**What a sync reads.** A table's mark names the files it is made of: how
+many, and a digest of its columns and of each file's id and reading. A
+table whose files begin with those of its mark has only the files after
+them read. Any other table is made again from all of its files. A file
+never changes under its id, so this holds whatever happened between.
+
+| What happened | The mark | Read |
+| --- | --- | --- |
+| Nothing (the daily sync) | Names every file | Nothing |
+| A new table | None for it | Its file |
+| Rows added | Names the files before | The file added |
+| Rows replaced, with the same columns or others | Names a file that is gone | The new file |
+| A table removed | Not used | Nothing |
+| An upload that failed or was stopped | As before it: marks are published with their copy, in one transaction | As if it had not been |
+| A sync cut off, or taken over by another server | The published copy's | What that sync would have read. One that let its working copy go is gone on with, after the last file written |
+| A copy with no marks, from a release that kept none | None | Every file |
+| A backup restored | The marks are in the row that names the copy's file, which never changes. The file and its description beside it both say that name | What the restored rows say was added; every file, where the file or the description is another copy's |
+| A release that reads files into other rows (`LOAD_VERSION`) | Not used: the version is the copy's scope, so the copy starts over, and an unfinished one is let go | Every file |
+
+- Where rows are only added, the next copy is a clone of the published
+  file, or a copy of it where the file system makes no clones. Where a
+  table is removed or made again, the next copy is written whole: a new
+  file, into which the rows of the tables it keeps are copied. So it
+  holds nothing of rows that are gone.
+- Each addition leaves blocks of the file part empty (about 130 KB for
+  4,096 rows of two columns). The file says how large it was when last
+  written whole. Once it is more than twice that, and more than 4 MB, the
+  next sync writes it whole (`GROWN` in `store.ts`). So the copy stays
+  within that and one addition, and the additions that made it grow share
+  the cost, as with an array that doubles.
+- A table with another number of rows than its files gave, one that
+  cannot be copied over, and a copy that cannot be opened are made again
+  from their files. So is a copy whose file or description says another
+  name than the published one, or whose file holds other tables than its
+  description: nothing is kept before that is checked. A table of more
+  than 1,000 columns is read from its files instead of copied over:
+  copying holds two blocks of each column, and the writer has 500 MB at
+  most.
+- A copy with kept rows can be larger than one made from nothing. One past
+  a limit on its size is made from nothing before it is refused. If it is
+  refused then, its marks are gone, and the next sync reads every file.
+- Damage inside a table that is only kept shows when a question reads it.
+  **Sync now** and starting the copy over read every file again.
+
+Under the publish claim Novi
 checks authority, revision, audience and space, records the change and
 retires replaced inputs in the transaction that publishes the copy.
 Each file in `uploads` keeps its own outcome. A published input waits

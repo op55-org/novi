@@ -37,7 +37,7 @@ import {
   splitSecrets,
 } from "./forms.ts";
 import { queueSync, syncKey } from "./sync.ts";
-import { copyState, startCopyOver, stopCopySync, syncAgain } from "./synced.ts";
+import { copyState, readFilesAgain, startCopyOver, stopCopySync, syncAgain } from "./synced.ts";
 
 /**
  * Data sources: adding, changing, and removing them (administrators), and
@@ -830,8 +830,9 @@ export async function requestSync(
   actor: Actor,
   id: string,
 ): Promise<SyncRequest> {
-  await loadSource(services, id);
+  const { engine } = await loadSource(services, id);
   return transaction(services.db, async (tx) => {
+    if (services.syncedKinds.get(engine)?.managedFiles) await readFilesAgain(tx, id);
     // A source whose passes stopped their servers is read again when an administrator asks.
     await syncAgain(tx, id);
     // The job already waiting can finish between the enqueue and the look: then enqueue again.

@@ -31,10 +31,17 @@ import type {
  * The store of synced sources: one DuckDB file per copy of a data source.
  *
  * A sync never writes a file a question reads. It writes a **working
- * copy**: a new file, made from the published copy (a cheap clone where the
- * file system has one), or empty when every table will be read in full
- * (none has a mark), which questions never see. Once every
- * table is read, the working copy is finished (`finish`) and the server
+ * copy**: a new file, which questions never see, begun in one of three ways:
+ *
+ * | The published copy's tables | The working copy begins |
+ * | --- | --- |
+ * | None has a mark: each will be read in full | Empty |
+ * | One that keeps every row (`allRows`) has none, others have | Empty, and `start` copies the rows of each table with a mark |
+ * | They have, and the file has grown past `GROWN` | The same |
+ * | Any other | As a copy of the file (a cheap clone where the file system has one) |
+ *
+ * So a table that keeps every row leaves nothing in the next copy's blocks
+ * once it is gone or read again in full. Once every table is read, the working copy is finished (`finish`) and the server
  * publishes it as the next generation; questions running meanwhile read
  * the copy before, whole, and the next question reads the new one, whole.
  * A sync that fails leaves the published copy as it was. The store opens
@@ -90,6 +97,8 @@ export interface CopyDeclaration {
   version: typeof COPY_VERSION;
   /** The tables as the copy holds them: open tables with the columns they found. */
   tables: SyncedTable[];
+  /** The name the copy was finished under (`WorkingCopy.finish`), as its file says too. */
+  name?: string | undefined;
   /** The release of Novi that wrote it, so a release that cannot read it says which can. */
   release?: string | undefined;
 }
@@ -177,6 +186,8 @@ interface TableState {
    * begins with every column the table holds.
    */
   declared?: SyncedColumn[] | undefined;
+  /** Its rows are in the published copy alone so far: `start` copies them. */
+  published?: true | undefined;
 }
 
 /** What a table's next pull starts from. */
@@ -186,6 +197,8 @@ export interface TableStart {
   mark: Json | null;
   resume: Json | null;
   resumes: Replaces | null;
+  /** See `PullRequest.rows`. */
+  rows?: number | undefined;
 }
 
 export interface WorkingCopyOptions {
@@ -195,18 +208,46 @@ export interface WorkingCopyOptions {
   file: string;
   /**
    * The published copy to start from: its file, declaration, and the marks
-   * its pulls ended with. Null to start from nothing (a first sync, or one
-   * that starts the copy over).
+   * its pulls ended with, of those the next pulls go on from. Null to start
+   * from nothing (a first sync, or one that starts the copy over). With
+   * `name`, nothing is kept unless the file and the declaration both say
+   * they were finished under that name (`finish`) and hold the same tables:
+   * another copy's may have been put in the place of either.
    */
-  base: { file: string; declaration: CopyDeclaration; marks: Record<string, Json> } | null;
+  base: {
+    file: string;
+    declaration: CopyDeclaration;
+    marks: Record<string, Json>;
+    name?: string | undefined;
+  } | null;
   /** A folder of the data source's own for DuckDB's temporary files. */
   tempDirectory: string;
   /** The least memory the writer uses, in megabytes; `WRITER_MEMORY_MB` when absent. */
   memoryLimitMb?: number | undefined;
 }
 
+/** A table's mark, or null: a table may be named as something every object inherits is (`constructor`). */
+export const markOf = (marks: Readonly<Record<string, Json>>, name: string): Json | null =>
+  Object.hasOwn(marks, name) ? (marks[name] ?? null) : null;
+
 const PROGRESS = `${RESERVED_PREFIX}_sync`;
 const SEQ = `${RESERVED_PREFIX}_seq`;
+/** The catalog the published copy is attached as while rows are copied from it. */
+const PUBLISHED = `${RESERVED_PREFIX}_published`;
+/**
+ * What a finished copy says which it is by: a macro, which takes no block
+ * of the file and is in no list of its tables, people's SQL included.
+ */
+const IDENTITY = `main.${RESERVED_PREFIX}_copy`;
+/** What a copy says its file's bytes were by when it was last written whole; a clone says it on. */
+const WHOLE_BYTES = `${RESERVED_PREFIX}_whole`;
+/**
+ * A file whose rows were only added to is written whole again once it is
+ * more than `times` what it was then, and more than `bytes`: each addition
+ * leaves blocks part empty (about 130 KB for one of 4,096 rows). So the
+ * additions that made it grow share the cost, and it stays within that.
+ */
+const GROWN = { times: 2, bytes: 4 * 1024 ** 2 };
 /** Rows a DuckDB data chunk holds at most. */
 const CHUNK_ROWS = 2048;
 /**
@@ -776,6 +817,8 @@ export class WorkingCopy {
   #memoryMb: number;
   #closed = false;
   #files = new Map<string, string>();
+  /** The published copy; null when this one starts from nothing. */
+  #published: WorkingCopyOptions["base"] = null;
 
   private constructor(
     file: string,
@@ -810,16 +853,15 @@ export class WorkingCopy {
       () => true,
       () => false,
     );
-    // Where every table's next pull reads it in full (none has a mark: the contract's rule), the
-    // published copy's rows are never gone on with, so the working copy begins as an empty file:
-    // a clone would carry the blocks of rows the service has since deleted into the next copy.
+    // A table without a mark is read in full (the contract's rule), so nothing goes on with its
+    // rows, and a clone would carry their blocks into the next copy: see the module comment.
     const base = options.base;
-    const readsWhole =
-      base?.declaration.tables.every((table) => (base.marks[table.name] ?? null) === null) === true;
-    if (!exists && base !== null && !readsWhole) {
-      // A clone where the file system makes one (APFS, Btrfs, XFS); a copy elsewhere.
-      await copyFile(base.file, options.file, constants.COPYFILE_FICLONE);
-    }
+    const marked = (table: SyncedTable) => base !== null && markOf(base.marks, table.name) !== null;
+    const keeps = base?.declaration.tables.some(marked) === true;
+    // One table that keeps every row says so for all: a declaration that has lost it for another
+    // must not let that one's rows through.
+    const everyRow = base?.declaration.tables.some((table) => table.allRows) === true;
+    let clones = keeps && (!everyRow || base.declaration.tables.every(marked));
     const memoryMb = options.memoryLimitMb ?? WRITER_MEMORY_MB;
     const { DuckDBInstance } = await import("@duckdb/node-api");
     const { jsonRows } = await import("../drivers/duckdb/text.ts");
@@ -834,6 +876,11 @@ export class WorkingCopy {
     });
     const connection = await instance.connect();
     try {
+      if (!exists && base !== null && keeps) {
+        if (await isGrown(connection, base)) clones = false;
+        // A clone where the file system makes one (APFS, Btrfs, XFS); a copy elsewhere.
+        if (clones) await copyFile(base.file, options.file, constants.COPYFILE_FICLONE);
+      }
       // The file is attached rather than opened so its row groups can be small: writing one
       // holds a block of each column at once (see `KIB_PER_COLUMN`).
       await connection
@@ -884,20 +931,21 @@ export class WorkingCopy {
       }
       if (rows.length === 0 && !exists && options.base !== null) {
         // A new working copy starts from what the published copy holds and where its pulls ended;
-        // begun empty, with its tables empty, each to be read in full.
+        // begun empty, with its tables empty, each to be read in full or copied by `start`.
         for (const table of options.base.declaration.tables) {
-          if (readsWhole) {
+          if (!clones) {
             await connection.run(
               `CREATE TABLE IF NOT EXISTS ${WORK}.main.${quote(table.name)} (${declarations(table.columns)})`,
             );
           }
           const state: TableState = {
             table,
-            mark: options.base.marks[table.name] ?? null,
+            mark: markOf(options.base.marks, table.name),
             done: false,
             pull: null,
             rows: 0,
             seq: 0,
+            ...(!clones && marked(table) ? { published: true } : {}),
           };
           states.set(table.name, state);
           await connection.run(`INSERT INTO ${PROGRESS}.progress VALUES ($1, $2)`, [
@@ -908,6 +956,7 @@ export class WorkingCopy {
       }
       const copy = new WorkingCopy(options.file, instance, connection, states, memoryMb);
       copy.#files = new Map(Object.entries(options.files ?? {}));
+      copy.#published = base;
       return copy;
     } catch (error) {
       connection.closeSync();
@@ -937,9 +986,7 @@ export class WorkingCopy {
 
   /** Where each table's next pull starts, for the copy once published, by the copy's table names. */
   marks(): Record<string, Json> {
-    const out: Record<string, Json> = {};
-    for (const [name, state] of this.#states) out[name] = state.mark;
-    return out;
+    return Object.fromEntries([...this.#states].map(([name, state]) => [name, state.mark]));
   }
 
   async #run(sql: string, values?: DuckDBValue[]): Promise<void> {
@@ -1005,6 +1052,41 @@ export class WorkingCopy {
     this.#memoryMb = needed;
   }
 
+  /**
+   * Copies a table's rows from the published copy. Where they cannot be
+   * read (the file is gone or damaged), the table is left empty and without
+   * its mark, to be read in full. So is one too wide to copy within the
+   * writer's memory: a block of each column is read, and one written.
+   */
+  async #carry(name: string, state: TableState): Promise<TableState> {
+    const { published: _, ...rest } = state;
+    const columns = state.table.columns;
+    const list = columns.map((column) => quote(column.name)).join(", ");
+    try {
+      if (this.#published === null) throw new Error("There is no published copy.");
+      if (2 * columns.length > MAX_COLUMNS) throw new Error("The table is too wide to copy.");
+      await this.#fit(2 * columns.length);
+      await attachPublished(this.#connection, this.#published);
+      try {
+        await this.#transaction(name, async () => {
+          await this.#run(
+            `INSERT INTO ${this.#mainTable(name)} (${list}) SELECT ${list} FROM ${PUBLISHED}.main.${quote(name)}`,
+          );
+          await this.#save(name, rest);
+        });
+      } finally {
+        await this.#run(`DETACH ${PUBLISHED}`);
+      }
+      this.#states.set(name, rest);
+      return rest;
+    } catch {
+      const unread: TableState = { ...rest, mark: null };
+      await this.#transaction(name, () => this.#save(name, unread));
+      this.#states.set(name, unread);
+      return unread;
+    }
+  }
+
   /** The copy's name of a table the service names `name`. */
   #nameOf(name: string): string {
     return this.#tables.get(name) ?? name;
@@ -1068,7 +1150,7 @@ export class WorkingCopy {
       this.#columns.set(given.name, copyNames(given.columns.map((column) => column.name)));
     }
     const name = this.#nameOf(given.name);
-    const state = this.#states.get(name);
+    let state = this.#states.get(name);
     const declaredNames = new Set(given.columns.map((column) => column.name));
     const taken =
       given.openColumns === true && state
@@ -1106,6 +1188,7 @@ export class WorkingCopy {
       return { done: false, mark: null, resume: null, resumes: null };
     }
     if (state.done) return { done: true, mark: state.mark, resume: null, resumes: null };
+    if (state.published) state = await this.#carry(name, state);
 
     const held = new Map(state.table.columns.map((column) => [column.name, column]));
     const wanted = new Map(declared.columns.map((column) => [column.name, column]));
@@ -1204,6 +1287,9 @@ export class WorkingCopy {
       declared: declared.columns,
       ...(readAgain ? { mark: null, pull: null, seq: 0 } : {}),
     };
+    // The rows it goes on with count as read, so a table's files count alike read now or before.
+    if (declared.allRows && next.mark !== null && next.pull === null)
+      next.rows = await this.#count(`SELECT count(*) FROM ${this.#mainTable(name)}`);
     checkTable(next.table);
     // A full read under way replaces the table when it ends, from its stage: the table is left
     // as it is meanwhile (an open table's columns are the stage's, not the table's, until then).
@@ -1225,6 +1311,7 @@ export class WorkingCopy {
       mark: next.mark,
       resume: next.pull?.resume ?? null,
       resumes: next.pull?.replaces ?? null,
+      ...(declared.allRows && next.mark !== null ? { rows: next.rows } : {}),
     };
   }
 
@@ -1289,13 +1376,18 @@ export class WorkingCopy {
         `The pull of ${given} replaces rows by "${replacesGiven.kind === "from" ? replacesGiven.column : ""}", which is not one of its columns.`,
       );
     }
-    if ((state.table.allRows || state.table.splitBy !== undefined) && replaces.kind !== "table") {
+    const adds = replaces.kind === "nothing";
+    if (
+      state.table.allRows
+        ? replaces.kind !== "table" && !adds
+        : adds || (state.table.splitBy !== undefined && replaces.kind !== "table")
+    ) {
       throw new NoviError(
         "internal",
-        `The pull of ${given} is not a full read, which is the only read this table takes.`,
+        `The pull of ${given} replaces "${replaces.kind}", which this table does not take.`,
       );
     }
-    const staged = replaces.kind !== "rows";
+    const staged = replaces.kind !== "rows" && !adds;
     const sweeps = replaces.kind === "rows" && replaces.sweep === true;
     // A full read keeps what it finds: it begins with the columns the kind declares, and its
     // rows bring the rest, with the types they hold this time.
@@ -1303,7 +1395,14 @@ export class WorkingCopy {
       replaces.kind === "table" && state.declared !== undefined
         ? { ...state.table, columns: state.declared }
         : state.table;
-    const next: TableState = { ...state, table, pull: { replaces, resume: null, staged }, seq: 0 };
+    const next: TableState = {
+      ...state,
+      table,
+      pull: { replaces, resume: null, staged },
+      seq: 0,
+      // The rows counted by `start` go with the table made again.
+      ...(table.allRows && !adds ? { rows: 0 } : {}),
+    };
     await this.#fit(table.columns.length);
     await this.#transaction(name, async () => {
       await this.#run(`DELETE FROM ${PROGRESS}.seen WHERE name = $1`, [name]);
@@ -1543,6 +1642,9 @@ export class WorkingCopy {
         `A pull of ${given} that replaces a whole table or a slice of it cannot delete rows by key.`,
       );
     }
+    if (pull.replaces.kind === "nothing" && !batch.file) {
+      throw new NoviError("internal", `A pull of ${given} that adds rows gives them as files.`);
+    }
     checkPlace(given, batch.resume, "resume");
     const tooMuch = (what: string) =>
       new NoviError(
@@ -1613,7 +1715,6 @@ export class WorkingCopy {
         if (
           !file ||
           !state.table.allRows ||
-          pull.replaces.kind !== "table" ||
           batch.rows.length ||
           batch.columns ||
           batch.keys ||
@@ -1625,11 +1726,13 @@ export class WorkingCopy {
             { details: { discardWorking: true } },
           );
         }
-        const appender = await this.#connection.createAppender(stageName(name), "main", WORK);
+        const { staged } = pull;
+        const target = staged ? stageName(name) : name;
+        const appender = await this.#connection.createAppender(target, "main", WORK);
         let read = 0;
         const before = this.rows;
         try {
-          await loadFile(file, batch.file.reading, state.table.columns, (chunk) => {
+          await loadFile(file, batch.file.reading, state.table.columns, staged, (chunk) => {
             appender.appendDataChunk(chunk);
             read += chunk.rowCount;
             if (read % 65536 === 0) progress?.(before + read);
@@ -2104,15 +2207,16 @@ export class WorkingCopy {
 
   /**
    * Finishes the working copy: fills the columns looked up from related
-   * tables, drops what only the sync used, and writes it to disk. Returns
+   * tables, drops what only the sync used, and writes it to disk, saying in
+   * the file that it is the copy `name` (`WorkingCopyOptions.base`). Returns
    * the declaration of its tables, for beside the file. The copy is then
    * closed, and ready to publish.
    */
-  async finish(): Promise<CopyDeclaration> {
-    return this.#guard(null, "finish the copy", () => this.#finish());
+  async finish(name = ""): Promise<CopyDeclaration> {
+    return this.#guard(null, "finish the copy", () => this.#finish(name));
   }
 
-  async #finish(): Promise<CopyDeclaration> {
+  async #finish(name: string): Promise<CopyDeclaration> {
     // A split table is kept as its parts only.
     const tables = [...this.#states.values()]
       .map((state) => state.table)
@@ -2152,9 +2256,20 @@ export class WorkingCopy {
     for (const [stage] of stages)
       await this.#run(`DROP TABLE ${WORK}.main.${quote(String(stage))}`);
     await this.#run(`DROP SCHEMA ${PROGRESS} CASCADE`);
+    await this.#run(
+      `CREATE OR REPLACE MACRO ${WORK}.${IDENTITY}() AS '${name.replaceAll("'", "''")}'`,
+    );
     await this.#run("CHECKPOINT");
+    const said = await this.#count(
+      `SELECT count(*) FROM duckdb_functions() WHERE database_name = '${WORK}' AND function_name = '${WHOLE_BYTES}'`,
+    );
+    if (said === 0) {
+      const { size } = await stat(this.file);
+      await this.#run(`CREATE MACRO ${WORK}.main.${WHOLE_BYTES}() AS ${size}`);
+      await this.#run("CHECKPOINT");
+    }
     this.close();
-    return { version: COPY_VERSION, tables };
+    return { version: COPY_VERSION, tables, ...(name === "" ? {} : { name }) };
   }
 
   /** Closes the working copy; what it has written stays for the next sync to go on with. */
@@ -2164,6 +2279,51 @@ export class WorkingCopy {
     this.#connection.closeSync();
     this.#instance.closeSync();
   }
+}
+
+/**
+ * Attaches the published copy as `PUBLISHED`, to be detached by the caller.
+ * Refuses one that is not the copy `base.name` says, where it says one: its
+ * name, and exactly the declared tables, as tables of `main`, and nothing else.
+ */
+async function attachPublished(
+  connection: DuckDBConnection,
+  { file, name, declaration }: NonNullable<WorkingCopyOptions["base"]>,
+): Promise<void> {
+  await connection.run(`ATTACH '${file.replaceAll("'", "''")}' AS ${PUBLISHED} (READ_ONLY)`);
+  if (name === undefined) return;
+  const { jsonRows } = await import("../drivers/duckdb/text.ts");
+  const said = await jsonRows(connection, `SELECT ${PUBLISHED}.${IDENTITY}()`).catch(() => []);
+  const held = await jsonRows(
+    connection,
+    `SELECT schema_name || '.' || table_name FROM duckdb_tables() WHERE database_name = '${PUBLISHED}'
+     UNION ALL SELECT 'view' FROM duckdb_views() WHERE database_name = '${PUBLISHED}' AND NOT internal
+     UNION ALL SELECT 'index' FROM duckdb_indexes() WHERE database_name = '${PUBLISHED}'`,
+  );
+  const names = (list: unknown[]) => JSON.stringify(list.map(String).sort());
+  if (
+    said[0]?.[0] === name &&
+    declaration.name === name &&
+    names(held.map((row) => row[0])) ===
+      names(declaration.tables.map((table) => `main.${table.name}`))
+  )
+    return;
+  await connection.run(`DETACH ${PUBLISHED}`);
+  throw new NoviError("unavailable", "The copy's file is not the one that was published.");
+}
+
+/** Whether a published copy has grown past `GROWN`; never one without a name to check it by. */
+async function isGrown(
+  connection: DuckDBConnection,
+  base: NonNullable<WorkingCopyOptions["base"]>,
+): Promise<boolean> {
+  if (base.name === undefined) return false;
+  const { jsonRows } = await import("../drivers/duckdb/text.ts");
+  await attachPublished(connection, base);
+  const said = await jsonRows(connection, `SELECT ${PUBLISHED}.main.${WHOLE_BYTES}()`);
+  await connection.run(`DETACH ${PUBLISHED}`);
+  const { size } = await stat(base.file);
+  return size > GROWN.bytes && size > GROWN.times * Number(said[0]?.[0]);
 }
 
 /** The error a table of more than `MAX_COLUMNS` columns is refused with. */

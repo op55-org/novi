@@ -140,7 +140,11 @@ import { claimSyncFolder, copyNotFound, installationId, ownsSyncFolder } from ".
  *   declaration is one this release cannot build on (damaged, or of an
  *   older release, said in the sync's record), and when an administrator
  *   asks (`startCopyOver`), whatever state the copy is in. Not when a token
- *   is replaced.
+ *   is replaced. A copy made of uploaded files is made again from them when
+ *   its file cannot be opened or is another copy's, when it is too large
+ *   for its limits with rows kept from the copy before, and when an administrator syncs it now
+ *   (`readFilesAgain`): any other sync reads only what its kind says was
+ *   added (`SyncedKind.addsTo`).
  * - **A round goes on only with what it was begun with**: the source's
  *   settings and secrets but those its kind declares as reading alike
  *   (`SyncedKind.readsAlike`), kept with the working copy as a keyed digest
@@ -606,6 +610,7 @@ export async function syncCopy(
     work,
     settings,
     files: kind.managedFiles === true,
+    keeps: false,
     trace: null,
     held: [],
   };
@@ -613,10 +618,26 @@ export async function syncCopy(
   let rows = 0;
   let requests = 0;
   let outcome: CopyOutcome;
-  try {
-    outcome = await syncHeld(run, kind, config, scope, taken, options, (counts) => {
+  const attempt = (from: Taken) =>
+    syncHeld(run, kind, config, scope, from, options, (counts) => {
       rows = counts.rows;
       requests = counts.requests;
+    });
+  try {
+    outcome = await attempt(taken).catch(async (error) => {
+      if (!run.keeps || !(error instanceof SyncFailure) || !isTooLarge(error.failure.error))
+        throw error;
+      // A copy that keeps rows of the one before can be larger than one made of the same files
+      // from nothing, which is what the limits are on: refused only if that is too large as well.
+      const again = await held(services, datasourceId, claim, async (tx) => {
+        await readFilesAgain(tx, datasourceId);
+        return true;
+      });
+      if (again === null) throw error;
+      run.keeps = false;
+      run.settings = settings;
+      const marks = { version: 1 as const, tables: {} };
+      return attempt({ ...taken, working: null, row: { ...taken.row, marks, working: null } });
     });
   } catch (error) {
     const failure: Failure =
@@ -685,6 +706,8 @@ interface Run {
   /** What this sync's round is begun with: see `working.settings`. */
   settings: string;
   files: boolean;
+  /** Whether its copy keeps rows of the published one, of a source fed by files. */
+  keeps: boolean;
   /** The answers its service gave, once it connects: for words that hold none of the service's. */
   trace: ServiceTrace | null;
   /** Values its kind holds that are as secret as the form's (`SyncedContext.heldSecret`). */
@@ -707,7 +730,7 @@ async function syncHeld(
   if (inputs)
     run.settings = services.secrets.digest(
       "synced-files",
-      JSON.stringify([run.settings, inputs.pending?.id, Object.keys(inputs.paths)]),
+      JSON.stringify([run.settings, inputs.pending?.id, inputs.files]),
     );
   // The folder's id, recorded with the copy this sync publishes.
   const madeIn = await claimSyncFolder(services.db, services.config.syncDir);
@@ -729,7 +752,16 @@ async function syncHeld(
     const read = readDeclaration(text);
     switch (read.kind) {
       case "ok":
-        if (!startOver) base = { file, declaration: read.declaration, marks: row.marks.tables };
+        if (!startOver) {
+          const marks = row.marks.tables;
+          base = {
+            file,
+            declaration: read.declaration,
+            marks: inputs && kind.addsTo ? kind.addsTo(marks, inputs.files) : marks,
+            ...(inputs ? { name: row.file } : {}),
+          };
+          run.keeps = inputs !== null && Object.keys(base.marks).length > 0;
+        }
         break;
       case "newer":
         throw new NoviError(
@@ -837,7 +869,12 @@ async function syncHeld(
     copy = await open(working.file);
   } catch (error) {
     // Of another release, or still held (it should not be: its sync let it go): begin anew.
-    if (!(isOtherWorkingCopy(error) || (isNoviError(error) && error.code === "unavailable"))) {
+    const other = isOtherWorkingCopy(error);
+    if (inputs && base !== null && !other) {
+      // The published copy is damaged, gone, or not that one. The files it was made of are here.
+      base = null;
+      note ??= "The copy before could not be used, so this sync made it again from its files.";
+    } else if (!(other || (isNoviError(error) && error.code === "unavailable"))) {
       throw error;
     }
     await removeCopy(work.folder, working.file);
@@ -1007,11 +1044,13 @@ async function syncHeld(
     await closeAll();
     return letGo(run, ours, requests);
   }
+  // A name that says nothing: SQL on the copy can read its file's path (docs/architecture.md).
+  const file = `copy-${token()}.duckdb`;
   let marks: Awaited<ReturnType<WorkingCopy["marks"]>>;
   let declaration: Awaited<ReturnType<WorkingCopy["finish"]>> & { release: string };
   try {
     marks = await copy.marks();
-    declaration = { ...(await copy.finish()), release: RELEASE };
+    declaration = { ...(await copy.finish(file)), release: RELEASE };
     // Its last statements and the log folded into it can grow it past what its batches left. One
     // that is gone was tidied away after this sync lost its claim, which the publication finds.
     checkSize(await fileBytes(join(work.folder, ours.file)), limitBytes);
@@ -1029,8 +1068,6 @@ async function syncHeld(
     return stopFinished(run, closed, latest, requests, record, row.asOf);
   };
   const generation = row.generation + 1;
-  // A name that says nothing: SQL on the copy can read its file's path (docs/architecture.md).
-  const file = `copy-${token()}.duckdb`;
   const from = join(folder, ours.file);
   const to = join(folder, file);
   /**
@@ -1369,6 +1406,27 @@ export async function syncAgain(executor: Executor, datasourceId: string): Promi
     );
 }
 
+/**
+ * Has the next sync of a source fed by files read each of them again,
+ * whatever its copy holds of them: what an administrator's "Sync now" does
+ * before it queues the sync, so that it mends a damaged copy. Questions
+ * read the copy there is until then. A working copy no sync holds goes too.
+ */
+export async function readFilesAgain(executor: Executor, datasourceId: string): Promise<void> {
+  await executor
+    .update(syncedCopies)
+    .set({
+      marks: { version: 1, tables: {} },
+      working: sql`case when ${syncedCopies.claim} is null then null else ${syncedCopies.working} end`,
+    })
+    .where(eq(syncedCopies.datasourceId, datasourceId));
+}
+
+/** Whether a failure is of a limit on the copy's size. */
+function isTooLarge(error: unknown): boolean {
+  return isNoviError(error) && error.details?.tooLarge === true;
+}
+
 /** Whether a failure means the working copy cannot be gone on with. */
 function discards(error: unknown): boolean {
   return isNoviError(error) && error.details?.discardWorking === true;
@@ -1406,7 +1464,7 @@ function checkSize(bytes: number, limitBytes: number): void {
   throw new NoviError(
     "datasource-unavailable",
     `The sync stopped: the copy it was making grew past this data source's largest copy (${Math.round(limitBytes / 1024 ** 3)} GB). Raise it in the source's advanced options, or read less of the service. The copy before is kept.`,
-    DISCARD,
+    { details: { discardWorking: true, tooLarge: true } },
   );
 }
 

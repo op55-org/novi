@@ -377,11 +377,23 @@ export async function sampleFile({
   });
 }
 
-/** One immutable file's typed rows in the destination table's order. */
+/**
+ * How a file and its reading become rows. Raise it when the same file with
+ * the same reading would give other rows (`convert`, the types they are
+ * kept as): copies made before, finished or not, are then made again from
+ * their files.
+ */
+export const LOAD_VERSION = 1;
+
+/**
+ * One immutable file's typed rows in the destination table's order, for a
+ * stage after its order column (`staged`), which is left empty.
+ */
 export async function loadFile(
   file: string,
   reading: FileReading,
   columns: SyncedColumn[],
+  staged: boolean,
   append: (chunk: DuckDBDataChunk) => void,
 ) {
   return read(file, async (db) => {
@@ -398,7 +410,7 @@ export async function loadFile(
         : `if(c${i} is not null and (${expression}) is null,error('Cannot convert value'),${expression})`;
     });
     const result = await db.stream(
-      `select null::bigint,${fields.join(",")} from ${source(reading.columns.length, reading.header)}`,
+      `select ${staged ? "null::bigint," : ""}${fields.join(",")} from ${source(reading.columns.length, reading.header)}`,
       [file, reading.delimiter],
     );
     let rows = 0;

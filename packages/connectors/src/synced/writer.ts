@@ -16,6 +16,8 @@ import type writer from "./writer-host.ts";
 type Writer = ReturnType<typeof writer>;
 type Progress = Awaited<ReturnType<Writer["open"]>>;
 const launcher = new HostLauncher<Writer>(new URL("./writer-host.ts", import.meta.url));
+/** How long one step of a working copy may take. */
+const STEP_MS = 300_000;
 
 /** A lost writer's own words are about a question. Here a sync or an upload was under way. */
 function lost(error: unknown): never {
@@ -59,7 +61,8 @@ export class WorkingCopy {
         async (child) => {
           progress = await child.pipe.call("open", options);
         },
-        work,
+        // Where the file system makes no clone, a new working copy is a copy of the whole file.
+        { ...work, withinMs: STEP_MS },
       )
       .catch(lost);
     return new WorkingCopy(options.file, host, progress);
@@ -73,7 +76,7 @@ export class WorkingCopy {
   }
 
   async #step<T extends Progress>(answer: Promise<T>): Promise<T> {
-    const reply = await this.#host.within(300_000, answer).catch(lost);
+    const reply = await this.#host.within(STEP_MS, answer).catch(lost);
     this.#progress = reply;
     return reply;
   }
@@ -102,9 +105,9 @@ export class WorkingCopy {
   }
 
   /** The checkpoint and file close must succeed before the file can be published. */
-  async finish(): Promise<CopyDeclaration> {
+  async finish(name?: string): Promise<CopyDeclaration> {
     try {
-      return await this.#host.within(300_000, this.#host.pipe.call("finish")).catch(lost);
+      return await this.#host.within(STEP_MS, this.#host.pipe.call("finish", name)).catch(lost);
     } finally {
       await this.close();
     }

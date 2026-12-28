@@ -145,6 +145,8 @@ export class EngineHost<Remote extends Methods<Remote>> {
 
 /** What a start may be given beside what it starts. */
 export interface StartOptions extends EngineWork {
+  /** How long the first reply may take, in milliseconds; 30 seconds when absent. */
+  withinMs?: number;
   /** Ends the start, and the host with it. */
   signal?: AbortSignal;
 }
@@ -172,7 +174,7 @@ export class HostLauncher<Remote extends Methods<Remote>> {
     nativeMb: number,
     local: object,
     open: (host: EngineHost<Remote>) => Promise<unknown>,
-    { signal, of, ended }: StartOptions,
+    { signal, of, ended, withinMs = 30_000 }: StartOptions,
   ): Promise<EngineHost<Remote>> {
     if (Date.now() < (this.#delays.get(of)?.retryAt ?? 0)) throw restarted();
     let host: EngineHost<Remote> | undefined;
@@ -186,7 +188,7 @@ export class HostLauncher<Remote extends Methods<Remote>> {
       host = new EngineHost<Remote>(this.#entry, nativeMb, local, ended);
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) abort();
-      await host.within(30_000, open(host));
+      await host.within(withinMs, open(host));
       this.#delays.delete(of);
       return host;
     } catch (error) {

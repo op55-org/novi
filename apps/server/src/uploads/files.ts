@@ -114,7 +114,7 @@ export async function checkSpace(tx: Executor, limit: number, bytes: number) {
     throw new NoviError(
       "invalid-request",
       `Uploaded files and their copy can use at most ${uploadSize(limit)} together. Remove files or ask the operator to raise the total limit.`,
-      { details: { discardWorking: true } },
+      { details: { discardWorking: true, tooLarge: true } },
     );
 }
 

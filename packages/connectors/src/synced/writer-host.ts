@@ -38,7 +38,7 @@ export default function writer(channel: Channel<{ progress: (rows: number) => vo
       return progress();
     },
     marks: () => copy.marks(),
-    finish: () => copy.finish(),
+    finish: (name?: string) => copy.finish(name),
     close: () => copy.close(),
   };
 }

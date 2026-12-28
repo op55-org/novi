@@ -2832,8 +2832,15 @@ Give each server the same settings. The units here are powers of 1,024.
 | `NOVI_UPLOAD_TOTAL_GB` | 10 | 1–65,536 GB for reserved files, retained originals and the published copy together |
 | `NOVI_UPLOAD_COLUMNS` | 2,000 | 1–2,000 columns before any are left out |
 
+An upload reads only the files it adds, and so does the daily sync. If the
+tables were damaged on disk, choose **Sync now** on **Uploaded files** in
+the data sources: it makes them all again from the files kept. While a
+sync is running it only joins that one, so choose it once that has ended.
+
 The total is checked on reservation and again with the size of the
-finished copy. Leave extra disk space for assembly, the working copy and
+finished copy. After many additions the copy can take about twice the
+room it needs, or 4 MB where that is more. So a file can be refused on
+reservation although it would fit: **Sync now** gives that room back. Leave extra disk space for assembly, the working copy and
 older generations still in use. Keep the sync folder private to Novi.
 It holds company data in plain files. The `uploads` subfolder holds both
 parts and original inputs needed to rebuild tables, under generated ids.

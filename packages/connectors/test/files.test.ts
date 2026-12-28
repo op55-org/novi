@@ -173,7 +173,7 @@ describe("an immutable delimited input", () => {
     const { reading } = await preview(data);
     let peak = 0,
       chunks = 0;
-    const read = await loadFile(file, reading, [{ name: "x", type: "integer" }], (chunk) => {
+    const read = await loadFile(file, reading, [{ name: "x", type: "integer" }], true, (chunk) => {
       peak = Math.max(peak, chunk.rowCount);
       chunks++;
     });

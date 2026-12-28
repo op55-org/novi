@@ -107,6 +107,7 @@ export async function runPass(options: PassOptions): Promise<PassEnd> {
         mark: start.mark,
         resume: start.resume,
         resumes: start.resumes,
+        rows: start.rows,
         signal,
       });
       await copy.begin(declared.name, pull.replaces);

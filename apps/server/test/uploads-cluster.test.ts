@@ -319,7 +319,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
         if (!server) throw Error("Missing server");
         const blocked = server.stage.hold((sql, where) =>
           publishing
-            ? sql.startsWith('insert into "tables"')
+            ? /^(insert into|update) "tables"/.test(sql)
             : sql === "begin" && where.includes("uploads/files"),
         );
         const request = run(index)?.catch(() => undefined);
@@ -344,18 +344,37 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       await next.ok(routes.finish, { params });
       const { token } = await next.ok(routes.preview, { params, body: { header: true } });
       await next.ok(routes.confirm, { params, body: { name: "Stops", token } });
-      await cut((i) => c.servers[i]?.novi.services.jobs.runDue(), true);
-      expect((await progress(id)).stage).toBe("reading");
-      await c.db
-        .update(queue)
-        .set({ leaseExpiresAt: new Date(0) })
-        .where(and(eq(queue.kind, "sync"), eq(queue.status, "running")));
-      await jobs();
-      expect(await progress(id)).toMatchObject({
-        stage: "done",
-        rows: 1,
-        table: { name: "Stops" },
-      });
+      const publish = async (id: string) => {
+        await cut((i) => c.servers[i]?.novi.services.jobs.runDue(), true);
+        expect((await progress(id)).stage).toBe("reading");
+        await c.db
+          .update(queue)
+          .set({ leaseExpiresAt: new Date(0) })
+          .where(and(eq(queue.kind, "sync"), eq(queue.status, "running")));
+        await jobs();
+        const done = await progress(id);
+        expect(done).toMatchObject({ stage: "done", rows: 1, table: { name: "Stops" } });
+        return done.table?.source ?? "";
+      };
+      const source = await publish(id);
       expect(await readdir(join(folder(), "uploads", id))).toEqual(["data"]);
+      // An addition the server had written and not published is in the table once.
+      const list = await next.ok(routes.mine, { query: {} });
+      const table = list.tables.find((each) => each.name === "Stops");
+      const more = await prepare(44, { id: table?.id ?? "", revision: 1, mode: "append" });
+      await more.confirm(1, "Stops");
+      await publish(more.id);
+      const { data } = await runResult(next, runRoutes.adHoc, {
+        body: {
+          query: {
+            type: "structured",
+            version: 1,
+            datasourceId: source,
+            source: { type: "table", schema: null, table: "Stops" },
+            stages: [{}],
+          },
+        },
+      });
+      expect(data[1]).toEqual([43, 44]);
     });
 });

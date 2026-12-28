@@ -156,7 +156,10 @@ export interface SyncedRelation {
 }
 
 export interface SyncedTable {
-  /** A full read without keys, preserving duplicate rows. */
+  /**
+   * Keeps every row it is given, duplicates too, and has no key: a pull
+   * replaces the whole table, or adds to it (`{ kind: "nothing" }`).
+   */
   allRows?: boolean;
   /** Its name, as for a column. */
   name: string;
@@ -223,8 +226,10 @@ export interface PullRequest {
    * replaced (`resumes`).
    */
   resume: Json | null;
-  /** What the unfinished pull `resume` belongs to replaces; null with `resume`. */
+  /** What the unfinished pull `resume` belongs to replaces; null when none is under way. */
   resumes: Replaces | null;
+  /** For a table that keeps every row (`allRows`) and has a mark: the rows the copy holds of it. */
+  rows?: number | undefined;
   /** Aborts when the sync stops: the pull ends at once, with an error or without its end. */
   signal: AbortSignal;
 }
@@ -238,16 +243,26 @@ export interface PullRequest {
  * | `{ kind: "rows" }` | Changes: its rows replace those of the same key, and the keys it deletes are gone; the rest stays. |
  * | `{ kind: "rows", sweep: true }` | Changes, and every key the service still has (`PullBatch.keys`): a row whose key it did not list is gone. For a service that says what changed but not what was deleted. |
  * | `{ kind: "from", column, value }` | Every row whose `column` is at or after `value` is replaced by its rows (the days since a date); the rows before stay. |
+ * | `{ kind: "nothing" }` | Its files' rows are added after those there, which all stay. Only for a table that keeps every row (`allRows`). |
  */
 export type Replaces =
   | { kind: "table" }
   | { kind: "rows"; sweep?: boolean | undefined }
-  | { kind: "from"; column: string; value: SyncedValue };
+  | { kind: "from"; column: string; value: SyncedValue }
+  | { kind: "nothing" };
 
 /** A server-authorized file. A pull never names a path. */
 export interface DelimitedInput {
   id: string;
   reading: FileReading;
+}
+
+/** A table made of files: their rows, in the files' order. */
+export interface FileTable {
+  name: string;
+  inputs: DelimitedInput[];
+  /** The order of its columns, where it is not the first file's. */
+  columnOrder?: string[] | undefined;
 }
 
 export interface PullBatch {
@@ -333,7 +348,7 @@ export interface ServiceResponse {
  */
 export interface SyncedContext {
   /** The installation's confirmed inputs for a kind managed by file uploads. */
-  files?: { name: string; inputs: DelimitedInput[]; columnOrder?: string[] | undefined }[];
+  files?: FileTable[];
   /**
    * Sends one request to the service: to an address the operator's host
    * rules allow (checked on the address it resolves to), over `https` (plain
@@ -407,6 +422,13 @@ export interface SyncedKind {
    * but these (`roundSettings`).
    */
   readsAlike?: readonly string[] | undefined;
+  /**
+   * For a kind fed by files: of the published copy's marks (by its tables'
+   * names there), those the next pulls add to, given the files of now. A
+   * table left out is one to read whole, or gone, and none of its rows
+   * reach the next copy (`WorkingCopyOptions.base`).
+   */
+  addsTo?(marks: Readonly<Record<string, Json>>, files: readonly FileTable[]): Record<string, Json>;
   /** Opens a connection for one sync or test. `config` is the form's value with secrets in place. */
   connect(config: FormValue, context: SyncedContext): Promise<SyncedConnection>;
 }

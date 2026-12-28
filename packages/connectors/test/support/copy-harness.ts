@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { rename } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { FormValue, Json } from "@novi/core";
 import {
   type CopyDeclaration,
@@ -69,13 +69,25 @@ export class CopyHarness {
     } = {},
   ): Promise<PassEnd> {
     const working = this.workingFile;
-    const copy = await WorkingCopy.open({
-      file: working,
-      base: this.published,
-      files: this.files,
-      tempDirectory: this.folder,
-      ...(this.memoryLimitMb === undefined ? {} : { memoryLimitMb: this.memoryLimitMb }),
-    });
+    const base = this.published;
+    const open = (from: Parameters<typeof WorkingCopy.open>[0]["base"]) =>
+      WorkingCopy.open({
+        file: working,
+        base: from,
+        files: this.files,
+        tempDirectory: this.folder,
+        ...(this.memoryLimitMb === undefined ? {} : { memoryLimitMb: this.memoryLimitMb }),
+      });
+    const adds = this.kind.addsTo?.bind(this.kind);
+    const copy =
+      base !== null && adds
+        ? // One made of files that cannot be gone on with is made from them.
+          await open({
+            ...base,
+            name: basename(base.file),
+            marks: adds(base.marks, this.service.files ?? []),
+          }).catch(() => open(null))
+        : await open(base);
     const connection = await this.kind.connect(this.config, this.service);
     try {
       const end = await runPass({
@@ -88,9 +100,9 @@ export class CopyHarness {
       });
       if (!end.finished) return end;
       const marks = await copy.marks();
-      const declaration = await copy.finish();
       this.generation++;
       const file = join(this.folder, `copy-${this.generation}.duckdb`);
+      const declaration = await copy.finish(basename(file));
       await rename(working, file);
       writeFileSync(`${file}.json`, JSON.stringify(declaration));
       this.published = { file, declaration, marks };
