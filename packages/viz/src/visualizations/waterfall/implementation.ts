@@ -43,7 +43,7 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { isAdditiveMeasure, NEEDS_ADDITIVE } from "../../suitability.ts";
-import { EMPTY } from "../../table.ts";
+import { EMPTY, ownFields } from "../../table.ts";
 import { chromeColors, paletteColor } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
 import { ONE_ROW_A_STEP } from "./definition.ts";
@@ -256,10 +256,12 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       ...kept.map((row) => ROLES.indexOf(roleOf(row))),
       ...(added ? [ROLES.indexOf("total")] : []),
     ]);
+    // The drawing's own columns: each step's role, and its words; over the steps, the values written.
+    const own = ownFields(result);
     const columns: Record<string, ColumnInput> = {
       [x.name]: encodedCategory(stepCodes, steps),
       [y.name]: values,
-      [ROLE]: encodedCategory(roles, [...ROLES]),
+      [own("role")]: encodedCategory(roles, [...ROLES]),
     };
     const filled = added
       ? Uint8Array.from({ length: stepCodes.length }, (_, row) =>
@@ -302,7 +304,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         ? say("{step} · total {total}", { step: stepText(amount), total: write(after) })
         : say("total {total}", { total: write(after) }),
     );
-    columns[STEP_TEXT] = category(read);
+    columns[own("step text")] = category(read);
     const rows = tableOf(columns, source, kept);
     // A closing balance the steps before it do not add up to is drawn as
     // given, and both are said; one that no step comes before is only a balance.
@@ -344,14 +346,14 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         text(
           table({
             [x.name]: encodedCategory(stepCodes, steps),
-            [VALUE_AT]: Float64Array.from(bodies, (body) => Number(topOf(body))),
-            [VALUE_TEXT]: category(texts),
+            [own("value at")]: Float64Array.from(bodies, (body) => Number(topOf(body))),
+            [own("value text")]: category(texts),
           }),
           {
             id: "values",
             x: x.name,
-            y: { field: VALUE_AT, offset: -10 },
-            label: { field: VALUE_TEXT, overlap: "hide" },
+            y: { field: own("value at"), offset: -10 },
+            label: { field: own("value text"), overlap: "hide" },
             pick: false,
             inspect: false,
             description: false,
@@ -426,9 +428,9 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
           id: "waterfall",
           x: x.name,
           y: y.name,
-          measure: ROLE,
+          measure: own("role"),
           connectors: settings.connectors,
-          tooltip: { content: [{ field: STEP_TEXT }] },
+          tooltip: { content: [{ field: own("step text") }] },
           label: labelOf(fields, y),
           ...colors,
         }),
@@ -461,16 +463,6 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
 
 /** The most steps whose names all stand along the axis. */
 const NAMED_STEPS = 60;
-
-/** The field of each step's role in the table Herceg is handed: no column of the result is named so. */
-const ROLE = "role";
-
-/** The field of each step's words as the tooltip reads it: no column of the result is named so. */
-const STEP_TEXT = "step text";
-
-/** The fields of the values written over the steps: where each stands, and its words. */
-const VALUE_AT = "value at";
-const VALUE_TEXT = "value text";
 
 /** Where a step's body reaches: the higher of the balances before and after it. */
 const topOf = ({ before, after }: { before: string; after: string }): string =>

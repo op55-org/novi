@@ -36,7 +36,7 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
-import { EMPTY, type HercegTable, MARK } from "../../table.ts";
+import { EMPTY, type HercegTable, MARK, ownFields } from "../../table.ts";
 import { wordsOf } from "../../words.ts";
 
 export interface NetworkSettings extends CommonSettings {
@@ -159,7 +159,8 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
       issues,
     );
     const { things, ...found } = linksOf(input, { source, target, value }, kept, issues);
-    const width = value?.name ?? ROWS;
+    const own = ownFields(result);
+    const width = value?.name ?? own("rows");
     const links = keptRows(found.table, kept, [
       ...new Set([source.name, target.name, found.from, found.to, width]),
     ]);
@@ -178,16 +179,16 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
         : write(total);
     const nodes = table(
       recordByName<ColumnInput>([
-        [NODE, category(things.map(({ key }) => key))],
+        [own("node"), category(things.map(({ key }) => key))],
         [
-          SIZE,
+          own("size"),
           // Past every double, as large as a thing can be.
           exactColumn(
             things.map(({ total }) => total),
             things.length,
           ).values.map((size) => (Number.isNaN(size) ? Number.MAX_VALUE : size)),
         ],
-        [AMOUNT_TEXT, category(things.map(amountOf))],
+        [own("amount text"), category(things.map(amountOf))],
       ]),
     );
     // A thing is written as the grouping that names it writes its values: "Yes" for true.
@@ -197,9 +198,9 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
     }));
     const fields: FieldRule[] = [
       ...input.fields,
-      { match: ROWS, label: say("Rows"), format: { maximumFractionDigits: 0 } },
+      { match: own("rows"), label: say("Rows"), format: { maximumFractionDigits: 0 } },
       // A thing has one name at either end of a link: where they differ, Herceg writes none.
-      { match: NODE, mappings: names },
+      { match: own("node"), mappings: names },
       { match: found.from, label: labelOf(input.fields, source), mappings: names },
       { match: found.to, label: labelOf(input.fields, target), mappings: names },
     ];
@@ -235,9 +236,9 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
           labels: settings.labels && { max: MOST_THINGS },
           layout: LAYOUTS[settings.layout],
           nodes,
-          node: NODE,
-          ...(settings.sized ? { size: SIZE } : {}),
-          nodeTooltip: { content: [{ series: true }, ": ", { field: AMOUNT_TEXT }] },
+          node: own("node"),
+          ...(settings.sized ? { size: own("size") } : {}),
+          nodeTooltip: { content: [{ series: true }, ": ", { field: own("amount text") }] },
         }),
       ],
       ...(context.mode === "interactive" && !isSmall(context) ? { interaction: MOVABLE_VIEW } : {}),
@@ -280,14 +281,6 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
     };
   },
 };
-
-/** The fields of the links' and things' tables beside the result's: no column is named so. */
-const ROWS = `${MARK}rows`;
-const FROM = `${MARK}from`;
-const TO = `${MARK}to`;
-const SIZE = `${MARK}size`;
-const NODE = `${MARK}node`;
-const AMOUNT_TEXT = `${MARK}amount text`;
 
 interface Ends {
   source: VizColumn;
@@ -429,6 +422,7 @@ function linksOf(
     if (pair !== undefined) thing.pairs.add(pair);
     else thing.alone.push(row);
   }
+  const own = ownFields(input.result);
   const plain = [
     [source.name, from.column],
     [target.name, to.column],
@@ -439,19 +433,19 @@ function linksOf(
         ...plain,
         ...(typed
           ? ([
-              [FROM, from.typed],
-              [TO, to.typed],
+              [own("from"), from.typed],
+              [own("to"), to.typed],
             ] as const)
           : []),
         [
-          value?.name ?? ROWS,
+          value?.name ?? own("rows"),
           each ? Float64Array.from(each) : new Float64Array(kept.length).fill(1),
         ],
       ]),
       input.table,
     ),
-    from: typed ? FROM : source.name,
-    to: typed ? TO : target.name,
+    from: typed ? own("from") : source.name,
+    to: typed ? own("to") : target.name,
     things: [...things.values()].map(({ pairs: own, alone, ...thing }) => {
       const links = [...own].flatMap((pair) => pairs.get(pair) ?? []);
       const rows = links.length > 0 ? links.flatMap((link) => link.rows) : alone;

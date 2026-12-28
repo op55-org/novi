@@ -17,7 +17,7 @@ import {
 } from "../exact.ts";
 import { formatOf, mappingsOf, valueWriter } from "../fields.ts";
 import { columnsOf, type IssueList, originalRow } from "../issues.ts";
-import type { HercegTable } from "../table.ts";
+import { type HercegTable, ownFields } from "../table.ts";
 import { wordsOf } from "../words.ts";
 import { valueNames } from "./common.ts";
 import { shareText } from "./single.ts";
@@ -184,7 +184,7 @@ export function summedRows(
     ? [...fields, { match: measure.name, mappings: [...own, ...mappings] }]
     : fields;
   const members = parts.map((part) => part.rows.map((row) => originalRow(source, row)));
-  const reading = "\ue000reading";
+  const reading = ownFields(input.result)("reading");
   if (options?.shares) {
     const order =
       options.shares === "largest"

@@ -40,7 +40,7 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
-import { EMPTY, type HercegTable, keyText, MARK } from "../../table.ts";
+import { EMPTY, type HercegTable, keyText, ownFields } from "../../table.ts";
 import { chromeColors, paletteColor } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
 import { endsOf, inOrder, JUST_TWO, ONE_ROW_A_NAME, pairOf } from "./definition.ts";
@@ -256,6 +256,9 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
         ? betweenNumbers(input, issues, name, named)
         : betweenValues(input, issues, name, named);
     const { from, to, measure } = compared;
+    // The drawing's own columns: where an arrow is drawn to (`seenEnds`), the
+    // line it stands on, which way it points, and how far it goes, written.
+    const own = ownFields(result);
     const moves = inPlaces(compared.moves, named.table, name, settings.sort);
 
     const fields = withSeriesTitles(named.fields, name.name, named.titles);
@@ -287,10 +290,10 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
       {
         [from]: starts,
         [to]: ends,
-        ...(lengthened ? { [SEEN]: seen } : {}),
-        [LINE]: category(drawn.map((move) => move.key)),
-        [DIRECTION]: category(drawn.map((move) => move.direction)),
-        [CHANGE]: category(
+        ...(lengthened ? { [own("seen")]: seen } : {}),
+        [own("line")]: category(drawn.map((move) => move.key)),
+        [own("direction")]: category(drawn.map((move) => move.direction)),
+        [own("change")]: category(
           drawn.map(({ change, direction }) =>
             direction === "rise" ? `+${written(change)}` : written(change),
           ),
@@ -325,16 +328,16 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
         ...fields,
         ...compared.fields,
         {
-          match: DIRECTION,
+          match: own("direction"),
           mappings: [
             { value: "rise", text: say("Increase") },
             { value: "fall", text: say("Decrease") },
             { value: "same", text: say("No change") },
           ],
         } satisfies FieldRule,
-        { match: CHANGE, label: say("Change") },
+        { match: own("change"), label: say("Change") },
         {
-          match: LINE,
+          match: own("line"),
           label: labelOf(input.fields, name),
           mappings: drawn.map(({ key }, line) => ({ value: key, text: lines[line] ?? "" })),
         } satisfies FieldRule,
@@ -365,9 +368,9 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
       marks: [
         segment(rows, {
           id: "arrows",
-          x: [from, lengthened ? SEEN : to],
-          y: LINE,
-          series: DIRECTION,
+          x: [from, lengthened ? own("seen") : to],
+          y: own("line"),
+          series: own("direction"),
           // A tooltip is shown over the arrow itself alone, so a thin one could not be pointed at.
           width: head / 2,
           // The dot stands where an arrow starts, and alone where a number stayed.
@@ -377,7 +380,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
           },
           tooltip: {
             content: [{ field: name.name }],
-            fields: [from, to, CHANGE],
+            fields: [from, to, own("change")],
           },
         }),
       ],
@@ -402,18 +405,6 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
     };
   },
 };
-
-/**
- * The fields of the drawing's own: the two ends where they are one column's
- * values, where an arrow is drawn to (`seenEnds`), the line it stands on,
- * which way it points, and how far it goes, written.
- */
-const FROM = `${MARK}from`;
-const TO = `${MARK}to`;
-const SEEN = `${MARK}seen`;
-const LINE = `${MARK}line`;
-const DIRECTION = `${MARK}direction`;
-const CHANGE = `${MARK}change`;
 
 /** Why no arrow can be drawn where the grouping compared by holds one value. */
 const ONE_SIDE =
@@ -689,21 +680,23 @@ function betweenValues(input: Input, issues: IssueList, name: VizColumn, named: 
   issues.add("unpaired", split.name, alone);
 
   const [first, last] = [nameOf(before), nameOf(after)];
-  const own = fields.filter((rule) => rule.match === value.name);
+  const rules = fields.filter((rule) => rule.match === value.name);
+  const own = ownFields(result);
+  const [from, to] = [own("from"), own("to")];
   const at = (end: 0 | 1) => (all: readonly Move[]) =>
     Float64Array.from(all, ({ rows }) => amounts[rows[end] ?? -1] ?? Number.NaN);
   const measured = labelOf(fields, value);
   return {
     moves,
-    from: FROM,
-    to: TO,
+    from,
+    to,
     places: (all) => ({ starts: at(0)(all), ends: at(1)(all) }),
     columns: [name.name],
     fields: [
-      ...own.map((rule) => ({ ...rule, match: FROM })),
-      { match: FROM, label: first },
-      ...own.map((rule) => ({ ...rule, match: TO })),
-      { match: TO, label: last },
+      ...rules.map((rule) => ({ ...rule, match: from })),
+      { match: from, label: first },
+      ...rules.map((rule) => ({ ...rule, match: to })),
+      { match: to, label: last },
     ],
     measure: value,
     measures: [value],

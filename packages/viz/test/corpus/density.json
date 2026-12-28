@@ -1503,7 +1503,7 @@
               },
               {
                 "mark": {
-                  "color": "value",
+                  "color": "value",
                   "id": "contours",
                   "inspect": false,
                   "label": "Count, smoothed",
@@ -1511,21 +1511,21 @@
                   "thresholds": [50, 100, 150, 200, 250, 300, 350, 400],
                   "type": "contour",
                   "variant": "bands",
-                  "x": "x",
-                  "y": "y"
+                  "x": "x",
+                  "y": "y"
                 },
                 "table": {
                   "rows": 1617,
                   "fields": {
-                    "value": {
+                    "value": {
                       "kind": "number",
                       "values": "fbf949d5e6a737409650d276a41a67ae44a85cd8fcbbbd19488567e277fe815c"
                     },
-                    "x": {
+                    "x": {
                       "kind": "number",
                       "values": "f8db83bb19c80c6fa0af040816a5fb8db7577be75e8702e08e02685f9bbe7708"
                     },
-                    "y": {
+                    "y": {
                       "kind": "number",
                       "values": "11edd1641b945bc563981e50ed086dacab909ee4d0ad0e0842095ec8a460b71d"
                     }

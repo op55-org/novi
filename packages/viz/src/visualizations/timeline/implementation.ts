@@ -42,7 +42,7 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { type ResultStats, statsOf } from "../../stats.ts";
-import { EMPTY, MARK } from "../../table.ts";
+import { EMPTY, ownFields } from "../../table.ts";
 import { chromeColors, paletteColor } from "../../theme.ts";
 import { endsOf, isLane } from "./definition.ts";
 import { type Bar, placeBars } from "./lanes.ts";
@@ -242,6 +242,8 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
     );
     const lineOf = (at: { lane: number; line: number }) => `${at.lane}:${at.line}`;
     const until = untilOf(drawn, scale, lineOf);
+    // The drawing's own columns: the line a bar stands on, and the last time known of it.
+    const own = ownFields(result);
     const rows = rowsOf(
       source,
       drawn.map(({ bar }) => bar.row),
@@ -256,8 +258,8 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
         ]),
       ],
       {
-        [LINE]: category(drawn.map(({ bar, line }) => lineOf({ lane: bar.lane, line }))),
-        [LAST]: time(Float64Array.from(drawn, ({ bar }) => bar.last)),
+        [own("line")]: category(drawn.map(({ bar, line }) => lineOf({ lane: bar.lane, line }))),
+        [own("last")]: time(Float64Array.from(drawn, ({ bar }) => bar.last)),
       },
     );
     // Each lane's name stands at the middle of its lines, where it is clear
@@ -282,11 +284,11 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
     fields = [
       ...fields,
       {
-        match: LINE,
+        match: own("line"),
         label: labelOf(input.fields, lane),
         mappings: lines.map(({ key, text }) => ({ value: key, text })),
       } satisfies FieldRule,
-      { match: LAST, label: labelOf(fields, end) },
+      { match: own("last"), label: labelOf(fields, end) },
     ];
     const thickness = Math.max(
       LEAST_LENGTH,
@@ -340,8 +342,8 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
     // is drawn to be seen, and a head, are nobody's times.
     const bars = custom(rows, {
       id: "bars",
-      x: [start.name, LAST],
-      y: LINE,
+      x: [start.name, own("last")],
+      y: own("line"),
       ...(color ? { series: color.name } : {}),
       // The bar's name, then its times as the result holds them.
       tooltip: {
@@ -438,10 +440,6 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
     };
   },
 };
-
-/** The fields of the drawing's own: the line a bar stands on, the last time known of it, and its name. */
-const LINE = `${MARK}line`;
-const LAST = `${MARK}last`;
 
 /** The most values that color the bars unless a person asks. */
 const MOST_COLORS = 8;

@@ -126,7 +126,10 @@ export function regionFaults(
     // Where each country with an outline stands: the ground in the same view, titled.
     const data = options.marks.filter((mark) => specOf(mark)?.id !== "countries");
     const ground = shapesOf(
-      renderToSVG({ ...options, marks: [outlines("light"), ...data] }, { tooltip: "title" }),
+      renderToSVG(
+        { ...options, marks: [outlines("light", (name) => name), ...data] },
+        { tooltip: "title" },
+      ),
     );
     const standing = new Map(
       ground.titled.flatMap(({ title, d }) =>

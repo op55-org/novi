@@ -658,8 +658,8 @@ describe("contours", () => {
   function surface(drawing: ChartDrawing) {
     const mark = drawing.options.marks.map(handed).find((one) => one?.spec.id === "contours");
     if (mark === undefined) throw new Error("no contours");
-    const read = (field: string) => mark.table.numbers(field);
-    return { x: read("x"), y: read("y"), value: read("value"), spec: mark.spec };
+    const read = (channel: string) => mark.table.numbers(String(mark.spec[channel]));
+    return { x: read("x"), y: read("y"), value: read("color"), spec: mark.spec };
   }
 
   it("are of each cell's rows spread by a normal curve a cell wide, folded back at the edges", async () => {

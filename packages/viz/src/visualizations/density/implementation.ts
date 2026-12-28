@@ -55,7 +55,7 @@ import {
 } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
 import { isAdditiveMeasure } from "../../suitability.ts";
-import { MARK } from "../../table.ts";
+import { ownFields } from "../../table.ts";
 import { wordsOf } from "../../words.ts";
 import { AXIS, axesOf, MOST_ACROSS, MOST_UP } from "./axes.ts";
 import {
@@ -368,12 +368,6 @@ const amountLabel = (input: BuildInput<DensitySettings>, value: VizColumn | unde
   value === undefined ? wordsOf(input.context)("Rows") : labelOf(input.fields, value);
 
 // The fields of the cells' table beside the result's: no column is named so.
-const X_END = `${MARK}x end`;
-const Y_END = `${MARK}y end`;
-const ROWS = `${MARK}rows`;
-const X_TEXT = `${MARK}x text`;
-const Y_TEXT = `${MARK}y text`;
-const AMOUNT_TEXT = `${MARK}amount text`;
 
 /** Two edges in a column's format; as they are where its places write both alike. */
 function written({ from, to }: Span, write: (digits: string) => string): [string, string] {
@@ -559,17 +553,18 @@ function squares(
   const across = cells.map((cell) => cell.x);
   const up = cells.map((cell) => cell.y);
   const label = amountLabel(input, value);
-  const color = value?.name ?? ROWS;
+  const own = ownFields(input.result);
+  const color = value?.name ?? own("rows");
   const data = table(
     recordByName<ColumnInput>([
       [x.name, Float64Array.from(across, ({ low }) => low)],
-      [X_END, Float64Array.from(across, ({ high }) => high)],
+      [own("x end"), Float64Array.from(across, ({ high }) => high)],
       [y.name, Float64Array.from(up, ({ low }) => low)],
-      [Y_END, Float64Array.from(up, ({ high }) => high)],
+      [own("y end"), Float64Array.from(up, ({ high }) => high)],
       [color, amounts],
-      [X_TEXT, extents(x, cuts.x, across)],
-      [Y_TEXT, extents(y, cuts.y, up)],
-      [AMOUNT_TEXT, category(texts.map((text) => `${label}: ${text}`))],
+      [own("x text"), extents(x, cuts.x, across)],
+      [own("y text"), extents(y, cuts.y, up)],
+      [own("amount text"), category(texts.map((text) => `${label}: ${text}`))],
     ]),
     { origin: input.table },
   );
@@ -580,14 +575,14 @@ function squares(
     heatmap(data, {
       id: "cells",
       x1: x.name,
-      x2: X_END,
+      x2: own("x end"),
       y1: y.name,
-      y2: Y_END,
+      y2: own("y end"),
       color,
       label,
       tooltip: {
-        heading: [{ field: X_TEXT }],
-        content: [{ field: Y_TEXT }, "\n", { field: AMOUNT_TEXT }],
+        heading: [{ field: own("x text") }],
+        content: [{ field: own("y text") }, "\n", { field: own("amount text") }],
       },
       ...(contours
         ? // Every cell at the ramp's low end, in the theme's light or dark.
@@ -603,33 +598,40 @@ function squares(
     const levels = levelsOf(surface.most, settings.colorScale);
     const [lowest = 0] = levels;
     marks.push(
-      contour(table({ x: surface.x, y: surface.y, value: surface.value }), {
-        id: "contours",
-        x: "x",
-        y: "y",
-        color: "value",
-        variant: "bands",
-        thresholds: levels,
-        // By logarithms, from half the lowest level: the surface itself
-        // comes as near nothing as it likes, which would leave every level
-        // at the ramp's far end.
-        ...(log
-          ? {
-              colorType: "log" as const,
-              colorDomain: [lowest / 2, levels.at(-1) ?? 1] as const,
-            }
-          : {}),
-        label: smoothedLabel(input, value),
-        pick: false,
-        inspect: false,
-      }),
+      contour(
+        table({
+          [own("x")]: surface.x,
+          [own("y")]: surface.y,
+          [own("value")]: surface.value,
+        }),
+        {
+          id: "contours",
+          x: own("x"),
+          y: own("y"),
+          color: own("value"),
+          variant: "bands",
+          thresholds: levels,
+          // By logarithms, from half the lowest level: the surface itself
+          // comes as near nothing as it likes, which would leave every level
+          // at the ramp's far end.
+          ...(log
+            ? {
+                colorType: "log" as const,
+                colorDomain: [lowest / 2, levels.at(-1) ?? 1] as const,
+              }
+            : {}),
+          label: smoothedLabel(input, value),
+          pick: false,
+          inspect: false,
+        },
+      ),
     );
   }
   return {
     marks,
     rules: [
-      ...edgeRules(input, x, X_END, across),
-      ...edgeRules(input, y, Y_END, up),
+      ...edgeRules(input, x, own("x end"), across),
+      ...edgeRules(input, y, own("y end"), up),
       // The scale's ends and the description write an amount no double holds by its digits.
       ...(value === undefined ? [] : digitRules(value, sums)),
     ],

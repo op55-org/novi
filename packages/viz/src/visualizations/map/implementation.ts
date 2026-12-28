@@ -45,6 +45,7 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
+import { ownFields } from "../../table.ts";
 import { paletteColor } from "../../theme.ts";
 
 /**
@@ -244,7 +245,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       tiles && lon && lon.max - lon.min > 270
         ? extent(longitudes.map((x) => (x < 0 ? x + 360 : x)))
         : lon;
-    const ground = () => outlines(context.theme);
+    const ground = () => outlines(context.theme, ownFields(result));
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields,

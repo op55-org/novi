@@ -1,10 +1,14 @@
 import {
   type ChartConfig,
+  type ColumnInput,
+  encodedCategory,
   type FeatureCollection,
   fromGeoJSON,
+  geometry,
   geoshape,
   type Schema,
   type Table,
+  table,
 } from "herceg";
 import world from "../maps/world.json" with { type: "json" };
 import { type Appearance, chromeColors } from "../theme.ts";
@@ -17,22 +21,39 @@ import { type Appearance, chromeColors } from "../theme.ts";
 /** The countries' outlines, each with its `name`. */
 export const WORLD = world as FeatureCollection;
 
-let countries: Table<Schema> | undefined;
+const worlds = new Map<string, Table<Schema>>();
 
-/** The world's countries, read once: each one's `name` and its shape, `geometry`. */
-export function worldTable(): Table<Schema> {
-  countries ??= fromGeoJSON(WORLD);
-  return countries;
+/** The world's countries, each one's name and its shape, under `own` names; read once for each. */
+function worldTable(own: (name: string) => string): Table<Schema> {
+  const [name, shape] = [own("name"), own("geometry")];
+  let world = worlds.get(name);
+  if (world === undefined) {
+    const read = fromGeoJSON(WORLD);
+    const [names, shapes] = [read.categories("name"), read.geometries("geometry")];
+    const columns: Record<string, ColumnInput> = {
+      [name]: encodedCategory(Int32Array.from(names.codes), [...names.dictionary]),
+      [shape]: geometry(shapes.set, Int32Array.from(shapes.codes)),
+    };
+    world = table(columns);
+    worlds.set(name, world);
+  }
+  return world;
 }
 
 /**
  * The countries as the ground of a map: a mark that stands for no row of the
- * result. The pointer names the country under it unless `inspect` is false.
+ * result, whose fields have names of `ownFields`. The pointer names the
+ * country under it unless `inspect` is false.
  */
-export const outlines = (theme: Appearance, { inspect = true }: { inspect?: boolean } = {}) =>
-  geoshape(worldTable(), {
+export const outlines = (
+  theme: Appearance,
+  own: (name: string) => string,
+  { inspect = true }: { inspect?: boolean } = {},
+) =>
+  geoshape(worldTable(own), {
     id: "countries",
-    labelField: "name",
+    geometry: own("geometry"),
+    labelField: own("name"),
     stroke: chromeColors(theme).card,
     strokeWidth: 0.6,
     // Drawn for looks, under what the map is of.

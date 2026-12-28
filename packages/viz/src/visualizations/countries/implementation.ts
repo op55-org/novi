@@ -23,7 +23,7 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
-import { isEmptyKey, keyText, MARK } from "../../table.ts";
+import { isEmptyKey, keyText, ownFields } from "../../table.ts";
 import { chromeColors } from "../../theme.ts";
 import { placeOf, shapesOf } from "./shapes.ts";
 
@@ -137,6 +137,8 @@ export const implementation: VisualizationImplementation<CountriesSettings> = {
       country.name,
       [...drawn].reduce((sum, [own, rows]) => sum + (placed.has(own) ? 0 : rows.length), 0),
     );
+    const fieldOf = ownFields(result);
+    const shape = fieldOf("shape");
     const shapes = (countries: readonly Country[]) => {
       const { codes, set } = fromGeoJSON({
         type: "FeatureCollection",
@@ -146,7 +148,7 @@ export const implementation: VisualizationImplementation<CountriesSettings> = {
           properties: null,
         })),
       }).geometries("geometry");
-      return { [SHAPE]: geometry(set, Int32Array.from(codes)) };
+      return { [shape]: geometry(set, Int32Array.from(codes)) };
     };
     // In the result's order, the dots after the outlines, so none is covered.
     const ordered = [...drawn]
@@ -191,10 +193,10 @@ export const implementation: VisualizationImplementation<CountriesSettings> = {
         result.rowCount,
       ),
       marks: [
-        outlines(context.theme, { inspect: false }),
+        outlines(context.theme, fieldOf, { inspect: false }),
         geoshape(data, {
           id: "regions",
-          geometry: SHAPE,
+          geometry: shape,
           labelField: country.name,
           color: color.name,
           ...(settings.colorScale === "log" ? { colorType: "log" as const } : {}),
@@ -222,9 +224,6 @@ export const implementation: VisualizationImplementation<CountriesSettings> = {
     };
   },
 };
-
-/** The field holding each country's shape. */
-const SHAPE = `${MARK}shape`;
 
 type View = NonNullable<ChartConfig["projection"]>;
 

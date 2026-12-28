@@ -98,8 +98,9 @@
               {
                 "mark": {
                   "description": false,
+                  "geometry": "geometry",
                   "id": "countries",
-                  "labelField": "name",
+                  "labelField": "name",
                   "stroke": "#ffffff",
                   "strokeWidth": 0.6,
                   "type": "geoshape"
@@ -107,11 +108,11 @@
                 "table": {
                   "rows": 176,
                   "fields": {
-                    "geometry": {
+                    "geometry": {
                       "kind": "geometry",
                       "values": "5b9a7d2fd9e4915888e092a354e7b06222745d078d2eb415374508fe3a31243f"
                     },
-                    "name": {
+                    "name": {
                       "kind": "category",
                       "values": "4370e7139eefa9f62ef38ed94bdcb758d832a4f5c59d7828c4a7c921c29e6410"
                     }
@@ -309,8 +310,9 @@
               {
                 "mark": {
                   "description": false,
+                  "geometry": "geometry",
                   "id": "countries",
-                  "labelField": "name",
+                  "labelField": "name",
                   "stroke": "#ffffff",
                   "strokeWidth": 0.6,
                   "type": "geoshape"
@@ -318,11 +320,11 @@
                 "table": {
                   "rows": 176,
                   "fields": {
-                    "geometry": {
+                    "geometry": {
                       "kind": "geometry",
                       "values": "5b9a7d2fd9e4915888e092a354e7b06222745d078d2eb415374508fe3a31243f"
                     },
-                    "name": {
+                    "name": {
                       "kind": "category",
                       "values": "4370e7139eefa9f62ef38ed94bdcb758d832a4f5c59d7828c4a7c921c29e6410"
                     }
@@ -520,8 +522,9 @@
               {
                 "mark": {
                   "description": false,
+                  "geometry": "geometry",
                   "id": "countries",
-                  "labelField": "name",
+                  "labelField": "name",
                   "stroke": "#ffffff",
                   "strokeWidth": 0.6,
                   "type": "geoshape"
@@ -529,11 +532,11 @@
                 "table": {
                   "rows": 176,
                   "fields": {
-                    "geometry": {
+                    "geometry": {
                       "kind": "geometry",
                       "values": "5b9a7d2fd9e4915888e092a354e7b06222745d078d2eb415374508fe3a31243f"
                     },
-                    "name": {
+                    "name": {
                       "kind": "category",
                       "values": "4370e7139eefa9f62ef38ed94bdcb758d832a4f5c59d7828c4a7c921c29e6410"
                     }
@@ -731,8 +734,9 @@
               {
                 "mark": {
                   "description": false,
+                  "geometry": "geometry",
                   "id": "countries",
-                  "labelField": "name",
+                  "labelField": "name",
                   "stroke": "#ffffff",
                   "strokeWidth": 0.6,
                   "type": "geoshape"
@@ -740,11 +744,11 @@
                 "table": {
                   "rows": 176,
                   "fields": {
-                    "geometry": {
+                    "geometry": {
                       "kind": "geometry",
                       "values": "5b9a7d2fd9e4915888e092a354e7b06222745d078d2eb415374508fe3a31243f"
                     },
-                    "name": {
+                    "name": {
                       "kind": "category",
                       "values": "4370e7139eefa9f62ef38ed94bdcb758d832a4f5c59d7828c4a7c921c29e6410"
                     }
@@ -942,8 +946,9 @@
               {
                 "mark": {
                   "description": false,
+                  "geometry": "geometry",
                   "id": "countries",
-                  "labelField": "name",
+                  "labelField": "name",
                   "stroke": "#ffffff",
                   "strokeWidth": 0.6,
                   "type": "geoshape"
@@ -951,11 +956,11 @@
                 "table": {
                   "rows": 176,
                   "fields": {
-                    "geometry": {
+                    "geometry": {
                       "kind": "geometry",
                       "values": "5b9a7d2fd9e4915888e092a354e7b06222745d078d2eb415374508fe3a31243f"
                     },
-                    "name": {
+                    "name": {
                       "kind": "category",
                       "values": "4370e7139eefa9f62ef38ed94bdcb758d832a4f5c59d7828c4a7c921c29e6410"
                     }
@@ -1153,8 +1158,9 @@
               {
                 "mark": {
                   "description": false,
+                  "geometry": "geometry",
                   "id": "countries",
-                  "labelField": "name",
+                  "labelField": "name",
                   "stroke": "#ffffff",
                   "strokeWidth": 0.6,
                   "type": "geoshape"
@@ -1162,11 +1168,11 @@
                 "table": {
                   "rows": 176,
                   "fields": {
-                    "geometry": {
+                    "geometry": {
                       "kind": "geometry",
                       "values": "5b9a7d2fd9e4915888e092a354e7b06222745d078d2eb415374508fe3a31243f"
                     },
-                    "name": {
+                    "name": {
                       "kind": "category",
                       "values": "4370e7139eefa9f62ef38ed94bdcb758d832a4f5c59d7828c4a7c921c29e6410"
                     }
@@ -1364,8 +1370,9 @@
               {
                 "mark": {
                   "description": false,
+                  "geometry": "geometry",
                   "id": "countries",
-                  "labelField": "name",
+                  "labelField": "name",
                   "stroke": "#ffffff",
                   "strokeWidth": 0.6,
                   "type": "geoshape"
@@ -1373,11 +1380,11 @@
                 "table": {
                   "rows": 176,
                   "fields": {
-                    "geometry": {
+                    "geometry": {
                       "kind": "geometry",
                       "values": "5b9a7d2fd9e4915888e092a354e7b06222745d078d2eb415374508fe3a31243f"
                     },
-                    "name": {
+                    "name": {
                       "kind": "category",
                       "values": "4370e7139eefa9f62ef38ed94bdcb758d832a4f5c59d7828c4a7c921c29e6410"
                     }

@@ -17,6 +17,7 @@ import {
   seriesColors,
 } from "../src/index.ts";
 import { decoded } from "./drawn.ts";
+import { handed } from "./handed.ts";
 import { draw, itemClick, registry, render, staticContext } from "./helpers.ts";
 import { reported } from "./omissions.ts";
 import { asSegments } from "./spans.ts";
@@ -101,6 +102,35 @@ describe("a column with a name every object answers to", () => {
           const plain = "q".repeat(name.length);
           const got = drawnAs(name).map((text) => text.replaceAll(name, plain));
           expect(got, `${name} for column ${index + 1}`).toEqual(drawnAs(plain));
+        }
+      }
+    });
+  }
+});
+
+describe("a column with the name of one a drawing adds to its table", () => {
+  for (const definition of registry.list()) {
+    it(`${definition.id} is drawn as it is under any other name`, async () => {
+      const implementation = await registry.load(definition.id);
+      const example = await definition.example?.();
+      if (example === undefined) throw new Error("It brings no example.");
+      const drawnAs = (index: number, name: string) => {
+        const { result, settings } = withColumn(example, index, name);
+        return drawWith(implementation, definition.id, result, settings, staticContext());
+      };
+      for (const index of example.result.columns.keys()) {
+        const plain = drawnAs(index, "plain");
+        if (plain.drawing.kind !== "chart") return;
+        const { result } = withColumn(example, index, "plain");
+        const held = new Set(result.columns.map((column) => column.name));
+        const added = plain.drawing.options.marks
+          .flatMap((mark) => handed(mark)?.table.fields() ?? [])
+          .filter((name) => !held.has(name));
+        const wanted = shown(render(plain.drawing, result));
+        for (const name of new Set(added)) {
+          const { drawing } = drawnAs(index, name);
+          const got = shown(render(drawing, withColumn(example, index, name).result));
+          expect(got, `${JSON.stringify(name)} for column ${index + 1}`).toBe(wanted);
         }
       }
     });
