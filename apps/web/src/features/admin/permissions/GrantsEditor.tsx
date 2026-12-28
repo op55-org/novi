@@ -6,6 +6,13 @@ import { tRich } from "../../../i18n/rich.tsx";
 import { LoadMore, matches, useShownPart, useToast } from "../../../ui/index.ts";
 import { SearchField } from "../people/PeoplePage.tsx";
 import { DraftBar } from "./DraftBar.tsx";
+import {
+  GoToContext,
+  type GoToGrant,
+  grantTarget,
+  type WantedGrant,
+  whenDrawn,
+} from "./effects.tsx";
 import type { GrantDraft } from "./useGrantDraft.ts";
 
 /** A group's name; one removed since is said to be so. */
@@ -40,7 +47,8 @@ export function GrantsEditor<G>({
   said: string;
   /** The choice of what the grants are on, before the search. */
   source?: ReactNode;
-  children: (group: GroupSummary) => ReactNode;
+  /** One group; `wanted` is a grant to draw, given to its own group until it is drawn. */
+  children: (group: GroupSummary, wanted: WantedGrant | null) => ReactNode;
 }) {
   const toast = useToast();
   const leaving = useLeaveSignal();
@@ -50,10 +58,27 @@ export function GrantsEditor<G>({
     () => (search.trim() === "" ? others : others.filter((group) => matches(group.name, search))),
     [others, search],
   );
-  const part = useShownPart(found);
+  const part = useShownPart(found, search);
+  const [wanted, setWanted] = useState<WantedGrant | null>(null);
+  const goTo: GoToGrant = (grant, { focus = true } = {}) => {
+    const { groupId } = grant;
+    if (!part.shown.some((group) => group.id === groupId)) {
+      // Its group is hidden by a search, or further down: found by its name.
+      const name = others.find((group) => group.id === groupId)?.name ?? "";
+      const named = others.filter((group) => matches(group.name, name));
+      setSearch(name);
+      part.reach(
+        named.findIndex((group) => group.id === groupId),
+        name,
+      );
+    }
+    const next = { groupId, target: grantTarget(grant) };
+    setWanted(next);
+    whenDrawn(next.target, focus, () => setWanted((now) => (now === next ? null : now)));
+  };
   const searched = others.length > 8;
   return (
-    <>
+    <GoToContext.Provider value={goTo}>
       {source !== undefined || searched ? (
         <div className="perm-toolbar">
           {source}
@@ -63,7 +88,7 @@ export function GrantsEditor<G>({
         </div>
       ) : null}
       <ul className="perm-list" aria-label={label}>
-        {part.shown.map((group) => children(group))}
+        {part.shown.map((group) => children(group, wanted?.groupId === group.id ? wanted : null))}
         {search.trim() === "" || matches(t("Administrators"), search) ? (
           <li className="perm-group">
             <p className="perm-sentence">
@@ -94,6 +119,6 @@ export function GrantsEditor<G>({
         onTakeTheirs={draft.takeTheirs}
         onKeepMine={draft.keepMine}
       />
-    </>
+    </GoToContext.Provider>
   );
 }

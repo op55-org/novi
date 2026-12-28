@@ -158,6 +158,10 @@ export const en: Catalog = {
   "{count} minutes": { one: "{count} minute", other: "{count} minutes" },
   "{count} seconds": { one: "{count} second", other: "{count} seconds" },
   "{count} groups": { one: "{count} group", other: "{count} groups" },
+  "{count} tables and schemas": {
+    one: "{count} table or schema",
+    other: "{count} tables and schemas",
+  },
   "{count} matches": { one: "{count} match", other: "{count} matches" },
   "{count} dashboards": { one: "{count} dashboard", other: "{count} dashboards" },
   "{count} questions": { one: "{count} question", other: "{count} questions" },

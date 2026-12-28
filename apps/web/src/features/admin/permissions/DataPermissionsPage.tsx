@@ -24,7 +24,7 @@ import { type FunctionSupport, functionSupport, tableNames } from "@novi/query";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   apiQuery,
   call,
@@ -43,15 +43,19 @@ import {
   EmptyState,
   ErrorState,
   IconButton,
+  LoadMore,
   listEnd,
+  matches,
   Notice,
+  PART,
   Popover,
   PopoverContent,
   PopoverTrigger,
   Select,
   Skeleton,
+  useShownPart,
 } from "../../../ui/index.ts";
-import { ListSkeleton } from "../people/PeoplePage.tsx";
+import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import {
   dataKey,
   type GrantChange,
@@ -64,7 +68,16 @@ import {
   withScopeLevel,
   withSourceChoice,
 } from "./draft.ts";
-import { changeLine, type EffectContext, effectLine, effectOf, grantTarget } from "./effects.tsx";
+import {
+  changeLine,
+  type EffectContext,
+  effectLine,
+  effectOf,
+  effectWords,
+  GoToContext,
+  grantTarget,
+  type WantedGrant,
+} from "./effects.tsx";
 import { GrantsEditor, groupNames } from "./GrantsEditor.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { RowPolicy } from "./RowPolicy.tsx";
@@ -74,6 +87,7 @@ import { useGrantDraft } from "./useGrantDraft.ts";
 import {
   dataLevelWords,
   grantWords,
+  policyWords,
   scopeChoices,
   sourceChoices,
   sourceChoiceWords,
@@ -206,32 +220,35 @@ function DataGrantsEditor({
           },
     );
   /** A table as the page names it: with its schema where the source has several. */
-  const name = tableNames([...tableById.values()], { showSchema: initial.schemaCount > 1 });
+  const name = useMemo(
+    () => tableNames([...tableById.values()], { showSchema: initial.schemaCount > 1 }),
+    [tableById, initial.schemaCount],
+  );
   const tableWords = (table: TableSummary) => name(table).label;
   const people = useQuery(apiQuery(userRoutes.attributes));
   const attributes = people.data?.names ?? NO_NAMES;
 
-  const groupName = groupNames(initial.groups);
-  const schemaOf = (tableId: string) => tableById.get(tableId)?.schema ?? null;
-  const placeName = (scope: DataScope) => {
-    if (scope.kind === "source") return source.name;
-    if (scope.kind === "schema") return t("the {schema} schema", { schema: scope.schema });
-    const table = tableById.get(scope.tableId);
-    return table ? tableWords(table) : t("a removed table");
-  };
-
   const changes = draft.changes;
-  const held = [...draft.held.values()];
-  const replaced = changes.flatMap((change) => change.before ?? []);
-  const effects: EffectContext = {
-    datasourceId: source.id,
-    grants: new DataGrantIndex(held),
-    tables: new PlacedTables(decidingTables([...held, ...replaced], source.id, places)),
-    overlaps: initial.overlaps,
-    schemaOf,
-    groupName,
-    placeName,
-  };
+  // The same until the grants or what names them change: each group's list is kept with it.
+  const effects = useMemo<EffectContext>(() => {
+    const held = [...draft.held.values()];
+    const replaced = changes.flatMap((change) => change.before ?? []);
+    return {
+      datasourceId: source.id,
+      grants: new DataGrantIndex(held),
+      tables: new PlacedTables(decidingTables([...held, ...replaced], source.id, places)),
+      overlaps: initial.overlaps,
+      schemaOf: (tableId) => tableById.get(tableId)?.schema ?? null,
+      groupName: groupNames(initial.groups),
+      placeName: (scope) => {
+        if (scope.kind === "source") return source.name;
+        if (scope.kind === "schema") return t("the {schema} schema", { schema: scope.schema });
+        const table = tableById.get(scope.tableId);
+        return table ? name(table).label : t("a removed table");
+      },
+    };
+  }, [draft.held, changes, source.id, source.name, places, tableById, name, initial]);
+  const { schemaOf, groupName, placeName } = effects;
 
   // Listed by group, and within a group from the source down to its tables.
   const changeWords = [...changes]
@@ -279,15 +296,14 @@ function DataGrantsEditor({
         ) : null
       }
     >
-      {(group) => (
+      {(group, wanted) => (
         <GroupGrants
           key={group.id}
+          wanted={wanted}
           group={group}
           source={source}
           grants={draft.held}
           tableById={tableById}
-          schemaOf={schemaOf}
-          placeName={placeName}
           tableWords={tableWords}
           attributes={attributes}
           effects={effects}
@@ -339,14 +355,14 @@ function describeChange(
 }
 
 interface GroupGrantsProps {
+  /** A grant of the group's to draw, wherever it is in its list. */
+  wanted: WantedGrant | null;
   effects: EffectContext;
   group: GroupSummary;
   source: DatasourceSummary;
   grants: GrantMap<DataGrant>;
   /** The tables the grants name, and those chosen for a new exception. */
   tableById: ReadonlyMap<string, TableSummary>;
-  schemaOf: (tableId: string) => string | null;
-  placeName: (scope: DataScope) => string;
   tableWords: (table: TableSummary) => string;
   attributes: readonly string[];
   /** Keeps a place chosen for a new exception, to name it until the grants read again do. */
@@ -362,13 +378,12 @@ interface GroupGrantsProps {
  * remove.
  */
 function GroupGrants({
+  wanted,
   effects,
   group,
   source,
   grants,
   tableById,
-  schemaOf,
-  placeName,
   tableWords,
   attributes,
   onKnow,
@@ -389,10 +404,32 @@ function GroupGrants({
   const shown = shownChoice(choice, whole);
   const everyone = effects.groupName(EVERYONE_GROUP_ID);
   const line = sqlLine(effects.grants, { group, source, everyone });
-  const exceptions = effects.grants
-    .ofGroup(group.id, source.id)
-    .filter((grant) => grant.scope.kind !== "source")
-    .sort((a, b) => scopeOrder(a.scope, schemaOf).localeCompare(scopeOrder(b.scope, schemaOf)));
+  const exceptions = useMemo(
+    () =>
+      effects.grants
+        .ofGroup(group.id, source.id)
+        .filter((grant) => grant.scope.kind !== "source")
+        .map((grant) => ({ grant, order: scopeOrder(grant.scope, effects.schemaOf) }))
+        .sort((a, b) => a.order.localeCompare(b.order))
+        .map(({ grant }) => grant),
+    [effects, group.id, source.id],
+  );
+  const goTo = useContext(GoToContext);
+
+  const item = useRef<HTMLLIElement>(null);
+  // The place in the list of a row just removed, whose button had the keyboard.
+  const removed = useRef<number | null>(null);
+  useEffect(() => {
+    if (removed.current === null || !item.current) return;
+    const at = removed.current;
+    removed.current = null;
+    const left = item.current.querySelectorAll<HTMLElement>(".perm-exception__head > .ui-button");
+    const next =
+      left[Math.min(at, left.length - 1)] ??
+      item.current.querySelector<HTMLElement>(".perm-differs input") ??
+      item.current.querySelector<HTMLElement>(".perm-group__actions button");
+    next?.focus();
+  }, [exceptions]);
 
   const setChoice = (next: SourceChoice) =>
     onChange(
@@ -405,7 +442,7 @@ function GroupGrants({
     );
 
   return (
-    <li className="perm-group">
+    <li className="perm-group" ref={item}>
       <div
         className="perm-group__head"
         data-grant={grantTarget({ groupId: group.id, scope: { kind: "source" } })}
@@ -437,7 +474,11 @@ function GroupGrants({
             grants={grants}
             tableWords={tableWords}
             onKnow={onKnow}
-            onAdd={onChange}
+            onAdd={(next, scope, said) => {
+              onChange(next, said);
+              // Shown where the list would not draw it; the keyboard stays with the picker's button.
+              goTo({ groupId: group.id, scope }, { focus: false });
+            }}
           />
           <IconButton
             size="compact"
@@ -451,27 +492,167 @@ function GroupGrants({
       </div>
       {line === null ? null : <p className="perm-group__note">{line}</p>}
       {exceptions.length > 0 ? (
-        <ul
-          className="perm-exceptions"
-          aria-label={t("Where {group}'s access differs", { group: group.name })}
-        >
-          {exceptions.map((grant) => (
+        <ExceptionList group={group} exceptions={exceptions} effects={effects} wanted={wanted}>
+          {(grant, index) => (
             <ExceptionRow
               key={dataKey(grant)}
               grant={grant}
               group={group}
               grants={grants}
               effects={effects}
-              place={placeName(grant.scope)}
+              place={effects.placeName(grant.scope)}
               table={grant.scope.kind === "table" ? tableById.get(grant.scope.tableId) : undefined}
               supports={supports}
               attributes={attributes}
               onChange={onChange}
+              onRemove={(next, said) => {
+                removed.current = index;
+                onChange(next, said);
+              }}
             />
-          ))}
-        </ul>
+          )}
+        </ExceptionList>
       ) : null}
     </li>
+  );
+}
+
+/** What an exception's row says, to search it by: its place, and everything with it. */
+function exceptionWords(effects: EffectContext, grant: DataGrant) {
+  const place = effects.placeName(grant.scope);
+  const effect = effectOf(effects, grant, undefined);
+  return {
+    place,
+    all: [
+      dataLevelWords(grant.level),
+      place,
+      effect.kind === "own" ? t("Changes nothing") : "",
+      grant.rowPolicy ? policyWords(grant.rowPolicy) : "",
+      effectWords(effects, effect, grant)?.text ?? "",
+    ].join(" "),
+  };
+}
+
+/** The exceptions a search finds: those whose place it names, then those that say it otherwise. */
+interface Found {
+  search: string;
+  /** The list it was looked for in. */
+  exceptions: readonly DataGrant[];
+  /** The keys of those found, by whether their place is named. */
+  named: ReadonlySet<string>;
+  other: ReadonlySet<string>;
+}
+
+function find(effects: EffectContext, exceptions: readonly DataGrant[], search: string): Found {
+  const named = new Set<string>();
+  const other = new Set<string>();
+  if (search.trim() !== "") {
+    for (const grant of exceptions) {
+      const words = exceptionWords(effects, grant);
+      if (matches(words.place, search)) named.add(dataKey(grant));
+      else if (matches(words.all, search)) other.add(dataKey(grant));
+    }
+  }
+  return { search, exceptions, named, other };
+}
+
+/** The rows of what was found, as the grants are now. */
+function foundRows(found: Found, exceptions: readonly DataGrant[]): readonly DataGrant[] {
+  if (found.search.trim() === "") return exceptions;
+  return [found.named, found.other].flatMap((keys) =>
+    exceptions.filter((grant) => keys.has(dataKey(grant))),
+  );
+}
+
+/**
+ * A group's exceptions, a part at a time: a group may have one on each of
+ * thousands of tables. A list longer than one part has a search over all of
+ * them, by what their rows say. One it found stays while it is changed,
+ * whatever it says then, until something else is searched for. `wanted` is
+ * drawn wherever it is, by a search for its place where it is not drawn.
+ */
+function ExceptionList({
+  group,
+  exceptions,
+  effects,
+  wanted,
+  children,
+}: {
+  group: GroupSummary;
+  exceptions: readonly DataGrant[];
+  effects: EffectContext;
+  wanted: WantedGrant | null;
+  children: (grant: DataGrant, index: number) => ReactNode;
+}) {
+  const [state, setState] = useState<Found>(() => find(effects, exceptions, ""));
+  let found = state;
+  if (state.exceptions !== exceptions) {
+    // The grants changed: a row found by its level or its rows stays, though it may say another now.
+    const now = find(effects, exceptions, state.search);
+    const other = [...state.other, ...now.other].filter((key) => !now.named.has(key));
+    found = { ...now, other: new Set(other) };
+    setState(found);
+  }
+  const rows = useMemo(() => foundRows(found, exceptions), [found, exceptions]);
+  const part = useShownPart(rows, found.search);
+  const [went, setWent] = useState<WantedGrant | null>(null);
+  if (wanted !== went) {
+    setWent(wanted);
+    const at = (list: readonly DataGrant[]) =>
+      list.findIndex((grant) => dataKey(grant) === wanted?.target);
+    const grant = exceptions[at(exceptions)];
+    if (grant && at(part.shown) === -1) {
+      const next = find(effects, exceptions, effects.placeName(grant.scope));
+      setState(next);
+      part.reach(at(foundRows(next, exceptions)), next.search);
+    }
+  }
+  const searched = found.search.trim() !== "";
+  return (
+    <div className="perm-differs">
+      {exceptions.length > PART || found.search !== "" ? (
+        <SearchField
+          value={found.search}
+          onChange={(search) => setState(find(effects, exceptions, search))}
+          label={t("Search {group}'s different access", { group: group.name })}
+          count={
+            searched
+              ? t("{count} matches", { count: rows.length })
+              : t("{count} tables and schemas", { count: rows.length })
+          }
+        />
+      ) : null}
+      {rows.length === 0 ? (
+        <EmptyState
+          title={t("No table or schema matches “{search}”", { search: found.search.trim() })}
+          action={
+            <Button onClick={() => setState(find(effects, exceptions, ""))}>
+              {t("Clear the search")}
+            </Button>
+          }
+          size="compact"
+        />
+      ) : (
+        <ul
+          className="perm-exceptions"
+          aria-label={t("Where {group}'s access differs", { group: group.name })}
+        >
+          {part.shown.map(children)}
+        </ul>
+      )}
+      {exceptions.length > PART ? (
+        <LoadMore
+          hasMore={part.hasMore}
+          onMore={part.more}
+          onlyPressed
+          status={
+            rows.length > PART
+              ? t("Showing {count} of {total}", { count: part.shown.length, total: rows.length })
+              : undefined
+          }
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -498,6 +679,7 @@ function ExceptionRow({
   supports,
   attributes,
   onChange,
+  onRemove,
 }: {
   grant: DataGrant;
   group: GroupSummary;
@@ -508,6 +690,8 @@ function ExceptionRow({
   supports: FunctionSupport | undefined;
   attributes: readonly string[];
   onChange: (next: Map<string, DataGrant>, said: string) => void;
+  /** A change that takes this row away. */
+  onRemove: (next: Map<string, DataGrant>, said: string) => void;
 }) {
   const scope = grant.scope as Exclude<DataScope, { kind: "source" }>;
   // Its fields, for the rows it shows, read as any table's are, once it gives the table.
@@ -554,7 +738,7 @@ function ExceptionRow({
           label={t("Remove {group}'s different access to {place}", { group: group.name, place })}
           icon={<X />}
           onClick={() =>
-            onChange(
+            onRemove(
               withoutScope(grants, group.id, scope),
               t("{group} follows the wider grant on {place}. Not saved yet.", {
                 group: group.name,
@@ -624,7 +808,7 @@ function AddException({
   grants: GrantMap<DataGrant>;
   tableWords: (table: TableSummary) => string;
   onKnow: (place: ChosenPlace) => void;
-  onAdd: (next: Map<string, DataGrant>, said: string) => void;
+  onAdd: (next: Map<string, DataGrant>, scope: DataScope, said: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<ChosenPlace | null>(null);
@@ -734,6 +918,7 @@ function AddException({
             onKnow(place);
             onAdd(
               next,
+              scope,
               t("{group} {level} on {place}. Not saved yet.", {
                 group: group.name,
                 level: dataLevelWords(level),

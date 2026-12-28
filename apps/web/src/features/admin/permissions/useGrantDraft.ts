@@ -1,5 +1,5 @@
 import { type QueryKey, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { keepChangesSince } from "../../../app/drafts.ts";
 import { useLeaveSignal } from "../../../app/saving.tsx";
 import { useLatest } from "../../../ui/refs.ts";
@@ -79,7 +79,7 @@ export function useGrantDraft<G, R extends GrantsRead<G>>({
   };
   const [state, setState] = useState<Held<G>>(() => fromRead(initial));
   const latest = useLatest(state);
-  const changes = changesBetween(state.read, state.held);
+  const changes = useMemo(() => changesBetween(state.read, state.held), [state.read, state.held]);
   if (changes.length === 0 && initial.revision > state.revision) {
     setState(fromRead(initial));
   }

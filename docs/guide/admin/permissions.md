@@ -24,6 +24,12 @@ To make a schema or a table different, choose the plus beside the group's
 sentence, then the **Schema or table** and what the group may do there, and
 **Add**. It is then listed under the sentence.
 
+A group with more than 50 of them shows the first 50, then **Show more**.
+**Search Everyone's different access**, above them (with the name of the
+group), looks through all of them: by table or schema, and by anything else
+a line says, such as "cannot see" or a column its rows are limited by. What
+you changed is saved whether or not it is shown at the moment.
+
 **Changes nothing** beside one means the group's wider access gives the same
 today. Novi keeps it, and it holds its level when the wider access changes.
 Take it away if you do not want that.

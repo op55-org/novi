@@ -1,0 +1,237 @@
+import { attr, call, col, type DataGrant, EVERYONE_GROUP_ID } from "@novi/core";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { openApp } from "../harness.tsx";
+import { FakePeopleNovi } from "./fake.ts";
+import { choose, grantsSent } from "./helpers.ts";
+
+/**
+ * A group with different access to more tables than are drawn at once: its
+ * list is drawn a part at a time, every row of it is reached by a search,
+ * and what is not drawn is kept and saved as what is.
+ */
+
+/** Tables t000 on; Everyone builds on each by a grant of its own, and Support sees the last. */
+function longList(count: number) {
+  const api = new FakePeopleNovi();
+  const support = api.group("Support");
+  const names = Array.from({ length: count }, (_, at) => `t${String(at).padStart(3, "0")}`);
+  const source = api.addSource(
+    "Lake",
+    names.map((name) => [name, "id:integer", "home_country:string"]),
+  );
+  const held = api.dataGrants.get(source.id);
+  if (!held) throw new Error("No grants");
+  const grant = (groupId: string, name: string, level: DataGrant["level"]): DataGrant => ({
+    groupId,
+    datasourceId: source.id,
+    scope: { kind: "table", tableId: api.tableId(source.id, name) },
+    level,
+  });
+  held.grants = names.map((name) => grant(EVERYONE_GROUP_ID, name, "query"));
+  return { api, support, source, held, grant };
+}
+
+const listOf = (group: string) =>
+  screen.findByRole("list", { name: `Where ${group}'s access differs` });
+const rows = (list: HTMLElement) =>
+  [...list.querySelectorAll(".perm-place")].map((place) => place.textContent ?? "");
+const level = (table: string) => `What Everyone may do on ${table}`;
+const search = () => screen.getByRole("searchbox", { name: "Search Everyone's different access" });
+/** The tables whose fields were asked for, in order. */
+const asked = (api: FakePeopleNovi) =>
+  api
+    .callsTo("POST", /\/tables\/fields$/)
+    .flatMap((each) => (each.body as { tables: { name: string }[] }).tables)
+    .map((table) => table.name.replace("t", "T"));
+
+/** Presses Save changes, then again in the list of changes; what that list said. */
+async function save(user: ReturnType<typeof userEvent.setup>, api: FakePeopleNovi) {
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  const review = await screen.findByRole("dialog", { name: /^Save \d+ changes?\?$/ });
+  const said = within(review)
+    .getAllByRole("listitem")
+    .map((line) => line.textContent);
+  await user.click(within(review).getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(api.callsTo("PUT", /permissions/)).toHaveLength(1));
+  return said;
+}
+
+describe("a group with different access to many tables", () => {
+  it("draws a part at a time, and asks for the fields of the tables drawn, each once", async () => {
+    const user = userEvent.setup();
+    const { api } = longList(120);
+    openApp("/admin/permissions", api);
+    const list = await listOf("Everyone");
+    expect(rows(list)).toHaveLength(50);
+    expect(screen.getByText("120 tables and schemas")).toBeTruthy();
+    expect(screen.getByText("Showing 50 of 120")).toBeTruthy();
+    await waitFor(() => expect(asked(api).sort()).toEqual(rows(list).sort()));
+
+    const more = screen.getByRole("button", { name: "Show more" });
+    await user.click(more);
+    expect(rows(list)).toHaveLength(100);
+    expect(document.activeElement).toBe(more);
+    await waitFor(() => expect(asked(api).sort()).toEqual(rows(list).sort()));
+
+    // A change to one, or taking one away, starts the list again no more than a save does.
+    const [far = "", next = ""] = rows(list).slice(80);
+    await choose(user, level(far), "cannot see anything");
+    expect(rows(list)).toHaveLength(100);
+    await user.click(
+      screen.getByRole("button", { name: `Remove Everyone's different access to ${far}` }),
+    );
+    expect(rows(list)).toHaveLength(100);
+    expect(rows(list)).not.toContain(far);
+    // The keyboard goes on from the row that took its place.
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: `Remove Everyone's different access to ${next}` }),
+    );
+    await save(user, api);
+    await screen.findByText("Saved");
+    expect(rows(list)).toHaveLength(100);
+
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    expect(rows(list)).toHaveLength(119);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    await waitFor(() => expect(asked(api).sort()).toEqual([...rows(list), far].sort()));
+  });
+
+  it("has no search and no more to show where one part is all of it", async () => {
+    openApp("/admin/permissions", longList(50).api);
+    expect(rows(await listOf("Everyone"))).toHaveLength(50);
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(screen.queryByText("50 tables and schemas")).toBeNull();
+  });
+
+  it("finds every row by what it says, those whose table is named first", async () => {
+    const user = userEvent.setup();
+    const { api, held, source, grant } = longList(120);
+    // A table named as a level is worded, one with a policy, and one closed: all far down.
+    const see = api.tables.get(source.id)?.[117];
+    if (!see) throw new Error("No table");
+    see.displayName = "Questions asked";
+    held.grants[110] = {
+      ...grant(EVERYONE_GROUP_ID, "t110", "query"),
+      rowPolicy: call("=", [col("home_country"), attr("region")]),
+    };
+    held.grants[115] = grant(EVERYONE_GROUP_ID, "t115", "none");
+    openApp("/admin/permissions", api);
+    await listOf("Everyone");
+    const found = async (words: string) => {
+      await user.clear(search());
+      await user.type(search(), words);
+      return rows(await listOf("Everyone"));
+    };
+    expect(await found("t11")).toEqual(
+      ["T110", "T111", "T112", "T113", "T114", "T115", "T116", "T118", "T119"].sort(),
+    );
+    expect(screen.getByText("9 matches")).toBeTruthy();
+    expect(await found("cannot see")).toEqual(["T115"]);
+    expect(await found("only rows home country region")).toEqual(["T110"]);
+    const questions = await found("questions");
+    expect(questions).toHaveLength(50);
+    expect(questions[0]).toBe("Questions asked");
+
+    await user.clear(search());
+    await user.type(search(), "nowhere");
+    expect(screen.getByText("No table or schema matches “nowhere”")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Where Everyone's access differs" })).toBeNull();
+    const [clear] = screen.getAllByRole("button", { name: "Clear the search" }).slice(-1);
+    if (!clear) throw new Error("Nothing clears the search");
+    await user.click(clear);
+    expect(rows(await listOf("Everyone"))).toHaveLength(50);
+  });
+
+  it("keeps a row found while it is changed, and saves changes a search hides", async () => {
+    const user = userEvent.setup();
+    const { api, held, grant, source } = longList(120);
+    held.grants[115] = grant(EVERYONE_GROUP_ID, "t115", "none");
+    openApp("/admin/permissions", api);
+    await listOf("Everyone");
+    await user.type(search(), "cannot see");
+    await choose(user, level("T115"), "can see saved questions");
+    // It no longer says what was searched for, and is still there, with the keyboard on it.
+    expect(rows(await listOf("Everyone"))).toEqual(["T115"]);
+    expect(document.activeElement).toBe(screen.getByRole("combobox", { name: level("T115") }));
+
+    // The only one found, taken away: the keyboard goes to the search.
+    await user.clear(search());
+    await user.type(search(), "t116");
+    await user.click(
+      screen.getByRole("button", { name: "Remove Everyone's different access to T116" }),
+    );
+    expect(screen.getByText("No table or schema matches “t116”")).toBeTruthy();
+    expect(document.activeElement).toBe(search());
+
+    // Neither is drawn now; both are changes, and are what is saved.
+    await user.clear(search());
+    await user.type(search(), "t003");
+    expect(rows(await listOf("Everyone"))).toEqual(["T003"]);
+    expect(screen.getByText("2 changes not saved")).toBeTruthy();
+    expect(await save(user, api)).toEqual([
+      "Everyone can see saved questions on T115.",
+      "Everyone follows the wider grant on T116.",
+    ]);
+    const sent = grantsSent(api);
+    const levelOn = (name: string) =>
+      sent.find(
+        ({ scope }) => scope.kind === "table" && scope.tableId === api.tableId(source.id, name),
+      )?.level;
+    expect(sent).toHaveLength(119);
+    expect([levelOn("t115"), levelOn("t116"), levelOn("t117")]).toEqual([
+      "view",
+      undefined,
+      "query",
+    ]);
+  });
+
+  it("goes to a grant far down its group's list, through searches that hide it", async () => {
+    const user = userEvent.setup();
+    const { api, support, held, grant } = longList(120);
+    held.grants.push(grant(support.id, "t117", "view"));
+    for (let n = 0; n < 7; n++) api.group(`Team ${n}`);
+    openApp("/admin/permissions", api);
+    await listOf("Support");
+    const target = () => screen.getByRole("combobox", { name: level("T117") });
+    expect(rows(await listOf("Everyone"))).not.toContain("T117");
+    await user.click(screen.getByRole("button", { name: "Go to Everyone" }));
+    await waitFor(() => expect(document.activeElement).toBe(target()));
+    expect(rows(await listOf("Everyone"))).toEqual(["T117"]);
+
+    // Again, with its list searched for something else and its group hidden, from the changes.
+    await user.clear(search());
+    await user.type(search(), "t003");
+    await choose(user, "What Support may do on T117", "can build questions");
+    await user.type(screen.getByRole("searchbox", { name: "Search groups" }), "support");
+    expect(screen.queryByRole("list", { name: "Where Everyone's access differs" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
+    await user.click(within(review).getByRole("button", { name: "Go to Everyone" }));
+    await waitFor(() => expect(document.activeElement).toBe(target()));
+
+    // Once there, the list is the person's again.
+    await user.clear(search());
+    expect(rows(await listOf("Everyone"))).toHaveLength(50);
+  });
+
+  it("shows an exception just added where the list would not draw it", async () => {
+    const user = userEvent.setup();
+    const { api, held } = longList(120);
+    held.grants.pop();
+    openApp("/admin/permissions", api);
+    await listOf("Everyone");
+    await user.click(
+      screen.getByRole("button", { name: "Different access to a table or schema for Everyone" }),
+    );
+    const panel = await screen.findByRole("dialog", { name: "Different access for Everyone" });
+    await user.click(within(panel).getByRole("combobox", { name: "Schema or table" }));
+    await user.type(screen.getByRole("combobox", { name: "Search tables" }), "t119");
+    await user.click(await screen.findByRole("option", { name: "T119" }));
+    await user.click(within(panel).getByRole("button", { name: "Add" }));
+    expect(rows(await listOf("Everyone"))).toEqual(["T119"]);
+  });
+});

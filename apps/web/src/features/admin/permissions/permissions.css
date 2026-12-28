@@ -126,6 +126,16 @@
   border-color: var(--line);
 }
 
+/* Under a data source, where a long list has a search over it and more to show under it. */
+.perm-differs {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.perm-differs > .people-search {
+  padding-left: var(--space-5);
+}
+
 .perm-exceptions {
   display: grid;
   gap: var(--space-2);
@@ -323,7 +333,8 @@
 }
 
 @media (max-width: 639px) {
-  .perm-exceptions {
+  .perm-exceptions,
+  .perm-differs > .people-search {
     padding-left: var(--space-3);
   }
 

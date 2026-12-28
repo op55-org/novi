@@ -8009,7 +8009,13 @@ and by the admin screens to explain):
   they name with how many tables each holds, and how many tables the
   source holds in how many schemas, never every table; the schemas and
   tables to add an exception on are listed a part at a time with a search
-  (`GET /api/v1/permissions/data/:id/schemas` and `table-list`). The data
+  (`GET /api/v1/permissions/data/:id/schemas` and `table-list`). A group's
+  exceptions are drawn 50 at a time, only by pressing **Show more**, so the
+  next group stays within reach; the fields are read of the tables drawn.
+  A list longer than that has a search over every exception by what its
+  row says (a policy by its columns' names, since its table's fields may
+  not be read). Going to an exception that is not drawn searches for it by
+  its place, and so does adding one. The data
   permissions screen says the effect on each change it
   confirms and beside a standing exception or policy, naming the grant
   that decides and going to it, and shows each person's effective access.
@@ -9318,7 +9324,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
   | A question | The tables `tablesToRead` names, in rounds until it names none (two for most questions, at most five). An edit that adds a table is applied once those it would need are read: until then its choice shows it is working, and leaving ends it. |
   | A dashboard | Every card's question, in one request once the first answers are in (`POST /api/v1/questions/read`, at most 100, each decided and answered as reading it alone is), the saved questions those are built on the same way, then the tables they read, in rounds shared by all of them; no card's drawing waits for them, only a card's click menu. |
   | The data model | A source's tables a part at a time (100) with a search; the open table by its id. A foreign key's target is a table searched for, then one of its keys. |
-  | Data permissions | The tables and schemas the grants name, with the grants; the schemas and tables to add an exception on, a part at a time with a search, once the picker opens; a policy's table when its grant shows. |
+  | Data permissions | The tables and schemas the grants name, with the grants; the schemas and tables to add an exception on, a part at a time with a search, once the picker opens; a policy's table when its grant is drawn. |
   | Browse data | Each source's tables a question may be built on (`table-list`, `buildable`), all of them or those a search's words name. |
   | Search (Ctrl K) | The first tables of any source that the words name and a question may be started on (`search/tables`), beside the content they name. |
   | The SQL editor | Its reference's tables a part at a time with a search, and a table's fields once opened; completion's tables by the words typed; a field filter's table by name. |

@@ -56,16 +56,33 @@ export function effectOf(
 /** Closes the list of changes before saving, when a line in it goes to a grant on the page. */
 export const ReviewContext = createContext<(() => void) | null>(null);
 
+/** A grant asked for on the page: its group's list, and then the group's, draw it wherever it is in them. */
+export interface WantedGrant {
+  groupId: string;
+  /** Its `grantTarget`. */
+  target: string;
+}
+
+/** Has the page draw a grant, and goes to it unless told to leave the keyboard where it is. */
+export type GoToGrant = (
+  grant: Pick<DataGrant, "groupId" | "scope">,
+  options?: { focus?: boolean },
+) => void;
+
+/** How a line goes to a grant, given by the list that holds the page's groups. */
+export const GoToContext = createContext<GoToGrant>(() => {});
+
 /** The element that holds a grant's control on the page, for going to it. */
 export function grantTarget(grant: Pick<DataGrant, "groupId" | "scope">): string {
   return dataKey(grant);
 }
 
 /**
- * Goes to a grant's control on the page: once nothing covers the page,
- * scrolls it into view and focuses it.
+ * Waits for a grant's control to be drawn with nothing covering the page,
+ * then, to `focus` it, scrolls it into view and focuses it. `done` is
+ * called either way, also when it never comes.
  */
-function goToGrant(target: string) {
+export function whenDrawn(target: string, focus: boolean, done: () => void) {
   let frames = 0;
   const attempt = () => {
     frames += 1;
@@ -75,6 +92,8 @@ function goToGrant(target: string) {
       requestAnimationFrame(attempt);
       return;
     }
+    done();
+    if (!focus) return;
     const control = holder?.querySelector<HTMLElement>("button, select, input") ?? holder;
     control?.scrollIntoView({ block: "center" });
     control?.focus();
@@ -83,15 +102,16 @@ function goToGrant(target: string) {
 }
 
 /** The act that goes to the grant an effect names. */
-function GoTo({ target, group }: { target: string; group: string }) {
+function GoTo({ grant, group }: { grant: DataGrant; group: string }) {
   const close = useContext(ReviewContext);
+  const goTo = useContext(GoToContext);
   return (
     <Button
       size="compact"
       variant="quiet"
       onClick={() => {
         close?.();
-        goToGrant(target);
+        goTo(grant);
       }}
     >
       {t("Go to {group}", { group })}
@@ -110,6 +130,22 @@ export function effectLine(
   effect: GrantChangeEffect,
   change: Pick<DataGrant, "groupId" | "scope">,
 ): ReactNode {
+  const said = effectWords(context, effect, change);
+  if (said === null) return null;
+  return (
+    <span className="perm-effect">
+      <span>{said.text}</span>
+      {said.deciding ? <GoTo grant={said.deciding} group={said.wider} /> : null}
+    </span>
+  );
+}
+
+/** What `effectLine` says, and the wider grant it names, with its group's name. */
+export function effectWords(
+  context: EffectContext,
+  effect: GrantChangeEffect,
+  change: Pick<DataGrant, "groupId" | "scope">,
+): { text: string; deciding: DataGrant | undefined; wider: string } | null {
   if (effect.kind === "changes" || effect.kind === "own") return null;
   const group = context.groupName(change.groupId);
   const schema = change.scope.kind === "table" ? context.schemaOf(change.scope.tableId) : null;
@@ -134,12 +170,7 @@ export function effectLine(
           groups: joinNames(effect.groupIds.map(context.groupName)),
           grant: grantSentence,
         });
-  return (
-    <span className="perm-effect">
-      <span>{text}</span>
-      {deciding ? <GoTo target={grantTarget(deciding)} group={widerName} /> : null}
-    </span>
-  );
+  return { text, deciding, wider: widerName };
 }
 
 /**

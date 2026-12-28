@@ -13,7 +13,13 @@ import { ListFailure } from "./States.tsx";
 /** A cursor boundary, or a local list already held in full. */
 export type LoadMoreProps = { status?: string; className?: string | undefined } & (
   | { boundary: PartBoundary | null }
-  | { hasMore: boolean; onMore: () => void; loading?: boolean }
+  | {
+      hasMore: boolean;
+      onMore: () => void;
+      loading?: boolean;
+      /** For a list with more of the page under it: scrolling past goes there, and only the button asks. */
+      onlyPressed?: boolean;
+    }
 );
 /**
  * The end of a long list, which asks for more as it scrolls into view, so a
@@ -30,6 +36,7 @@ export function LoadMore(props: LoadMoreProps) {
         ? { state: props.loading ? "loading" : "ready", ask: props.onMore }
         : null;
   const hasMore = boundary !== null;
+  const scrolls = hasMore && !("onlyPressed" in props && props.onlyPressed);
   const loading = boundary?.state === "loading";
   const failed = boundary?.state === "failed";
   const onMore = boundary?.ask;
@@ -47,7 +54,7 @@ export function LoadMore(props: LoadMoreProps) {
   }, [hasMore]);
   useEffect(() => {
     const element = sentinel.current;
-    if (!hasMore || !element || typeof IntersectionObserver === "undefined") return;
+    if (!scrolls || !element || typeof IntersectionObserver === "undefined") return;
     const root = listScroller(element);
     if (!root) return;
     const page = root === document.scrollingElement;
@@ -76,7 +83,7 @@ export function LoadMore(props: LoadMoreProps) {
       events.removeEventListener("scroll", scroll);
       observer.disconnect();
     };
-  }, [hasMore]);
+  }, [scrolls]);
   return (
     <div className={cx("ui-load-more", className)} ref={sentinel} tabIndex={-1}>
       {status ? (
@@ -110,27 +117,36 @@ export function LoadMore(props: LoadMoreProps) {
 }
 
 /** Items in one part of a list shown a part at a time. */
-const PART = 50;
+export const PART = 50;
 
 /**
  * A list shown a part at a time: the first `PART` items, then as many more
  * each time `more` is called. It starts again from the first part when the
  * list itself changes (a new search), so a search never draws everything
  * the last one had shown. Give it the same array until the list changes
- * (memoize it): a new array each render starts it again each render.
+ * (memoize it): a new array each render starts it again each render. Where
+ * the items are edited in place, give what the list is `of` (its search)
+ * too: it starts again only when that changes.
  */
-export function useShownPart<T>(items: readonly T[]): {
+export function useShownPart<T>(
+  items: readonly T[],
+  of: unknown = items,
+): {
   shown: readonly T[];
   hasMore: boolean;
   more: () => void;
+  /** Shows as many as reach the item at `index`, of this list or the one it is about to be. */
+  reach: (index: number, next?: unknown) => void;
 } {
-  const [state, setState] = useState({ items, count: PART });
-  const count = state.items === items ? state.count : PART;
-  if (state.items !== items) setState({ items, count: PART });
+  const [state, setState] = useState({ of, count: PART });
+  const count = state.of === of ? state.count : PART;
+  if (state.of !== of) setState({ of, count: PART });
   return {
     shown: items.length > count ? items.slice(0, count) : items,
     hasMore: items.length > count,
-    more: () => setState({ items, count: count + PART }),
+    more: () => setState({ of, count: count + PART }),
+    reach: (index, next = of) =>
+      setState({ of: next, count: Math.max(next === of ? count : PART, index + 1) }),
   };
 }
 
