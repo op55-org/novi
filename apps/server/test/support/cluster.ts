@@ -534,8 +534,8 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       passwords,
       validateResponses: true,
       drawing: PATIENT_DRAWING,
+      signals: reach.signals,
       cluster: {
-        signals: reach.signals,
         heartbeat: database.heartbeat,
         timing: { ...FAST_TIMING, ...options.timing },
       },

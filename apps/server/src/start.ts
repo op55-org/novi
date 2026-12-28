@@ -343,8 +343,7 @@ async function runServer(config: Config, logger: Logger, options: StartOptions):
         },
       );
     }
-    // Servers on one PostgreSQL database share query work; one in embedded mode is alone.
-    signals = runtime.database.mode === "postgres" ? runtime.database.signals(logger) : null;
+    signals = runtime.database.signals(logger);
     novi = createApp({
       config,
       db: runtime.database.db,
@@ -354,7 +353,10 @@ async function runServer(config: Config, logger: Logger, options: StartOptions):
       logger,
       secrets: createSecretBox(runtime.secretKeys),
       webDist: options.webDist ? fileURLToPath(options.webDist) : DEFAULT_WEB_DIST,
-      cluster: signals === null ? null : { signals, heartbeat: runtime.database.heartbeat },
+      signals,
+      // Servers on one PostgreSQL database share query work; one in embedded mode is alone.
+      cluster:
+        runtime.database.mode === "postgres" ? { heartbeat: runtime.database.heartbeat } : null,
     });
     begun = novi;
     const app = novi;

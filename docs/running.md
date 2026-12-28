@@ -145,7 +145,8 @@ Each server opens three kinds of connection: its pool (10), one for its
 heartbeat, and one it listens for the others' signals on. A connection
 pooler in front of PostgreSQL must let `LISTEN` through (session
 pooling), or the servers fall back to looking five times a second while
-they wait.
+they wait, and a sync or a report asked for begins within 5 seconds
+instead of at once.
 
 ### Limits on every connection
 

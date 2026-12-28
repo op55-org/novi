@@ -95,7 +95,8 @@ beforeAll(async () => {
     clock: manualClock(),
     passwords: createPasswordHasher({ cost: { ln: 4, r: 8, p: 1 } }),
     validateResponses: true,
-    cluster: { signals, timing: { heartbeatMs: 100, leaseMs: 2_000 } },
+    signals,
+    cluster: { timing: { heartbeatMs: 100, leaseMs: 2_000 } },
   });
   await novi.start();
 });

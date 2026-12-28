@@ -4230,7 +4230,7 @@ query work is rows in that database.
 
 A server learns that something changed by `LISTEN`, on a connection of its
 own, and also looks on its own: every second while it waits, five times a
-second while its signals do not arrive (the connection is lost; PGlite).
+second while its signals do not arrive (the connection is lost).
 A signal says only "look again", so a lost one delays a waiter and never
 strands it.
 
@@ -9717,7 +9717,14 @@ startup.
   limit, run each statement once, and keep results for each other
   ([Several servers](#several-servers)).
 - **Scheduled work** is rows in a jobs table claimed by one server at a
-  time, so replicas do not repeat a sync. Kinds may declare their own
+  time, so replicas do not repeat a sync. A job is taken as it is queued:
+  the statement that queues it sends a `NOTIFY` (`novi_jobs`), which
+  PostgreSQL and PGlite tell every listening server when its transaction
+  commits, and never when it rolls back. Each server with a free worker
+  looks once, and `SKIP LOCKED` gives the job to one; a busy server looks
+  once more as its worker ends, however many it was told of. Servers also
+  look every 5 seconds: for jobs due later, those whose server died, and
+  those whose signal was lost. Kinds may declare their own
   concurrency beside the default worker. Two workers per server handle
   reports while the scheduler and other jobs continue independently. A claim counts an attempt and
   holds a lease its server renews while the job runs, written and judged

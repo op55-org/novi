@@ -22,7 +22,7 @@ import { SYNC_JOB_TIMEOUT_MS } from "./datasources/sync.ts";
 import { type Database, OLDER_SERVER_MESSAGE, type Readiness } from "./db/database.ts";
 import { momentaryFailure } from "./db/errors.ts";
 import { createSchemaWatch } from "./db/schema-watch.ts";
-import type { Signals } from "./db/signals.ts";
+import { noSignals, type Signals } from "./db/signals.ts";
 import { createEngineRegistry, type EngineDefinition } from "./engines.ts";
 import { createAddressList, createAddressResolver, peerAddress } from "./http/client-address.ts";
 import { loggedPath } from "./http/logged-path.ts";
@@ -91,14 +91,18 @@ export interface AppDependencies {
   /** Check each response against its contract (tests). */
   validateResponses?: boolean;
   /**
+   * What tells this server of work queued on its database, and of the other
+   * servers' changes there (the caller closes it after `close`). Without it
+   * the server looks for both on its own.
+   */
+  signals?: Signals | undefined;
+  /**
    * Sharing query work with the other servers on the same PostgreSQL
-   * database: the signals between them (the caller closes them after
-   * `close`), how they keep time (tests shorten it), and the connection the
+   * database: how they keep time (tests shorten it), and the connection the
    * heartbeat is written on (`DatabaseHandle.heartbeat`; `db` when absent).
    * Absent or null for a server alone, as in embedded mode.
    */
   cluster?: {
-    signals: Signals;
     timing?: Partial<ClusterTiming>;
     heartbeat?: Database;
   } | null;
@@ -145,6 +149,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     if (!present) signIn.register(provider);
   }
   const cluster = deps.cluster ?? null;
+  const signals = deps.signals ?? noSignals;
   const membership =
     cluster === null
       ? null
@@ -161,7 +166,7 @@ export function createApp(deps: AppDependencies): NoviApp {
       : {
           db: deps.db,
           membership,
-          signals: cluster.signals,
+          signals,
           secrets: deps.secrets,
           logger: deps.logger,
           clock,
@@ -205,7 +210,7 @@ export function createApp(deps: AppDependencies): NoviApp {
           SYNC_JOB_TIMEOUT_MS,
         ) + 60_000,
     }),
-    jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger, ready: deps.ready }),
+    jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger, ready: deps.ready, signals }),
     signIn,
     channels:
       deps.channels ??

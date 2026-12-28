@@ -20,7 +20,7 @@ import {
 import { DATABASE_LIMITS } from "./limits.ts";
 import { fillQuestionDepths, fillQuestionReads } from "./question-reads.ts";
 import * as schema from "./schema.ts";
-import { noSignals, postgresSignals, type Signals } from "./signals.ts";
+import { embeddedSignals, postgresSignals, type Signals } from "./signals.ts";
 import { fillSortKeys } from "./sort-keys.ts";
 
 /**
@@ -56,9 +56,9 @@ export interface DatabaseHandle {
   /** Whether the database answers and has the schema this release expects. */
   ready(): Promise<Readiness>;
   /**
-   * Signals between the servers on this database (`signals.ts`): `LISTEN`
-   * on a connection of its own in PostgreSQL mode, none in embedded mode.
-   * The caller closes them before the database.
+   * Signals to the servers on this database (`signals.ts`): `LISTEN` on a
+   * connection of its own in PostgreSQL mode, on the one session in embedded
+   * mode. The caller closes them before the database.
    */
   signals(logger: Logger): Signals;
   close(step?: StopStep): Promise<void>;
@@ -484,7 +484,7 @@ export function embeddedDatabase(client: PGlite): DatabaseHandle {
     // PGlite serves one process, which holds the data directory's lock: no advisory lock needed.
     migrate: () => migrateChecked(db),
     ready: () => schemaState(db),
-    signals: () => noSignals,
+    signals: (logger) => embeddedSignals(client, db, logger),
     close: () => client.close(),
   };
 }

@@ -7,6 +7,7 @@ import type { Database, Executor, Readiness } from "../db/database.ts";
 import { isUnreachable } from "../db/errors.ts";
 import { DB_NOW } from "../db/now.ts";
 import { jobs } from "../db/schema.ts";
+import { noSignals, notifying, type Signals } from "../db/signals.ts";
 import type { Clock } from "../platform/clock.ts";
 import type { Logger } from "../platform/logger.ts";
 import type { StopStep } from "../platform/stopping.ts";
@@ -16,6 +17,15 @@ import type { StopStep } from "../platform/stopping.ts";
  * `FOR UPDATE SKIP LOCKED`, so replicas share a queue. A runner started
  * with the server claims due jobs and runs the periodic schedules (which
  * only enqueue jobs, deduplicated by key).
+ *
+ * **A job due when it is queued is taken at once.** The statement that
+ * queues it tells every server (`notifying`), at the commit of its
+ * transaction and never for one rolled back, and each server with a free
+ * worker for its kind looks for it, once however many are told of together
+ * and once more after them. A server that is busy with that kind looks
+ * again as its worker ends. The runner also looks every few seconds by
+ * itself: for jobs due later, those whose server died, and those whose
+ * signal was lost, so a lost signal costs a job that wait and nothing else.
  *
  * **Jobs run at least once.** A claim writes a random claim token, counts
  * an attempt, and takes a lease, which the run renews while its handler
@@ -91,7 +101,7 @@ export type JobHandler = (payload: Record<string, Json>, run: JobRun) => Promise
 export interface EnqueueOptions {
   kind: string;
   payload?: Record<string, Json>;
-  /** Not before this time; now when absent. */
+  /** Not before this time, but for `CLOCK_SLACK_MS`; now when absent. */
   runAt?: Date;
   /** At most one queued or running job has this key; another enqueue with it adds none. */
   dedupeKey?: string;
@@ -105,7 +115,7 @@ export interface EnqueueOptions {
 }
 
 export interface RegisterOptions {
-  /** When present, reserve this many workers for the kind, beside the default worker. */
+  /** When present, reserve this many workers for the kind on each server, beside the default worker. */
   concurrency?: number;
   /** How long one run may take before its signal aborts; 15 minutes when absent. */
   timeoutMs?: number;
@@ -139,9 +149,9 @@ export interface JobQueue {
   runNext(): Promise<boolean>;
   /** Runs the schedules that are due, then due jobs until none is left. For tests and the runner. */
   runDue(): Promise<number>;
-  /** Starts polling. */
+  /** Starts looking for work: when told of it, and every `pollMs`. */
   start(pollMs?: number): void;
-  /** Stops polling and waits for the job in hand to finish. */
+  /** Stops looking and waits for the jobs in hand to finish. */
   stop(step?: StopStep): Promise<void>;
 }
 
@@ -151,6 +161,12 @@ export const JOB_LEASE_MS = 2 * 60_000;
 const RENEW_MS = 30_000;
 /** A handler's deadline when it registers none. */
 const DEFAULT_TIMEOUT_MS = 15 * 60_000;
+/**
+ * A job is due this long before its time: it is queued by one server's
+ * clock and may be told to another whose clock is a little behind, which
+ * would otherwise find it not due yet.
+ */
+const CLOCK_SLACK_MS = 1_000;
 /** How long a handler whose signal aborted has to stop before the run is ended without it. */
 const STOP_GRACE_MS = 30_000;
 
@@ -164,6 +180,8 @@ export interface JobQueueOptions {
    * claimed, and a run under way stops at its next renewal.
    */
   ready?: () => Promise<Readiness>;
+  /** What tells the runner of a job as it is queued; without it, the runner looks now and then. */
+  signals?: Signals;
   /** The lease, its renewal, and the grace after a deadline, in milliseconds; tests shorten them. */
   leaseMs?: number;
   renewMs?: number;
@@ -188,8 +206,18 @@ class RunEnded extends Error {
   }
 }
 
+/** The workers of one kind on this server, or those of every kind without its own (`kind` is null). */
+interface Lane {
+  kind: string | null;
+  limit: number;
+  /** Workers looking for a job or running one. */
+  busy: number;
+  /** Jobs told of that no worker has looked for since; counted up to `limit`, as no more can look. */
+  told: number;
+}
+
 export function createJobQueue(deps: JobQueueOptions): JobQueue {
-  const { db, clock, logger } = deps;
+  const { db, clock, logger, signals = noSignals } = deps;
   const leaseMs = deps.leaseMs ?? JOB_LEASE_MS;
   const renewMs = deps.renewMs ?? RENEW_MS;
   const stopGraceMs = deps.stopGraceMs ?? STOP_GRACE_MS;
@@ -200,13 +228,18 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
   >();
   const schedules: { name: string; everyMs: number; task: () => Promise<void>; nextAt: number }[] =
     [];
-  const separate = new Map<string, number>();
+  const everyOther: Lane = { kind: null, limit: 1, busy: 0, told: 0 };
+  /** The kinds with workers of their own. */
+  const separate = new Map<string, Lane>();
+  const lanes = () => [everyOther, ...separate.values()];
   const active = new Set<Promise<number>>();
   const current = new Map<string, string>();
   const scheduling = new Set<string>();
-  const busy = new Map<string | null, number>();
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<unknown> = Promise.resolve();
+  /** Looking for the jobs told of, while the server asks whether it may; null otherwise. */
+  let waking: Promise<unknown> | null = null;
+  let deafen = () => {};
   let stopped = false;
   /** What pauses the work, once it has been said: a database that does not answer, or its schema. */
   let paused: "database" | "schema" | null = null;
@@ -219,6 +252,12 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
   const enqueue: JobQueue["enqueue"] = async (executor, options) => {
     const now = clock.now();
     const id = newId(now.getTime());
+    const runAt = options.runAt ?? now;
+    // Its id makes each told apart: the database tells equal ones of a transaction once.
+    const told = {
+      id: jobs.id,
+      told: runAt <= now ? notifying("novi_jobs", `${id} ${options.kind}`) : sql`null`,
+    };
     const inserted = await executor
       .insert(jobs)
       .values({
@@ -226,17 +265,16 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
         kind: options.kind,
         payload: options.payload ?? {},
         status: "queued",
-        runAt: options.runAt ?? now,
+        runAt,
         maxAttempts: options.maxAttempts ?? 3,
         dedupeKey: options.dedupeKey ?? null,
         // The database's clock: how long a job has waited is judged by several servers.
         createdAt: DB_NOW,
       })
       .onConflictDoNothing()
-      .returning({ id: jobs.id });
+      .returning(told);
     const added = inserted[0]?.id ?? null;
     if (added === null && options.sooner === true && options.dedupeKey !== undefined) {
-      const runAt = options.runAt ?? now;
       await executor
         .update(jobs)
         .set({ runAt })
@@ -246,7 +284,8 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
             eq(jobs.status, "queued"),
             gt(jobs.runAt, runAt),
           ),
-        );
+        )
+        .returning(told);
     }
     return added;
   };
@@ -284,7 +323,6 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
 
   async function claim(kind?: string | null) {
     const now = clock.now();
-    await reclaimExpired(now);
     // A condition is read only for its own kind's jobs: it may rely on what their payloads hold.
     const mine = [...handlers].flatMap(([each, { mayTake }]) => {
       const condition = mayTake?.();
@@ -298,7 +336,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       .where(
         and(
           eq(jobs.status, "queued"),
-          lte(jobs.runAt, now),
+          lte(jobs.runAt, new Date(now.getTime() + CLOCK_SLACK_MS)),
           kind === undefined
             ? undefined
             : kind === null
@@ -504,32 +542,57 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     else logger.error("The job runner failed.", { error });
   }
 
-  async function drain(kind: string | null) {
-    let count = 0;
-    while (!stopped && (await runNext(kind))) count++;
-    return count;
+  /**
+   * One worker: runs a lane's due jobs until a look finds none and no job
+   * was told of since that look began. A job is told of once its
+   * transaction commits, so the look after finds it.
+   */
+  async function work(lane: Lane): Promise<number> {
+    lane.busy++;
+    try {
+      for (let count = 0; ; ) {
+        if (stopped) return count;
+        if (lane.told > 0) lane.told--;
+        if (await runNext(lane.kind)) count++;
+        else if (lane.told === 0) return count;
+      }
+    } finally {
+      // With the last look at `told`, so that a job told of next finds the worker free.
+      lane.busy--;
+    }
+  }
+
+  function begin(lane: Lane): Promise<number> {
+    const task = work(lane).finally(() => active.delete(task));
+    active.add(task);
+    return task;
+  }
+
+  /** Whether work may begin: the database answers with this release's schema. Says when that changes. */
+  async function mayWork(): Promise<boolean> {
+    if (!deps.ready) return true;
+    const schema = await deps.ready();
+    if (!schema.ok) {
+      const by = schema.unreachable ? "database" : "schema";
+      if (paused !== by) {
+        const { reason } = schema;
+        if (by === "database") logger.warn("Background work is paused.", { reason });
+        else logger.error("Background work is paused.", { reason });
+      }
+      paused = by;
+      return false;
+    }
+    if (paused !== null) logger.info("Background work resumes.");
+    paused = null;
+    return true;
   }
 
   async function runDue(wait = true): Promise<number> {
-    if (deps.ready) {
-      const schema = await deps.ready();
-      if (!schema.ok) {
-        const by = schema.unreachable ? "database" : "schema";
-        if (paused !== by) {
-          const { reason } = schema;
-          if (by === "database") logger.warn("Background work is paused.", { reason });
-          else logger.error("Background work is paused.", { reason });
-        }
-        paused = by;
-        return 0;
-      }
-      if (paused !== null) logger.info("Background work resumes.");
-      paused = null;
-    }
-    const now = clock.now().getTime();
+    if (!(await mayWork())) return 0;
+    const now = clock.now();
     for (const schedule of schedules) {
-      if (now < schedule.nextAt) continue;
-      schedule.nextAt = now + schedule.everyMs;
+      if (now.getTime() < schedule.nextAt) continue;
+      schedule.nextAt = now.getTime() + schedule.everyMs;
       try {
         scheduling.add(schedule.name);
         await schedule.task();
@@ -539,21 +602,37 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
         scheduling.delete(schedule.name);
       }
     }
+    await reclaimExpired(clock.now());
     // Poll on schedule even when every worker of one kind is occupied.
-    const launched: Promise<number>[] = [];
-    for (const [kind, limit] of [[null, 1] as const, ...separate]) {
-      for (let slot = busy.get(kind) ?? 0; slot < limit; slot++) {
-        busy.set(kind, slot + 1);
-        const task = drain(kind).finally(() => {
-          busy.set(kind, (busy.get(kind) ?? 1) - 1);
-          active.delete(task);
-        });
-        active.add(task);
-        launched.push(task);
-        if (!wait) void task.catch(runnerFailed);
-      }
-    }
-    return wait ? (await Promise.all(launched)).reduce((a, b) => a + b, 0) : 0;
+    const begun = lanes().flatMap((lane) =>
+      Array.from({ length: lane.limit - lane.busy }, () => begin(lane)),
+    );
+    if (!wait) for (const task of begun) void task.catch(runnerFailed);
+    return wait ? (await Promise.all(begun)).reduce((a, b) => a + b, 0) : 0;
+  }
+
+  /**
+   * A job was queued, here or by another server: a free worker of its lane
+   * looks for it, or the next to end does. Those told of while the server
+   * asks whether it may work are looked for together.
+   */
+  function toldOf(payload: string) {
+    const lane = separate.get(payload.slice(payload.indexOf(" ") + 1)) ?? everyOther;
+    lane.told = Math.min(lane.limit, lane.told + 1);
+    if (waking !== null || lane.busy === lane.limit) return;
+    waking = mayWork()
+      .then((may) => {
+        waking = null;
+        if (!may) return;
+        for (const each of lanes()) {
+          const free = Math.min(each.told, each.limit - each.busy);
+          for (let n = 0; n < free; n++) void begin(each).catch(runnerFailed);
+        }
+      })
+      .catch((error) => {
+        waking = null;
+        runnerFailed(error);
+      });
   }
 
   return {
@@ -579,7 +658,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       if (options.concurrency !== undefined) {
         if (!Number.isSafeInteger(options.concurrency) || options.concurrency < 1)
           throw new Error("Choose a positive whole number of workers.");
-        separate.set(kind, options.concurrency);
+        separate.set(kind, { kind, limit: options.concurrency, busy: 0, told: 0 });
       }
       handlers.set(kind, {
         handler,
@@ -590,11 +669,15 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     schedule(name, everyMs, task) {
       schedules.push({ name, everyMs, task, nextAt: 0 });
     },
-    runNext,
+    async runNext() {
+      await reclaimExpired(clock.now());
+      return runNext();
+    },
     runDue,
     start(pollMs = 5_000) {
       stopped = false;
       if (stopping.signal.aborted) stopping = new AbortController();
+      deafen = signals.subscribe("novi_jobs", toldOf);
       const tick = () => {
         running = runDue(false)
           .catch(runnerFailed)
@@ -613,9 +696,11 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
         return pending.length ? pending : ["job runner"];
       });
       stopped = true;
+      deafen();
       if (timer) clearTimeout(timer);
       stopping.abort(new RunEnded("stopping", "The server stopped while it ran."));
       await running;
+      await waking;
       await Promise.allSettled(active);
     },
   };

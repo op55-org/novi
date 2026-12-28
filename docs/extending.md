@@ -99,7 +99,7 @@ variables Novi's own entry point does ([Running Novi](running.md)).
 | `channels` | A function that makes the channels, given what the operator lets them reach (`allowedHosts`) | Novi's | [Adding a channel](#adding-a-channel) |
 | `signInProviders` | The kinds of sign-in provider. Novi's own are there whether listed or not. | Novi's | [Adding a sign-in provider](#adding-a-sign-in-provider) |
 | `webDist` | The folder of [a web app of its own](#the-web-app-of-a-build), built | Novi's | |
-| `jobPollMs` | How often the server looks for background work that is due, in milliseconds | 5,000 | |
+| `jobPollMs` | How often the server looks by itself for background work that is due, in milliseconds; work queued to begin at once is told to it | 5,000 | |
 
 - **A list is the whole of its kind**, in the order people see it, so a
   build spreads Novi's first.

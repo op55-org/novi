@@ -3,12 +3,14 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database, Readiness } from "../src/db/database.ts";
 import { jobs } from "../src/db/schema.ts";
-import { createJobQueue, type JobHandler, WouldRepeat } from "../src/jobs/queue.ts";
+import type { Signals } from "../src/db/signals.ts";
+import { createJobQueue, type JobHandler, type JobQueue, WouldRepeat } from "../src/jobs/queue.ts";
 import type { Clock } from "../src/platform/clock.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
+import { openCountedDatabase } from "./support/counted-database.ts";
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
 import { createTestServer, type TestServer } from "./support/server.ts";
-import { inRounds, settled, waitFor } from "./support/waiting.ts";
+import { inRounds, opening, settled, waitFor } from "./support/waiting.ts";
 
 /**
  * Job leases: two queues over one database stand for two servers. A claim
@@ -48,6 +50,7 @@ function queue(
     clock?: Clock;
     db?: Database;
     ready?: () => Promise<Readiness>;
+    signals?: Signals;
   } = {},
 ) {
   const logger = memoryLogger();
@@ -56,6 +59,7 @@ function queue(
     clock: options.clock ?? server.clock,
     logger,
     ...(options.ready ? { ready: options.ready } : {}),
+    ...(options.signals ? { signals: options.signals } : {}),
     leaseMs: options.leaseMs ?? LONG_LEASE_MS,
     // Renewal runs on real time; by default it does not come round during a test.
     renewMs: options.renewMs ?? 60_000,
@@ -540,4 +544,283 @@ it("a kind with its own limit runs beside the default queue and leaves its other
     await running;
   }
   expect(await running).toBe(3);
+});
+
+/** Runners that look by themselves only as they start: what runs a job after that is being told of it. */
+const NEVER_MS = 2 ** 31 - 1;
+
+/** Signals a test sends itself, to all who listen. */
+function byHand(): Signals & { tell(kind: string): void } {
+  const listeners = new Set<(payload: string) => void>();
+  return {
+    listening: true,
+    publish: async () => {},
+    subscribe: (_channel, listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    close: async () => {},
+    tell(kind) {
+      for (const listener of listeners) listener(`id ${kind}`);
+    },
+  };
+}
+
+describe("a job told of as it is queued", () => {
+  let signals: Signals;
+  const told: string[] = [];
+  beforeAll(async () => {
+    signals = server.database.signals(memoryLogger());
+    signals.subscribe("novi_jobs", (payload) => told.push(payload));
+    await waitFor(() => signals.listening, "listening");
+  });
+  afterAll(() => signals.close());
+  beforeEach(() => {
+    told.length = 0;
+  });
+
+  /** A runner whose first look, which finds nothing, is over. */
+  async function idle(
+    { db = server.services.db, ...options }: NonNullable<Parameters<typeof queue>[0]>,
+    register: (q: JobQueue) => void,
+  ) {
+    const looked = vi.spyOn(db, "update");
+    const runner = queue({ db, signals, ...options });
+    register(runner);
+    runner.start(NEVER_MS);
+    // One for the jobs whose server died, and one of the one worker.
+    await waitFor(() => looked.mock.calls.length >= 2, "the runner's first look");
+    looked.mockRestore();
+    // The database runs one statement at a time: once this has run, so has the look.
+    await db.execute(sql`select 1`);
+    await new Promise((resolve) => setImmediate(resolve));
+    return runner;
+  }
+
+  it("runs once its transaction commits, and is told to nobody before or when it rolls back", async () => {
+    const { db, jobs: queued } = server.services;
+    const name = kind();
+    const ran: string[] = [];
+    const runner = await idle({}, (q) => q.register(name, async (_, run) => void ran.push(run.id)));
+    try {
+      let id: string | null = null;
+      let before: string[] = [];
+      await db
+        .transaction(async (tx) => {
+          await queued.enqueue(tx, { kind: name });
+          throw new Error("rolled back");
+        })
+        .catch(() => {});
+      await db.transaction(async (tx) => {
+        id = await queued.enqueue(tx, { kind: name });
+        await tx.select().from(jobs);
+        before = [...told];
+      });
+      await waitFor(() => ran.length > 0, "the run of the job");
+      expect(before).toEqual([]);
+      expect(told).toEqual([`${id} ${name}`]);
+      expect(ran).toEqual([id]);
+    } finally {
+      await runner.stop();
+    }
+  });
+
+  it("is told of where it is due and queued or brought forward, and nowhere else", async () => {
+    const { db, jobs: queued } = server.services;
+    const later = new Date(server.clock.now().getTime() + 60_000);
+    const id = await queued.enqueue(db, { kind: "told", dedupeKey: "told", runAt: later });
+    await queued.enqueue(db, { kind: "told", dedupeKey: "told" });
+    expect(told).toEqual([]);
+    await queued.enqueue(db, { kind: "told", dedupeKey: "told", sooner: true });
+    expect(told.map((each) => each.split(" ")[1])).toEqual(["told"]);
+    expect((await row(id))?.runAt).toEqual(server.clock.now());
+    await queued.enqueue(db, { kind: "told", dedupeKey: "told", sooner: true });
+    expect(told).toHaveLength(1);
+  });
+
+  it("is taken by a server whose clock is behind that of the one that queued it", async () => {
+    const name = kind();
+    const at = (ms: number): Clock => ({ now: () => new Date(1_800_000_000_000 + ms) });
+    let ran = false;
+    const runner = await idle({ clock: at(0) }, (q) =>
+      q.register(name, async () => {
+        ran = true;
+      }),
+    );
+    try {
+      await queue({ clock: at(400) }).enqueue(server.services.db, { kind: name });
+      await waitFor(() => ran, "the run of the job");
+    } finally {
+      await runner.stop();
+    }
+  });
+
+  it("is found by the next look where its signal was lost", async () => {
+    const name = kind();
+    let ran = false;
+    const runner = queue({ signals: byHand() });
+    runner.register(name, async () => {
+      ran = true;
+    });
+    runner.start(20);
+    try {
+      await server.services.jobs.enqueue(server.services.db, { kind: name });
+      await waitFor(() => ran, "the run of the job");
+    } finally {
+      await runner.stop();
+    }
+  });
+
+  it("is looked for once more by a worker told of it while its look found nothing", async () => {
+    const name = kind();
+    const hand = byHand();
+    let looks = 0;
+    let ran = false;
+    const runner = await idle({ signals: hand }, (q) =>
+      q.register(
+        name,
+        async () => {
+          ran = true;
+        },
+        {
+          // Told of during the second look, the first after the runner began, which cannot see it.
+          mayTake: () => {
+            looks++;
+            if (looks === 2) hand.tell(name);
+            return looks === 2 ? sql`false` : undefined;
+          },
+        },
+      ),
+    );
+    try {
+      await server.services.jobs.enqueue(server.services.db, { kind: name });
+      hand.tell(name);
+      await waitFor(() => ran, "the run of the job");
+    } finally {
+      await runner.stop();
+    }
+  });
+
+  it("is left alone by a server whose database a newer release upgraded", async () => {
+    const name = kind();
+    const hand = byHand();
+    let schema: Readiness = { ok: true };
+    const asked = opening();
+    let ran = false;
+    const runner = await idle(
+      {
+        signals: hand,
+        ready: async () => {
+          if (!schema.ok) asked.open();
+          return schema;
+        },
+      },
+      (q) =>
+        q.register(name, async () => {
+          ran = true;
+        }),
+    );
+    schema = { ok: false, reason: "Upgraded.", needs: { release: "9.9.9" } };
+    const id = await server.services.jobs.enqueue(server.services.db, { kind: name });
+    hand.tell(name);
+    await asked.promise;
+    // Stopping waits for whatever being told had begun.
+    await runner.stop();
+    expect(ran).toBe(false);
+    expect(await row(id)).toMatchObject({ status: "queued", attempts: 0 });
+  });
+
+  it("costs each server one look, and a busy one no more for many told of at once", async () => {
+    const counted = await openCountedDatabase();
+    const { db } = counted.database;
+    const signals = counted.database.signals(memoryLogger());
+    const name = kind();
+    const held = blocking();
+    let ran = 0;
+    const runners: JobQueue[] = [];
+    try {
+      await waitFor(() => signals.listening, "listening");
+      const clock = { now: () => server.clock.now() };
+      for (let index = 0; index < 10; index++) {
+        const runner = await idle({ db, signals, clock }, (q) =>
+          q.register(name, async (payload, run) => {
+            if (++ran === 1) await held.handler(payload, run);
+          }),
+        );
+        runners.push(runner);
+      }
+      const [first] = runners as [JobQueue, ...JobQueue[]];
+      const one = await counted.measure(async () => {
+        await first.enqueue(db, { kind: name });
+        await held.started;
+        // The first told takes it; stopping the others waits for the looks they began.
+        await Promise.all(runners.slice(1).map((runner) => runner.stop()));
+      });
+      const updates = ({ queries }: typeof one) =>
+        queries.filter(({ text }) => text.startsWith("update")).length;
+      expect(updates(one)).toBeLessThanOrEqual(10);
+
+      const many = await counted.measure(async () => {
+        for (let index = 0; index < 50; index++) await first.enqueue(db, { kind: name });
+        held.release();
+        await waitFor(() => ran === 51, "every run");
+        await first.stop();
+      });
+      // The end of the first; a claim and an end of each; and at most two looks that find nothing.
+      expect(updates(many)).toBeLessThanOrEqual(1 + 2 * 50 + 2);
+    } finally {
+      held.release();
+      await Promise.all(runners.map((runner) => runner.stop()));
+      await signals.close();
+      await counted.database.close();
+    }
+  });
+});
+
+describe.skipIf(!hasPostgres)(`a job told of ${ON_REAL_SESSIONS}`, () => {
+  it("runs once on two servers told of it at its commit", async () => {
+    const database = await freshDatabase();
+    const logger = memoryLogger();
+    const stops: (() => Promise<void>)[] = [];
+    try {
+      const handles = await Promise.all([0, 1].map(() => database.open({ poolSize: 4 })));
+      const [first] = handles as [(typeof handles)[number], ...typeof handles];
+      await first.migrate();
+      const runs: string[] = [];
+      let looks = 0;
+      const queues: JobQueue[] = [];
+      for (const { db, signals: open } of handles) {
+        const signals = open(logger);
+        const made = queue({ db, signals });
+        made.register("told", async (_payload, run) => void runs.push(run.id), {
+          mayTake: () => {
+            looks++;
+            return undefined;
+          },
+        });
+        stops.push(async () => {
+          await made.stop();
+          await signals.close();
+        });
+        await waitFor(() => signals.listening, "listening");
+        made.start(NEVER_MS);
+        queues.push(made);
+      }
+      await waitFor(() => looks === 2, "each server's first look");
+      const ids: (string | null)[] = [];
+      for (let index = 0; index < 20; index++) {
+        const before = looks;
+        await first.db.transaction(async (tx) => {
+          ids.push(await (queues[0] as JobQueue).enqueue(tx, { kind: "told" }));
+        });
+        await waitFor(() => runs.length === ids.length, "the run of the job");
+        // The one that ran it looked again, and the other was told of it too.
+        await waitFor(() => looks >= before + 2, "a look of each server");
+      }
+      expect(runs).toEqual(ids);
+    } finally {
+      for (const stop of stops) await stop();
+      await database.drop();
+    }
+  });
 });

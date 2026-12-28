@@ -1,4 +1,5 @@
-import { sql } from "drizzle-orm";
+import type { PGlite } from "@electric-sql/pglite";
+import { type SQL, sql } from "drizzle-orm";
 import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
 import type { Database } from "./database.ts";
@@ -6,10 +7,13 @@ import { DATABASE_LIMITS } from "./limits.ts";
 
 /**
  * Signals between servers on one application database: one server
- * publishes on a channel, and every server listening on it is told. In
- * PostgreSQL mode they are `NOTIFY` and `LISTEN`, on a connection each
- * server keeps for listening; in embedded mode there is one server and no
- * one to tell.
+ * publishes on a channel, and every server listening on it is told, the
+ * one that published included. They are `NOTIFY` and `LISTEN`: in
+ * PostgreSQL mode on a connection each server keeps for listening, in
+ * embedded mode on the one session there is, for what a server tells itself.
+ *
+ * A signal sent in a transaction (`notifying`) is told when that commits,
+ * and never when it rolls back.
  *
  * A signal only says "look again". Whatever it is about is in the database,
  * and every waiter also looks on its own at a bounded interval, more often
@@ -18,8 +22,15 @@ import { DATABASE_LIMITS } from "./limits.ts";
  */
 
 /** The channels servers signal on. */
-const SIGNAL_CHANNELS = ["novi_shares", "novi_executions", "novi_limits"] as const;
+const SIGNAL_CHANNELS = ["novi_shares", "novi_executions", "novi_limits", "novi_jobs"] as const;
 export type SignalChannel = (typeof SIGNAL_CHANNELS)[number];
+
+/**
+ * Tells `payload` on `channel` as part of the statement this stands in: in
+ * the `RETURNING` of a write, once for each row it wrote.
+ */
+export const notifying = (channel: SignalChannel, payload: string): SQL =>
+  sql`pg_notify(${channel}, ${payload})`;
 
 export interface Signals {
   /** Whether signals reach this server now; while they do not, waiters look more often. */
@@ -32,7 +43,7 @@ export interface Signals {
   close(): Promise<void>;
 }
 
-/** Signals that reach no one: one server alone, or a database that cannot listen. */
+/** Signals that reach no one: every waiter looks on its own. */
 export const noSignals: Signals = {
   listening: false,
   publish: async () => {},
@@ -64,6 +75,20 @@ class Listeners {
     }
   }
 }
+
+/** `Signals.publish` by a statement of its own through `db`. */
+const publishing =
+  (db: Database, logger: Logger): Signals["publish"] =>
+  async (channel, payload) => {
+    try {
+      await db.execute(sql`select ${notifying(channel, payload)}`);
+    } catch (error) {
+      logger.warn("Signalling other servers failed; they will look on their own.", {
+        channel,
+        error,
+      });
+    }
+  };
 
 /** How long to wait before listening again after the connection was lost, at most. */
 const RECONNECT_MAX_MS = 30_000;
@@ -146,16 +171,7 @@ export function postgresSignals(
     get listening() {
       return listening;
     },
-    async publish(channel, payload) {
-      try {
-        await db.execute(sql`select pg_notify(${channel}, ${payload})`);
-      } catch (error) {
-        logger.warn("Signalling other servers failed; they will look on their own.", {
-          channel,
-          error,
-        });
-      }
-    },
+    publish: publishing(db, logger),
     subscribe: (channel, listener) => listeners.add(channel, listener),
     async close() {
       closed = true;
@@ -164,6 +180,39 @@ export function postgresSignals(
       client = null;
       listening = false;
       await current?.end().catch(() => {});
+    },
+  };
+}
+
+/**
+ * `LISTEN` and `NOTIFY` on the embedded database's one session, for the one
+ * server that has it. Nothing is lost there: a statement hands over what it
+ * told as it ends.
+ */
+export function embeddedSignals(client: PGlite, db: Database, logger: Logger): Signals {
+  const listeners = new Listeners();
+  let listening = false;
+  const forget = client.onNotification((channel, payload) =>
+    listeners.call(channel, payload, logger),
+  );
+  const listen = async () => {
+    try {
+      for (const channel of SIGNAL_CHANNELS) await client.exec(`LISTEN "${channel}"`);
+      listening = true;
+    } catch (error) {
+      logger.warn("Listening for signals failed; Novi looks for its work now and then.", { error });
+    }
+  };
+  void listen();
+  return {
+    get listening() {
+      return listening;
+    },
+    publish: publishing(db, logger),
+    subscribe: (channel, listener) => listeners.add(channel, listener),
+    async close() {
+      listening = false;
+      forget();
     },
   };
 }
