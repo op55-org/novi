@@ -11,6 +11,7 @@ import {
 } from "../db/result-columns.ts";
 import type { Services } from "../services.ts";
 import { sourceOptions } from "./combine.ts";
+import type { LostNames } from "./native-names.ts";
 import { QueryScope } from "./scope.ts";
 import { resolveSources } from "./sources.ts";
 
@@ -70,16 +71,17 @@ function unfound(
  * a run of theirs adds the names it reads from it and gives up none
  * (`columnsSeen`, which says the one exception). So an edit asks here first
  * and reserves them (`columnsAfterEdit`), before the query that can still
- * tell is gone. A question whose input is not there or not known as a whole has
- * lost no name of its own: a new query may give them all again.
+ * tell is gone. It answers of any name, so of one noted after `row` was read
+ * too. A question whose input is not there or not known as a whole has lost
+ * no name of its own: a new query may give them all again.
  */
 export async function lostNames(
   services: Services,
   checker: AccessChecker,
   row: QuestionRow,
-): Promise<ReadonlySet<string>> {
-  const known = currentLayout(row.resultColumns);
-  if (row.query.type !== "structured" || !known.length) return new Set();
+): Promise<LostNames> {
+  const none = () => false;
+  if (row.query.type !== "structured" || !currentLayout(row.resultColumns).length) return none;
   try {
     const graph = await resolveSources(waitingScope(services, checker), row.query, {
       rootQuestionId: row.id,
@@ -89,17 +91,15 @@ export async function lostNames(
     });
     const { resolved, reads } = graph.root;
     const nodes = [...graph.questions];
-    if (!resolved || !reads.bound) return new Set();
-    if (nodes.some(([, node]) => !node.reads.bound || !node.columns.length)) return new Set();
+    if (!resolved || !reads.bound) return none;
+    if (nodes.some(([, node]) => !node.reads.bound || !node.columns.length)) return none;
     const under = new Map<string, ReadonlySet<string>>();
     for (const [id, node] of nodes) if (node.resolved) under.set(id, unfound(node.resolved, under));
     const missing = unfound(resolved, under);
     const given = new Set(outputColumns(resolved).map((column) => column.name));
-    return new Set(
-      known.flatMap(({ name }) => (missing.has(name) || !given.has(name) ? [name] : [])),
-    );
+    return (name) => missing.has(name) || !given.has(name);
   } catch (error) {
-    if (isNoviError(error)) return new Set();
+    if (isNoviError(error)) return none;
     throw error;
   }
 }

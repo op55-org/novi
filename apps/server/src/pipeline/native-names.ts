@@ -542,9 +542,12 @@ export function builderConflict(row: Owner, columns: QueryColumn[]): string | nu
   return `“${conflict.displayName}” has a name reserved for a missing column. Give that column another name by creating a custom column and omitting the original, or save a new question.`;
 }
 
+/** Whether a question's query gave a name no more, when that was asked. */
+export type LostNames = (name: string) => boolean;
+
 /** Resolve the issuing dialect before removing any positions. Even
  * on the same source, removing two exact matches first could leave
- * another spelling of that name looking single. `lost` are the names
+ * another spelling of that name looking single. `lost` tells the names
  * the current query no longer gives (`lostNames`). */
 export async function columnsForSave(
   tx: Executor,
@@ -552,7 +555,7 @@ export async function columnsForSave(
   current: Owner,
   described: QueryColumn[] | null,
   next: Query,
-  lost: ReadonlySet<string>,
+  lost: LostNames,
 ): Promise<StoredColumns> {
   let previousKey: Dialect["nativeColumns"]["key"] | null | undefined;
   if (current.query.type === "native" && previousColumns(current.resultColumns).length) {
@@ -573,7 +576,7 @@ export function columnsAfterEdit(
   described: QueryColumn[] | null,
   next: Query,
   previousKey?: Dialect["nativeColumns"]["key"] | null,
-  lost?: ReadonlySet<string>,
+  lost?: LostNames,
 ): StoredColumns {
   const stored = current.resultColumns;
   const book = history(current.id, stored);
@@ -586,7 +589,7 @@ export function columnsAfterEdit(
   for (const c of previous) {
     if (
       (current.query.type === "native" && (unknown || placed.has(c))) ||
-      lost?.has(c.name) ||
+      lost?.(c.name) ||
       (retained && !retained.has(c.name))
     ) {
       book.retire(c.name, selectedField(current.query, c));

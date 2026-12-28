@@ -55,7 +55,7 @@ import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.
 import type { UserSubject } from "../identity/subject.ts";
 import { columnsFor } from "../pipeline/choices.ts";
 import { lostNames } from "../pipeline/lost-names.ts";
-import { columnsForSave, settingTexts } from "../pipeline/native-names.ts";
+import { columnsForSave, type LostNames, settingTexts } from "../pipeline/native-names.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -1009,7 +1009,7 @@ interface OwnedChange {
   /** For a query that is new or changed: what it reads, for its row (`content/reads.ts`). */
   reads: QuestionReads | null;
   /** The names the stored query no longer gives, which a changed one may not give out again. */
-  lost: ReadonlySet<string>;
+  lost: LostNames;
   queryChanged: boolean;
 }
 
@@ -1130,7 +1130,7 @@ async function ownedChanges(
     const reads = queryChanged
       ? await questionReads(services.db, input.query, input.id, services.engines)
       : null;
-    const lost = row && queryChanged ? await lostNames(services, checker, row) : new Set<string>();
+    const lost = row && queryChanged ? await lostNames(services, checker, row) : () => false;
     changes.push({
       input,
       stored: row,
