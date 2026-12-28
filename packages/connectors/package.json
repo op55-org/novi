@@ -44,9 +44,13 @@
       "@azure/identity": "as @azure/core-auth",
       "@azure/keyvault-keys": "tedious loads it to read columns encrypted with a key in Azure Key Vault; Novi does not turn that on"
     },
+    "doneWithout": {
+      "cardinal": "mysql2 colours the statements it prints for debugging with it where it is installed; Novi prints none",
+      "pg-native": "pg loads it for a program that asks for its native client, which Novi does not"
+    },
     "licences": {
-      "pg-types": "README.md",
-      "pgpass": "README.md"
+      "pg-types": "licences/pg-types.txt",
+      "pgpass": "licences/pgpass.txt"
     }
   }
 }

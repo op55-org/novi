@@ -53,7 +53,7 @@ describe("the folder", () => {
 
   it("holds the licences of what others wrote, from wherever each says its own", async () => {
     const all = await readFile(join(out, "THIRD-PARTY-LICENSES.txt"), "utf8");
-    // In a file of the package, in its README, and beside a list the source took over.
+    // In a file of the package, in one kept for it, and beside a list the source took over.
     expect(all).toContain("Copyright (c) 2025 Colin McDonnell");
     expect(all).toMatch(/Copyright \(c\) 2013-2016 Hannes Hörl\s+Permission is hereby granted/);
     const beside = join(ROOT, "apps/server/src/identity/common-passwords/LICENSE");
@@ -130,6 +130,10 @@ describe("a build", () => {
     return { from, out };
   }
 
+  /** What the program built in `out` prints. */
+  const printed = async (out: string) =>
+    (await promisify(execFile)(process.execPath, [join(out, "server/main.js")])).stdout;
+
   it.each([
     [
       "a name it cannot read",
@@ -163,27 +167,54 @@ describe("a build", () => {
   });
 
   /** A program that imports a package of the one module `code`. */
-  const withPackage = (code: string, name = "index.js") => ({
+  const withPackage = (code: string, licence: string, name = "index.js") => ({
     "main.ts": `import "of-another";`,
     "node_modules/of-another/package.json": `{"name":"of-another","version":"1.0.0","license":"MIT","main":"${name}"}`,
-    "node_modules/of-another/README.md": "## License\n\nMIT",
+    "node_modules/of-another/LICENSE": licence,
     [`node_modules/of-another/${name}`]: code,
   });
+  const MIT = "Permission is hereby granted, free of charge, to any person";
 
   it.each([
     ["__dirname", `require("node:fs").readFileSync(__dirname + "/words.txt");`, "index.js"],
-    ["require.resolve", `module.exports = require.resolve("./words.txt");`, "index.js"],
-    ["module.path", `module.exports = module.path + "/words.txt";`, "index.js"],
-    ["require(…)", `module.exports = (name) => require("./words/" + name);`, "index.js"],
-    ["import(…)", `export const words = (name) => import("./words/" + name);`, "index.mjs"],
-    ["import.meta", `export const words = new URL("words.txt", import.meta.url);`, "index.mjs"],
-  ])("is refused for a package that finds its files by %s", async (how, code, name) => {
-    await expect(build(withPackage(code, name))).rejects.toThrow(`finds files by ${how}`);
+    ["import.meta", `console.log(new URL("./words.txt", import.meta.url));`, "index.mjs"],
+    ["a require", `const { resolve } = require; resolve("./words.txt");`, "index.js"],
+    [
+      "a require",
+      `const name = "./words"; try { require(name); } catch (e) { throw e; }`,
+      "index.js",
+    ],
+    ["a require", `await import("./words/" + process.pid);`, "index.mjs"],
+    ['"no-such-package"', `try { require("no-such-package"); } catch {}`, "index.js"],
+    [
+      '"./gone.js"',
+      `try { await import("./gone.js"); } catch (e) { console.log(e); }`,
+      "index.mjs",
+    ],
+    [
+      "createRequire",
+      `import { createRequire } from "node:module"; createRequire("/")("./words");`,
+      "index.mjs",
+    ],
+  ])("is refused for a package left to look for %s: %s", async (what, code, name) => {
+    await expect(build(withPackage(code, MIT, name))).rejects.toThrow(
+      `of-another looks for ${what}`,
+    );
+  });
+
+  it("takes a package that loads a part of Node and calls something of its own a module", async () => {
+    const { out } = await build(
+      withPackage(
+        `const module = { id: typeof require }; console.log(module.id, require("path").sep);`,
+        MIT,
+      ),
+    );
+    expect(await printed(out)).toBe("function /\n");
   });
 
   it("is refused for a package whose licence is only named", async () => {
-    await expect(build(withPackage("console.log(1);"))).rejects.toThrow(
-      "of-another (MIT) has no licence file",
+    await expect(build(withPackage("console.log(1);", "MIT"))).rejects.toThrow(
+      "of-another (MIT) has no text of its licence",
     );
   });
 
@@ -193,8 +224,7 @@ describe("a build", () => {
         console.log(readFileSync(new URL("./tables_snapshot.json", import.meta.url), "utf8"));`,
       "tables_snapshot.json": "as written",
     });
-    const { stdout } = await promisify(execFile)(process.execPath, [join(out, "server/main.js")]);
-    expect(stdout).toBe("as written\n");
+    expect(await printed(out)).toBe("as written\n");
   });
 
   it("replaces a folder it made, and none that holds anything else", async () => {

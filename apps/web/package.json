@@ -55,5 +55,10 @@
     "typescript": "catalog:",
     "vite": "^8.4.1",
     "vitest": "catalog:"
+  },
+  "novi": {
+    "licences": {
+      "react-remove-scroll-bar": "licences/react-remove-scroll-bar.txt"
+    }
   }
 }

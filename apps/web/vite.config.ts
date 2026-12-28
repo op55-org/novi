@@ -33,8 +33,8 @@ export default defineConfig(({ mode }) => {
       outDir: "dist",
       // Beside the code and not named in it: a server that has them left out is asked for none.
       sourcemap: "hidden",
-      // The licences of what is bundled, as `.vite/license.md` beside it.
-      license: true,
+      // The licences of what is bundled, for the image's list (scripts/build-server.mjs).
+      license: { fileName: ".vite/license.json" },
       rolldownOptions: { input: ["index.html", "public.html"] },
     },
     test: {

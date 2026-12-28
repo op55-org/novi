@@ -21,14 +21,16 @@
 //   createRequire(import.meta.url)("a-package")   a package loaded that way: bundled
 //
 // Any other use of `import.meta` or `createRequire` stops the build, and so do
-// a folder with modules in it, an import nothing answers, a package that looks
-// for files of its own once bundled, and one whose licence is not found: what
+// a folder with modules in it, an import nothing answers, a package the bundler
+// leaves something to load as it runs, and one whose licence has no text: what
 // the folder would lack is told here, not by a server.
 //
-// A package.json says two things under `novi`: `leftOut` names packages a
-// dependency loads and Novi never uses, each with why (one is replaced by a
-// stand-in that throws when it is used); `licences` names, for a package with
-// no licence file, the file of its own whose "License" section is the text.
+// A package.json says what it knows of the packages it brings under `novi`,
+// each by its name: `leftOut`, one a dependency loads and Novi never uses, and
+// why (a stand-in takes its place, which throws when it is used);
+// `doneWithout`, one a dependency tries to load and goes on without, and why;
+// `licences`, one that comes without its licence's text, and the file here
+// that has it.
 
 import {
   cpSync,
@@ -40,11 +42,12 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { isBuiltin } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { rolldown } from "rolldown";
+import { parseAst } from "rolldown/parseAst";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -53,8 +56,8 @@ const WEB_APP = "apps/web/dist";
 
 /** What nothing reads as Novi runs, within a folder the code names: a file it names itself is always copied. */
 const UNREAD = [
-  // Maps, for a developer's tools.
-  { under: WEB_APP, files: /\.map$/ },
+  // Maps, for a developer's tools, and the list this build reads.
+  { under: WEB_APP, files: /\.map$|[\\/]\.vite\b/ },
   // What `drizzle-kit` compares a new migration with.
   { under: "apps/server/drizzle/meta", files: /_snapshot\.json$/ },
 ];
@@ -163,46 +166,29 @@ const firstModule = (path) =>
     ? readdirSync(path, { recursive: true }).find((file) => MODULE.test(file))
     : undefined;
 
-/** What code must hold for `looksForFiles` to find something: few modules need reading, which takes far longer. */
-const MAY_LOOK =
-  /import\.meta|__(?:dir|file)name|\brequire\s*[.[]|\bmodule\s*(?:\[|\.\s*(?!exports\b))|\b(?:require|import)\s*\(\s*(?!["'][^"']*["']\s*[,)])/;
-
-/** Members of `require` and `module` that tell a module where it is, or load by a path made as it runs. */
-const OWN_PLACE = {
-  require: /^(resolve|main|cache|extensions)$/,
-  module: /^(filename|path|paths|parent|children|id|require)$/,
-};
-
 /**
- * How a package's module looks for files by where it is, or loads one whose
- * name is made as it runs: null when it does neither. A `require` within a
- * `try` is of a package it goes on without.
+ * What a package's module, as the bundler leaves it, looks for where the
+ * bundle runs: null when all of it is there, by `isThere`. What the bundler
+ * could not put in the bundle it leaves to a `require` of its own,
+ * `__require`, or `__require()` where a chunk has one to itself.
  */
-function looksForFiles(program) {
-  const parents = new Map(nodes(program));
-  const tried = (node) => {
-    for (let at = node; at; at = parents.get(at)) {
-      const around = parents.get(at);
-      if (around?.type === "TryStatement" && around.block === at && around.handler) return true;
-    }
-    return false;
-  };
-  const written = (node) =>
-    node?.type === "Literal" || (node?.type === "TemplateLiteral" && node.expressions.length === 0);
+function looksFor(code, isThere) {
+  if (!/__require|createRequire|__(dir|file)name|import\.meta|\bimport\s*\(/.test(code))
+    return null;
+  const parents = new Map(nodes(parseAst(code)));
   for (const [node, parent] of parents) {
     if (node.type === "MetaProperty" && node.meta.name === "import") return "import.meta";
-    if (node.type === "ImportExpression" && !written(node.source)) return "import(…)";
-    if (node.type === "CallExpression" && node.callee.name === "require") {
-      if (!written(node.arguments[0]) && !tried(node)) return "require(…)";
-    }
-    if (node.type === "MemberExpression" && Object.hasOwn(OWN_PLACE, node.object.name ?? "")) {
-      const member = node.computed ? node.property.value : node.property.name;
-      if (OWN_PLACE[node.object.name].test(member)) return `${node.object.name}.${member}`;
-    }
-    // Not the name of a property.
-    const named = parent?.type === "MemberExpression" && parent.property === node;
-    if (node.type === "Identifier" && /^__(dir|file)name$/.test(node.name) && !named)
+    if (node.type === "Identifier" && /^(createRequire|__(dir|file)name)$/.test(node.name))
       return node.name;
+    let asked = node.source;
+    if (node.type === "Identifier" && /^__require(\$\d+)?$/.test(node.name)) {
+      const own = parent.callee === node && parent.arguments.length === 0;
+      const [load, user] = own ? [parent, parents.get(parent)] : [node, parent];
+      if (user.operator === "typeof") continue;
+      asked = user.callee === load ? user.arguments[0] : undefined;
+    } else if (node.type !== "ImportExpression") continue;
+    if (asked?.type !== "Literal") return "a require or import whose name is made as it runs";
+    if (!isThere(asked.value)) return `"${asked.value}"`;
   }
   return null;
 }
@@ -214,7 +200,7 @@ function noviFolder({ files, apart, leftOut, webApp }) {
     name: "novi-folder",
     async resolveId(source, importer, options) {
       if (/^[./\\\0]|^node:/.test(source) || importer === undefined) return null;
-      if (leftOut.has(source)) return STAND_IN + source;
+      if (source in leftOut) return STAND_IN + source;
       const found = await this.resolve(source, importer, { ...options, skipSelf: true });
       if (found === null) return null;
       const of = found.external ? null : packageOf(found.id);
@@ -231,15 +217,7 @@ function noviFolder({ files, apart, leftOut, webApp }) {
       };
     },
     transform(code, id) {
-      if (!isAbsolute(id)) return null;
-      if (packageOf(id) !== null) {
-        if (!MODULE.test(id) || !MAY_LOOK.test(code)) return null;
-        const how = looksForFiles(this.parse(code, { lang: "js" }));
-        if (how === null) return null;
-        throw new Error(
-          `${relative(ROOT, id)} finds files by ${how}, which is another place once bundled.`,
-        );
-      }
+      if (!isAbsolute(id) || packageOf(id) !== null) return null;
       if (!MODULE.test(id) || !/import\.meta|createRequire/.test(code)) return null;
       const lang = /ts$/.test(id) ? "ts" : "js";
       const { urls, requires } = named(this.parse(code, { lang }), code, id);
@@ -319,29 +297,23 @@ function copyApart(apart, out) {
 const licenceFiles = (dir) => readdirSync(dir).filter((file) => LICENCE.test(file));
 const texts = (dir, files) => files.map((file) => readFileSync(join(dir, file), "utf8").trim());
 
-/** The licence and notices of a package, as one text; throws when it has none. */
-function licenceOf(dir, elsewhere) {
-  const { name, license, author } = manifest(dir);
-  const notices = texts(
-    dir,
-    readdirSync(dir).filter((file) => NOTICE.test(file)),
-  );
-  const files = licenceFiles(dir);
-  if (files.length > 0) return [...texts(dir, files), ...notices].join("\n\n");
+/** Whether a text is a licence, and not the name of one. */
+const isLicence = (text) => /permission|redistribution/i.test(text ?? "");
+
+/**
+ * The text of a package's licence: `text`, its own; or Novi's own of the
+ * Apache License, the one text for whoever licenses by it; or the one
+ * supplied for it. Throws where there is none.
+ */
+function licenceOf({ name, identifier, license = identifier, author, text }, supplied) {
+  if (isLicence(text)) return text;
   if (license === "Apache-2.0") {
-    // The one text for whoever licenses by it, which is Novi's own.
     const by = typeof author === "string" ? author : author?.name;
-    const said = `Licensed under the Apache License, Version 2.0${by ? `, by ${by}` : ""}. Its text is in LICENSE, beside this file.`;
-    return [said, ...notices].join("\n\n");
+    return `Licensed under the Apache License, Version 2.0${by ? `, by ${by}` : ""}. Its text is in LICENSE, beside this file.`;
   }
-  const place = elsewhere[name];
-  const [, section = ""] =
-    place === undefined ? [] : readFileSync(join(dir, place), "utf8").split(/^#+ *licen[cs]e *$/im);
-  const [text = ""] = section.split(/^#/m);
-  // A mention of the licence is not its text.
-  if (/permission|redistribution/i.test(text)) return [text.trim(), ...notices].join("\n\n");
+  if (isLicence(supplied[name])) return supplied[name];
   throw new Error(
-    `${name} (${license ?? "no licence named"}) has no licence file. Say which file of its own has the text under novi.licences, in the package.json that brings it.`,
+    `${name} (${license ?? "no licence named"}) has no text of its licence. Keep one in the repository, and name the file under novi.licences in the package.json that brings it.`,
   );
 }
 
@@ -355,42 +327,57 @@ function* foldersOf(path) {
 
 /**
  * The licences and notices of what the folder holds, as one text: of the
- * packages in the bundle (`dirs`), and those that lie beside or above what
- * Novi's own (`own`, its modules and the files they name) took from others.
+ * packages in the server's code (`dirs`) and the web app's (`listed`), and
+ * those that lie beside or above what Novi's own (`own`, its modules and the
+ * files they name) took from others.
  */
-function licences(dirs, own, elsewhere) {
-  const parts = dirs.map((dir) => {
-    const { name, version } = manifest(dir);
-    return { heading: `${name} ${version}`, text: licenceOf(dir, elsewhere) };
-  });
+function licences(dirs, listed, own) {
+  const supplied = declared("licences", (dir, place) => texts(dir, [place])[0]);
+  const packages = dirs.map((dir) => ({
+    ...manifest(dir),
+    text: texts(dir, licenceFiles(dir)).join("\n\n"),
+    notices: texts(
+      dir,
+      readdirSync(dir).filter((file) => NOTICE.test(file)),
+    ),
+  }));
+  const parts = new Map(
+    [...listed, ...packages].map((each) => [
+      `${each.name} ${each.version}`,
+      [licenceOf(each, supplied), ...(each.notices ?? [])].join("\n\n"),
+    ]),
+  );
   const folders = new Set(own.flatMap((path) => [...foldersOf(path)]));
   for (const dir of folders) {
     for (const file of licenceFiles(dir)) {
       const [text] = texts(dir, [file]);
-      parts.push({ heading: `${inRepository(dir)}: ${file}`, text });
+      parts.set(`${inRepository(dir)}: ${file}`, text);
     }
   }
-  parts.sort((a, b) => (a.heading < b.heading ? -1 : 1));
   const rule = "-".repeat(80);
   return [
-    "This folder holds what is below, each under its own licence: the packages in the server's code",
-    "(server/), and what Novi's own source took from others, by where it is there.",
-    "The packages in node_modules/ have theirs beside them, and the web app's are listed in",
-    "files/apps/web/dist/.vite/license.md.",
-    ...parts.map(({ heading, text }) => `${rule}\n${heading}\n${rule}\n\n${text}`),
+    "This folder holds what is below, each under its own licence: the packages in the code of the",
+    "server (server/) and of the web app (files/apps/web/dist), and what Novi's own source took",
+    "from others, by where it is there. The packages in node_modules/ have theirs beside them.",
+    ...[...parts]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([heading, text]) => `${rule}\n${heading}\n${rule}\n\n${text}`),
   ].join("\n\n");
 }
 
-/** What the workspace's packages say under `novi` in their package.json, as `key` of it, together. */
-function declared(key) {
-  const said = ["apps", "packages"].flatMap((group) =>
-    readdirSync(join(ROOT, group))
-      .map((name) => join(ROOT, group, name))
+/** What the workspace's packages say under `novi.<key>` of their package.json, by name; `read` is given the folder of each. */
+const declared = (key, read = (_, said) => said) =>
+  Object.fromEntries(
+    ["apps", "packages"]
+      .flatMap((group) => readdirSync(join(ROOT, group)).map((name) => join(ROOT, group, name)))
       .filter((dir) => existsSync(join(dir, "package.json")))
-      .map((dir) => manifest(dir).novi?.[key] ?? {}),
+      .flatMap((dir) =>
+        Object.entries(manifest(dir).novi?.[key] ?? {}).map(([name, said]) => [
+          name,
+          read(dir, said),
+        ]),
+      ),
   );
-  return Object.assign({}, ...said);
-}
 
 /** Throws when a file of the web app names its map, which the folder has not: a browser's tools would ask for it. */
 function namesNoMap(dir) {
@@ -438,9 +425,7 @@ export async function buildFolder({ entry, out, webApp = true }) {
   const bundle = await rolldown({
     input: { main: entry },
     platform: "node",
-    plugins: [
-      noviFolder({ files, apart, leftOut: new Set(Object.keys(declared("leftOut"))), webApp }),
-    ],
+    plugins: [noviFolder({ files, apart, leftOut: declared("leftOut"), webApp })],
     // Every warning is a fault here: this one is of a busy machine.
     checks: { bundlerTimings: false },
     onLog: (level, log) => {
@@ -463,6 +448,23 @@ export async function buildFolder({ entry, out, webApp = true }) {
   }
   if (troubles.length > 0) throw new Error(troubles.join("\n\n"));
 
+  const apartNames = new Set(apart.values());
+  const doneWithout = declared("doneWithout");
+  // As a module names them before the name is final.
+  const chunks = new Set(output.map((chunk) => `./${chunk.preliminaryFileName}`));
+  const isThere = (name) =>
+    isBuiltin(name) ||
+    chunks.has(name) ||
+    name in doneWithout ||
+    apartNames.has(name.split("/", name.startsWith("@") ? 2 : 1).join("/"));
+  for (const [id, { code }] of output.flatMap((chunk) => Object.entries(chunk.modules ?? {}))) {
+    const what = packageOf(id) && code ? looksFor(code, isThere) : null;
+    if (what !== null)
+      throw new Error(
+        `${packageOf(id).name} looks for ${what}, which the folder has not (${relative(ROOT, id)}). Where it does without, say so under novi.doneWithout in the package.json that brings it.`,
+      );
+  }
+
   if (!webApp) files.delete(WEB_APP);
   for (const file of files) {
     cpSync(join(ROOT, file), join(out, "files", file), {
@@ -481,10 +483,11 @@ export async function buildFolder({ entry, out, webApp = true }) {
     ...modules.filter((id) => isAbsolute(id) && packageOf(id) === null),
     ...[...files].map((file) => join(ROOT, file)),
   ];
-  await writeFile(
-    join(out, "THIRD-PARTY-LICENSES.txt"),
-    `${licences([...bundled], own, declared("licences"))}\n`,
-  );
+  // What the web app's build lists of the packages in its code.
+  const listed = files.has(WEB_APP)
+    ? JSON.parse(readFileSync(join(ROOT, WEB_APP, ".vite/license.json"), "utf8"))
+    : [];
+  writeFileSync(join(out, "THIRD-PARTY-LICENSES.txt"), `${licences([...bundled], listed, own)}\n`);
   for (const file of ["LICENSE", "NOTICE"]) cpSync(join(ROOT, file), join(out, file));
   return {
     entries: output.filter((chunk) => chunk.isEntry).map((chunk) => chunk.fileName),
