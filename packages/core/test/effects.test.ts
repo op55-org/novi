@@ -12,6 +12,7 @@ import {
   type GroupOverlap,
   grantChangeEffect,
   groupGrantAt,
+  PlacedTables,
   resolveSourceAccess,
   resolveTableAccess,
 } from "../src/index.ts";
@@ -45,7 +46,7 @@ const wholeSource = { kind: "source" as const };
 function effectOf(
   before: readonly DataGrant[],
   after: readonly DataGrant[],
-  tables: Parameters<typeof grantChangeEffect>[2],
+  tables: ConstructorParameters<typeof PlacedTables>[0],
   overlap: GroupOverlap | undefined,
 ): GrantChangeEffect {
   const only = (these: readonly DataGrant[], those: readonly DataGrant[]) =>
@@ -56,7 +57,12 @@ function effectOf(
   if (!place || place.groupId !== sales || more.length + others.length > 0) {
     throw new Error("One grant of Sales's is to differ.");
   }
-  return grantChangeEffect(new DataGrantIndex(after), { place, before: was }, tables, overlap);
+  return grantChangeEffect(
+    new DataGrantIndex(after),
+    { place, before: was },
+    new PlacedTables(tables),
+    overlap,
+  );
 }
 
 /** Each kind of change to Sales's grants: what Sales had, and what it has after. */
@@ -310,9 +316,9 @@ describe("the tables that decide a change, without every table", () => {
       const deciding = decidingTables([...before, ...after], source, places);
       const index = new DataGrantIndex(after);
       expect(
-        grantChangeEffect(index, change, deciding, overlap),
+        grantChangeEffect(index, change, new PlacedTables(deciding), overlap),
         JSON.stringify({ before, after }),
-      ).toEqual(grantChangeEffect(index, change, catalog, overlap));
+      ).toEqual(grantChangeEffect(index, change, new PlacedTables(catalog), overlap));
     }
   });
 
@@ -337,45 +343,55 @@ describe("the tables that decide a change, without every table", () => {
   it("is what the access rules give, whichever of a group's grants changes", () => {
     const kinds = new Set<string>();
     for (const { before, after, change } of changesFrom(11, 2000)) {
-      const effect = grantChangeEffect(new DataGrantIndex(after), change, catalog, overlap);
+      const effect = grantChangeEffect(
+        new DataGrantIndex(after),
+        change,
+        new PlacedTables(catalog),
+        overlap,
+      );
       expect(effect, JSON.stringify({ before, after })).toEqual(asDefined(before, after));
       kinds.add(effect.kind);
     }
     expect([...kinds].sort()).toEqual(["changes", "nothing", "own", "some"]);
   });
 
-  it("goes over a source's grants once for all the exceptions judged, not once for each", () => {
-    /** Times a grant is looked at while each group's exception is judged, as a page of them is. */
-    function looksFor(groupCount: number): number {
+  it.each([
+    { given: "an exception in each of many groups", groupOf: (n: number) => `g-${n}` },
+    { given: "a policy on every table in one group", groupOf: () => sales },
+  ])("judges $given by its own place, however many there are", ({ groupOf }) => {
+    /** Times a grant's place or a table's is looked at for each exception, while all are judged, as a page does. */
+    function looksFor(count: number): number {
       let looks = 0;
-      const counted = (groupId: string, scope: DataGrant["scope"], level: DataGrant["level"]) => ({
-        groupId,
-        datasourceId: source,
-        level,
+      const each = Array.from({ length: count }, (_, n) => n);
+      const exceptions = each.map((n) => ({
+        ...grant(groupOf(n), wholeSource, "query", { rowPolicy: policy }),
         get scope() {
           looks += 1;
-          return scope;
+          return { kind: "table" as const, tableId: `t-${n}` };
         },
-      });
-      const each = Array.from({ length: groupCount }, (_, n) => n);
-      const grants = each.flatMap((n) => [
-        counted(`g-${n}`, { kind: "schema", schema: `s-${n % 10}` }, "view"),
-        counted(`g-${n}`, { kind: "table", tableId: `t-${n}` }, "query"),
+      }));
+      const givers = [...new Set(each.map(groupOf))];
+      const index = new DataGrantIndex([
+        ...givers.map((groupId) => grant(groupId, wholeSource, "query", { native: true })),
+        ...exceptions,
       ]);
-      const index = new DataGrantIndex(grants);
-      const tables = decidingTables(grants, source, {
-        tables: new Map(each.map((n) => [`t-${n}`, `s-${n % 10}`])),
-        schemas: new Map(each.map((n) => [`s-${n % 10}`, 100])),
-        tableCount: 2000,
-      });
-      for (const n of each) {
-        const place = grants[n * 2 + 1] as DataGrant;
-        const effect = grantChangeEffect(index, { place, before: undefined }, tables, undefined);
-        expect(effect).toEqual({ kind: "changes" });
+      const tables = new PlacedTables(
+        each.map((n) => ({
+          tableId: `t-${n}`,
+          get schema() {
+            looks += 1;
+            return `s-${n % 10}`;
+          },
+        })),
+      );
+      looks = 0;
+      for (const place of exceptions) {
+        expect(grantChangeEffect(index, { place, before: undefined }, tables, undefined)).toEqual({
+          kind: "changes",
+        });
       }
-      return looks / groupCount;
+      return looks / count;
     }
-    // As many looks for each exception with four times as many of them.
     expect(looksFor(80)).toBe(looksFor(20));
   });
 

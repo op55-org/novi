@@ -11,6 +11,7 @@ import {
   type GrantedPlaces,
   type GroupSummary,
   metadataRoutes,
+  PlacedTables,
   permissionRoutes,
   resolveGroupSourceAccess,
   type SourceSchema,
@@ -225,7 +226,7 @@ function DataGrantsEditor({
   const effects: EffectContext = {
     datasourceId: source.id,
     grants: new DataGrantIndex(held),
-    tables: decidingTables([...held, ...replaced], source.id, places),
+    tables: new PlacedTables(decidingTables([...held, ...replaced], source.id, places)),
     overlaps: initial.overlaps,
     schemaOf,
     groupName,

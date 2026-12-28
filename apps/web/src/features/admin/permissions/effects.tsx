@@ -2,11 +2,11 @@ import {
   type DataGrant,
   type DataGrantIndex,
   type DataScope,
-  type decidingTables,
   type GrantChangeEffect,
   type GroupOverlap,
   grantChangeEffect,
   groupGrantAt,
+  type PlacedTables,
 } from "@novi/core";
 import { createContext, type ReactNode, useContext } from "react";
 import { joinNames } from "../../../i18n/format.ts";
@@ -32,7 +32,7 @@ import { grantWords } from "./words.ts";
 export interface EffectContext {
   datasourceId: string;
   grants: DataGrantIndex;
-  tables: ReturnType<typeof decidingTables>;
+  tables: PlacedTables;
   overlaps: readonly GroupOverlap[];
   schemaOf: (tableId: string) => string | null;
   groupName: (id: string) => string;

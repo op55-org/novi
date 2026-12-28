@@ -248,8 +248,8 @@ export interface TableAccess {
   rows: "all" | Expr[];
 }
 
-/** The grants on one place, by the group each is given to. */
-type ByGroup = ReadonlyMap<string, DataGrant>;
+/** The grants on one place: the one given to a group. */
+type OnPlace = Pick<ReadonlyMap<string, DataGrant>, "get">;
 
 /** Where a grant is, and whom it is given to. */
 export type GrantPlace = Pick<DataGrant, "groupId" | "datasourceId" | "scope">;
@@ -257,10 +257,14 @@ export type GrantPlace = Pick<DataGrant, "groupId" | "datasourceId" | "scope">;
 /** What the rules look grants up in. */
 interface GrantLookup {
   /** The grants on exactly this source, schema, or table. */
-  on(datasourceId: string, scope: DataScope): ByGroup;
-  /** A group's grants on a data source and in it. */
-  ofGroup(groupId: string, datasourceId: string): readonly DataGrant[];
+  on(datasourceId: string, scope: DataScope): OnPlace;
+  /** How many of a group's grants in a data source, on its schemas and tables, give each level (`gives`). */
+  narrower(groupId: string, datasourceId: string): Readonly<Record<DataLevel, number>>;
 }
+
+/** What a grant on a schema or table gives towards the whole source: with a row policy, nothing. */
+const gives = (grant: DataGrant): DataLevel =>
+  grant.rowPolicy === undefined ? grant.level : "none";
 
 /** The grants on one data source, by where in it they are and by group. */
 interface SourceGrants {
@@ -268,9 +272,11 @@ interface SourceGrants {
   schemas: Map<string, Map<string, DataGrant>>;
   tables: Map<string, Map<string, DataGrant>>;
   ofGroup: Map<string, DataGrant[]>;
+  narrower: Map<string, Record<DataLevel, number>>;
 }
 
-const NO_GRANTS: ByGroup = new Map();
+const NO_GRANTS: ReadonlyMap<string, DataGrant> = new Map();
+const noneNarrower = (): Record<DataLevel, number> => ({ none: 0, view: 0, query: 0 });
 
 /**
  * Data grants by where they are and whom they are given to, made once for
@@ -293,8 +299,12 @@ export class DataGrantIndex implements GrantLookup {
         schemas: new Map(),
         tables: new Map(),
         ofGroup: new Map(),
+        narrower: new Map(),
       }));
       entry(source.ofGroup, groupId, () => []).push(grant);
+      if (scope.kind !== "source") {
+        entry(source.narrower, groupId, noneNarrower)[gives(grant)] += 1;
+      }
       const place =
         scope.kind === "source"
           ? source.whole
@@ -306,7 +316,8 @@ export class DataGrantIndex implements GrantLookup {
     }
   }
 
-  on(datasourceId: string, scope: DataScope): ByGroup {
+  /** The grants on exactly this source, schema, or table, by the group each is given to. */
+  on(datasourceId: string, scope: DataScope): ReadonlyMap<string, DataGrant> {
     const source = this.#sources.get(datasourceId);
     const place =
       scope.kind === "source"
@@ -317,6 +328,11 @@ export class DataGrantIndex implements GrantLookup {
     return place ?? NO_GRANTS;
   }
 
+  narrower(groupId: string, datasourceId: string): Readonly<Record<DataLevel, number>> {
+    return this.#sources.get(datasourceId)?.narrower.get(groupId) ?? noneNarrower();
+  }
+
+  /** A group's grants on a data source and in it. */
   ofGroup(groupId: string, datasourceId: string): readonly DataGrant[] {
     return this.#sources.get(datasourceId)?.ofGroup.get(groupId) ?? [];
   }
@@ -342,12 +358,12 @@ const indexed = (grants: DataGrants): DataGrantIndex =>
  * table, on its schema, and on the source. `schema` is the table's, for a
  * table.
  */
-function covering(
-  grants: GrantLookup,
+function covering<Held extends OnPlace>(
+  grants: { on(datasourceId: string, scope: DataScope): Held },
   datasourceId: string,
   scope: DataScope,
   schema: string | null,
-): readonly ByGroup[] {
+): readonly Held[] {
   const places: DataScope[] = [scope];
   if (scope.kind === "table" && schema !== null) places.push({ kind: "schema", schema });
   if (scope.kind !== "source") places.push({ kind: "source" });
@@ -360,14 +376,14 @@ interface PlacedTable {
   schema: string | null;
 }
 
-const coveringTable = (
-  grants: GrantLookup,
+const coveringTable = <Held extends OnPlace>(
+  grants: { on(datasourceId: string, scope: DataScope): Held },
   datasourceId: string,
   { tableId, schema }: PlacedTable,
-): readonly ByGroup[] => covering(grants, datasourceId, { kind: "table", tableId }, schema);
+): readonly Held[] => covering(grants, datasourceId, { kind: "table", tableId }, schema);
 
 /** The grant that decides a group's access to a place: the most specific that covers it. */
-function decidingGrant(places: readonly ByGroup[], groupId: string): DataGrant | undefined {
+function decidingGrant(places: readonly OnPlace[], groupId: string): DataGrant | undefined {
   for (const grants of places) {
     const grant = grants.get(groupId);
     if (grant) return grant;
@@ -397,7 +413,7 @@ export function resolveTableAccess(
 }
 
 /** `resolveTableAccess`, over the grants that cover the table. */
-function accessOver(places: readonly ByGroup[], groupIds: Iterable<string>): TableAccess {
+function accessOver(places: readonly OnPlace[], groupIds: Iterable<string>): TableAccess {
   let level: DataLevel = "none";
   let unrestricted = false;
   const policies: Expr[] = [];
@@ -503,19 +519,24 @@ export interface DataGrantChange {
 /** The grants as they were before a change was made to them. */
 function beforeChange(grants: GrantLookup, { place, before }: DataGrantChange): GrantLookup {
   const at = scopeText(place.scope);
-  const there = new Map(grants.on(place.datasourceId, place.scope));
-  if (before) there.set(place.groupId, before);
-  else there.delete(place.groupId);
+  const after = grants.on(place.datasourceId, place.scope);
+  const there: OnPlace = {
+    get: (groupId) => (groupId === place.groupId ? before : after.get(groupId)),
+  };
   return {
     on: (datasourceId, scope) =>
       datasourceId === place.datasourceId && scopeText(scope) === at
         ? there
         : grants.on(datasourceId, scope),
-    ofGroup(groupId, datasourceId) {
-      const own = grants.ofGroup(groupId, datasourceId);
+    narrower(groupId, datasourceId) {
+      const own = grants.narrower(groupId, datasourceId);
       if (groupId !== place.groupId || datasourceId !== place.datasourceId) return own;
-      const others = own.filter((grant) => scopeText(grant.scope) !== at);
-      return before ? [...others, before] : others;
+      if (place.scope.kind === "source") return own;
+      const count = { ...own };
+      const now = after.get(groupId);
+      if (now) count[gives(now)] -= 1;
+      if (before) count[gives(before)] += 1;
+      return count;
     },
   };
 }
@@ -528,16 +549,34 @@ const scopeText = (scope: DataScope): string =>
       ? `schema ${scope.schema}`
       : `table ${scope.tableId}`;
 
-/** Whether a grant on `scope` covers a table. */
-function covers(scope: DataScope, table: PlacedTable): boolean {
-  if (scope.kind === "source") return true;
-  if (scope.kind === "schema") return table.schema !== null && scope.schema === table.schema;
-  return scope.tableId === table.tableId;
+/** A source's tables by their id and their schema, for going over those of one place alone. */
+export class PlacedTables {
+  readonly #all: readonly PlacedTable[];
+  readonly #byId = new Map<string, PlacedTable>();
+  readonly #bySchema = new Map<string, PlacedTable[]>();
+
+  constructor(tables: readonly PlacedTable[]) {
+    this.#all = tables;
+    for (const table of tables) {
+      this.#byId.set(table.tableId, table);
+      if (table.schema !== null) entry(this.#bySchema, table.schema, () => []).push(table);
+    }
+  }
+
+  /** The tables a grant on `scope` covers. */
+  in(scope: DataScope): readonly PlacedTable[] {
+    if (scope.kind === "source") return this.#all;
+    if (scope.kind === "schema") return this.#bySchema.get(scope.schema) ?? [];
+    const table = this.#byId.get(scope.tableId);
+    return table ? [table] : [];
+  }
 }
 
 /**
  * What a change to one of a group's grants does to the people in that group
- * (see `GrantChangeEffect`); `after` are the source's grants with the change made.
+ * (see `GrantChangeEffect`); `after` are the source's grants with the
+ * change made. It looks at the tables the changed place holds and the grants
+ * on them, however many others the group or the source has.
  * A person's access is the most permissive of their groups', so a member
  * also in another group is unaffected when that group alone with this one
  * gives them the same before and after; their other groups, whose grants do
@@ -550,7 +589,7 @@ function covers(scope: DataScope, table: PlacedTable): boolean {
 export function grantChangeEffect(
   after: DataGrantIndex,
   change: DataGrantChange,
-  tables: readonly PlacedTable[],
+  tables: PlacedTables,
   overlap: GroupOverlap | undefined,
 ): GrantChangeEffect {
   const { groupId, datasourceId, scope } = change.place;
@@ -561,12 +600,10 @@ export function grantChangeEffect(
   const sharing = (overlap?.sharing ?? []).filter((other) => other !== groupId);
   const before = beforeChange(after, change);
   // A table the changed place does not hold is decided by the same grants before and after.
-  const touched = tables
-    .filter((table) => covers(scope, table))
-    .map((table) => ({
-      was: coveringTable(before, datasourceId, table),
-      is: coveringTable(after, datasourceId, table),
-    }));
+  const touched = tables.in(scope).map((table) => ({
+    was: coveringTable(before, datasourceId, table),
+    is: coveringTable(after, datasourceId, table),
+  }));
   /** Whether those in all of `groupIds` have the same access before and after, on the source and on every table. */
   const same = (...groupIds: string[]): boolean => {
     const was = sourceAccessOver(before, groupIds, datasourceId);
@@ -715,25 +752,28 @@ export function resolveGroupSourceAccess(
   groupId: string,
   datasourceId: string,
 ): GroupSourceAccess {
-  return groupSourceAccess(indexed(grants), groupId, datasourceId);
+  const index = indexed(grants);
+  const source = index.on(datasourceId, { kind: "source" }).get(groupId);
+  if (!source) return { level: "none", native: false, loweredBy: [] };
+  const loweredBy = index
+    .ofGroup(groupId, datasourceId)
+    .filter(
+      (grant) => grant.scope.kind !== "source" && !dataLevels.allows(gives(grant), source.level),
+    );
+  return { ...groupSourceAccess(index, groupId, datasourceId), loweredBy };
 }
 
+/** The level and SQL of `resolveGroupSourceAccess`: the least of what the group's grants there give. */
 function groupSourceAccess(
   grants: GrantLookup,
   groupId: string,
   datasourceId: string,
-): GroupSourceAccess {
+): SourceAccess {
   const source = grants.on(datasourceId, { kind: "source" }).get(groupId);
-  if (!source) return { level: "none", native: false, loweredBy: [] };
-  let level = source.level;
-  const loweredBy: DataGrant[] = [];
-  for (const grant of grants.ofGroup(groupId, datasourceId)) {
-    if (grant.scope.kind === "source") continue;
-    const gives = grant.rowPolicy === undefined ? grant.level : "none";
-    if (!dataLevels.allows(gives, source.level)) loweredBy.push(grant);
-    level = dataLevels.min(level, gives);
-  }
-  return { level, native: level === "query" && source.native === true, loweredBy };
+  if (!source) return { level: "none", native: false };
+  const narrower = grants.narrower(groupId, datasourceId);
+  const level = DATA_LEVELS.find((each) => each === source.level || narrower[each] > 0) ?? "none";
+  return { level, native: level === "query" && source.native === true };
 }
 
 /**
@@ -770,8 +810,8 @@ function sourceAccessOver(
 
 /**
  * Why a row policy does nothing for some people: the other groups that give
- * the same table without one. Admin screens show this beside the policy.
- * Only a group with a grant that covers the table can be among them.
+ * the same table without one, in no order. Only a group with a grant that
+ * covers the table can be among them.
  */
 export function groupsLiftingPolicy(
   grants: DataGrantIndex,
