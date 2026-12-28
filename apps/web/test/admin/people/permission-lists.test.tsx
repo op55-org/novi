@@ -1,7 +1,16 @@
-import { attr, call, col, type DataGrant, EVERYONE_GROUP_ID } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import {
+  attr,
+  call,
+  col,
+  type DataGrant,
+  EVERYONE_GROUP_ID,
+  lit,
+  permissionRoutes,
+} from "@novi/core";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { apiKey } from "../../../src/api/index.ts";
 import { openApp } from "../harness.tsx";
 import { FakePeopleNovi } from "./fake.ts";
 import { choose, grantsSent } from "./helpers.ts";
@@ -116,7 +125,7 @@ describe("a group with different access to many tables", () => {
     see.displayName = "Questions asked";
     held.grants[110] = {
       ...grant(EVERYONE_GROUP_ID, "t110", "query"),
-      rowPolicy: call("=", [col("home_country"), attr("region")]),
+      rowPolicy: call("!=", [col("home_country"), attr("region")]),
     };
     held.grants[115] = grant(EVERYONE_GROUP_ID, "t115", "none");
     openApp("/admin/permissions", api);
@@ -129,9 +138,14 @@ describe("a group with different access to many tables", () => {
     expect(await found("t11")).toEqual(
       ["T110", "T111", "T112", "T113", "T114", "T115", "T116", "T118", "T119"].sort(),
     );
-    expect(screen.getByText("9 matches")).toBeTruthy();
+    expect(screen.getByText("9 of 120 tables and schemas")).toBeTruthy();
     expect(await found("cannot see")).toEqual(["T115"]);
-    expect(await found("only rows home country region")).toEqual(["T110"]);
+    // As the row writes it, its operator too, and its column as the database names it.
+    expect(await found("cannot see anything on T115")).toEqual(["T115"]);
+    expect(await found("only rows where home_country is not the person's region")).toEqual([
+      "T110",
+    ]);
+    expect(await found("Home country is the person's")).toEqual(["T110"]);
     const questions = await found("questions");
     expect(questions).toHaveLength(50);
     expect(questions[0]).toBe("Questions asked");
@@ -143,6 +157,7 @@ describe("a group with different access to many tables", () => {
     const [clear] = screen.getAllByRole("button", { name: "Clear the search" }).slice(-1);
     if (!clear) throw new Error("Nothing clears the search");
     await user.click(clear);
+    expect(document.activeElement).toBe(search());
     expect(rows(await listOf("Everyone"))).toHaveLength(50);
   });
 
@@ -157,6 +172,8 @@ describe("a group with different access to many tables", () => {
     // It no longer says what was searched for, and is still there, with the keyboard on it.
     expect(rows(await listOf("Everyone"))).toEqual(["T115"]);
     expect(document.activeElement).toBe(screen.getByRole("combobox", { name: level("T115") }));
+    await user.click(search());
+    expect(rows(await listOf("Everyone"))).toEqual(["T115"]);
 
     // The only one found, taken away: the keyboard goes to the search.
     await user.clear(search());
@@ -187,6 +204,96 @@ describe("a group with different access to many tables", () => {
       undefined,
       "query",
     ]);
+  });
+
+  it("stops naming a row someone else changed, but not one with a change or the keyboard in it", async () => {
+    const user = userEvent.setup();
+    const { api, held, grant } = longList(120);
+    const policy = call("=", [col("home_country"), lit("Croatia")]);
+    const names = ["t115", "t116", "t117"];
+    const at = (name: string) => Number(name.slice(1));
+    for (const name of names)
+      held.grants[at(name)] = {
+        ...grant(EVERYONE_GROUP_ID, name, "query"),
+        rowPolicy: policy,
+      };
+    const { queryClient } = openApp("/admin/permissions", api);
+    await listOf("Everyone");
+    await user.type(search(), "croatia");
+    expect(rows(await listOf("Everyone"))).toEqual(["T115", "T116", "T117"]);
+    /** Another administrator saves these without their policies, and the page reads that. */
+    const theirs = async (...changed: string[]) => {
+      held.grants = held.grants.map((each, index) =>
+        changed.some((name) => at(name) === index)
+          ? { ...each, level: "view" as const, rowPolicy: undefined }
+          : each,
+      );
+      held.revision += 1;
+      await act(() => queryClient.invalidateQueries({ queryKey: apiKey(permissionRoutes.data) }));
+    };
+    await theirs("t116");
+    await waitFor(async () => expect(rows(await listOf("Everyone"))).toEqual(["T115", "T117"]));
+
+    // With its policy's editor open, a row stays until the keyboard goes elsewhere.
+    await user.click(await screen.findByRole("button", { name: /^Rows of Everyone on T117: / }));
+    await screen.findByRole("dialog", { name: "Row condition" });
+    await theirs("t115", "t117");
+    await waitFor(async () => expect(rows(await listOf("Everyone"))).toEqual(["T117"]));
+    await user.keyboard("{Escape}");
+    await user.click(search());
+    expect(screen.getByText("No table or schema matches “croatia”")).toBeTruthy();
+  });
+
+  it("asks for no fields again while its answers are searched, and keeps the search it was given", async () => {
+    const user = userEvent.setup();
+    const { api } = longList(51);
+    openApp("/admin/permissions", api);
+    const list = await listOf("Everyone");
+    await waitFor(() => expect(asked(api)).toHaveLength(50));
+    await screen.findByRole("button", {
+      name: `Limit the rows of Everyone on ${rows(list)[49]}`,
+    });
+    const first = rows(list)[0] ?? "";
+    await user.type(search(), first);
+    await user.clear(search());
+    await user.type(search(), "nowhere");
+    await user.clear(search());
+    expect(asked(api)).toHaveLength(50);
+
+    // One part is all of it once a row goes; clearing the search still leaves the keyboard there.
+    await user.type(search(), first);
+    await user.click(
+      screen.getByRole("button", { name: `Remove Everyone's different access to ${first}` }),
+    );
+    await user.clear(search());
+    expect(rows(await listOf("Everyone"))).toHaveLength(50);
+    expect(document.activeElement).toBe(search());
+  });
+
+  it("shows the access someone else has just given a table instead of replacing it", async () => {
+    const user = userEvent.setup();
+    const { api, held } = longList(120);
+    const theirs = held.grants.pop();
+    if (!theirs) throw new Error("No grant");
+    const { queryClient } = openApp("/admin/permissions", api);
+    await listOf("Everyone");
+    await user.click(
+      screen.getByRole("button", { name: "Different access to a table or schema for Everyone" }),
+    );
+    const panel = await screen.findByRole("dialog", { name: "Different access for Everyone" });
+    await user.click(within(panel).getByRole("combobox", { name: "Schema or table" }));
+    await user.type(screen.getByRole("combobox", { name: "Search tables" }), "t119");
+    await user.click(await screen.findByRole("option", { name: "T119" }));
+    held.grants = [...held.grants, theirs];
+    held.revision += 1;
+    await act(() => queryClient.invalidateQueries({ queryKey: apiKey(permissionRoutes.data) }));
+    await screen.findByText("120 tables and schemas");
+    await user.click(within(panel).getByRole("button", { name: "Add" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("combobox", { name: level("T119") })),
+    );
+    expect(document.activeElement?.textContent).toBe("can build questions");
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
   });
 
   it("goes to a grant far down its group's list, through searches that hide it", async () => {

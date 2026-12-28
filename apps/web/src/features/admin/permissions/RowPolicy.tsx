@@ -1,8 +1,17 @@
-import type { Expr, Field, RelationInfo } from "@novi/core";
+import {
+  type ColumnInfo,
+  type Expr,
+  type Field,
+  type RelationInfo,
+  type TableMetadata,
+  toRelationInfo,
+  walkExpr,
+} from "@novi/core";
 import {
   type FunctionRegistry,
   type FunctionSupport,
   filterText,
+  humanize,
   resolveTableExpression,
   uncomputable,
 } from "@novi/query";
@@ -56,6 +65,77 @@ function conditionText(
   return filterText(resolveTableExpression(condition, relation, { functions }).expr, timeZone);
 }
 
+interface PolicySaying {
+  functions: FunctionRegistry;
+  /** The functions the table's data source can compute; undefined when not known. */
+  supports: FunctionSupport | undefined;
+  timeZone: string;
+}
+
+/** What a row policy says: each condition with its words and what is wrong with it, and all that is wrong. */
+function policySays(policy: Expr | undefined, relation: RelationInfo, saying: PolicySaying) {
+  const conditions = conditionsOf(policy).map((condition) => ({
+    condition,
+    text: conditionText(condition, relation, saying),
+    problem: uncomputable(condition, relation, saying),
+  }));
+  const wrong = [...new Set(conditions.flatMap(({ problem }) => problem ?? []))].join(" ");
+  return { conditions, wrong };
+}
+
+/** The table a policy is on as far as the policy tells: its columns, named as they are by default. */
+function impliedRelation(policy: Expr): RelationInfo {
+  const columns = new Map<string, ColumnInfo>();
+  const add = (name: string, baseType: ColumnInfo["baseType"]) =>
+    columns.set(name, {
+      name,
+      displayName: humanize(name),
+      baseType,
+      databaseType: null,
+      semanticType: null,
+      temporalStorage: null,
+      primaryKey: false,
+      foreignKey: null,
+      visibility: "visible",
+      display: null,
+      fingerprint: null,
+    });
+  walkExpr(policy, (expr) => {
+    if (expr.type === "column" && !columns.has(expr.name)) add(expr.name, "string");
+    if (expr.type !== "call") return;
+    // A column compared with a time is one, and its operators are worded so.
+    const time = expr.args.find((arg) => arg.type === "literal" && arg.as?.startsWith("date"));
+    if (time?.type !== "literal") return;
+    for (const arg of expr.args)
+      if (arg.type === "column") add(arg.name, time.as === "date" ? "date" : "datetime");
+  });
+  return { schema: null, name: "", displayName: "", columns: [...columns.values()] };
+}
+
+/**
+ * The words a row policy is found by: what `RowPolicy` says of it, and its
+ * columns' names in the database. Without the table's fields (`table`),
+ * its columns are said by the names they have by default.
+ */
+export function policyWords(
+  policy: Expr,
+  table: TableMetadata | undefined,
+  saying: PolicySaying,
+): string {
+  const relation = table ? toRelationInfo(table) : impliedRelation(policy);
+  const { conditions, wrong } = policySays(policy, relation, saying);
+  const names: string[] = [];
+  walkExpr(policy, (expr) => {
+    if (expr.type === "column") names.push(expr.name);
+  });
+  return [
+    t("only rows where"),
+    conditions.map(({ text }) => text).join(` ${t("and")} `),
+    wrong,
+    ...names,
+  ].join(" ");
+}
+
 export interface RowPolicyProps {
   /** Names the policy for assistive technology: "Analysts on Orders". */
   label: string;
@@ -87,12 +167,10 @@ export function RowPolicy({
 }: RowPolicyProps) {
   const functions = useFunctions();
   const problemId = useId();
-  const conditions = conditionsOf(policy);
   const timeZone = useReportZone(undefined);
-  const problems = conditions.map((each) => uncomputable(each, relation, { functions, supports }));
-  const wrong = [...new Set(problems.filter((each) => each !== undefined))].join(" ");
+  const { conditions, wrong } = policySays(policy, relation, { functions, supports, timeZone });
   const replace = (index: number, next: Expr | null) => {
-    const list = [...conditions];
+    const list = conditions.map(({ condition }) => condition);
     if (next === null) list.splice(index, 1);
     else list[index] = next;
     onChange(policyOf(list));
@@ -109,7 +187,7 @@ export function RowPolicy({
           attributes={attributes}
           applyLabel={t("Limit rows")}
           onApply={(condition) => {
-            onChange(policyOf([...conditions, condition]));
+            onChange(policyOf([...conditionsOf(policy), condition]));
             close();
           }}
         />
@@ -123,8 +201,7 @@ export function RowPolicy({
     <>
       <p className="perm-policy">
         <span>{t("only rows where")}</span>{" "}
-        {conditions.map((condition, index) => {
-          const text = conditionText(condition, relation, { functions, timeZone });
+        {conditions.map(({ condition, text, problem }, index) => {
           return (
             // By what it holds, not its words, which the report's zone, once known, may change.
             <span key={`${index}:${JSON.stringify(condition)}`}>
@@ -132,15 +209,15 @@ export function RowPolicy({
               <Phrase
                 kind={t("Row condition")}
                 label={
-                  problems[index] === undefined
+                  problem === undefined
                     ? t("Rows of {what}: {condition}", { what: label, condition: text })
                     : t("Rows of {what}: {condition}, has a problem", {
                         what: label,
                         condition: text,
                       })
                 }
-                className={problems[index] === undefined ? undefined : "perm-policy__wrong"}
-                describedBy={problems[index] === undefined ? undefined : problemId}
+                className={problem === undefined ? undefined : "perm-policy__wrong"}
+                describedBy={problem === undefined ? undefined : problemId}
                 done={false}
                 onRemove={() => replace(index, null)}
                 editor={({ close }) => (

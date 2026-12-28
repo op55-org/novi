@@ -1,12 +1,4 @@
-import {
-  type ContentLevel,
-  type DataGrant,
-  type DataLevel,
-  type Expr,
-  type SourceAccess,
-  walkExpr,
-} from "@novi/core";
-import { humanize } from "@novi/query";
+import type { ContentLevel, DataGrant, DataLevel, SourceAccess } from "@novi/core";
 import { t } from "../../../i18n/index.ts";
 import type { SourceChoice } from "./draft.ts";
 
@@ -88,20 +80,4 @@ export function grantWords(grant: DataGrant | undefined): string {
     return sourceChoiceWords(grant.level === "query" && grant.native ? "native" : grant.level);
   }
   return dataLevelWords(grant.level);
-}
-
-/**
- * The words a row policy is found by, without its table's fields: its
- * columns, by their names and as those read by default, the values it
- * compares them with, and the attributes.
- */
-export function policyWords(policy: Expr): string {
-  const words = [t("only rows where")];
-  walkExpr(policy, (expr) => {
-    if (expr.type === "column") words.push(expr.name, humanize(expr.name));
-    else if (expr.type === "attribute")
-      words.push(t("the person's {attribute}", { attribute: expr.name }));
-    else if (expr.type === "literal" && expr.value !== null) words.push(String(expr.value));
-  });
-  return words.join(" ");
 }

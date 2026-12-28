@@ -94,9 +94,12 @@ export function whenDrawn(target: string, focus: boolean, done: () => void) {
     }
     done();
     if (!focus) return;
-    const control = holder?.querySelector<HTMLElement>("button, select, input") ?? holder;
-    control?.scrollIntoView({ block: "center" });
-    control?.focus();
+    // What covered the page gives the keyboard back a task after it goes: this comes after that.
+    setTimeout(() => {
+      const control = holder?.querySelector<HTMLElement>("button, select, input") ?? holder;
+      control?.scrollIntoView({ block: "center" });
+      control?.focus();
+    }, 0);
   };
   requestAnimationFrame(attempt);
 }

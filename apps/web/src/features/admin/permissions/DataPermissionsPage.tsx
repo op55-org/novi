@@ -8,6 +8,7 @@ import {
   datasourceRoutes,
   decidingTables,
   EVERYONE_GROUP_ID,
+  type Expr,
   type GrantedPlaces,
   type GroupSummary,
   metadataRoutes,
@@ -15,25 +16,37 @@ import {
   permissionRoutes,
   resolveGroupSourceAccess,
   type SourceSchema,
+  type TableMetadata,
   type TableSummary,
   toRelationInfo,
   userRoutes,
   widerLevel,
 } from "@novi/core";
 import { type FunctionSupport, functionSupport, tableNames } from "@novi/query";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
-import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
+  type FocusEvent,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  addressOf,
   apiQuery,
   call,
   isForbidden,
   keptRead,
+  tableKey,
   useListParts,
   useTables,
 } from "../../../api/index.ts";
 import { useUnread } from "../../../app/shell/Page.tsx";
+import { useFunctions } from "../../../functions.tsx";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
@@ -55,6 +68,7 @@ import {
   Skeleton,
   useShownPart,
 } from "../../../ui/index.ts";
+import { useReportZone } from "../../filters/index.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import {
   dataKey,
@@ -80,14 +94,13 @@ import {
 } from "./effects.tsx";
 import { GrantsEditor, groupNames } from "./GrantsEditor.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
-import { RowPolicy } from "./RowPolicy.tsx";
+import { policyWords, RowPolicy } from "./RowPolicy.tsx";
 import { shownChoice, sqlLine } from "./sql.ts";
 import { UploadPermissions } from "./UploadPermissions.tsx";
 import { useGrantDraft } from "./useGrantDraft.ts";
 import {
   dataLevelWords,
   grantWords,
-  policyWords,
   scopeChoices,
   sourceChoices,
   sourceChoiceWords,
@@ -249,6 +262,7 @@ function DataGrantsEditor({
     };
   }, [draft.held, changes, source.id, source.name, places, tableById, name, initial]);
   const { schemaOf, groupName, placeName } = effects;
+  const changed = useMemo(() => new Set(changes.map((change) => change.key)), [changes]);
 
   // Listed by group, and within a group from the source down to its tables.
   const changeWords = [...changes]
@@ -303,6 +317,7 @@ function DataGrantsEditor({
           group={group}
           source={source}
           grants={draft.held}
+          changed={changed}
           tableById={tableById}
           tableWords={tableWords}
           attributes={attributes}
@@ -361,6 +376,8 @@ interface GroupGrantsProps {
   group: GroupSummary;
   source: DatasourceSummary;
   grants: GrantMap<DataGrant>;
+  /** The keys of the grants with a change not saved yet. */
+  changed: ReadonlySet<string>;
   /** The tables the grants name, and those chosen for a new exception. */
   tableById: ReadonlyMap<string, TableSummary>;
   tableWords: (table: TableSummary) => string;
@@ -383,6 +400,7 @@ function GroupGrants({
   group,
   source,
   grants,
+  changed,
   tableById,
   tableWords,
   attributes,
@@ -415,6 +433,7 @@ function GroupGrants({
     [effects, group.id, source.id],
   );
   const goTo = useContext(GoToContext);
+  const policyOf = usePolicyWords(tableById, supports);
 
   const item = useRef<HTMLLIElement>(null);
   // The place in the list of a row just removed, whose button had the keyboard.
@@ -479,6 +498,7 @@ function GroupGrants({
               // Shown where the list would not draw it; the keyboard stays with the picker's button.
               goTo({ groupId: group.id, scope }, { focus: false });
             }}
+            onHeld={(scope) => goTo({ groupId: group.id, scope })}
           />
           <IconButton
             size="compact"
@@ -492,8 +512,15 @@ function GroupGrants({
       </div>
       {line === null ? null : <p className="perm-group__note">{line}</p>}
       {exceptions.length > 0 ? (
-        <ExceptionList group={group} exceptions={exceptions} effects={effects} wanted={wanted}>
-          {(grant, index) => (
+        <ExceptionList
+          group={group}
+          exceptions={exceptions}
+          changed={changed}
+          effects={effects}
+          policyOf={policyOf}
+          wanted={wanted}
+        >
+          {(grant, index, onFocus) => (
             <ExceptionRow
               key={dataKey(grant)}
               grant={grant}
@@ -504,6 +531,7 @@ function GroupGrants({
               table={grant.scope.kind === "table" ? tableById.get(grant.scope.tableId) : undefined}
               supports={supports}
               attributes={attributes}
+              onFocus={onFocus}
               onChange={onChange}
               onRemove={(next, said) => {
                 removed.current = index;
@@ -517,83 +545,130 @@ function GroupGrants({
   );
 }
 
+/**
+ * What a grant's row policy says, to search it by, once worked out: with
+ * the table's fields where the page holds them, and else as far as the
+ * policy tells.
+ */
+function usePolicyWords(
+  tableById: ReadonlyMap<string, TableSummary>,
+  supports: FunctionSupport | undefined,
+): (grant: DataGrant) => string {
+  const queryClient = useQueryClient();
+  const functions = useFunctions();
+  const timeZone = useReportZone(undefined);
+  return useMemo(() => {
+    const said = new WeakMap<Expr, { read: TableMetadata | undefined; words: string }>();
+    return ({ rowPolicy, scope }) => {
+      if (rowPolicy === undefined || scope.kind !== "table") return "";
+      const table = tableById.get(scope.tableId);
+      const read =
+        table &&
+        (queryClient.getQueryData<TableMetadata | null>(tableKey(addressOf(table))) ?? undefined);
+      const before = said.get(rowPolicy);
+      if (before && before.read === read) return before.words;
+      const words = policyWords(rowPolicy, read, { functions, supports, timeZone });
+      said.set(rowPolicy, { read, words });
+      return words;
+    };
+  }, [queryClient, tableById, functions, supports, timeZone]);
+}
+
 /** What an exception's row says, to search it by: its place, and everything with it. */
-function exceptionWords(effects: EffectContext, grant: DataGrant) {
+function exceptionWords(
+  effects: EffectContext,
+  policyOf: (grant: DataGrant) => string,
+  grant: DataGrant,
+) {
   const place = effects.placeName(grant.scope);
   const effect = effectOf(effects, grant, undefined);
   return {
     place,
     all: [
-      dataLevelWords(grant.level),
-      place,
+      t("{level} on {place}", { level: dataLevelWords(grant.level), place }),
       effect.kind === "own" ? t("Changes nothing") : "",
-      grant.rowPolicy ? policyWords(grant.rowPolicy) : "",
+      policyOf(grant),
       effectWords(effects, effect, grant)?.text ?? "",
     ].join(" "),
   };
 }
 
-/** The exceptions a search finds: those whose place it names, then those that say it otherwise. */
+/** What a search finds in a group's exceptions, by their keys. */
 interface Found {
   search: string;
   /** The list it was looked for in. */
   exceptions: readonly DataGrant[];
-  /** The keys of those found, by whether their place is named. */
+  /** Those whose place it names, listed first, and those that say it otherwise. */
   named: ReadonlySet<string>;
   other: ReadonlySet<string>;
+  /** Those it found before the grants changed, and finds no longer. */
+  past: ReadonlySet<string>;
 }
 
-function find(effects: EffectContext, exceptions: readonly DataGrant[], search: string): Found {
-  const named = new Set<string>();
-  const other = new Set<string>();
-  if (search.trim() !== "") {
-    for (const grant of exceptions) {
-      const words = exceptionWords(effects, grant);
-      if (matches(words.place, search)) named.add(dataKey(grant));
-      else if (matches(words.all, search)) other.add(dataKey(grant));
-    }
-  }
-  return { search, exceptions, named, other };
-}
-
-/** The rows of what was found, as the grants are now. */
-function foundRows(found: Found, exceptions: readonly DataGrant[]): readonly DataGrant[] {
-  if (found.search.trim() === "") return exceptions;
-  return [found.named, found.other].flatMap((keys) =>
-    exceptions.filter((grant) => keys.has(dataKey(grant))),
-  );
-}
+const NOTHING_FOUND = {
+  named: new Set<string>(),
+  other: new Set<string>(),
+  past: new Set<string>(),
+};
 
 /**
  * A group's exceptions, a part at a time: a group may have one on each of
  * thousands of tables. A list longer than one part has a search over all of
- * them, by what their rows say. One it found stays while it is changed,
- * whatever it says then, until something else is searched for. `wanted` is
- * drawn wherever it is, by a search for its place where it is not drawn.
+ * them, by what their rows say now. One it found that no longer says it
+ * stays only while its change is not saved, or the keyboard is in it.
+ * `wanted` is drawn wherever it is, by a search for its place where it is
+ * not drawn.
  */
 function ExceptionList({
   group,
   exceptions,
+  changed,
   effects,
+  policyOf,
   wanted,
   children,
 }: {
   group: GroupSummary;
   exceptions: readonly DataGrant[];
+  changed: ReadonlySet<string>;
   effects: EffectContext;
+  policyOf: (grant: DataGrant) => string;
   wanted: WantedGrant | null;
-  children: (grant: DataGrant, index: number) => ReactNode;
+  children: (grant: DataGrant, index: number, onFocus: (event: FocusEvent) => void) => ReactNode;
 }) {
-  const [state, setState] = useState<Found>(() => find(effects, exceptions, ""));
+  const box = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState<Found>(() => ({ search: "", exceptions, ...NOTHING_FOUND }));
+  const [editing, held] = useKeyboardIn(state.search.trim() !== "");
+  const find = (search: string, before?: Found): Found => {
+    const named = new Set<string>();
+    const other = new Set<string>();
+    if (search.trim() !== "") {
+      for (const grant of exceptions) {
+        const words = exceptionWords(effects, policyOf, grant);
+        if (matches(words.place, search)) named.add(dataKey(grant));
+        else if (matches(words.all, search)) other.add(dataKey(grant));
+      }
+    }
+    const past = new Set(before ? [...before.named, ...before.other, ...before.past] : []);
+    for (const key of [...named, ...other]) past.delete(key);
+    return { search, exceptions, named, other, past };
+  };
+  /** The rows of what was found, as the grants are now. */
+  const rowsOf = ({ search, named, other, past }: Found): readonly DataGrant[] => {
+    if (search.trim() === "") return exceptions;
+    const kept = (key: string) => past.has(key) && (changed.has(key) || key === editing);
+    return [
+      ...exceptions.filter((grant) => named.has(dataKey(grant))),
+      ...exceptions.filter((grant) => other.has(dataKey(grant)) || kept(dataKey(grant))),
+    ];
+  };
+
   let found = state;
   if (state.exceptions !== exceptions) {
-    // The grants changed: a row found by its level or its rows stays, though it may say another now.
-    const now = find(effects, exceptions, state.search);
-    const other = [...state.other, ...now.other].filter((key) => !now.named.has(key));
-    found = { ...now, other: new Set(other) };
+    found = find(state.search, state);
     setState(found);
   }
-  const rows = useMemo(() => foundRows(found, exceptions), [found, exceptions]);
+  const rows = useMemo(() => rowsOf(found), [found, exceptions, changed, editing]);
   const part = useShownPart(rows, found.search);
   const [went, setWent] = useState<WantedGrant | null>(null);
   if (wanted !== went) {
@@ -602,23 +677,26 @@ function ExceptionList({
       list.findIndex((grant) => dataKey(grant) === wanted?.target);
     const grant = exceptions[at(exceptions)];
     if (grant && at(part.shown) === -1) {
-      const next = find(effects, exceptions, effects.placeName(grant.scope));
+      const next = find(effects.placeName(grant.scope));
       setState(next);
-      part.reach(at(foundRows(next, exceptions)), next.search);
+      part.reach(at(rowsOf(next)), next.search);
     }
   }
-  const searched = found.search.trim() !== "";
+  // Once here the search stays, so clearing it in a list grown short leaves the keyboard in it.
+  const [long, setLong] = useState(false);
+  if (exceptions.length > PART && !long) setLong(true);
+  const total = exceptions.length;
   return (
-    <div className="perm-differs">
-      {exceptions.length > PART || found.search !== "" ? (
+    <div className="perm-differs" ref={box}>
+      {long ? (
         <SearchField
           value={found.search}
-          onChange={(search) => setState(find(effects, exceptions, search))}
+          onChange={(search) => setState(find(search))}
           label={t("Search {group}'s different access", { group: group.name })}
           count={
-            searched
-              ? t("{count} matches", { count: rows.length })
-              : t("{count} tables and schemas", { count: rows.length })
+            found.search.trim() === ""
+              ? t("{count} tables and schemas", { count: total })
+              : t("{count} of {total} tables and schemas", { count: rows.length, total })
           }
         />
       ) : null}
@@ -626,7 +704,13 @@ function ExceptionList({
         <EmptyState
           title={t("No table or schema matches “{search}”", { search: found.search.trim() })}
           action={
-            <Button onClick={() => setState(find(effects, exceptions, ""))}>
+            <Button
+              onClick={() => {
+                setState(find(""));
+                // The button goes with the words, and would take the focus with it.
+                box.current?.querySelector("input")?.focus();
+              }}
+            >
               {t("Clear the search")}
             </Button>
           }
@@ -637,10 +721,10 @@ function ExceptionList({
           className="perm-exceptions"
           aria-label={t("Where {group}'s access differs", { group: group.name })}
         >
-          {part.shown.map(children)}
+          {part.shown.map((grant, index) => children(grant, index, held(dataKey(grant))))}
         </ul>
       )}
-      {exceptions.length > PART ? (
+      {total > PART ? (
         <LoadMore
           hasMore={part.hasMore}
           onMore={part.more}
@@ -654,6 +738,36 @@ function ExceptionList({
       ) : null}
     </div>
   );
+}
+
+/**
+ * The key of the row the keyboard is in, or in something the row opened,
+ * and what each row is given to say so. It is kept while the window itself
+ * has no focus, so what is being typed there is not lost. Told only while
+ * the list is `searched`: nothing else asks.
+ */
+function useKeyboardIn(
+  searched: boolean,
+): [string | null, (key: string) => (event: FocusEvent) => void] {
+  const [key, setKey] = useState<string | null>(null);
+  const inRow = useRef<Event | null>(null);
+  useEffect(() => {
+    if (key === null) return;
+    // Rows hear it first: what a row opened is outside it in the page, not in React.
+    const moved = (event: globalThis.FocusEvent) => {
+      if (inRow.current !== event) setKey(null);
+    };
+    document.addEventListener("focusin", moved);
+    return () => document.removeEventListener("focusin", moved);
+  }, [key]);
+  return [
+    key,
+    (row) => (event) => {
+      if (!searched) return;
+      inRow.current = event.nativeEvent;
+      setKey(row);
+    },
+  ];
 }
 
 /** Sorts schemas before their tables, and tables by schema. */
@@ -678,6 +792,7 @@ function ExceptionRow({
   table,
   supports,
   attributes,
+  onFocus,
   onChange,
   onRemove,
 }: {
@@ -689,6 +804,8 @@ function ExceptionRow({
   table: TableSummary | undefined;
   supports: FunctionSupport | undefined;
   attributes: readonly string[];
+  /** The keyboard came to the row, or to something it opened. */
+  onFocus: (event: FocusEvent) => void;
   onChange: (next: Map<string, DataGrant>, said: string) => void;
   /** A change that takes this row away. */
   onRemove: (next: Map<string, DataGrant>, said: string) => void;
@@ -706,7 +823,7 @@ function ExceptionRow({
   const same = effect.kind === "own";
   const line = effectLine(effects, effect, grant);
   return (
-    <li className="perm-exception">
+    <li className="perm-exception" onFocus={onFocus}>
       <div className="perm-exception__head" data-grant={grantTarget(grant)}>
         <p className="perm-sentence">
           {tRich("{level} on {place}", {
@@ -802,6 +919,7 @@ function AddException({
   tableWords,
   onKnow,
   onAdd,
+  onHeld,
 }: {
   group: GroupSummary;
   source: DatasourceSummary;
@@ -809,6 +927,8 @@ function AddException({
   tableWords: (table: TableSummary) => string;
   onKnow: (place: ChosenPlace) => void;
   onAdd: (next: Map<string, DataGrant>, scope: DataScope, said: string) => void;
+  /** The place chosen has a grant of the group's by now, someone else's: it is not replaced. */
+  onHeld: (scope: DataScope) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<ChosenPlace | null>(null);
@@ -914,6 +1034,11 @@ function AddException({
             event.preventDefault();
             if (place === null) return;
             const scope = scopeOf(place);
+            if (taken.has(scopeKey(scope))) {
+              close();
+              onHeld(scope);
+              return;
+            }
             const next = withScopeLevel(grants, group.id, source.id, scope, level);
             onKnow(place);
             onAdd(

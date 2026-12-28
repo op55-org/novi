@@ -8013,9 +8013,13 @@ and by the admin screens to explain):
   exceptions are drawn 50 at a time, only by pressing **Show more**, so the
   next group stays within reach; the fields are read of the tables drawn.
   A list longer than that has a search over every exception by what its
-  row says (a policy by its columns' names, since its table's fields may
-  not be read). Going to an exception that is not drawn searches for it by
-  its place, and so does adding one. The data
+  row says now, worded by what writes the row (`policyWords` for a
+  policy: where its table's fields are not held, its columns are said by
+  the names they have by default). A row that no longer says what was
+  searched for stays only while its change is not saved or the keyboard is
+  in it. Going to an exception that is not drawn searches for it by its
+  place, and so does adding one; adding one where the group has been given
+  a grant meanwhile goes to that grant instead of replacing it. The data
   permissions screen says the effect on each change it
   confirms and beside a standing exception or policy, naming the grant
   that decides and going to it, and shows each person's effective access.
