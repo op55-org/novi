@@ -7949,6 +7949,12 @@ and by the admin screens to explain):
   gives the table shows: its policy's rows, or all rows if that grant has
   no policy. A policy therefore has no effect on someone another group
   gives the same table unrestricted.
+- A decision looks its grants up; it does not search every grant for them.
+  Whoever decides many tables or groups (a request's checker, the
+  permissions answer and its page) makes one `DataGrantIndex` of the grants
+  it read, by place and by group, and drops it with them: nothing about who
+  may see what is remembered between requests. `ContentGrantIndex` is the
+  same for collections.
 - What a change to one group's data grants does is worked out by `core`'s
   `grantChangeEffect` over the grants before and after it: nothing, when
   a wider grant in a group that holds every member (Everyone, or one the

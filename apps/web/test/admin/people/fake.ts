@@ -9,6 +9,7 @@ import {
   checkGrantTables,
   compareSortKeys,
   type DataGrant,
+  DataGrantIndex,
   type DatasourceSummary,
   DEFAULT_AGENT_SETTINGS,
   DEFAULT_INSTANCE_SETTINGS,
@@ -608,7 +609,7 @@ export class FakePeopleNovi {
   private explain(sourceId: string, userId: string): Answer {
     const person = this.people.get(userId);
     if (!person) return refuse(404, "not-found", "There is no such person.");
-    const grants = this.dataGrants.get(sourceId)?.grants ?? [];
+    const grants = new DataGrantIndex(this.dataGrants.get(sourceId)?.grants ?? []);
     const groupIds = this.groupIdsOf(userId);
     const isAdmin = this.isAdmin(person.id);
     const name = (id: string) => ({ id, name: this.groups.get(id)?.name ?? "?" });

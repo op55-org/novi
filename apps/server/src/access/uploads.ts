@@ -1,5 +1,6 @@
 import {
   ADMIN_GROUP_ID,
+  DataGrantIndex,
   type Expr,
   NoviError,
   type RelationInfo,
@@ -166,9 +167,10 @@ export async function uploadAudience(
     (grants.some((g) => g.rowPolicy)
       ? (await loadRelations(db, source, [tableId])).get(tableId)?.relation
       : undefined);
+  const index = new DataGrantIndex(grants);
   const ids = [...new Set(grants.map((g) => g.groupId))].filter((id) => {
     if (id === ADMIN_GROUP_ID) return false;
-    const access = resolveTableAccess(grants, new Set([id]), source, { tableId, schema: null });
+    const access = resolveTableAccess(index, new Set([id]), source, { tableId, schema: null });
     return (
       access.level !== "none" &&
       (access.rows === "all" ||

@@ -3,7 +3,7 @@ import {
   AUDIENCE_NAMES,
   compareSortKeys,
   type DataAudience,
-  type DataGrant,
+  DataGrantIndex,
   dataLevels,
   EVERYONE_GROUP_ID,
   isNoviError,
@@ -100,12 +100,12 @@ async function readingOf(
 }
 
 /** Every group's data grants on one data source. */
-async function everyDataGrant(services: Services, datasourceId: string): Promise<DataGrant[]> {
+async function everyDataGrant(services: Services, datasourceId: string): Promise<DataGrantIndex> {
   const rows = await services.db
     .select()
     .from(dataGrants)
     .where(eq(dataGrants.datasourceId, datasourceId));
-  return rows.map(toDataGrant);
+  return new DataGrantIndex(rows.map(toDataGrant));
 }
 
 /** Whether every member of a group can open what is in a place with `openers`. */
@@ -175,7 +175,7 @@ export async function dataAudience(
     if (reading !== null) readings.push(reading);
   }
   if (readings.length === 0) return null;
-  const grants = new Map<string, DataGrant[]>();
+  const grants = new Map<string, DataGrantIndex>();
   const places = new Map<string, Openers>();
   for (const reading of readings) {
     const sources = [
@@ -219,7 +219,7 @@ export async function dataAudience(
   const candidates = everyone
     ? [
         ...new Set([
-          ...[...grants.values()].flat().map((grant) => grant.groupId),
+          ...[...grants.values()].flatMap((held) => held.grants.map((grant) => grant.groupId)),
           ...[...places.values()].flatMap((each) => (each.kind === "groups" ? each.groupIds : [])),
         ]),
       ]

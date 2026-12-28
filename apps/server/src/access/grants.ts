@@ -4,6 +4,7 @@ import {
   type ContentPermissions,
   checkGrantTables,
   type DataGrant,
+  DataGrantIndex,
   type DataPermissions,
   type EffectiveAccess,
   EVERYONE_GROUP_ID,
@@ -240,6 +241,7 @@ async function dataPermissionsIn(
     .from(dataGrants)
     .where(eq(dataGrants.datasourceId, datasourceId));
   const grants = rows.map(toDataGrant);
+  const index = new DataGrantIndex(grants);
   const tableIds = [
     ...new Set(
       grants.flatMap((grant) => (grant.scope.kind === "table" ? [grant.scope.tableId] : [])),
@@ -261,7 +263,7 @@ async function dataPermissionsIn(
     if (grant.rowPolicy === undefined || grant.scope.kind !== "table") continue;
     const table = byId.get(grant.scope.tableId);
     if (!table) continue;
-    const lifting = groupsLiftingPolicy(grants, grant, { tableId: table.id, schema: table.schema });
+    const lifting = groupsLiftingPolicy(index, grant, { tableId: table.id, schema: table.schema });
     if (lifting.length === 0) continue;
     liftedPolicies.push({
       groupId: grant.groupId,
@@ -581,7 +583,7 @@ export async function explainAccess(
     .where(
       and(eq(dataGrants.datasourceId, datasourceId), inIds(dataGrants.groupId, [...groupIds])),
     );
-  const grants = rows.map(toDataGrant);
+  const grants = new DataGrantIndex(rows.map(toDataGrant));
   const tableList = (await sourceTables(executor, datasourceId)).filter((table) => table.active);
 
   /** The tables whose rows policies limit for this person, with those policies. */

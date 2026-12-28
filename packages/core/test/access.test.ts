@@ -6,8 +6,8 @@ import {
   type ContentLevel,
   call,
   col,
-  contentLevels,
   type DataGrant,
+  DataGrantIndex,
   explainTableAccess,
   grantChangesNothing,
   groupsLiftingPolicy,
@@ -296,7 +296,9 @@ describe("explainTableAccess", () => {
         rowPolicy: policy("region"),
       }),
     ];
-    expect(explainTableAccess(grants, groups(everyone, sales), source, orders)).toEqual({
+    expect(
+      explainTableAccess(new DataGrantIndex(grants), groups(everyone, sales), source, orders),
+    ).toEqual({
       level: "query",
       rows: "all",
       levelBy: [sales],
@@ -313,13 +315,22 @@ describe("explainTableAccess", () => {
         rowPolicy: policy("team"),
       }),
     ];
-    expect(explainTableAccess(grants, groups(everyone, sales, analysts), source, orders)).toEqual({
+    expect(
+      explainTableAccess(
+        new DataGrantIndex(grants),
+        groups(everyone, sales, analysts),
+        source,
+        orders,
+      ),
+    ).toEqual({
       level: "query",
       rows: [policy("region"), policy("team")],
       levelBy: [analysts],
       rowsBy: [sales, analysts],
     });
-    expect(explainTableAccess(grants, groups(everyone, sales), source, salaries)).toEqual({
+    expect(
+      explainTableAccess(new DataGrantIndex(grants), groups(everyone, sales), source, salaries),
+    ).toEqual({
       level: "none",
       rows: [],
       levelBy: [],
@@ -338,7 +349,12 @@ describe("explainTableAccess", () => {
     ];
     for (const people of [groups(everyone), groups(everyone, sales), groups(analysts, sales)]) {
       for (const table of [orders, salaries]) {
-        const { level, rows } = explainTableAccess(grants, people, source, table);
+        const { level, rows } = explainTableAccess(
+          new DataGrantIndex(grants),
+          people,
+          source,
+          table,
+        );
         expect({ level, rows }).toEqual(resolveTableAccess(grants, people, source, table));
       }
     }
@@ -355,8 +371,168 @@ describe("groupsLiftingPolicy", () => {
       grant(everyone, { kind: "source" }, "view"),
       grant(analysts, { kind: "schema", schema: "hr" }, "query"),
     ];
-    expect(groupsLiftingPolicy(grants, restricted, orders)).toEqual([everyone]);
-    expect(groupsLiftingPolicy([restricted], restricted, orders)).toEqual([]);
+    expect(groupsLiftingPolicy(new DataGrantIndex(grants), restricted, orders)).toEqual([everyone]);
+    expect(groupsLiftingPolicy(new DataGrantIndex([restricted]), restricted, orders)).toEqual([]);
+  });
+});
+
+/**
+ * The rules once more, as a plain search of every grant for each question:
+ * the most specific of a group's grants that covers a table, and the most
+ * permissive of a person's groups.
+ */
+function searched(
+  grants: readonly DataGrant[],
+  groupIds: Iterable<string>,
+  table: { tableId: string; schema: string | null },
+) {
+  const deciding = [...groupIds].flatMap((groupId) => {
+    const own = grants.filter((each) => each.groupId === groupId && each.datasourceId === source);
+    const on = (test: (scope: DataGrant["scope"]) => boolean) =>
+      own.find((each) => test(each.scope));
+    const grant =
+      on((scope) => scope.kind === "table" && scope.tableId === table.tableId) ??
+      on((scope) => scope.kind === "schema" && scope.schema === table.schema) ??
+      on((scope) => scope.kind === "source");
+    return grant && grant.level !== "none" ? [grant] : [];
+  });
+  const level = (["query", "view"] as const).find((each) =>
+    deciding.some((grant) => grant.level === each),
+  );
+  const policies = deciding.flatMap((grant) => grant.rowPolicy ?? []);
+  return {
+    level: level ?? "none",
+    rows: deciding.length > policies.length ? "all" : policies,
+  };
+}
+
+describe("grants looked up, not searched", () => {
+  const at = (n: number) => ({ tableId: `t${n}`, schema: n % 4 === 3 ? null : `s${n % 4}` });
+  const tables = Array.from({ length: 12 }, (_, n) => at(n));
+  const people = Array.from({ length: 6 }, (_, n) => `g${n}`);
+
+  /** Grants of six groups on a source, its schemas, and its tables, and on another source like it. */
+  function randomGrants(next: (n: number) => number): DataGrant[] {
+    const scopes: DataGrant["scope"][] = [
+      { kind: "source" },
+      ...["s0", "s1", "s2"].map((schema) => ({ kind: "schema" as const, schema })),
+      ...tables.map(({ tableId }) => ({ kind: "table" as const, tableId })),
+    ];
+    // Every other source, and from every other place in it to hardly any.
+    const density = 2 ** (1 + next(5));
+    const grants: DataGrant[] = [];
+    for (const datasourceId of [source, "ds-2"]) {
+      for (const groupId of people) {
+        for (const scope of scopes) {
+          if (next(scope.kind === "source" ? 2 : density) !== 0) continue;
+          const level = (["none", "view", "query"] as const)[next(3)] ?? "none";
+          const limited = scope.kind === "table" && level !== "none" && next(2) === 0;
+          const native = scope.kind === "source" && level === "query" && next(2) === 0;
+          grants.push({
+            ...{ groupId, datasourceId, scope, level },
+            ...(limited ? { rowPolicy: policy(`${groupId}-${scope.tableId}`) } : {}),
+            ...(native ? { native } : {}),
+          });
+        }
+      }
+    }
+    // In no order: which grant decides never hangs on it.
+    return grants
+      .map((each) => ({ each, by: next(1_000_000) }))
+      .sort((a, b) => a.by - b.by)
+      .map(({ each }) => each);
+  }
+
+  it("answers as a search of every grant does, over many sets of grants", () => {
+    const random = mulberry32(3);
+    const next = (n: number) => Math.floor(random() * n);
+    const answers = { none: 0, all: 0, limited: 0, lifted: 0, native: 0, narrowed: 0 };
+    for (let round = 0; round < 400; round += 1) {
+      const grants = randomGrants(next);
+      const index = new DataGrantIndex(grants);
+      const mine = groups(...people.filter(() => next(2) === 0));
+      const said = JSON.stringify({ grants, mine: [...mine] });
+      for (const table of tables) {
+        const expected = searched(grants, mine, table);
+        expect(resolveTableAccess(index, mine, source, table), said).toEqual(expected);
+        const { levelBy, rowsBy, ...explained } = explainTableAccess(index, mine, source, table);
+        expect(explained, said).toEqual(expected);
+        const alone = [...mine].map((id) => ({ id, ...searched(grants, [id], table) }));
+        const giving = alone.filter((each) => each.level !== "none");
+        expect(levelBy, said).toEqual(
+          giving.filter((each) => each.level === expected.level).map((each) => each.id),
+        );
+        expect(rowsBy, said).toEqual(
+          giving
+            .filter((each) => expected.rows !== "all" || each.rows === "all")
+            .map((each) => each.id),
+        );
+        answers[expected.level === "none" ? "none" : expected.rows === "all" ? "all" : "limited"] +=
+          1;
+      }
+      for (const grant of grants) {
+        const { scope, groupId } = grant;
+        if (grant.datasourceId !== source || scope.kind === "source") continue;
+        const table = tables.find(
+          (each) => scope.kind === "table" && each.tableId === scope.tableId,
+        );
+        const without = grants.filter((each) => each !== grant);
+        const place = table ?? {
+          tableId: "",
+          schema: scope.kind === "schema" ? scope.schema : null,
+        };
+        expect(widerLevel(index, groupId, source, scope, place.schema), said).toBe(
+          searched(without, [groupId], place).level,
+        );
+        if (!table || !grant.rowPolicy) continue;
+        const lifting = people.filter(
+          (each) => each !== groupId && searched(grants, [each], table).rows === "all",
+        );
+        expect(groupsLiftingPolicy(index, grant, table).sort(), said).toEqual(lifting);
+        if (lifting.length > 0) answers.lifted += 1;
+      }
+      for (const groupId of people) {
+        // A whole source: its own grant there, lowered by the least any narrower one gives.
+        const own = grants.filter(
+          (each) => each.groupId === groupId && each.datasourceId === source,
+        );
+        const whole = own.find((each) => each.scope.kind === "source");
+        const least = own.map((each) => (each.rowPolicy ? "none" : each.level));
+        const level = !whole
+          ? "none"
+          : ((["none", "view"] as const).find((each) => least.includes(each)) ?? "query");
+        const native = level === "query" && whole?.native === true;
+        const given = resolveGroupSourceAccess(index, groupId, source);
+        expect({ level: given.level, native: given.native }, said).toEqual({ level, native });
+        if (native) answers.native += 1;
+        if (given.loweredBy.length > 0) answers.narrowed += 1;
+      }
+    }
+    // Every kind of answer came up, refusals among them, over and over.
+    for (const times of Object.values(answers)) expect(times).toBeGreaterThan(20);
+  });
+
+  it("goes over the grants once, however many tables are decided and policies explained", () => {
+    let looks = 0;
+    const count = 2000;
+    const limited = policy("region");
+    const grants = Array.from({ length: count }, (_, n) => ({
+      ...{ groupId: `g${n % 50}`, datasourceId: source, level: "view" as const },
+      rowPolicy: limited,
+      get scope() {
+        looks += 1;
+        return { kind: "table" as const, tableId: `t${n}` };
+      },
+    }));
+    const index = new DataGrantIndex(grants);
+    const made = looks;
+    expect(made).toBeLessThanOrEqual(2 * count);
+    for (const [n, grant] of grants.entries()) {
+      const table = { tableId: `t${n}`, schema: "public" };
+      expect(resolveTableAccess(index, groups(grant.groupId), source, table).rows).toHaveLength(1);
+      expect(groupsLiftingPolicy(index, grant, table)).toEqual([]);
+    }
+    expect(looks).toBe(made);
   });
 });
 
@@ -379,18 +555,35 @@ describe("groupsThatCanSee", () => {
     return grants;
   }
 
-  it("names each group whose own level there is view or more, as resolveContentLevel decides", () => {
+  /** The rule as a plain search: for each group the nearest collection with a grant, and the most of them. */
+  function searchedLevel(grants: ContentGrant[], groupIds: string[], path: string[]): ContentLevel {
+    const levels = groupIds.map((groupId) => {
+      const own = grants.filter((grant) => grant.groupId === groupId);
+      const nearest = path.find((id) => own.some((grant) => grant.collectionId === id));
+      return own.find((grant) => grant.collectionId === nearest)?.level;
+    });
+    return (["edit", "view"] as const).find((each) => levels.includes(each)) ?? "none";
+  }
+
+  it("answers as a search of every grant does, for one group and for several", () => {
     const grants = grantsOf(300, 12, 40);
-    const groups = [...new Set(grants.map((grant) => grant.groupId))];
+    const groupIds = [...new Set(grants.map((grant) => grant.groupId))];
     const index = new ContentGrantIndex(grants);
+    const levels = new Set<ContentLevel>();
     for (let at = 0; at < 40; at++) {
       const path = [`c${at}`, `c${(at * 7) % 40}`, `c${(at * 13) % 40}`, "c0"];
-      const expected = groups.filter((groupId) =>
-        contentLevels.allows(resolveContentLevel(grants, new Set([groupId]), path), "view"),
+      const expected = groupIds.filter(
+        (groupId) => searchedLevel(grants, [groupId], path) !== "none",
       );
       expect(groupsThatCanSee(index, path).sort()).toEqual(expected.sort());
-      expect(groupsThatCanSee(grants, path).sort()).toEqual(expected.sort());
+      for (let first = 0; first < groupIds.length; first++) {
+        const mine = groupIds.slice(first, first + (at % 4));
+        const level = resolveContentLevel(index, new Set(mine), path);
+        expect(level).toBe(searchedLevel(grants, mine, path));
+        levels.add(level);
+      }
     }
+    expect([...levels].sort()).toEqual(["edit", "none", "view"]);
   });
 
   it("reads only the grants on the paths it decides, however many there are", () => {

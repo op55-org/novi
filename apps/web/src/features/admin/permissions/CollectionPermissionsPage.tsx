@@ -1,5 +1,6 @@
 import {
   type ContentGrant,
+  ContentGrantIndex,
   type ContentLevel,
   type ContentPermissions,
   type GroupSummary,
@@ -182,15 +183,17 @@ function GroupContent({
   const level =
     grants.get(contentKey({ groupId: group.id, collectionId: ROOT_COLLECTION_ID }))?.level ??
     "none";
+  const own = [...grants.values()].filter((grant) => grant.groupId === group.id);
+  const index = new ContentGrantIndex(own);
   // What the group has from the collections above, as the server resolves it.
   const inherited = (id: string) =>
     resolveContentLevel(
-      [...grants.values()],
+      index,
       new Set([group.id]),
       placeById.get(id)?.ancestors ?? [ROOT_COLLECTION_ID],
     );
-  const exceptions = [...grants.values()]
-    .filter((grant) => grant.groupId === group.id && grant.collectionId !== ROOT_COLLECTION_ID)
+  const exceptions = own
+    .filter((grant) => grant.collectionId !== ROOT_COLLECTION_ID)
     .sort((a, b) => placeName(a.collectionId).localeCompare(placeName(b.collectionId)));
   const said = (next: ContentLevel, place: string) =>
     t("{group} {level} {place}. Not saved yet.", {

@@ -1,7 +1,8 @@
 import {
-  type DataGrant,
+  type DataGrants,
   EVERYONE_GROUP_ID,
   type GroupSourceAccess,
+  groupGrantAt,
   resolveGroupSourceAccess,
 } from "@novi/core";
 import { t } from "../../../i18n/index.ts";
@@ -34,18 +35,11 @@ export interface SqlLineNames {
  * nothing.
  */
 export function sqlLine(
-  grants: readonly DataGrant[],
+  grants: DataGrants,
   { group, source, everyone }: SqlLineNames,
 ): string | null {
   const choiceOf = (groupId: string) =>
-    sourceChoiceOf(
-      grants.find(
-        (grant) =>
-          grant.groupId === groupId &&
-          grant.datasourceId === source.id &&
-          grant.scope.kind === "source",
-      ),
-    );
+    sourceChoiceOf(groupGrantAt(grants, groupId, source.id, { kind: "source" }, null));
   const choice = choiceOf(group.id);
   const own = resolveGroupSourceAccess(grants, group.id, source.id);
   const wider = resolveGroupSourceAccess(grants, EVERYONE_GROUP_ID, source.id);

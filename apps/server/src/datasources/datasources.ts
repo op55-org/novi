@@ -242,7 +242,7 @@ async function summarize(
   const driver = engine?.driver;
   const combining = services.engines.combining();
   const source = await checker.sourceAccess(row.id);
-  const grants = checker.isAdmin ? [] : await checker.dataGrants(row.id);
+  const grants = checker.isAdmin ? [] : (await checker.dataGrants(row.id)).grants;
   return {
     id: row.id,
     name: row.name,

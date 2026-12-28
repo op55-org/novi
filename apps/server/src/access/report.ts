@@ -46,7 +46,7 @@ export class ReportAccess {
     this.sources.set(id, version);
     if (checker.subject.type !== "user" || checker.subject.isAdmin) return;
     // The database returns the same grants in any order.
-    const grants = new Set(await checker.dataGrants(id));
+    const grants = new Set((await checker.dataGrants(id)).grants);
     if (this.grants.has(id) && !isDeepStrictEqual(this.grants.get(id), grants))
       this.consistent = false;
     this.grants.set(id, grants);
@@ -114,7 +114,10 @@ export async function sameReportAccess(
       if (!isDeepStrictEqual(source, read.sources.get(source.id))) return false;
       if (
         !person.isAdmin &&
-        !isDeepStrictEqual(new Set(await checker.dataGrants(source.id)), read.grants.get(source.id))
+        !isDeepStrictEqual(
+          new Set((await checker.dataGrants(source.id)).grants),
+          read.grants.get(source.id),
+        )
       )
         return false;
     }

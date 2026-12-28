@@ -7,6 +7,7 @@ import {
   type ContentLevel,
   compareSortKeys,
   type DataGrant,
+  DataGrantIndex,
   type DataLevel,
   dataLevels,
   EVERYONE_GROUP_ID,
@@ -284,8 +285,8 @@ export class AccessChecker {
   #subject: Subject;
   readonly #services: CheckerServices;
   readonly #drafting: boolean;
-  #contentGrants: Promise<ContentGrant[]> | undefined;
-  readonly #dataGrants = new Map<string, Promise<DataGrant[]>>();
+  #contentGrants: Promise<ContentGrantIndex> | undefined;
+  readonly #dataGrants = new Map<string, Promise<DataGrantIndex>>();
   /** The grants of the subject's groups on every data source, once a list asked for all of them. */
   #everyDataGrant: Promise<DataGrant[]> | undefined;
   readonly #nodes = new Map<string, CollectionNode>();
@@ -329,7 +330,7 @@ export class AccessChecker {
           from ${memberships} where ${memberships.userId} = ${subject.userId}::uuid`,
     ];
     if (this.#contentGrants && groupIds.length > 0) {
-      for (const grant of await this.#contentGrants) held.add(contentFact(grant));
+      for (const grant of (await this.#contentGrants).grants) held.add(contentFact(grant));
       reads.push(sql`select 'content', ${contentGrants.groupId}, ${contentGrants.collectionId},
             null, ${contentGrants.level}, null, null
           from ${contentGrants} where ${inIds(contentGrants.groupId, groupIds)}`);
@@ -338,7 +339,7 @@ export class AccessChecker {
       const every = await this.#everyDataGrant;
       const read: DataGrant[] = [];
       for (const [id, grants] of this.#dataGrants) {
-        const alone = await grants;
+        const alone = (await grants).grants;
         // One read before all of them were: with its last grant gone, none of theirs names it.
         if (every && !isDeepStrictEqual(factsOf(alone), factsOf(grantsOn(every, id)))) return false;
         read.push(...alone);
@@ -530,14 +531,16 @@ export class AccessChecker {
     return this.subject.type === "user" ? this.subject.groupIds : new Set();
   }
 
-  #loadContentGrants(): Promise<ContentGrant[]> {
+  #loadContentGrants(): Promise<ContentGrantIndex> {
     this.#contentGrants ??= (async () => {
       const groupIds = [...this.#groupIds];
-      if (groupIds.length === 0) return [];
-      return this.#services.db
-        .select()
-        .from(contentGrants)
-        .where(inIds(contentGrants.groupId, groupIds));
+      if (groupIds.length === 0) return new ContentGrantIndex([]);
+      return new ContentGrantIndex(
+        await this.#services.db
+          .select()
+          .from(contentGrants)
+          .where(inIds(contentGrants.groupId, groupIds)),
+      );
     })();
     return this.#contentGrants;
   }
@@ -615,14 +618,16 @@ export class AccessChecker {
   }
 
   /** The data grants of the subject's groups on one data source; none outside an agent's data sources. */
-  dataGrants(datasourceId: string): Promise<DataGrant[]> {
-    if (!this.#withinSources(datasourceId)) return Promise.resolve([]);
+  dataGrants(datasourceId: string): Promise<DataGrantIndex> {
+    if (!this.#withinSources(datasourceId)) return Promise.resolve(new DataGrantIndex([]));
     let grants = this.#dataGrants.get(datasourceId);
     if (!grants) {
       const every = this.#everyDataGrant;
-      grants = every
-        ? every.then((all) => grantsOn(all, datasourceId))
-        : this.#readDataGrants(eq(dataGrants.datasourceId, datasourceId));
+      grants = (
+        every
+          ? every.then((all) => grantsOn(all, datasourceId))
+          : this.#readDataGrants(eq(dataGrants.datasourceId, datasourceId))
+      ).then((read) => new DataGrantIndex(read));
       this.#dataGrants.set(datasourceId, grants);
     }
     return grants;
@@ -651,7 +656,8 @@ export class AccessChecker {
     if (missing.length === 0) return;
     const read = await this.#readDataGrants(inIds(dataGrants.datasourceId, missing));
     for (const id of missing) {
-      if (!this.#dataGrants.has(id)) this.#dataGrants.set(id, Promise.resolve(grantsOn(read, id)));
+      if (this.#dataGrants.has(id)) continue;
+      this.#dataGrants.set(id, Promise.resolve(new DataGrantIndex(grantsOn(read, id))));
     }
   }
 
@@ -691,7 +697,7 @@ export class AccessChecker {
       return { kind: "some", every: true, owner: null, granted: [], allowed: [], within };
     }
     const grants = await this.#loadContentGrants();
-    const granted = [...new Set(grants.map((grant) => grant.collectionId))];
+    const granted = [...new Set(grants.grants.map((grant) => grant.collectionId))];
     await this.#ensureNodes(granted);
     const allowed = granted.filter((id) => {
       const path = pathOf(this.#nodes, id);
@@ -842,7 +848,8 @@ export class AccessChecker {
    */
   async holdsBelowEdit(id: string): Promise<boolean> {
     if (this.isAdmin) return false;
-    const granted = [...new Set((await this.#loadContentGrants()).map((g) => g.collectionId))];
+    const { grants } = await this.#loadContentGrants();
+    const granted = [...new Set(grants.map((grant) => grant.collectionId))];
     await this.#ensureNodes(granted);
     const inside = granted.filter(
       (other) => other !== id && pathOf(this.#nodes, other).some((node) => node.id === id),
@@ -881,7 +888,9 @@ export class AccessChecker {
    */
   async collectionLevels(ids: readonly string[]): Promise<Map<string, ContentLevel>> {
     await this.#ensureNodes(ids);
-    const grants = this.#personIsAdmin ? [] : await this.#loadContentGrants();
+    const grants = this.#personIsAdmin
+      ? new ContentGrantIndex([])
+      : await this.#loadContentGrants();
     const levels = new Map<string, ContentLevel>();
     for (const id of ids) {
       const path = pathOf(this.#nodes, id);
@@ -895,7 +904,7 @@ export class AccessChecker {
   }
 
   /** The person's own level on a collection whose whole path is known. */
-  #personLevel(path: readonly CollectionNode[], grants: readonly ContentGrant[]): ContentLevel {
+  #personLevel(path: readonly CollectionNode[], grants: ContentGrantIndex): ContentLevel {
     if (this.#personIsAdmin) return "edit";
     const owner = path.at(-1)?.ownerId ?? null;
     if (owner !== null) {
@@ -1043,7 +1052,7 @@ export class AccessChecker {
   async hasAnyDataAccess(datasourceId: string): Promise<boolean> {
     if (!this.#withinSources(datasourceId)) return false;
     if (this.#personIsAdmin) return true;
-    const grants = await this.dataGrants(datasourceId);
+    const { grants } = await this.dataGrants(datasourceId);
     return grants.some((grant) => grant.level !== "none");
   }
 

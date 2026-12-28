@@ -65,24 +65,34 @@ export type ContentGrant = z.infer<typeof contentGrantSchema>;
  * own); the person gets the highest level among their groups. No grant
  * anywhere on the path is `none`.
  *
- * Personal collections are not resolved here: they are their owner's.
+ * Personal collections are not resolved here: they are their owner's. Pass a
+ * `ContentGrantIndex` to decide many paths.
  */
 export function resolveContentLevel(
-  grants: readonly ContentGrant[],
+  grants: readonly ContentGrant[] | ContentGrantIndex,
   groupIds: ReadonlySet<string>,
   path: readonly string[],
 ): ContentLevel {
   let level: ContentLevel = "none";
-  for (const groupId of groupIds) {
-    for (const collectionId of path) {
-      const grant = grants.find((g) => g.groupId === groupId && g.collectionId === collectionId);
-      if (grant) {
-        level = contentLevels.max(level, grant.level);
-        break;
-      }
-    }
+  for (const [groupId, own] of nearestLevels(grants, path)) {
+    if (groupIds.has(groupId)) level = contentLevels.max(level, own);
   }
   return level;
+}
+
+/** Each group's level on a path: what the nearest collection with a grant to it gives. */
+function nearestLevels(
+  grants: readonly ContentGrant[] | ContentGrantIndex,
+  path: readonly string[],
+): ReadonlyMap<string, ContentLevel> {
+  const index = grants instanceof ContentGrantIndex ? grants : new ContentGrantIndex(grants);
+  const decided = new Map<string, ContentLevel>();
+  for (const collectionId of path) {
+    for (const grant of index.on(collectionId)) {
+      if (!decided.has(grant.groupId)) decided.set(grant.groupId, grant.level);
+    }
+  }
+  return decided;
 }
 
 /**
@@ -91,11 +101,14 @@ export function resolveContentLevel(
  * grants on its collections alone, never every grant.
  */
 export class ContentGrantIndex {
+  /** What it was made of. */
+  readonly grants: readonly ContentGrant[];
   readonly #byCollection = new Map<string, ContentGrant[]>();
   /** How many grants deciding has read so far: what a caller may hold to what it decided. */
   reads = 0;
 
   constructor(grants: readonly ContentGrant[]) {
+    this.grants = grants;
     for (const grant of grants) {
       const at = this.#byCollection.get(grant.collectionId);
       if (at) at.push(grant);
@@ -124,14 +137,7 @@ export function groupsThatCanSee(
   grants: readonly ContentGrant[] | ContentGrantIndex,
   path: readonly string[],
 ): string[] {
-  const index = grants instanceof ContentGrantIndex ? grants : new ContentGrantIndex(grants);
-  const decided = new Map<string, ContentLevel>();
-  for (const collectionId of path) {
-    for (const grant of index.on(collectionId)) {
-      if (!decided.has(grant.groupId)) decided.set(grant.groupId, grant.level);
-    }
-  }
-  return [...decided].flatMap(([groupId, level]) =>
+  return [...nearestLevels(grants, path)].flatMap(([groupId, level]) =>
     contentLevels.allows(level, "view") ? [groupId] : [],
   );
 }
@@ -242,34 +248,131 @@ export interface TableAccess {
   rows: "all" | Expr[];
 }
 
-const SPECIFICITY = { table: 2, schema: 1, source: 0 } as const;
+/** The grants on one place, by the group each is given to. */
+type ByGroup = ReadonlyMap<string, DataGrant>;
 
-/** A table, or a schema as a place without a table of its own (`tableId` null). */
-interface Place {
-  tableId: string | null;
+/** Where a grant is, and whom it is given to. */
+export type GrantPlace = Pick<DataGrant, "groupId" | "datasourceId" | "scope">;
+
+/** What the rules look grants up in. */
+interface GrantLookup {
+  /** The grants on exactly this source, schema, or table. */
+  on(datasourceId: string, scope: DataScope): ByGroup;
+  /** A group's grants on a data source and in it. */
+  ofGroup(groupId: string, datasourceId: string): readonly DataGrant[];
+}
+
+/** The grants on one data source, by where in it they are and by group. */
+interface SourceGrants {
+  whole: Map<string, DataGrant>;
+  schemas: Map<string, Map<string, DataGrant>>;
+  tables: Map<string, Map<string, DataGrant>>;
+  ofGroup: Map<string, DataGrant[]>;
+}
+
+const NO_GRANTS: ByGroup = new Map();
+
+/**
+ * Data grants by where they are and whom they are given to, made once for
+ * deciding many tables or groups against the same grants: a decision then
+ * looks at the grants on its place alone, never at every grant. It is the
+ * grants as they were when it was made, so whoever reads grants again makes
+ * another.
+ */
+export class DataGrantIndex implements GrantLookup {
+  /** What it was made of. */
+  readonly grants: readonly DataGrant[];
+  readonly #sources = new Map<string, SourceGrants>();
+
+  constructor(grants: readonly DataGrant[]) {
+    this.grants = grants;
+    for (const grant of grants) {
+      const { datasourceId, groupId, scope } = grant;
+      const source = entry(this.#sources, datasourceId, () => ({
+        whole: new Map(),
+        schemas: new Map(),
+        tables: new Map(),
+        ofGroup: new Map(),
+      }));
+      entry(source.ofGroup, groupId, () => []).push(grant);
+      const place =
+        scope.kind === "source"
+          ? source.whole
+          : scope.kind === "schema"
+            ? entry(source.schemas, scope.schema, () => new Map())
+            : entry(source.tables, scope.tableId, () => new Map());
+      // A group has one grant on a place; were there two, the first would count.
+      if (!place.has(groupId)) place.set(groupId, grant);
+    }
+  }
+
+  on(datasourceId: string, scope: DataScope): ByGroup {
+    const source = this.#sources.get(datasourceId);
+    const place =
+      scope.kind === "source"
+        ? source?.whole
+        : scope.kind === "schema"
+          ? source?.schemas.get(scope.schema)
+          : source?.tables.get(scope.tableId);
+    return place ?? NO_GRANTS;
+  }
+
+  ofGroup(groupId: string, datasourceId: string): readonly DataGrant[] {
+    return this.#sources.get(datasourceId)?.ofGroup.get(groupId) ?? [];
+  }
+}
+
+/** The value at `key`, made and kept when there is none. */
+function entry<K, V>(map: Map<K, V>, key: K, make: () => V): V {
+  const held = map.get(key);
+  if (held !== undefined) return held;
+  const made = make();
+  map.set(key, made);
+  return made;
+}
+
+/** Data grants as the rules take them. Pass an index to decide many tables or groups. */
+export type DataGrants = readonly DataGrant[] | DataGrantIndex;
+
+const indexed = (grants: DataGrants): DataGrantIndex =>
+  grants instanceof DataGrantIndex ? grants : new DataGrantIndex(grants);
+
+/**
+ * The grants that cover a place, the most specific first: those on the
+ * table, on its schema, and on the source. `schema` is the table's, for a
+ * table.
+ */
+function covering(
+  grants: GrantLookup,
+  datasourceId: string,
+  scope: DataScope,
+  schema: string | null,
+): readonly ByGroup[] {
+  const places: DataScope[] = [scope];
+  if (scope.kind === "table" && schema !== null) places.push({ kind: "schema", schema });
+  if (scope.kind !== "source") places.push({ kind: "source" });
+  return places.map((place) => grants.on(datasourceId, place));
+}
+
+/** A table, and the schema it is in. */
+interface PlacedTable {
+  tableId: string;
   schema: string | null;
 }
 
-function appliesTo(scope: DataScope, place: Place): boolean {
-  if (scope.kind === "source") return true;
-  if (scope.kind === "schema") return place.schema !== null && scope.schema === place.schema;
-  return scope.tableId === place.tableId;
-}
+const coveringTable = (
+  grants: GrantLookup,
+  datasourceId: string,
+  { tableId, schema }: PlacedTable,
+): readonly ByGroup[] => covering(grants, datasourceId, { kind: "table", tableId }, schema);
 
 /** The grant that decides a group's access to a place: the most specific that covers it. */
-function decidingGrant(
-  grants: readonly DataGrant[],
-  groupId: string,
-  datasourceId: string,
-  place: Place,
-): DataGrant | undefined {
-  let best: DataGrant | undefined;
-  for (const grant of grants) {
-    if (grant.groupId !== groupId || grant.datasourceId !== datasourceId) continue;
-    if (!appliesTo(grant.scope, place)) continue;
-    if (!best || SPECIFICITY[grant.scope.kind] > SPECIFICITY[best.scope.kind]) best = grant;
+function decidingGrant(places: readonly ByGroup[], groupId: string): DataGrant | undefined {
+  for (const grants of places) {
+    const grant = grants.get(groupId);
+    if (grant) return grant;
   }
-  return best;
+  return undefined;
 }
 
 /**
@@ -285,16 +388,21 @@ function decidingGrant(
  *   The same rows apply to saved questions and to questions being built.
  */
 export function resolveTableAccess(
-  grants: readonly DataGrant[],
+  grants: DataGrants,
   groupIds: ReadonlySet<string>,
   datasourceId: string,
-  table: { tableId: string; schema: string | null },
+  table: PlacedTable,
 ): TableAccess {
+  return accessOver(coveringTable(indexed(grants), datasourceId, table), groupIds);
+}
+
+/** `resolveTableAccess`, over the grants that cover the table. */
+function accessOver(places: readonly ByGroup[], groupIds: Iterable<string>): TableAccess {
   let level: DataLevel = "none";
   let unrestricted = false;
   const policies: Expr[] = [];
   for (const groupId of groupIds) {
-    const best = decidingGrant(grants, groupId, datasourceId, table);
+    const best = decidingGrant(places, groupId);
     if (!best || best.level === "none") continue;
     level = dataLevels.max(level, best.level);
     if (best.rowPolicy === undefined) unrestricted = true;
@@ -310,21 +418,16 @@ export function resolveTableAccess(
  * else the source's; a schema follows the source's. `none` without either.
  */
 export function widerLevel(
-  grants: readonly DataGrant[],
+  grants: DataGrants,
   groupId: string,
   datasourceId: string,
   scope: Exclude<DataScope, { kind: "source" }>,
   /** The table's schema, for a table. */
   schema: string | null,
 ): DataLevel {
-  const place: Place =
-    scope.kind === "table"
-      ? { tableId: scope.tableId, schema }
-      : { tableId: null, schema: scope.schema };
-  const wider = grants.filter(
-    (grant) => grant.scope.kind !== scope.kind || !appliesTo(grant.scope, place),
-  );
-  return decidingGrant(wider, groupId, datasourceId, place)?.level ?? "none";
+  const wider: DataScope =
+    scope.kind === "table" && schema !== null ? { kind: "schema", schema } : { kind: "source" };
+  return groupGrantAt(grants, groupId, datasourceId, wider, null)?.level ?? "none";
 }
 
 /**
@@ -334,7 +437,7 @@ export function widerLevel(
  * wider grant changes; the admin screens mark it, and never drop it.
  */
 export function grantChangesNothing(
-  grants: readonly DataGrant[],
+  grants: DataGrants,
   grant: DataGrant,
   /** The table's schema, for a table grant. */
   schema: string | null,
@@ -349,26 +452,14 @@ export function grantChangesNothing(
  * Undefined when none does (the group gives nothing there).
  */
 export function groupGrantAt(
-  grants: readonly DataGrant[],
+  grants: DataGrants,
   groupId: string,
   datasourceId: string,
   scope: DataScope,
   /** The table's schema, for a table. */
   schema: string | null,
 ): DataGrant | undefined {
-  if (scope.kind === "source") {
-    return grants.find(
-      (grant) =>
-        grant.groupId === groupId &&
-        grant.datasourceId === datasourceId &&
-        grant.scope.kind === "source",
-    );
-  }
-  const place: Place =
-    scope.kind === "table"
-      ? { tableId: scope.tableId, schema }
-      : { tableId: null, schema: scope.schema };
-  return decidingGrant(grants, groupId, datasourceId, place);
+  return decidingGrant(covering(indexed(grants), datasourceId, scope, schema), groupId);
 }
 
 /**
@@ -403,103 +494,94 @@ export type GrantChangeEffect =
   | { kind: "nothing"; groupId: string }
   | { kind: "some"; groupIds: string[] };
 
-/** Whether a set of groups has the same access before and after, on every table and the source. */
-function sameAccessFor(
-  before: readonly DataGrant[],
-  after: readonly DataGrant[],
-  groupIds: ReadonlySet<string>,
-  datasourceId: string,
-  tables: readonly { tableId: string; schema: string | null }[],
-): boolean {
-  const was = resolveSourceAccess(before, groupIds, datasourceId);
-  const is = resolveSourceAccess(after, groupIds, datasourceId);
-  if (was.level !== is.level || was.native !== is.native) return false;
-  return tables.every((table) => {
-    const one = resolveTableAccess(before, groupIds, datasourceId, table);
-    const two = resolveTableAccess(after, groupIds, datasourceId, table);
-    return one.level === two.level && JSON.stringify(one.rows) === JSON.stringify(two.rows);
-  });
+/** A change to one group's grant on one place: where, and what it held there before, if anything. */
+export interface DataGrantChange {
+  place: GrantPlace;
+  before: DataGrant | undefined;
 }
 
-/** The grants of the groups asked about on one data source, by group, each group's in their order. */
-function grantsByGroup(
-  grants: readonly DataGrant[],
-  asked: ReadonlySet<string>,
-  datasourceId: string,
-): ReadonlyMap<string, readonly DataGrant[]> {
-  const byGroup = new Map<string, DataGrant[]>();
-  for (const grant of grants) {
-    if (grant.datasourceId !== datasourceId || !asked.has(grant.groupId)) continue;
-    const own = byGroup.get(grant.groupId);
-    if (own) own.push(grant);
-    else byGroup.set(grant.groupId, [grant]);
-  }
-  return byGroup;
+/** The grants as they were before a change was made to them. */
+function beforeChange(grants: GrantLookup, { place, before }: DataGrantChange): GrantLookup {
+  const at = scopeText(place.scope);
+  const there = new Map(grants.on(place.datasourceId, place.scope));
+  if (before) there.set(place.groupId, before);
+  else there.delete(place.groupId);
+  return {
+    on: (datasourceId, scope) =>
+      datasourceId === place.datasourceId && scopeText(scope) === at
+        ? there
+        : grants.on(datasourceId, scope),
+    ofGroup(groupId, datasourceId) {
+      const own = grants.ofGroup(groupId, datasourceId);
+      if (groupId !== place.groupId || datasourceId !== place.datasourceId) return own;
+      const others = own.filter((grant) => scopeText(grant.scope) !== at);
+      return before ? [...others, before] : others;
+    },
+  };
 }
 
-/**
- * The grants held on one side only. A grant is told by the object that holds
- * it: one read again is taken to differ, which costs a decision and changes
- * no answer.
- */
-function onOneSide(
-  before: ReadonlyMap<string, readonly DataGrant[]>,
-  after: ReadonlyMap<string, readonly DataGrant[]>,
-): DataGrant[] {
-  const was = new Set([...before.values()].flat());
-  const is = new Set([...after.values()].flat());
-  return [
-    ...[...was].filter((grant) => !is.has(grant)),
-    ...[...is].filter((grant) => !was.has(grant)),
-  ];
+/** A scope as text that is another's only when they are the same. */
+const scopeText = (scope: DataScope): string =>
+  scope.kind === "source"
+    ? "source"
+    : scope.kind === "schema"
+      ? `schema ${scope.schema}`
+      : `table ${scope.tableId}`;
+
+/** Whether a grant on `scope` covers a table. */
+function covers(scope: DataScope, table: PlacedTable): boolean {
+  if (scope.kind === "source") return true;
+  if (scope.kind === "schema") return table.schema !== null && scope.schema === table.schema;
+  return scope.tableId === table.tableId;
 }
 
 /**
- * What changing `groupId`'s grants from `before` to `after` does to the
- * people in that group (see `GrantChangeEffect`). A person's access is the
- * most permissive of their groups', so a member also in another group is
- * unaffected when that group alone with this one gives them the same
- * before and after; their other groups, whose grants do not change, add
- * the same either way. `tables` are the source's tables, or the ones
- * `decidingTables` gives for the grants before and after together;
+ * What a change to one of a group's grants does to the people in that group
+ * (see `GrantChangeEffect`); `after` are the source's grants with the change made.
+ * A person's access is the most permissive of their groups', so a member
+ * also in another group is unaffected when that group alone with this one
+ * gives them the same before and after; their other groups, whose grants do
+ * not change, add the same either way. `tables` are the source's tables, or
+ * the ones `decidingTables` gives for the grants before and after together
+ * (more grants there change no answer, so one list serves many changes);
  * `overlap` is the group's, from the server (Everyone holds every group's
  * members).
  */
 export function grantChangeEffect(
-  before: readonly DataGrant[],
-  after: readonly DataGrant[],
-  groupId: string,
-  datasourceId: string,
-  tables: readonly { tableId: string; schema: string | null }[],
+  after: DataGrantIndex,
+  change: DataGrantChange,
+  tables: readonly PlacedTable[],
   overlap: GroupOverlap | undefined,
 ): GrantChangeEffect {
+  const { groupId, datasourceId, scope } = change.place;
   const within = [
     ...(groupId === EVERYONE_GROUP_ID ? [] : [EVERYONE_GROUP_ID]),
     ...(overlap?.within ?? []),
   ].filter((other) => other !== groupId);
   const sharing = (overlap?.sharing ?? []).filter((other) => other !== groupId);
-  // The permissions screens ask this of every exception they show, among all
-  // of a source's grants. So the grants are gone through once, and each
-  // decision reads those of the groups it is about.
-  const asked = new Set([groupId, ...within, ...sharing]);
-  const was = grantsByGroup(before, asked, datasourceId);
-  const is = grantsByGroup(after, asked, datasourceId);
-  // A table none of the differing grants covers is decided by the same
-  // grants on both sides, and so the same.
-  const differing = onOneSide(was, is);
-  const touched = tables.filter((table) => differing.some((each) => appliesTo(each.scope, table)));
-  const same = (groups: string[]) =>
-    sameAccessFor(
-      groups.flatMap((group) => was.get(group) ?? []),
-      groups.flatMap((group) => is.get(group) ?? []),
-      new Set(groups),
-      datasourceId,
-      touched,
-    );
-  if (same([groupId])) return { kind: "own" };
-  const whole = within.find((other) => same([groupId, other]));
+  const before = beforeChange(after, change);
+  // A table the changed place does not hold is decided by the same grants before and after.
+  const touched = tables
+    .filter((table) => covers(scope, table))
+    .map((table) => ({
+      was: coveringTable(before, datasourceId, table),
+      is: coveringTable(after, datasourceId, table),
+    }));
+  /** Whether those in all of `groupIds` have the same access before and after, on the source and on every table. */
+  const same = (...groupIds: string[]): boolean => {
+    const was = sourceAccessOver(before, groupIds, datasourceId);
+    const is = sourceAccessOver(after, groupIds, datasourceId);
+    if (was.level !== is.level || was.native !== is.native) return false;
+    return touched.every((table) => {
+      const one = accessOver(table.was, groupIds);
+      const two = accessOver(table.is, groupIds);
+      return one.level === two.level && JSON.stringify(one.rows) === JSON.stringify(two.rows);
+    });
+  };
+  if (same(groupId)) return { kind: "own" };
+  const whole = within.find((other) => same(groupId, other));
   if (whole !== undefined) return { kind: "nothing", groupId: whole };
-  const some = sharing.filter((other) => same([groupId, other]));
+  const some = sharing.filter((other) => same(groupId, other));
   return some.length > 0 ? { kind: "some", groupIds: some } : { kind: "changes" };
 }
 
@@ -583,17 +665,18 @@ export interface ExplainedTableAccess extends TableAccess {
  * the decision.
  */
 export function explainTableAccess(
-  grants: readonly DataGrant[],
+  grants: DataGrantIndex,
   groupIds: ReadonlySet<string>,
   datasourceId: string,
-  table: { tableId: string; schema: string | null },
+  table: PlacedTable,
 ): ExplainedTableAccess {
-  const access = resolveTableAccess(grants, groupIds, datasourceId, table);
+  const places = coveringTable(grants, datasourceId, table);
+  const access = accessOver(places, groupIds);
   const levelBy: string[] = [];
   const rowsBy: string[] = [];
   if (access.level === "none") return { ...access, levelBy, rowsBy };
   for (const groupId of groupIds) {
-    const own = resolveTableAccess(grants, new Set([groupId]), datasourceId, table);
+    const own = accessOver(places, [groupId]);
     if (own.level === "none") continue;
     if (own.level === access.level) levelBy.push(groupId);
     // Every row comes from a group without a policy; limited rows from every group that gives any.
@@ -628,16 +711,23 @@ export interface GroupSourceAccess extends SourceAccess {
  * `native`. The admin screens say a group's sentence with this.
  */
 export function resolveGroupSourceAccess(
-  grants: readonly DataGrant[],
+  grants: DataGrants,
   groupId: string,
   datasourceId: string,
 ): GroupSourceAccess {
-  const own = grants.filter((g) => g.groupId === groupId && g.datasourceId === datasourceId);
-  const source = own.find((g) => g.scope.kind === "source");
+  return groupSourceAccess(indexed(grants), groupId, datasourceId);
+}
+
+function groupSourceAccess(
+  grants: GrantLookup,
+  groupId: string,
+  datasourceId: string,
+): GroupSourceAccess {
+  const source = grants.on(datasourceId, { kind: "source" }).get(groupId);
   if (!source) return { level: "none", native: false, loweredBy: [] };
   let level = source.level;
   const loweredBy: DataGrant[] = [];
-  for (const grant of own) {
+  for (const grant of grants.ofGroup(groupId, datasourceId)) {
     if (grant.scope.kind === "source") continue;
     const gives = grant.rowPolicy === undefined ? grant.level : "none";
     if (!dataLevels.allows(gives, source.level)) loweredBy.push(grant);
@@ -656,14 +746,22 @@ export function resolveGroupSourceAccess(
  * but neither alone do not count.
  */
 export function resolveSourceAccess(
-  grants: readonly DataGrant[],
+  grants: DataGrants,
   groupIds: ReadonlySet<string>,
+  datasourceId: string,
+): SourceAccess {
+  return sourceAccessOver(indexed(grants), groupIds, datasourceId);
+}
+
+function sourceAccessOver(
+  grants: GrantLookup,
+  groupIds: Iterable<string>,
   datasourceId: string,
 ): SourceAccess {
   let level: DataLevel = "none";
   let native = false;
   for (const groupId of groupIds) {
-    const whole = resolveGroupSourceAccess(grants, groupId, datasourceId);
+    const whole = groupSourceAccess(grants, groupId, datasourceId);
     level = dataLevels.max(level, whole.level);
     if (whole.native) native = true;
   }
@@ -671,22 +769,20 @@ export function resolveSourceAccess(
 }
 
 /**
- * Why a row policy does nothing for some people: another of their groups
- * gives the same table without one. Admin screens show this beside the policy.
+ * Why a row policy does nothing for some people: the other groups that give
+ * the same table without one. Admin screens show this beside the policy.
+ * Only a group with a grant that covers the table can be among them.
  */
 export function groupsLiftingPolicy(
-  grants: readonly DataGrant[],
+  grants: DataGrantIndex,
   policy: DataGrant,
-  table: { tableId: string; schema: string | null },
+  table: PlacedTable,
 ): string[] {
-  const lifting = new Set<string>();
-  const groups = new Set(
-    grants.filter((g) => g.datasourceId === policy.datasourceId).map((g) => g.groupId),
-  );
-  for (const groupId of groups) {
-    if (groupId === policy.groupId) continue;
-    const access = resolveTableAccess(grants, new Set([groupId]), policy.datasourceId, table);
-    if (access.level !== "none" && access.rows === "all") lifting.add(groupId);
-  }
-  return [...lifting];
+  const places = coveringTable(grants, policy.datasourceId, table);
+  const groups = new Set(places.flatMap((grants) => [...grants.keys()]));
+  groups.delete(policy.groupId);
+  return [...groups].filter((groupId) => {
+    const access = accessOver(places, [groupId]);
+    return access.level !== "none" && access.rows === "all";
+  });
 }

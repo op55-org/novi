@@ -1,9 +1,9 @@
 import {
   type DataGrant,
+  type DataGrantIndex,
   type DataScope,
-  decidingTables,
+  type decidingTables,
   type GrantChangeEffect,
-  type GrantedPlaces,
   type GroupOverlap,
   grantChangeEffect,
   groupGrantAt,
@@ -17,7 +17,7 @@ import { grantWords } from "./words.ts";
 
 /**
  * What a change to a group's data grants does to its people, as `core`'s
- * `grantChangeEffect` works it out over the grants before and after it,
+ * `grantChangeEffect` works it out over the grants held with it,
  * said in a line where the change is confirmed and beside an exception
  * while it stands: where a wider grant in a group that holds the same
  * people gives as much, it changes nothing, and the line names that grant
@@ -25,31 +25,30 @@ import { grantWords } from "./words.ts";
  */
 
 /**
- * What the effect is worked out with: the source, what it holds as far as
- * its grants tell its tables apart, and how groups' members overlap.
+ * What the effect is worked out with: the grants held on the source, the
+ * tables that tell them apart from each other and from those they replace,
+ * and how groups' members overlap.
  */
 export interface EffectContext {
   datasourceId: string;
-  places: GrantedPlaces;
+  grants: DataGrantIndex;
+  tables: ReturnType<typeof decidingTables>;
   overlaps: readonly GroupOverlap[];
   schemaOf: (tableId: string) => string | null;
   groupName: (id: string) => string;
   placeName: (scope: DataScope) => string;
 }
 
-/** The effect of a group's grants going from `before` to `after`. */
+/** The effect of what a group holds on one place, where it held `before`, if anything. */
 export function effectOf(
   context: EffectContext,
-  groupId: string,
-  before: readonly DataGrant[],
-  after: readonly DataGrant[],
+  { groupId, scope }: Pick<DataGrant, "groupId" | "scope">,
+  before: DataGrant | undefined,
 ): GrantChangeEffect {
   return grantChangeEffect(
-    before,
-    after,
-    groupId,
-    context.datasourceId,
-    decidingTables([...before, ...after], context.datasourceId, context.places),
+    context.grants,
+    { place: { groupId, scope, datasourceId: context.datasourceId }, before },
+    context.tables,
     context.overlaps.find((each) => each.groupId === groupId),
   );
 }
@@ -109,13 +108,13 @@ function GoTo({ target, group }: { target: string; group: string }) {
 export function effectLine(
   context: EffectContext,
   effect: GrantChangeEffect,
-  change: { groupId: string; scope: DataScope; after: readonly DataGrant[] },
+  change: Pick<DataGrant, "groupId" | "scope">,
 ): ReactNode {
   if (effect.kind === "changes" || effect.kind === "own") return null;
   const group = context.groupName(change.groupId);
   const schema = change.scope.kind === "table" ? context.schemaOf(change.scope.tableId) : null;
   const wider = effect.kind === "nothing" ? effect.groupId : (effect.groupIds[0] ?? "");
-  const deciding = groupGrantAt(change.after, wider, context.datasourceId, change.scope, schema);
+  const deciding = groupGrantAt(context.grants, wider, context.datasourceId, change.scope, schema);
   const widerName = context.groupName(wider);
   const grantSentence = deciding
     ? t("{group} {level} on {place}", {
@@ -156,7 +155,7 @@ export function effectLine(
 export function changeLine(
   context: EffectContext,
   effect: GrantChangeEffect,
-  change: { groupId: string; scope: DataScope; after: readonly DataGrant[] },
+  change: Pick<DataGrant, "groupId" | "scope">,
   said: string,
 ): ReactNode {
   switch (effect.kind) {

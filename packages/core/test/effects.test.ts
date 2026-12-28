@@ -4,6 +4,7 @@ import {
   call,
   col,
   type DataGrant,
+  DataGrantIndex,
   decidingTables,
   EVERYONE_GROUP_ID,
   type GrantChangeEffect,
@@ -39,6 +40,24 @@ const grant = (
 
 const onOrders = { kind: "table" as const, tableId: orders.tableId };
 const wholeSource = { kind: "source" as const };
+
+/** The effect of the one grant that differs between Sales's grants before and after. */
+function effectOf(
+  before: readonly DataGrant[],
+  after: readonly DataGrant[],
+  tables: Parameters<typeof grantChangeEffect>[2],
+  overlap: GroupOverlap | undefined,
+): GrantChangeEffect {
+  const only = (these: readonly DataGrant[], those: readonly DataGrant[]) =>
+    these.filter((each) => !those.some((other) => JSON.stringify(other) === JSON.stringify(each)));
+  const [was, ...more] = only(before, after);
+  const [is, ...others] = only(after, before);
+  const place = is ?? was;
+  if (!place || place.groupId !== sales || more.length + others.length > 0) {
+    throw new Error("One grant of Sales's is to differ.");
+  }
+  return grantChangeEffect(new DataGrantIndex(after), { place, before: was }, tables, overlap);
+}
 
 /** Each kind of change to Sales's grants: what Sales had, and what it has after. */
 const CHANGES: { kind: string; before: DataGrant[]; after: DataGrant[] }[] = [
@@ -108,11 +127,9 @@ describe("what a change to a group's grants does", () => {
       it(`${change.kind}, against a wider grant in ${wider.holds}`, () => {
         const others = WIDER(wider.groupId);
         expect(
-          grantChangeEffect(
+          effectOf(
             [...others, ...change.before],
             [...others, ...change.after],
-            sales,
-            source,
             tables,
             wider.overlap,
           ),
@@ -121,7 +138,7 @@ describe("what a change to a group's grants does", () => {
     }
     it(`${change.kind}, with no wider grant anywhere`, () => {
       expect(
-        grantChangeEffect(change.before, change.after, sales, source, tables, {
+        effectOf(change.before, change.after, tables, {
           groupId: sales,
           within: [wide],
           sharing: [],
@@ -133,7 +150,7 @@ describe("what a change to a group's grants does", () => {
   it("changes nothing for anyone when the group's own wider grant gives the same", () => {
     const before = [grant(sales, wholeSource, "query")];
     const after = [...before, grant(sales, onOrders, "query")];
-    expect(grantChangeEffect(before, after, sales, source, tables, undefined)).toEqual({
+    expect(effectOf(before, after, tables, undefined)).toEqual({
       kind: "own",
     });
   });
@@ -141,11 +158,9 @@ describe("what a change to a group's grants does", () => {
   it("does not count a wider group that gives less than the change does", () => {
     // Everyone sees saved questions; Sales may now build on Orders: that is new for Sales.
     const others = [grant(EVERYONE_GROUP_ID, wholeSource, "view")];
-    const effect = grantChangeEffect(
-      [...others],
+    const effect = effectOf(
+      others,
       [...others, grant(sales, onOrders, "query")],
-      sales,
-      source,
       tables,
       undefined,
     );
@@ -160,15 +175,13 @@ describe("what a change to a group's grants does", () => {
         rowPolicy: call("=", [col("id"), attr("id")]),
       }),
     ];
-    const effect = grantChangeEffect(
+    const effect = effectOf(
       [...others, grant(sales, wholeSource, "query")],
       [
         ...others,
         grant(sales, wholeSource, "query"),
         grant(sales, onOrders, "query", { rowPolicy: policy }),
       ],
-      sales,
-      source,
       tables,
       undefined,
     );
@@ -218,32 +231,6 @@ describe("the tables that decide a change, without every table", () => {
     };
   }
 
-  /** What was tried of changes: that no two are the same, and how many did what to a grant of Sales's. */
-  function trials() {
-    const seen = new Set<string>();
-    const did = { removed: 0, changed: 0, added: 0 };
-    const place = (each: DataGrant) => JSON.stringify(each.scope);
-    return {
-      did,
-      distinct: () => seen.size,
-      note(before: DataGrant[], after: DataGrant[]) {
-        seen.add(JSON.stringify([before, after]));
-        const held = (grants: DataGrant[]) =>
-          new Map(
-            grants.flatMap((each) =>
-              each.groupId === sales ? [[place(each), JSON.stringify(each)] as const] : [],
-            ),
-          );
-        const [had, has] = [held(before), held(after)];
-        for (const [at, each] of had) {
-          if (!has.has(at)) did.removed += 1;
-          else if (has.get(at) !== each) did.changed += 1;
-        }
-        for (const at of has.keys()) if (!had.has(at)) did.added += 1;
-      },
-    };
-  }
-
   function grantsFrom(pick: (n: number) => number): DataGrant[] {
     const scopes: DataGrant["scope"][] = [
       wholeSource,
@@ -283,13 +270,36 @@ describe("the tables that decide a change, without every table", () => {
     ]),
   );
 
+  /** Sales's grant on one place set, changed, or taken away, among random grants; the same every run. */
+  function changesFrom(seed: number, rounds: number) {
+    const pick = random(seed);
+    const seen = new Set<string>();
+    const did = { removed: 0, changed: 0, added: 0 };
+    const changes = [];
+    while (changes.length < rounds) {
+      const before = grantsFrom(pick);
+      const next = grantsFrom(pick).filter((each) => each.groupId === sales);
+      const is = next[pick(next.length || 1)];
+      if (!is) continue;
+      const at = (each: DataGrant) =>
+        each.groupId === sales && JSON.stringify(each.scope) === JSON.stringify(is.scope);
+      const was = before.find(at);
+      const others = before.filter((each) => !at(each));
+      const removed = was !== undefined && pick(2) === 0;
+      const after = removed ? others : [...others, is];
+      const text = JSON.stringify([before, after]);
+      if (seen.has(text) || JSON.stringify(was) === JSON.stringify(is)) continue;
+      seen.add(text);
+      did[removed ? "removed" : was ? "changed" : "added"] += 1;
+      changes.push({ before, after, change: { place: is, before: was } });
+    }
+    // Each kind of edit, over and over.
+    for (const times of Object.values(did)) expect(times).toBeGreaterThan(rounds / 10);
+    return changes;
+  }
+
   it("decides as every table does, over many changes", () => {
-    const pick = random(7);
-    const tried = trials();
-    for (let round = 0; round < 2000; round += 1) {
-      const others = grantsFrom(pick).filter((each) => each.groupId !== sales);
-      const before = [...others, ...grantsFrom(pick).filter((each) => each.groupId === sales)];
-      const after = [...others, ...grantsFrom(pick).filter((each) => each.groupId === sales)];
+    for (const { before, after, change } of changesFrom(7, 2000)) {
       const named = [...before, ...after].flatMap((each) =>
         each.scope.kind === "table" ? [each.scope.tableId] : [],
       );
@@ -298,14 +308,12 @@ describe("the tables that decide a change, without every table", () => {
         counts,
       );
       const deciding = decidingTables([...before, ...after], source, places);
+      const index = new DataGrantIndex(after);
       expect(
-        grantChangeEffect(before, after, sales, source, deciding, overlap),
+        grantChangeEffect(index, change, deciding, overlap),
         JSON.stringify({ before, after }),
-      ).toEqual(grantChangeEffect(before, after, sales, source, catalog, overlap));
-      tried.note(before, after);
+      ).toEqual(grantChangeEffect(index, change, catalog, overlap));
     }
-    expect(tried.distinct()).toBe(2000);
-    for (const times of Object.values(tried.did)) expect(times).toBeGreaterThan(500);
   });
 
   /**
@@ -326,48 +334,27 @@ describe("the tables that decide a change, without every table", () => {
     return groupIds.length > 0 ? { kind: "some", groupIds } : { kind: "changes" };
   }
 
-  it("is what the access rules give, whichever of a group's grants change", () => {
-    const pick = random(11);
-    const tried = trials();
+  it("is what the access rules give, whichever of a group's grants changes", () => {
     const kinds = new Set<string>();
-    for (let round = 0; round < 2000; round += 1) {
-      const before = grantsFrom(pick);
-      // Some of Sales's grants go, one changes its level, and one of its places gets its first.
-      const after = before.flatMap((each) => {
-        if (each.groupId !== sales || pick(2) === 0) return [each];
-        return pick(2) === 0 ? [] : [grant(sales, each.scope, levels[pick(3)] ?? "none")];
-      });
-      const added = grantsFrom(pick).find(
-        (each) =>
-          each.groupId === sales &&
-          !after.some(
-            (held) =>
-              held.groupId === sales && JSON.stringify(held.scope) === JSON.stringify(each.scope),
-          ),
-      );
-      if (added && pick(2) === 0) after.push(added);
-      const effect = grantChangeEffect(before, after, sales, source, catalog, overlap);
+    for (const { before, after, change } of changesFrom(11, 2000)) {
+      const effect = grantChangeEffect(new DataGrantIndex(after), change, catalog, overlap);
       expect(effect, JSON.stringify({ before, after })).toEqual(asDefined(before, after));
       kinds.add(effect.kind);
-      tried.note(before, after);
     }
     expect([...kinds].sort()).toEqual(["changes", "nothing", "own", "some"]);
-    // Each kind of edit, over and over, and never the same change twice.
-    expect(tried.distinct()).toBe(2000);
-    for (const times of Object.values(tried.did)) expect(times).toBeGreaterThan(500);
   });
 
-  it("goes over a source's grants once for each exception judged, not once for each table", () => {
-    /** Times a grant's group is looked at while each group's exception is judged, as a page of them is. */
+  it("goes over a source's grants once for all the exceptions judged, not once for each", () => {
+    /** Times a grant is looked at while each group's exception is judged, as a page of them is. */
     function looksFor(groupCount: number): number {
       let looks = 0;
       const counted = (groupId: string, scope: DataGrant["scope"], level: DataGrant["level"]) => ({
+        groupId,
         datasourceId: source,
-        scope,
         level,
-        get groupId() {
+        get scope() {
           looks += 1;
-          return groupId;
+          return scope;
         },
       });
       const each = Array.from({ length: groupCount }, (_, n) => n);
@@ -375,31 +362,21 @@ describe("the tables that decide a change, without every table", () => {
         counted(`g-${n}`, { kind: "schema", schema: `s-${n % 10}` }, "view"),
         counted(`g-${n}`, { kind: "table", tableId: `t-${n}` }, "query"),
       ]);
-      const places: GrantedPlaces = {
+      const index = new DataGrantIndex(grants);
+      const tables = decidingTables(grants, source, {
         tables: new Map(each.map((n) => [`t-${n}`, `s-${n % 10}`])),
         schemas: new Map(each.map((n) => [`s-${n % 10}`, 100])),
         tableCount: 2000,
-      };
+      });
       for (const n of each) {
-        const before = grants.filter((_, at) => at !== n * 2 + 1);
-        const effect = grantChangeEffect(
-          before,
-          grants,
-          `g-${n}`,
-          source,
-          decidingTables([...before, ...grants], source, places),
-          undefined,
-        );
+        const place = grants[n * 2 + 1] as DataGrant;
+        const effect = grantChangeEffect(index, { place, before: undefined }, tables, undefined);
         expect(effect).toEqual({ kind: "changes" });
       }
-      return looks / (groupCount * grants.length);
+      return looks / groupCount;
     }
-    // Looks at each grant for each exception: as many with four times the grants. Two find the
-    // group's own, before and after; deciding among every group's, or on every table, adds more
-    // than the few its own take.
-    const few = looksFor(20);
-    expect(looksFor(80)).toBeLessThanOrEqual(few);
-    expect(few).toBeLessThan(4);
+    // As many looks for each exception with four times as many of them.
+    expect(looksFor(80)).toBe(looksFor(20));
   });
 
   it("stands in for a schema only while it holds a table no grant names", () => {

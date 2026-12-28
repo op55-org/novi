@@ -8,6 +8,7 @@ import {
   call,
   col,
   type DataGrant,
+  DataGrantIndex,
   type DataPermissions,
   datasourceRoutes,
   type EffectiveAccess,
@@ -358,7 +359,10 @@ describe("combining grants: the screen, the explanation, and the server agree", 
     );
     if (!sweden) throw new Error("No policy for Sweden.");
     expect(
-      groupsLiftingPolicy(permissions.grants, sweden, { tableId: tables.customers, schema: null }),
+      groupsLiftingPolicy(new DataGrantIndex(permissions.grants), sweden, {
+        tableId: tables.customers,
+        schema: null,
+      }),
     ).toContain(groups.AllCustomers);
     expect(await tableExplained("lifted", "customers")).toEqual({
       level: "query",

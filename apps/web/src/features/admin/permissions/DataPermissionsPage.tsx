@@ -1,10 +1,12 @@
 import {
   type DataGrant,
+  DataGrantIndex,
   type DataLevel,
   type DataPermissions,
   type DataScope,
   type DatasourceSummary,
   datasourceRoutes,
+  decidingTables,
   EVERYONE_GROUP_ID,
   type GrantedPlaces,
   type GroupSummary,
@@ -217,16 +219,19 @@ function DataGrantsEditor({
     return table ? tableWords(table) : t("a removed table");
   };
 
+  const changes = draft.changes;
+  const held = [...draft.held.values()];
+  const replaced = changes.flatMap((change) => change.before ?? []);
   const effects: EffectContext = {
     datasourceId: source.id,
-    places,
+    grants: new DataGrantIndex(held),
+    tables: decidingTables([...held, ...replaced], source.id, places),
     overlaps: initial.overlaps,
     schemaOf,
     groupName,
     placeName,
   };
 
-  const changes = draft.changes;
   // Listed by group, and within a group from the source down to its tables.
   const changeWords = [...changes]
     .sort((a, b) => {
@@ -243,18 +248,7 @@ function DataGrantsEditor({
       const said = describeChange(change, groupName, placeName);
       if (!grant) return said;
       // What it does, over the grants as they would be after the save, against them without it.
-      const after = [...draft.held.values()];
-      const before = [
-        ...after.filter((each) => dataKey(each) !== change.key),
-        ...(change.before ? [change.before] : []),
-      ];
-      const effect = effectOf(effects, grant.groupId, before, after);
-      return changeLine(
-        effects,
-        effect,
-        { groupId: grant.groupId, scope: grant.scope, after },
-        said,
-      );
+      return changeLine(effects, effectOf(effects, grant, change.before), grant, said);
     });
 
   const update = (next: Map<string, DataGrant>, said: string) => {
@@ -390,13 +384,13 @@ function GroupGrants({
   );
   // What the group's grants come to, as the server decides it: an exception or a row policy
   // keeps SQL from a group whose grant on the source gives it.
-  const whole = resolveGroupSourceAccess([...grants.values()], group.id, source.id);
+  const whole = resolveGroupSourceAccess(effects.grants, group.id, source.id);
   const shown = shownChoice(choice, whole);
-  const all = [...grants.values()];
   const everyone = effects.groupName(EVERYONE_GROUP_ID);
-  const line = sqlLine(all, { group, source, everyone });
-  const exceptions = all
-    .filter((grant) => grant.groupId === group.id && grant.scope.kind !== "source")
+  const line = sqlLine(effects.grants, { group, source, everyone });
+  const exceptions = effects.grants
+    .ofGroup(group.id, source.id)
+    .filter((grant) => grant.scope.kind !== "source")
     .sort((a, b) => scopeOrder(a.scope, schemaOf).localeCompare(scopeOrder(b.scope, schemaOf)));
 
   const setChoice = (next: SourceChoice) =>
@@ -523,15 +517,9 @@ function ExceptionRow({
   const read = entry?.data ?? undefined;
   const relation = useMemo(() => (read ? toRelationInfo(read) : undefined), [read]);
   // What it does while it stands: the grants as held, against them without it.
-  const held = [...grants.values()];
-  const effect = effectOf(
-    effects,
-    group.id,
-    held.filter((each) => dataKey(each) !== dataKey(grant)),
-    held,
-  );
+  const effect = effectOf(effects, grant, undefined);
   const same = effect.kind === "own";
-  const line = effectLine(effects, effect, { groupId: group.id, scope, after: held });
+  const line = effectLine(effects, effect, grant);
   return (
     <li className="perm-exception">
       <div className="perm-exception__head" data-grant={grantTarget(grant)}>
