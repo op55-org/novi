@@ -5,7 +5,7 @@ import {
   metadataRoutes,
   type SyncState,
 } from "@novi/core";
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { type Query, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { apiKey, apiQuery, endSourceTables, isForbidden, isNotFound } from "../../../api/index.ts";
 
@@ -18,6 +18,13 @@ export { isForbidden, isNotFound };
 
 /** How often a page asks where a sync stands while one is waiting or running, in milliseconds. */
 export const SYNC_POLL_MS = 2000;
+
+/**
+ * How long a page waits before each of its first looks at a sync: a small
+ * source is read in well under a second, and one that takes longer is asked
+ * about every `SYNC_POLL_MS` from then on.
+ */
+export const SYNC_FIRST_LOOKS_MS = [150, 300, 600, 1000];
 
 /**
  * How often a page asks while a sync waits for the server's next pass, in
@@ -51,11 +58,26 @@ export function isFollowing(sync: SyncState | undefined): boolean {
   return isSyncing(sync) || syncContinues(sync);
 }
 
-/** How often to ask about a sync, in milliseconds; false when it has ended. */
-function pollFor(sync: SyncState | undefined): number | false {
-  if (isSyncing(sync)) return SYNC_POLL_MS;
-  return syncContinues(sync) ? SYNC_PASS_POLL_MS : false;
+/** The reads a query had made, answered or failed, when it began to follow a sync. */
+const followedFrom = new WeakMap<object, number>();
+
+/**
+ * How long until a query asks about its syncs again, in milliseconds; false
+ * when they have ended.
+ */
+function pollFor(query: Reads, syncs: readonly (SyncState | undefined)[]): number | false {
+  if (!syncs.some(isSyncing)) {
+    followedFrom.delete(query);
+    return syncs.some(syncContinues) ? SYNC_PASS_POLL_MS : false;
+  }
+  const reads = query.state.dataUpdateCount + query.state.errorUpdateCount;
+  const from = followedFrom.get(query) ?? reads;
+  followedFrom.set(query, from);
+  return SYNC_FIRST_LOOKS_MS[reads - from] ?? SYNC_POLL_MS;
 }
+
+/** What of a query its next read is timed by. */
+type Reads = { state: Pick<Query["state"], "dataUpdateCount" | "errorUpdateCount"> };
 
 /** The engines this server offers, with their forms. */
 export const enginesQuery = () => ({ ...apiQuery(datasourceRoutes.engines), staleTime: 300_000 });
@@ -63,14 +85,13 @@ export const enginesQuery = () => ({ ...apiQuery(datasourceRoutes.engines), stal
 /** Every data source, followed while any of them is syncing. */
 export const datasourcesQuery = () => ({
   ...apiQuery(datasourceRoutes.list),
-  refetchInterval: (query: {
-    state: { data?: { datasources: DatasourceSummary[] } | undefined };
-  }) => {
-    const polls = (query.state.data?.datasources ?? [])
-      .map((source) => pollFor(source.sync))
-      .filter((each): each is number => each !== false);
-    return polls.length > 0 ? Math.min(...polls) : false;
-  },
+  refetchInterval: (
+    query: Reads & { state: { data?: { datasources: DatasourceSummary[] } | undefined } },
+  ) =>
+    pollFor(
+      query,
+      (query.state.data?.datasources ?? []).map((source) => source.sync),
+    ),
 });
 
 /**
@@ -80,13 +101,15 @@ export const datasourcesQuery = () => ({
  */
 export const datasourceQuery = (id: string) => ({
   ...apiQuery(datasourceRoutes.get, { params: { id } }),
-  refetchInterval: (query: {
-    state: { data?: DatasourceDetail | undefined; status: string; error: unknown };
-  }) => {
+  refetchInterval: (
+    query: Reads & {
+      state: { data?: DatasourceDetail | undefined; status: string; error: unknown };
+    },
+  ) => {
     const { data, status, error } = query.state;
     const behind =
       status === "error" && data !== undefined && !isForbidden(error) && !isNotFound(error);
-    return behind ? SYNC_POLL_MS : pollFor(data?.sync);
+    return behind ? SYNC_POLL_MS : pollFor(query, [data?.sync]);
   },
 });
 
@@ -104,18 +127,20 @@ export function invalidateDatasources(queryClient: QueryClient): Promise<void> {
 }
 
 /**
- * When a sync this page followed ends (the server's further passes
- * included), marks the source's tables and the list stale, so what sync
- * found shows without a reload.
+ * When a sync ends (the server's further passes included), marks the
+ * source's tables and the list stale, so what sync found shows without a
+ * reload: one this page followed, or one that began and ended between two
+ * of its reads.
  */
 export function useSyncEnd(id: string | undefined, sync: SyncState | undefined): void {
   const queryClient = useQueryClient();
-  const was = useRef(isFollowing(sync));
+  const was = useRef<SyncState | undefined>(sync);
   useEffect(() => {
     const before = was.current;
-    was.current = isFollowing(sync);
-    if (id === undefined || sync === undefined) return;
-    if (before && !isFollowing(sync)) {
+    was.current = sync;
+    if (id === undefined || sync === undefined || before === undefined) return;
+    const another = before.startedAt !== sync.startedAt;
+    if ((isFollowing(before) || another) && !isFollowing(sync)) {
       void queryClient.invalidateQueries({ queryKey: apiKey(datasourceRoutes.list) });
       void endSourceTables(queryClient, id);
     }

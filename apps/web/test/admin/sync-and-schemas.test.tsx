@@ -58,16 +58,23 @@ describe("a sync the server will continue", () => {
     openApp(`/admin/datasources/${source.id}`, api);
 
     const header = await screen.findByRole("heading", { name: "Warehouse", level: 1 });
+    // Each answer after the first waits for a word, so that no state passes unseen.
+    const reads = api.wire.hold("GET", new RegExp(`datasources/${source.id}$`));
+    const answered = async () => {
+      await nextRead();
+      await waitFor(() => expect(reads.count()).toBe(1));
+      reads.release();
+    };
     const facts = header.closest("header") ?? document.body;
     expect(await within(facts as HTMLElement).findByText("Syncing")).toBeTruthy();
     expect(
       within(facts as HTMLElement).getByText("1,200 tables and 2 schemas read so far"),
     ).toBeTruthy();
-    await nextRead();
+    await answered();
     expect(
       await within(facts as HTMLElement).findByText("2,400 tables and 3 schemas read so far"),
     ).toBeTruthy();
-    await nextRead();
+    await answered();
     expect(await screen.findByText(/^Synced/)).toBeTruthy();
     expect(screen.queryByText("Sync incomplete")).toBeNull();
   });

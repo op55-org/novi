@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { SYNC_POLL_MS } from "../../src/features/admin/datasources/data.ts";
+import { SYNC_FIRST_LOOKS_MS, SYNC_POLL_MS } from "../../src/features/admin/datasources/data.ts";
 import { ENGINES, engine } from "./engines.ts";
 import { FakeNovi, ok, openApp, refuse, savedSource } from "./harness.tsx";
 
@@ -358,23 +358,68 @@ describe("one data source", () => {
   });
 
   it("syncs now and follows the sync until it ends", async () => {
-    // The page reads the source again every two seconds: time moves on by itself, and at a word.
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
-    const nextRead = () => act(() => vi.advanceTimersByTimeAsync(SYNC_POLL_MS + 100));
     const user = userEvent.setup();
     const api = new FakeNovi();
     const source = savedSource(engine("sqlite"), { settings: { path: "/data/shop.db" } });
     api.seed(source);
     openApp(`/admin/datasources/${source.id}`, api);
-    await user.click(await screen.findByRole("button", { name: "Sync now" }));
-    expect(await screen.findByText("Waiting to sync")).toBeTruthy();
-    await nextRead();
-    expect(await screen.findByText("Syncing")).toBeTruthy();
-    await nextRead();
-    expect(await screen.findByText(/^Synced/)).toBeTruthy();
+    const press = await screen.findByRole("button", { name: "Sync now" });
+    // Each answer waits for a word, so that no state passes unseen.
+    const reads = api.wire.hold("GET", new RegExp(`datasources/${source.id}$`));
+    const nextRead = async () => {
+      await waitFor(() => expect(reads.count()).toBe(1));
+      reads.release();
+    };
+    await user.click(press);
+    for (const said of ["Waiting to sync", "Syncing", /^Synced/]) {
+      await nextRead();
+      expect(await screen.findByText(said)).toBeTruthy();
+    }
+  });
+
+  it("asks about a sync sooner at first, and then no more often than every two seconds", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const api = new FakeNovi();
+    const { sync, ...rest } = savedSource(engine("sqlite"));
+    const source = {
+      ...rest,
+      sync: { ...sync, status: "running" as const, job: "running" as const },
+    };
+    api.seed(source);
+    api.syncSteps = Array.from({ length: 50 }, () => "running" as const);
+    openApp(`/admin/datasources/${source.id}`, api);
+    const reads = () => api.callsTo("GET", new RegExp(`datasources/${source.id}$`)).length;
+    while (reads() === 0) await act(() => vi.advanceTimersByTimeAsync(10));
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await pass(200);
+    expect(reads()).toBe(2);
+    const quick = SYNC_FIRST_LOOKS_MS.length;
+    await pass(SYNC_FIRST_LOOKS_MS.reduce((all, each) => all + each, 0));
+    expect(reads()).toBe(1 + quick);
+    await pass(5 * SYNC_POLL_MS);
+    expect(reads()).toBeLessThanOrEqual(1 + quick + 5);
+  });
+
+  it("does not go on asking sooner while the server fails to answer", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const api = new FakeNovi();
+    const { sync, ...rest } = savedSource(engine("sqlite"));
+    api.seed({ ...rest, sync: { ...sync, status: "running", job: "running" } });
+    openApp("/admin/datasources", api);
+    const reads = () => api.callsTo("GET", /\/datasources$/).length;
+    while (reads() === 0) await act(() => vi.advanceTimersByTimeAsync(10));
+    api.wire.failWhile("GET", /\/datasources$/, () => refuse(503, "unavailable", "Restarting."));
+    const quick = SYNC_FIRST_LOOKS_MS.length;
+    for (let at = 0; at < 10 * SYNC_POLL_MS; at += 50)
+      await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(reads()).toBeGreaterThan(1);
+    expect(reads()).toBeLessThanOrEqual(1 + quick + 10);
   });
 
   it("says what a failed sync said, and what to do", async () => {

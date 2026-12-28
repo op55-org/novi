@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SYNC_POLL_MS } from "../../src/features/admin/datasources/data.ts";
+import { SYNC_FIRST_LOOKS_MS } from "../../src/features/admin/datasources/data.ts";
 import { ENGINES } from "./engines.ts";
 import { FakeNovi, openApp, savedSource } from "./harness.tsx";
 
@@ -191,8 +191,8 @@ describe("a sync of a data source Novi copies", () => {
   });
   /** Lets time pass, less than between two reads of a source, until the page says something. */
   async function readUntil(said: string | RegExp) {
-    for (let steps = 0; steps < 30 && screen.queryByText(said) === null; steps++) {
-      await act(() => vi.advanceTimersByTimeAsync(SYNC_POLL_MS / 2));
+    for (let steps = 0; steps < 400 && screen.queryByText(said) === null; steps++) {
+      await act(() => vi.advanceTimersByTimeAsync((SYNC_FIRST_LOOKS_MS[0] ?? 0) / 2));
     }
     expect(screen.getByText(said)).toBeTruthy();
   }
@@ -209,7 +209,7 @@ describe("a sync of a data source Novi copies", () => {
         progress: { tables: 3, schemas: 0, through: null, stoppedBy: "time-limit", rows: 1200 },
       },
     });
-    api.syncSteps = ["running", "running", "running"];
+    api.syncSteps = Array.from({ length: 20 }, () => "running" as const);
     openApp(`/admin/datasources/${source.id}`, api);
 
     const stop = await screen.findByRole("button", { name: "Stop sync" });

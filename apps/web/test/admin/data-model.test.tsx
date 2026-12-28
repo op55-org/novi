@@ -8,6 +8,7 @@ import {
   undoFieldChange,
   undoTableChange,
 } from "../../src/features/admin/data-model/index.ts";
+import { datasourceQuery } from "../../src/features/admin/datasources/data.ts";
 import { engine } from "./engines.ts";
 import { FakeNovi, field, openApp, refuse, savedSource, table } from "./harness.tsx";
 
@@ -228,6 +229,22 @@ describe("the data model", () => {
     await waitFor(() =>
       expect(screen.queryByText("Novi's server is restarting. Try again.")).toBeNull(),
     );
+  });
+
+  it("reads its tables again after a sync that began and ended between two reads of the source", async () => {
+    const { api, source } = shop();
+    const { queryClient } = openApp(`/admin/data-model/${source.id}`, api);
+    await screen.findByRole("list", { name: "Tables" });
+    const reads = () => api.callsTo("GET", /table-list$/).length;
+    const before = reads();
+    const { queryKey } = datasourceQuery(source.id);
+    await act(() => queryClient.invalidateQueries({ queryKey }));
+    expect(reads()).toBe(before);
+    const at = "2026-12-05T11:00:00.000Z";
+    const sync = { ...source.sync, startedAt: at, lastSyncedAt: at };
+    api.sources.set(source.id, { ...source, sync });
+    await act(() => queryClient.invalidateQueries({ queryKey }));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
   });
 
   it("points a field at another table's key: the table, searched, then its key", async () => {
