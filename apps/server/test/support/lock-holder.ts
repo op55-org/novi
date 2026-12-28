@@ -13,7 +13,8 @@ import { createLogger } from "../../src/platform/logger.ts";
  * lock in place of its own (a process in another container, where both are
  * process 1); `work` makes it write a line to `work.log` in the directory
  * every 10 ms, each after `held()`, as a server's statements are, stamped
- * with its wall clock.
+ * with when it asked: a process stopped between the answer and its write
+ * still writes that line, and was told rightly.
  */
 
 const [dir, text = "{}"] = process.argv.slice(2);
@@ -29,8 +30,9 @@ try {
   });
   if (work === true) {
     const loop = async () => {
+      const asked = Date.now();
       await directory.held();
-      await appendFile(join(dir, "work.log"), `${Date.now()}\n`);
+      await appendFile(join(dir, "work.log"), `${asked}\n`);
       setTimeout(() => void loop().catch(() => {}), 10);
     };
     void loop().catch(() => {});
