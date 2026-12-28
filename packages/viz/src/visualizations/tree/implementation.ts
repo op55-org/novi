@@ -192,10 +192,6 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
     }
     const column = (texts: readonly string[]) => category(rows.map((row) => texts[row]));
     const data = rowsOf(input.table, rows, value ? [value.name] : [], {
-      // Herceg draws no group of nothing: a zero is the least there is, which adds to no sum.
-      ...(value && each
-        ? { [value.name]: Float64Array.from(rows, (row) => each[row] || Number.MIN_VALUE) }
-        : {}),
       ...recordByName(names.map((name, level) => [name, column(paths[level] ?? [])] as const)),
       ...recordByName(
         amounts.map((texts, level) => [own(`amount ${level}`), column(texts)] as const),

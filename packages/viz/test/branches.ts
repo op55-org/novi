@@ -99,8 +99,7 @@ export function branchFaults(mark: Marked, result: ResultSet, folded: number): s
       seen.has(row) ||
       !counts(result, measure, row) ||
       pathKey(full.slice(0, keys.length)) !== pathKey(keys) ||
-      // A zero may be the least there is: it adds to no sum.
-      (own !== amount && !(amount === 0 && own === Number.MIN_VALUE))
+      own !== amount
     ) {
       wrong++;
       first ??= `${keys.join(" / ") || "all"}, of ${own} for ${amount}`;
