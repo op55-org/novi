@@ -128,15 +128,12 @@ describe("histogram whose sums doubles cannot hold", () => {
     );
   });
 
-  it("says a sum past every double by its digits, and what is not drawn", async () => {
-    const { said, description, notices } = await saidOf({ width: 2, origin: 0 }, [
+  it("says that rows adding up past every double are not drawn, and no infinite sum", async () => {
+    const { description, notices } = await saidOf({ width: 2, origin: 0 }, [
       [0, "North", 1e308],
       [0, "South", 1e308],
     ]);
     expect(description).not.toContain("Infinity");
-    expect(said).toMatch(
-      /^Histogram of Size: Amount 2,?0[\d,]{300,} in all, in bins from 0 to 2\.$/,
-    );
     expect(noticeTexts(notices)).toEqual([]);
     expect(description).toContain("Not drawn: 2 rows adding up to a total too large");
   });

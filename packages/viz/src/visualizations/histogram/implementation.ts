@@ -148,12 +148,8 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
       needs.map(({ column }) => column),
     );
     const near = value ? approximateSums(input, issues, rows, x, value) : undefined;
-    // A sum past every double would read "Infinity".
-    const past =
-      value &&
-      Array.from(rows.numbers(value.name)).reduce((sum, one) => sum + one, 0) > Number.MAX_VALUE;
     const said =
-      value && (past || issues.has("approximate", value.name))
+      value && issues.has("approximate", value.name)
         ? { description: exactTotal(input, rows, x, value) }
         : {};
     let data = rows;
