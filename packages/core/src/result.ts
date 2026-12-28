@@ -109,6 +109,11 @@ export const queryColumnSchema = z.object({
    * than one kind. Without it, none was there to read a kind from.
    */
   mixed: z.literal(true).optional(),
+  /**
+   * Set on a SQL question's column of whole numbers where one was past 2^53, so
+   * a double does not hold it: with a fraction beside it, the column is `mixed`.
+   */
+  digits: z.literal(true).optional(),
   /** The type as the database names it, where known. */
   databaseType: z.string().optional(),
 });

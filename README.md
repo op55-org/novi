@@ -52,6 +52,10 @@ pnpm test         # every package's tests
 | [docs/design.md](docs/design.md) | How the web app looks and speaks. |
 | [docs/extending.md](docs/extending.md) | Adding a chart type, a data source engine, a synced source, a function, a sign-in provider, a channel, or a tool for agents, in Novi or in a build of one's own. |
 
+## Security
+
+Report a vulnerability privately, as [the security policy](SECURITY.md) says.
+
 ## License
 
 [Apache-2.0](LICENSE).

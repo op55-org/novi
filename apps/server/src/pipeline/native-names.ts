@@ -401,6 +401,23 @@ export function nativeNames(
   return { keys, state: book.state() };
 }
 
+/**
+ * What a SQL question holds, for an answer of it (`read`) that overlapped
+ * the one stored. Which of the two read last cannot be known, so a name that
+ * one gives and the other does not may be gone, and is given up: here those
+ * of `read` alone, with the generation of any key it issued, and by
+ * `nativeNames` those stored alone. Answers with the same names agree.
+ */
+export function agreed(id: string, stored: StoredColumns, read: QueryColumn[]): StoredColumns {
+  const held = currentLayout(stored);
+  if (sameLayout(held.map(label), read.map(label))) return stored;
+  const book = history(id, stored);
+  const names = new Set(held.map((column) => column.name));
+  for (const { name } of read) if (!names.has(name)) book.retire(name);
+  book.giveUp();
+  return withReservations(held, book.state(), "saved");
+}
+
 type Owner = Pick<QuestionRow, "id" | "query" | "resultColumns">;
 
 /** A saved array can still contain a reserved key, for example after
@@ -542,9 +559,12 @@ export function builderConflict(row: Owner, columns: QueryColumn[]): string | nu
   return `“${conflict.displayName}” has a name reserved for a missing column. Give that column another name by creating a custom column and omitting the original, or save a new question.`;
 }
 
+/** Whether a question's query gave a name no more, when that was asked. */
+export type LostNames = (name: string) => boolean;
+
 /** Resolve the issuing dialect before removing any positions. Even
  * on the same source, removing two exact matches first could leave
- * another spelling of that name looking single. `lost` are the names
+ * another spelling of that name looking single. `lost` tells the names
  * the current query no longer gives (`lostNames`). */
 export async function columnsForSave(
   tx: Executor,
@@ -552,7 +572,7 @@ export async function columnsForSave(
   current: Owner,
   described: QueryColumn[] | null,
   next: Query,
-  lost: ReadonlySet<string>,
+  lost: LostNames,
 ): Promise<StoredColumns> {
   let previousKey: Dialect["nativeColumns"]["key"] | null | undefined;
   if (current.query.type === "native" && previousColumns(current.resultColumns).length) {
@@ -571,9 +591,9 @@ export async function columnsForSave(
 export function columnsAfterEdit(
   current: Owner,
   described: QueryColumn[] | null,
-  next: Query | "run",
+  next: Query,
   previousKey?: Dialect["nativeColumns"]["key"] | null,
-  lost?: ReadonlySet<string>,
+  lost?: LostNames,
 ): StoredColumns {
   const stored = current.resultColumns;
   const book = history(current.id, stored);
@@ -586,10 +606,10 @@ export function columnsAfterEdit(
   for (const c of previous) {
     if (
       (current.query.type === "native" && (unknown || placed.has(c))) ||
-      lost?.has(c.name) ||
+      lost?.(c.name) ||
       (retained && !retained.has(c.name))
     ) {
-      book.retire(c.name, next === "run" ? null : selectedField(current.query, c));
+      book.retire(c.name, selectedField(current.query, c));
     } else if (!described) {
       // Pending layouts are private. A lost position must not become a
       // candidate for a single name, even when the question issues keys
@@ -604,7 +624,7 @@ export function columnsAfterEdit(
   // What answers with a value for a variable were named by is nowhere stored,
   // so the SQL gives it up when it goes. Should it come back, a column that
   // was lost with it stays lost.
-  if (next !== "run" && current.query.type === "native" && current.query.tags.length) book.giveUp();
+  if (current.query.type === "native" && current.query.tags.length) book.giveUp();
   if (!described) {
     return withReservations(pending, book.state(), "pending");
   }
@@ -613,33 +633,47 @@ export function columnsAfterEdit(
     book.state(),
     Array.isArray(stored) ? "known" : "saved",
   );
-  // The run checked its inputs and outputs before execution. It can
-  // itself saturate the history. Store the loss and its layout together
-  // so further readers see the new reservation even for surviving names.
-  if (next === "run") return resultColumns;
   const conflict = builderConflict({ id: current.id, query: next, resultColumns }, described);
   if (conflict) throw new NoviError("invalid-query", conflict);
   return resultColumns;
 }
 
 /**
- * What a builder's question holds once a run that is not a whole answer of
- * its own read `read` from it. Names it has not given before join those it
- * holds, and it gives up none: its next edit or answer finds which of them
- * are gone. Where they come to more than a question may hold, those gone
- * are given up now.
+ * What a builder's question holds once a run that read `read` from it joins
+ * that to what it holds now. Names it does not hold join those it does, but
+ * for the ones it gave up, which stay so. A whole answer of the question
+ * itself also says which names are `gone`: those held when it began that it
+ * does not give. They are given up. It says nothing of a name that another
+ * run added meanwhile. Any other run takes none away: the question's next
+ * edit or answer finds which are gone. Only where all names come to more
+ * than a question may hold are those not in `read` given up now.
  */
-export function columnsSeen(current: Owner, read: QueryColumn[]): StoredColumns {
+export function columnsSeen(
+  current: Owner,
+  read: QueryColumn[],
+  gone?: ReadonlySet<string>,
+): StoredColumns {
   const stored = current.resultColumns;
   const held = previousColumns(stored);
   const known = new Set(held.map((column) => column.name));
-  if (read.every((column) => known.has(column.name))) return stored;
-  const given = new Set(read.map((column) => column.name));
-  const gone = held.flatMap(({ retiredNames: _, ...column }) =>
-    given.has(column.name) ? [] : [column],
+  if (!gone && read.every((column) => known.has(column.name))) return stored;
+  const book = history(current.id, stored);
+  const given = read.filter(
+    (c) => known.has(c.name) || !(book.issued(c.name) || book.blocked(c.name, current.query, c)),
   );
-  const columns = [...read, ...gone];
-  if (!resultColumnsSchema.safeParse(columns).success)
-    return columnsAfterEdit(current, read, "run");
-  return withReservations(columns, reservations(stored), Array.isArray(stored) ? "known" : "saved");
+  if (!gone && given.every((column) => known.has(column.name))) return stored;
+  const names = new Set(given.map((column) => column.name));
+  const others = held.flatMap(({ retiredNames: _, ...column }) =>
+    names.has(column.name) ? [] : [column],
+  );
+  const kept = others.filter((column) => !gone?.has(column.name));
+  const fits = resultColumnsSchema.safeParse([...given, ...kept]).success;
+  // Giving names up can use up the history. The loss and the layout are one
+  // write, so readers see the new reservation even for names that survive.
+  for (const { name } of others) if (!fits || gone?.has(name)) book.retire(name);
+  return withReservations(
+    fits ? [...given, ...kept] : given,
+    book.state(),
+    Array.isArray(stored) ? "known" : "saved",
+  );
 }

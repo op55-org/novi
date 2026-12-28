@@ -1451,12 +1451,14 @@ layout alone. Uncertain positions end with the move.
 A builder's question can give names it was not saved with, when the SQL
 or table below gains columns. Every good signed-in run that reads the
 question, a file or a draft of another one included, notes such names
-beside those it holds, for the revision and the columns the run read.
-It takes none away. The question's own whole answer does, and so does
-an edit, which first asks what the old query gives now. A name the
-question holds that a question or table below has lost since is then
-reserved, since its readers were shown it as missing. An input that is
-not there or not known as a whole loses no name. The question carries
+beside those it holds, for the revision the run read. It takes none
+away, unless they would come to more than the 2,000 columns a question
+holds: then the ones it did not read are given up. The question's own
+whole answer takes away the ones it knew when it began and does not
+give, and so does an edit, which first asks what the old query gives
+now. A name the question holds that a question or table below has lost
+since is then reserved, since its readers were shown it as missing. An
+input that is not there or not known as a whole loses no name. The question carries
 its reservations across edits, restores and changes between SQL and
 the builder. Builders must give a conflicting output another name.
 Public copies respect the live question's reservations too. Removing
@@ -1544,6 +1546,17 @@ records the layout and the reservation of every ordinary name in a
 single write. SQL can still issue fresh keys. To use the builder then,
 save a new question. Comparing a layout takes work linear in the
 columns and the reserved digests, using a map for lookups.
+
+Runs of one revision can overlap, on one server or several. Each
+writes the columns only over those it began with. Where another run
+stored others first, it locks the row and joins its answer to them.
+Which of the two read last cannot be known, so what they do not agree
+on is not settled. The layout of a SQL question is then the later
+write's, every name that only one of the answers gave is given up, and
+kinds add up even where the answer is whole. SQL with variables goes on
+to another generation then, so a key chosen from either answer is given
+up too. A run whose question has another revision by then writes
+nothing.
 
 A saved layout that contains a reserved key is withheld as a whole,
 since removing one column could shift another column's position.
@@ -1652,7 +1665,9 @@ even unused duplicates can prevent the engine from reading the rows.
   was. An answer cut short adds the kinds of its values to those read
   before, by the collector's rules: which rows come first decides
   nothing. A column known to hold more than one kind says so (`mixed`),
-  which tells it from one that held no value. A whole answer or another
+  which tells it from one that held no value. One of whole numbers says
+  whether any was past 2^53 (`digits`), since a fraction read later then
+  makes it mixed, not floating point. A whole answer or another
   SQL text settles the kind anew. This holds for a run of the SQL
   question and for a publication's review alike.
 - The two descriptions must match in full, including unused outputs.
