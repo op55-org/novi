@@ -34,6 +34,9 @@ export default defineConfig(({ mode }) => {
     preview: { port, strictPort: true },
     build: {
       outDir: "dist",
+      // One stylesheet for every page: all of it is 20 KB as it is sent, where a dashboard would
+      // ask for seven files of 17, and its rules keep one order whatever was opened first.
+      cssCodeSplit: false,
       // Beside the code and not named in it: a server that has them left out is asked for none.
       sourcemap: "hidden",
       // The licences of what is bundled, for the image's list (scripts/build-server.mjs).

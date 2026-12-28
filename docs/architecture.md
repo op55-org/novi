@@ -9228,11 +9228,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   where it is needed, never by name (`apps/web/chunks.ts`): what the app
   needs at once is two files, what five or more charts and pages share is
   in files of a least size, and the rest is the bundler's to divide. The
-  visitor's page and the app never load each other's own code, or loading
-  one would start the other; a build where they would, or whose files
-  import each other in a circle, fails. What each kind of screen may load,
-  in files and KB, is held by a walkthrough
-  (`scripts/walkthroughs/first-opening.mjs`).
+  styles of every page are one file. The visitor's page and the app never
+  load each other's own code, or loading one would start the other: a
+  build where they would, or whose files import each other in a circle,
+  fails. How many files and KB each kind of screen may load is held by a
+  walkthrough (`apps/web/scripts/walkthroughs/first-opening.mjs`).
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, are the person's own: each draft (the
   query, its visualization, and the revision of the saved question it was

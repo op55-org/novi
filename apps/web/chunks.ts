@@ -12,7 +12,7 @@ import type { Plugin, Rolldown } from "vite";
  * The rules are of where a module is needed, never of its name: a new
  * chart or page takes its place with no line here.
  * `scripts/walkthroughs/first-opening.mjs` holds what each kind of screen
- * comes to.
+ * loads.
  */
 
 /** What draws: Herceg, and the charts made with it. */
@@ -87,7 +87,7 @@ export function chunks(pages: Pages): Plugin {
               // With what a module imports taken along, both pages' own code would mix.
               includeDependenciesRecursively: false,
               groups: [
-                { name: first, tags: ["$initial"], priority: 2 },
+                { name: first, debugName: "first", tags: ["$initial"], priority: 2 },
                 {
                   name: "charts",
                   test: DRAWING,
