@@ -104,12 +104,13 @@ export function exactDivide(a: Sql, b: Sql, subnormal = true): Sql {
   // |b| < 1: past the range only where |a| ≥ |b| × 1e307, so |a| ≥ 1e-16;
   // the quotient is decided exactly from its half there.
   const large = sql`(CASE WHEN ABS(${a}) >= ABS(${b}) * 1e307 THEN (CASE WHEN ABS(${a}) * ${UNDER_ONE} > ABS(${b}) * ${raw(DOUBLE_MAX)} THEN NULL WHEN ABS((${a} * 0.5) / ${b}) >= ${two(1023)} THEN NULL ELSE ${quotient} END) ELSE ${quotient} END)`;
-  // |b| > 1: zero only where |a| ≤ |b| × 2^-1075, so |a| < 1.
+  // |b| > 1: zero only where |a| ≤ |b| × 2^-1075, so |a| < 1; or below |b| × 2^-1022, so |a| < 4.
+  const least = raw(subnormal ? "1" : "4");
   const none = subnormal
     ? sql`ABS(${a}) * ${two(54)} <= ABS(${b}) * ${two(-1021)}`
     : sql`ABS(${a}) < ABS(${b}) * ${raw(SMALLEST_NORMAL)}`;
   const small = sql`(CASE WHEN ${none} THEN ${a} * 0 ELSE ${quotient} END)`;
-  return sql`(CASE WHEN ${b} = 0 THEN NULL WHEN (${ordinary(a)} AND ${ordinary(b)}) OR ${a} = 0 THEN ${quotient} WHEN ABS(${b}) < 1 AND ABS(${a}) >= 1e-16 THEN ${large} WHEN ABS(${b}) > 1 AND ABS(${a}) < 1 THEN ${small} ELSE ${quotient} END)`;
+  return sql`(CASE WHEN ${b} = 0 THEN NULL WHEN (${ordinary(a)} AND ${ordinary(b)}) OR ${a} = 0 THEN ${quotient} WHEN ABS(${b}) < 1 AND ABS(${a}) >= 1e-16 THEN ${large} WHEN ABS(${b}) > 1 AND ABS(${a}) < ${least} THEN ${small} ELSE ${quotient} END)`;
 }
 
 /**

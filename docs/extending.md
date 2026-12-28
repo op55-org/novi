@@ -1733,14 +1733,19 @@ covers. What most often needs care:
   it, and map the engine's error for a number past its range to
   `numberOverflow`. `packages/sql/test/cost.test.ts` holds the plans and
   the size of the statements, and `doubles.test.ts` and `numbers.test.ts` to IEEE 754.
-- **Another shape of a select** (`truth`, `window`, `applies`,
+- **Another shape of a select** (`truth`, `window`, `applies`, `heldValue`, `neverFails`,
   `orderByInputs: "always"`, `count64`, `textConstant`,
   `nativeColumns.plainSubqueries`): most engines need none. T-SQL needs
   them all, and [the compiler](architecture.md#the-compiler) says what
   each changes. Mark a writer's own predicates (`condition: true`) if
   another dialect with `truth` may use it, and wrap a value it reads
   several times in `once`, which such an engine computes one time and any
-  other reads as written.
+  other reads as written. Read a plan, or time a chain, before trusting a
+  name to be computed once: `heldValue` is for a planner that copies it. It
+  computes the value for every row, so name in `neverFails` only the calls
+  that, as the dialect writes them, fail for no values: what is made of any
+  other is copied. Write out what the planner expands by itself
+  (`COALESCE`, `NULLIF`), or its copies are not counted.
 - **An engine whose zones are not the zone database's**: ask it for none.
   `clockChanges` of core gives a zone's changes from 1800 to 2128, whose
   last 28 years show every kind of year there is after them, to write into
@@ -1760,7 +1765,8 @@ covers. What most often needs care:
 - **Subqueries merged back** (`mergesSubqueries`): set it where the
   planner merges a subquery into the query around it and no `fence` stops
   it, so a statement that would grow past what the planner can hold is
-  refused before it runs.
+  refused before it runs. Where an aggregate over one row stops it, what
+  a writer repeats can be held by that (`heldValue`), and is counted once.
 - **Clock changes** (`fromLocal`, `shownLocal`): read a wall-clock time as
   R2 says for a change of any size, checking a candidate instant by the
   reading it shows rather than assuming an hour; where the engine does not
@@ -2157,7 +2163,7 @@ What MySQL and MariaDB taught, first run against a server:
 | How is a partition key read? | `information_schema.PARTITIONS` gives an expression (``to_days(`at`)``), not columns | The columns it names, in its order; the first that is a time is `mainTime` |
 | Does cancelling reach a statement waiting for a connection? | The pool's wait knows nothing of it | The wait ends with the cancel, a connection that arrives later is given back, and the read says it was cancelled |
 
-What SQL Server taught, from its documentation alone:
+What SQL Server taught, from its documentation and from runs on it:
 
 | Ask | SQL Server | Novi |
 | --- | --- | --- |
@@ -2168,7 +2174,10 @@ What SQL Server taught, from its documentation alone:
 | What does a total of whole numbers hold? | What its operand's type does: a sum of `int`s fails past 32 bits, and `COUNT(*)` too | Totals as `bigint` or `decimal(38, 0)`, `COUNT_BIG` |
 | Whose time zones? | Windows', by its own names, with the operating system's rules and little history | None of them: the zone database's changes, written into the statement |
 | How fine is a time? | `datetime` holds three-hundredths of a second; `datetime2` to 100 nanoseconds | Shown to the millisecond; a constant is compared as the type's own value (`storedReading`) |
-| Do trailing blanks count? | Never in a comparison, whatever the collation, and `LEN` leaves them out | `text-equality` declared; lengths compared beside a key; blanks kept when a length is taken |
+| Do trailing blanks count? | Never in a comparison, whatever the collation, and `LEN` leaves them out | `text-equality` declared; lengths compared beside a key; blanks kept when a length is taken; a group shown without them, or it would be named by any of its texts (`groupName`) |
+| Is a value given a name computed once? | No: the planner copies it into each use, and a copy of copies is past what it plans | Named by an aggregate over the one row that has it (`heldValue`), where it fails for no row (`neverFails`): the aggregate computes it also for a row a condition keeps from it |
+| What does it copy by itself? | The argument of a `COALESCE` and a `NULLIF`, which it makes a `CASE` of: a chain of 16 `COALESCE`s is past what it plans | Written as that `CASE`, so its copies are counted; text is joined by `CONCAT`, which copies nothing |
+| Does `TRANSLATE` take any character? | Under a binary collation it replaces UTF-16 halves: with Deseret's letters in the table, a rat (U+1F400) in lower case is a koala | Letters past U+FFFF are left out of the tables, and `case` declared |
 | Can any text be given a collation? | Once: a `COLLATE` over an expression that has one is an error, and so are two in one comparison | It is written where text is read or bound, never around what was made from it; the tests' stand-in reads every statement for it (`sqlserver-rules.ts`) |
 | What does a cast to `varchar` keep? | The characters of the collation's code page; the rest become `?` | A value is given the column's collation before it is cast to the column's type |
 | How long may a pattern be? | `LIKE` takes 8,000 bytes | A longer one is refused in words before it is sent |

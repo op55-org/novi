@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core/engine";
+import { formulasTooDeep, NoviError } from "@novi/core/engine";
 import {
   databaseDetails,
   errorField,
@@ -15,8 +15,6 @@ import { ConnectFailure, errorsOf, type ServerMessage } from "./session.ts";
 
 /** What SQL Server's errors, and its client's, mean to the person using Novi. */
 
-const NESTED =
-  "This question's formulas are nested too deeply for SQL Server. Compute part of them in a custom column of a step before.";
 const TOO_LARGE =
   "This question is too large for SQL Server to plan. Use fewer values in its lists, or fewer custom columns.";
 const OUT_OF_ROOM =
@@ -46,7 +44,7 @@ const STATEMENT_ERRORS: ReadonlyMap<
         "forbidden",
         "The database user Novi signs in with may not read a column of this. Ask the database's administrator to grant it.",
       ],
-      [[125, 191], "query-failed", NESTED],
+      [[125, 191], "query-failed", formulasTooDeep("SQL Server")],
       [[8623, 8631, 8632], "query-failed", TOO_LARGE],
       [[220, 232, 248, 517, 8115], "query-failed", OVERFLOW],
       [

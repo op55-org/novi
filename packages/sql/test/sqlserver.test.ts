@@ -1,9 +1,12 @@
-import type { ColumnInfo, Expr, RelationInfo, Stage } from "@novi/core";
+import type { ColumnInfo, Expr, NativeQuery, QueryColumn, RelationInfo, Stage } from "@novi/core";
 import {
+  addUnits,
   call,
   clockChanges,
   clockStart,
   col,
+  custom,
+  formulasTooDeep,
   lit,
   metadataFrom,
   NoviError,
@@ -16,10 +19,12 @@ import {
 import { resolve } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { type CompileOptions, compile, raw, render, sql, sqlserver } from "../src/index.ts";
+import { isLacking } from "./engines/descriptor.ts";
 import { SQLSERVER } from "./engines/sqlserver.ts";
 import { brokenRules } from "./engines/sqlserver-rules.ts";
 import { type Engine, forEachEngine, run } from "./engines.ts";
 import { relations, tableQuery } from "./fixtures.ts";
+import { planShape } from "./plans.ts";
 import { mulberry32, pick } from "./random.ts";
 
 /**
@@ -198,8 +203,71 @@ describe("SQL Server's statements", () => {
       breakouts: [{ name: "x", expr: col("x") }],
       aggregations: COUNT,
     });
-    expect(grouped.text).toContain(`${exact} AS `);
+    expect(grouped.text).toContain(`RTRIM(${exact}) AS `);
     expect(grouped.text).not.toMatch(/GROUP BY t0/);
+  });
+
+  it("name each value computed once by an aggregate, which the planner does not copy", () => {
+    let moved: Expr = col("created_at");
+    for (const unit of ["month", "hour", "week"])
+      moved = call("time-add", [moved, lit(1)], { unit });
+    const stage: Stage = { aggregations: [{ name: "last", expr: call("max", [moved]) }] };
+    // The same question of a question in SQL.
+    const { datasourceId } = tableQuery("sqlserver", "orders", stage);
+    const text = "SELECT created_at FROM orders";
+    const query: NativeQuery = {
+      type: "native",
+      version: 1,
+      language: "sql",
+      datasourceId,
+      text,
+      tags: [],
+    };
+    const column: QueryColumn = {
+      name: "created_at",
+      displayName: "Created",
+      baseType: "datetime",
+      databaseType: "datetime2(3)",
+      kind: "raw",
+      role: "dimension",
+    };
+    const read = compile(
+      resolve(
+        {
+          type: "structured",
+          version: 1,
+          datasourceId,
+          source: { type: "question", questionId: "q" },
+          stages: [stage],
+        },
+        metadataFrom([], { q: { name: "Q", columns: [column] } }),
+      ),
+      sqlserver,
+      {
+        reportTimeZone: NY,
+        sourceTimeZone: NY,
+        weekStart: 1,
+        questions: { q: { type: "native", query, values: {} } },
+      },
+    );
+    for (const { text } of [compiled("orders", [stage]), read.request]) {
+      const applied = text.match(/CROSS APPLY \(SELECT /g) ?? [];
+      expect(applied.length).toBeGreaterThan(5);
+      expect(text.match(/CROSS APPLY \(SELECT MAX\((x\d+)\.v0\) AS v0/g)).toHaveLength(
+        applied.length,
+      );
+    }
+  });
+
+  it("write a part a rounding repeats once, though computing it may fail", () => {
+    const rounded = [2, 1, 0].reduce<Expr>(
+      (value, places) => call("round", [value, lit(places)]),
+      call("/", [col("total"), lit(3)]),
+    );
+    const { text } = compiled("orders", [
+      { aggregations: [{ name: "last", expr: call("max", [rounded]) }] },
+    ]);
+    expect(text.length).toBeLessThan(6_000);
   });
 
   it("refuse text longer than LIKE looks for, before it is sent", () => {
@@ -792,6 +860,336 @@ forEachEngine(
       }
     });
 
+    // Each type a column may be filtered on by its index, and what its row `n` holds.
+    const STARTS = "'20200101'";
+    const wall = (type: string) => `CAST(DATEADD(minute, n * 7, ${STARTS}) AS ${type})`;
+    const zoned = (type: string) =>
+      `CAST(DATEADD(minute, n * 7, CAST(${STARTS} AS datetime2(0))) AS ${type})`;
+    const day = (x: Expr) => [
+      call(">=", [x, lit("2020-02-01T05:00:00Z", "datetime")]),
+      call("<", [x, lit("2020-02-02T05:00:00Z", "datetime")]),
+    ];
+    const amount = (x: Expr) => [call(">=", [x, lit(20)]), call("<", [x, lit(21.5)])];
+    const key = (x: Expr) => [call("=", [x, lit("k77")])];
+    const instants = (storage: "local" | "instant" | "epoch-seconds"): Partial<ColumnInfo> => ({
+      baseType: "datetime",
+      temporalStorage: storage,
+    });
+    const date = (x: Expr) => [
+      call(">=", [x, lit("2020-02-01", "date")]),
+      call("<", [x, lit("2020-02-02", "date")]),
+    ];
+    const id = "00000000-0000-0000-0000-";
+    const SOUGHT: readonly [string, string, (x: Expr) => Expr[], Partial<ColumnInfo>?][] = [
+      ["datetime", wall("datetime"), day, instants("local")],
+      ["smalldatetime", wall("smalldatetime"), day, instants("local")],
+      ["datetime2(0)", wall("datetime2(0)"), day, instants("local")],
+      ["datetime2(7)", wall("datetime2(7)"), day, instants("local")],
+      ["datetimeoffset(0)", zoned("datetimeoffset(0)"), day, instants("instant")],
+      ["datetimeoffset(7)", zoned("datetimeoffset(7)"), day, instants("instant")],
+      ["int", "1577836800 + n * 420", day, instants("epoch-seconds")],
+      [
+        "date",
+        `CAST(DATEADD(day, n, ${STARTS}) AS date)`,
+        date,
+        { baseType: "date", temporalStorage: "date" },
+      ],
+      [
+        "uniqueidentifier",
+        `CAST(CONCAT('${id}', RIGHT(CONCAT('00000000000', n), 12)) AS uniqueidentifier)`,
+        (x) => [call("=", [x, lit(`${id}000000000077`)])],
+      ],
+      ["money", "CAST(n AS money) / 100", amount],
+      ["smallmoney", "CAST(n AS smallmoney) / 100", amount],
+      ["decimal(12,2)", "CAST(n AS decimal(12, 2)) / 100", amount],
+      ["float", "n / 8e0", amount],
+      ["varchar(20) collate SQL_Latin1_General_CP1_CI_AS", "CONCAT('k', n)", key],
+      ["varchar(20) collate Latin1_General_100_CI_AS", "CONCAT('k', n)", key],
+      ["char(20) collate Latin1_General_100_CI_AS", "CONCAT('k', n)", key],
+      ["nvarchar(20) collate SQL_Latin1_General_CP1_CI_AS", "CONCAT(N'k', n)", key],
+      ["nvarchar(20) collate Japanese_CI_AS", "CONCAT(N'k', n)", key],
+    ];
+    it("reads the index of a column by a filter on it, whatever its type of time, amount, or text", async (context) => {
+      for (const engine of engines) {
+        if (engine.standIn !== undefined) {
+          context.skip("Which index a filter reads is for SQL Server's own planner to say.");
+          return;
+        }
+        for (const [type, value, filters, info] of SOUGHT) {
+          await engine.create(
+            "sought",
+            [
+              ["id", "int"],
+              ["x", type],
+            ],
+            [],
+          );
+          const name = `${SQLSERVER.schema}.sought`;
+          if (isLacking(SQLSERVER.sequence)) throw new Error(SQLSERVER.sequence.lacking);
+          const { from } = SQLSERVER.sequence(1, 5000);
+          await engine.raw(`INSERT INTO ${name} SELECT n, ${value} FROM ${from}`, []);
+          await engine.raw(`CREATE INDEX sought_x ON ${name} (x)`, []);
+          const request = compiledOn(relationOf("sought", [["x", type]], info), {
+            filters: filters(col("x")),
+            aggregations: COUNT,
+          });
+          const shape = await planShape(engine, request);
+          await engine.raw(`DROP TABLE ${name}`, []);
+          expect(shape?.scans, type).toBe(1);
+          expect(new Set(shape?.narrowed), type).toEqual(new Set(["x"]));
+        }
+      }
+    });
+
+    // Custom columns, each made of the one before: how, how many, and what the last is of order 1,
+    // or who refuses it.
+    type Refused = "by Novi" | "by the server";
+    const plus = (before: Expr) => call("+", [before, lit(1)]);
+    const present = (before: Expr) => call("coalesce", [before, lit(0)]);
+    const CHAINS: readonly [string, (before: Expr) => Expr, number, number | Refused][] = [
+      ["read once", plus, 100, 100],
+      ["read once", plus, 150, "by the server"],
+      ["read twice", (before) => call("+", [before, before]), 40, "by Novi"],
+      ["read once by a choice SQL Server reads it twice for", present, 8, 1],
+      ["read once by a choice SQL Server reads it twice for", present, 40, "by Novi"],
+      ["joined to the next", (before) => call("concat", [before, lit("")]), 40, 1],
+    ];
+    for (const [name, step, count, answer] of CHAINS) {
+      const outcome = typeof answer === "number" ? "computes" : `is refused ${answer} for`;
+      it(`${outcome} ${count} custom columns, each ${name}`, async (context) => {
+        const chain = Array.from({ length: count }, (_, index) => ({
+          name: `c${index}`,
+          expr: index === 0 ? col("id") : step(custom(`c${index - 1}`)),
+        }));
+        const asked = () =>
+          compiled("orders", [
+            {
+              custom: chain,
+              filters: [call("=", [col("id"), lit(1)])],
+              aggregations: [{ name: "last", expr: call("max", [custom(`c${count - 1}`)]) }],
+            },
+          ]);
+        if (answer === "by Novi") {
+          expect(asked).toThrow(formulasTooDeep("SQL Server"));
+          return;
+        }
+        for (const engine of engines) {
+          const { text, params, kinds } = asked();
+          if (typeof answer === "number") {
+            expect((await engine.raw(text, params, kinds)).map(([last]) => Number(last))).toEqual([
+              answer,
+            ]);
+            continue;
+          }
+          if (engine.standIn !== undefined) {
+            context.skip("How deep a statement may nest is for SQL Server to say.");
+            return;
+          }
+          const failed = await engine.raw(text, params, kinds).then(
+            () => undefined,
+            (error: unknown) => sqlserver.mapError(error),
+          );
+          expect(failed?.message).toBe(formulasTooDeep("SQL Server"));
+        }
+      });
+    }
+
+    // Every order's `due` is past what a `bigint` holds, and no order's id is below zero.
+    const past = call("+", [col("id"), lit("9223372036854775807", "number")]);
+    const due = call("time-add", [col("created_at"), past], { unit: "day" });
+    const later = call("time-add", [custom("due"), lit(1)], { unit: "month" });
+    const year = (time: Expr) =>
+      call("case", [
+        call("<", [col("id"), lit(0)]),
+        call("time-part", [time], { part: "year" }),
+        lit(0),
+      ]);
+    const first: Stage = { custom: [{ name: "due", expr: due }] };
+    const read = (time: Expr) => [{ name: "year", expr: call("sum", [year(time)]) }];
+    for (const [name, stages] of [
+      ["in the same step", [{ ...first, aggregations: read(later) }]],
+      [
+        "in a later step",
+        [
+          { ...first, fields: [col("id"), custom("due")] },
+          {
+            aggregations: read(call("time-add", [col("due"), lit(1)], { unit: "month" })),
+          },
+        ],
+      ],
+    ] as const satisfies readonly [string, Stage[]][]) {
+      it(`moves no time that a condition keeps from the row it fails for: one made ${name}`, async () => {
+        const { text, params, kinds } = compiled("orders", [...stages]);
+        for (const engine of engines) {
+          const rows = await engine.raw(text, params, kinds);
+          expect(rows.map(([sum]) => Number(sum))).toEqual([0]);
+        }
+      });
+    }
+
+    it("computes nothing apart for custom columns that are another's value, however many", async () => {
+      const names = Array.from({ length: 100 }, (_, index) => `c${index}`);
+      const { text, params, kinds } = compiled("orders", [
+        {
+          custom: names.map((name, index) => ({
+            name,
+            expr: index === 0 ? col("id") : custom(`c${index - 1}`),
+          })),
+          filters: [call("=", [col("id"), lit(1)])],
+          aggregations: names.map((name) => ({ name, expr: call("max", [custom(name)]) })),
+        },
+      ]);
+      expect(text).not.toContain("CROSS APPLY");
+      for (const engine of engines) {
+        const [row = []] = await engine.raw(text, params, kinds);
+        expect(row.map(Number)).toEqual(names.map(() => 1));
+      }
+    });
+
+    it("moves a time 40 times, each move a custom column made of the one before", async () => {
+      const units = Array.from(
+        { length: 40 },
+        (_, n) => (["day", "hour", "month"] as const)[n % 3],
+      );
+      const zones = { reportTimeZone: NY, sourceTimeZone: NY, weekStart: 1 as const };
+      const after = (count: number) => {
+        const query = tableQuery("sqlserver", "orders", {
+          custom: [undefined, ...units.slice(0, count)].map((unit, n) => ({
+            name: `c${n}`,
+            expr: unit
+              ? call("time-add", [custom(`c${n - 1}`), lit(1)], { unit })
+              : col("created_at"),
+          })),
+          filters: [call("=", [col("id"), lit(1)])],
+          aggregations: [{ name: "last", expr: call("max", [custom(`c${count}`)]) }],
+        });
+        return compile(resolve(query, metadataFrom(relations("sqlserver"))), sqlserver, zones);
+      };
+      for (const engine of engines) {
+        const latest = async (count: number) => {
+          const { request, decoding } = after(count);
+          return Number((await run(engine, request, decoding, zones))[0]?.[0]);
+        };
+        const start = await latest(0);
+        expect(await latest(40)).toBe(
+          units.reduce((at, unit = "day") => addUnits(at, 1, unit, NY), start),
+        );
+      }
+    });
+
+    it("finds no identifier that is a text longer than a cast takes", async () => {
+      const columns: [string, string][] = [["u", "uniqueidentifier"]];
+      const id = "00000000-0000-0000-0000-000000000001";
+      for (const engine of engines) {
+        await engine.create("ids", columns, [[id]]);
+        for (const [text, found] of [
+          [id, 1],
+          [id.padEnd(9_000, "0"), 0],
+        ] as const) {
+          const asked = compiledOn(relationOf("ids", columns), {
+            filters: [call("=", [col("u"), lit(text)])],
+            aggregations: COUNT,
+          });
+          const rows = await engine.raw(asked.text, asked.params, asked.kinds);
+          expect(rows.map(([count]) => Number(count))).toEqual([found]);
+        }
+      }
+    });
+
+    it("reads text longer than a cast to a number takes as no number", async () => {
+      const columns: [string, string][] = [
+        ["id", "int"],
+        ["t", "nvarchar(max)"],
+      ];
+      const { text, params, kinds } = compiledOn(relationOf("long", columns), {
+        custom: [{ name: "number", expr: call("to-number", [col("t")]) }],
+        fields: [custom("number")],
+        orderBy: [{ by: col("id"), direction: "asc" }],
+      });
+      const texts = ["7", `${"0".repeat(3_999)}7`, `${"0".repeat(4_000)}7`, " 7 "];
+      for (const engine of engines) {
+        await engine.create(
+          "long",
+          columns,
+          texts.map((each, index) => [index + 1, each]),
+        );
+        const rows = await engine.raw(text, params, kinds);
+        expect(rows.map(([number]) => number && Number(number))).toEqual([7, 7, null, 7]);
+      }
+    });
+
+    it("computes and stores a double nearer zero than one that is sent, and gives none for a group", async () => {
+      const columns: [string, string][] = [
+        ["x", "float"],
+        ["y", "float"],
+      ];
+      const asked = (name: string, stage: Stage) => compiledOn(relationOf(name, columns), stage);
+      const quotient = call("/", [col("x"), col("y")]);
+      const total = (value: Expr): Stage => ({
+        filters: [call(">", [value, lit(0)])],
+        aggregations: [{ name: "sum", expr: call("sum", [value]) }],
+      });
+      const group = call("/", [call("max", [col("x")]), call("max", [col("y")])]);
+      for (const engine of engines) {
+        await engine.create("least", columns, [[1, 1e308]]);
+        const schema = SQLSERVER.schema;
+        await engine.raw(`SELECT x / y AS x, y INTO ${schema}.stored FROM ${schema}.least`, []);
+        for (const [{ text, params, kinds }, value] of [
+          [asked("least", total(quotient)), 1e-308],
+          [asked("stored", total(col("x"))), 1e-308],
+          [asked("least", { aggregations: [{ name: "ratio", expr: group }] }), 0],
+        ] as const) {
+          const rows = await engine.raw(text, params, kinds);
+          expect(rows.map(([number]) => number && Number(number))).toEqual([value]);
+        }
+      }
+    });
+
+    it("shows a group of texts that differ by the blanks at their end without them, and finds all its rows", async () => {
+      const table = relationOf("blanks", [
+        ["id", "int"],
+        ["t", "nvarchar(20) collate SQL_Latin1_General_CP1_CI_AS"],
+      ]);
+      const texts = ["a", "a ", "a  ", "b ", "A", " a"];
+      const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
+      for (const engine of engines) {
+        await engine.create(
+          "blanks",
+          table.columns.map(({ name, databaseType }) => [name, databaseType ?? ""]),
+          texts.map((text, index) => [index + 1, text]),
+        );
+        const { text, params, kinds } = compiledOn(table, {
+          breakouts: [{ name: "t", expr: col("t") }],
+          aggregations: COUNT,
+        });
+        const groups = (await engine.raw(text, params, kinds)).map(([t, n]) => [t, Number(n)]);
+        expect(groups).toEqual([
+          [" a", 1],
+          ["A", 1],
+          ["a", 3],
+          ["b", 1],
+        ]);
+        // The stand-in tells the blanks apart in a comparison, which SQL Server does not.
+        if (engine.standIn !== undefined) continue;
+        for (const [name, count] of groups) {
+          const query = tableQuery("sqlserver", "blanks", {
+            filters: [call("=", [col("t"), lit(String(name))])],
+            aggregations: COUNT,
+          });
+          const found = compile(resolve(query, metadataFrom([table])), sqlserver, {
+            ...zones,
+            weekStart: 1,
+          });
+          const rows = await run(engine, found.request, found.decoding, zones);
+          expect({ name, rows }).toEqual({ name, rows: [[count]] });
+        }
+      }
+    });
+
+    /** `number` times 1 or 1000 as plain digits: SQL Server reads no exponent as a decimal. */
+    const times = (number: string, scale: 1 | 1000): string =>
+      scale === 1 ? number : (Number(number) * scale).toFixed(9);
+
     it("groups seconds and milliseconds of any fraction where a filter finds them", async () => {
       const SECONDS = ["59.9999999", "60", "-0.0000001", "0", "1700000000.9999997", "119.99999951"];
       for (const [type, storage, scale] of [
@@ -813,7 +1211,7 @@ forEachEngine(
           await engine.create(
             "ticks",
             [["at", type]],
-            SECONDS.map((seconds) => [String(Number(seconds) * scale)]),
+            SECONDS.map((seconds) => [times(seconds, scale)]),
           );
           const minute = call("time-bucket", [col("at")], { unit: "minute" });
           const grouped = asked({

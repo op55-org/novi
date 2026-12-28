@@ -1,7 +1,7 @@
 import type { BaseType, ColumnDecoding } from "@novi/core";
 import { clockStart, parseTime, zonedParts } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, type TestContext, it as vitestIt } from "vitest";
-import type { ParamKind, SqlParam } from "../src/index.ts";
+import type { Dialect, ParamKind, SqlParam } from "../src/index.ts";
 import {
   type Engine,
   type EngineDescriptor,
@@ -29,6 +29,14 @@ export type { Engine, EngineDescriptor } from "./engines/descriptor.ts";
  * engine cannot start here, is skipped saying why, and the run's summary
  * (`scripts/engine-cases-reporter.mjs`) says how many cases ran on each.
  */
+
+/**
+ * Whether the dialect's planner copies a moved time into each place that
+ * reads it: no fence stops it, and the dialect does not hold what a move
+ * repeats (`Dialect.heldValue`).
+ */
+export const copiesMoves = (dialect: Dialect): boolean =>
+  dialect.mergesSubqueries && dialect.heldValue === undefined;
 
 export type Value = string | number | boolean | null;
 

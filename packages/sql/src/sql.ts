@@ -70,6 +70,16 @@ export interface Sql {
   readonly params: number;
   /** Whether it renders to nothing. */
   readonly empty: boolean;
+  /**
+   * Whether computing it, or any part of it, may fail for some row
+   * (`mayFail`): then a condition may keep it from that row, and it is not
+   * computed for every row. A column of a source is taken to be readable in
+   * each: a table's, a view's, one the source computes, a question's in SQL.
+   * Where it is not, that table or question fails by itself, and no engine
+   * promises an order of computing it. The mark is for what Novi's calls
+   * make of the columns.
+   */
+  readonly mayFail: boolean;
   readonly [fragment]: true;
 }
 
@@ -121,40 +131,45 @@ function make(parts: readonly (Chunk | Sql)[]): Sql {
   let size = 0;
   let params = 0;
   let empty = true;
+  let fails = false;
   for (const part of parts) {
     if (isChunk(part)) {
       if (part.kind === "mark") continue;
       size += chunkSize(part);
       if (part.kind === "param") params += 1;
-      else if (part.kind === "once") params += part.of.params;
+      else if (part.kind === "once") {
+        params += part.of.params;
+        fails ||= part.of.mayFail;
+      }
       empty = false;
     } else {
       size += part.size;
       params += part.params;
       if (!part.empty) empty = false;
+      fails ||= part.mayFail;
     }
   }
   if (size > MAX_STATEMENT_SIZE) throw statementTooLarge();
-  return { parts, size, params, empty } as unknown as Sql;
+  return { parts, size, params, empty, mayFail: fails } as unknown as Sql;
 }
 
 /** A fragment of the same kind as another, from its parts written anew (`compile/applied.ts`). */
 export const withParts = (parts: readonly (Chunk | Sql)[]): Sql => make(parts);
 
-/** Below this many characters a value is as short as the name it would be read by. */
-const ONCE_SIZE = 40;
+/** `value`, marked as one whose computing may fail for some row (`Sql.mayFail`). */
+export const mayFail = (value: Sql): Sql => (value.mayFail ? value : { ...value, mayFail: true });
 
 /**
  * A value a dialect's writer repeats, to be computed once for each row and
  * read by a name, where the engine takes `CROSS APPLY` (`Dialect.applies`):
  * a statement then grows by the value once, not by each of its repeats.
  * Written out in place where the select it is in has nowhere to name it (a
- * join's condition, a row policy, a field filter). The value is computed
- * for every row, also for one whose `CASE` would not reach it, so only a
- * value that cannot fail may be written so.
+ * join's condition, a row policy, a field filter). The value may be
+ * computed for every row, also for one whose `CASE` would not reach it, so
+ * a writer writes only what it guards itself so. Where what it is made of
+ * may fail (`Sql.mayFail`), it is named but not held (`Dialect.heldValue`).
  */
-export const once = (value: Sql): Sql =>
-  value.size <= ONCE_SIZE ? value : make([{ kind: "once", of: value }]);
+export const once = (value: Sql): Sql => make([{ kind: "once", of: value }]);
 
 /** A fragment from a template: its text is Novi's own; every interpolation is a fragment. */
 export function sql(strings: TemplateStringsArray, ...values: Sql[]): Sql {

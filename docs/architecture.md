@@ -969,7 +969,7 @@ large. Which, depends on where it is computed:
 
 | Computed | Engines that hold infinity (SQLite, DuckDB, ClickHouse, Databricks, and Snowflake as far as its documentation says) | Engines that fail (PostgreSQL, Redshift, MySQL, MariaDB, SQL Server) |
 | --- | --- | --- |
-| For each row: `+`, `-`, `*`, `/` of doubles | The engine's own operator; past the range, missing; too near zero, zero | The engine's own operator; past the range, the question fails (`NUMBER_OVERFLOW`); too near zero, it fails on PostgreSQL and Redshift (`NUMBER_UNDERFLOW`) and is zero on MySQL and MariaDB; what SQL Server gives is not documented |
+| For each row: `+`, `-`, `*`, `/` of doubles | The engine's own operator; past the range, missing; too near zero, zero | The engine's own operator; past the range, the question fails (`NUMBER_OVERFLOW`); too near zero, it fails on PostgreSQL and Redshift (`NUMBER_UNDERFLOW`) and is zero on MySQL and MariaDB, and on SQL Server the nearest double, however small |
 | For each row: `to-number`, `power`, `exp`, `log`, `sqrt` | Missing past the range, zero below it | The same, never failing |
 | Once for each group: arithmetic on aggregates (a ratio, a margin, growth) | Missing past the range, zero below it | The same, never failing: guarded exactly (`guardedSum`, `guardedProduct`, `exactDivide` in `dialects/doubles.ts`) |
 | `sum`, `avg` of doubles | The engine's own; missing where a running total leaves the range | The engine's own; where a running total leaves the range, the question fails on PostgreSQL, Redshift, and SQL Server, and the answer is missing on MySQL and MariaDB |
@@ -1288,6 +1288,11 @@ statement (a zone, an amount) is sent once where the dialect's
 placeholders number their parameters (`RenderTarget.namesParams`: all but
 MySQL's `?`).
 
+A fenced select is computed whole: on PostgreSQL, SQLite, MySQL, and
+MariaDB a custom column made of another is computed for every row, also for
+one that a condition keeps from what reads it, so where it fails for that
+row (a sum past a `bigint`) the question fails.
+
 Redshift names no fence (the ones its planner is known to respect gather
 a subquery's rows in one place), so its planner may merge such subqueries
 back, copying each part into each of its uses
@@ -1307,10 +1312,25 @@ rows the stand-in takes 9.4 s for the latest instant moved once in a zone,
 PostgreSQL takes 0.8, 3.0, and 1.0, since its planner copies each move
 into each of its uses. What a cluster's planner merges, and how
 far, is not known until one is run (`running.md`). SQL Server has no
-fence either, and is held to the same limit: Microsoft does not say
-whether a value a `CROSS APPLY` names (below) is computed once or in each
-place that reads it, so each is counted as copied. That allows two moves
-of a time in a zone in a chain. DuckDB expands
+fence either, and copies a value a `CROSS APPLY` names (below) into each
+place that reads it: two moves in New York took 18 s over 100,000 rows,
+and three were past what it plans. What stops it is an aggregate: a value
+that a writer repeats (`once`) is the `MAX` of the one row that has it
+(`Dialect.heldValue`), and computed once. A move reads the time before it
+through such values, in one formula or from custom columns, so a chain of
+moves grows by a move each: over 100,000 rows in New York one takes 0.2 s,
+ten 0.6, and forty 2 to 3. A value held is computed for every row, also for one
+that a condition keeps from it, so one made of a call that may fail
+(`Sql.mayFail`: any the dialect does not name in `Dialect.neverFails`) is
+named without being held. A source's own columns are taken to be readable
+in every row, a view's, a computed one, and a SQL question's among them:
+where one is not, its table or question fails by itself. Custom columns
+are not held: they are counted as copied, and refused past the size above.
+SQL Server also reads each step of a chain as a deeper subquery: a chain of
+100 sums is answered, and one of 150 is past what it nests, and its error
+(191) is given in the words above. It expands `COALESCE` and `NULLIF` into a
+`CASE` that copies their argument, so its dialect writes that `CASE`, and
+what is copied is counted. DuckDB expands
 `NULLIF` into a `CASE` that copies its argument where the compiler cannot
 see it, so its dialect writes no `NULLIF` around a computed value.
 
@@ -1964,7 +1984,7 @@ T-SQL is the one that needs all of these:
 | --- | --- | --- |
 | A predicate is not a value: neither `SELECT a = b` nor `WHERE flag` | `truth` | Each writer marks its predicates (`Compiled.condition`). A predicate read as a value is a `CASE` that gives a `bit`; a value read as a condition is compared with 1 |
 | A row limit is at the head of a select, or an `OFFSET … FETCH` that needs an order | `window` | `TOP (n)`, or `OFFSET … FETCH` where rows are skipped (`compile/window.ts`) |
-| `GROUP BY` takes neither a position nor an expression that reads no column | `applies` | Each grouping is named by a `CROSS APPLY (SELECT …)` after the step's tables, and grouped by that name (`compile/applied.ts`). A value a writer reads several times (`once` in `sql.ts`) is named the same way |
+| `GROUP BY` takes neither a position nor an expression that reads no column | `applies` | Each grouping is named by a `CROSS APPLY (SELECT …)` after the step's tables, and grouped by that name (`compile/applied.ts`). A value a writer reads several times (`once` in `sql.ts`) is named the same way, by an aggregate over its one row, which the planner does not copy (`heldValue`) |
 | `ORDER BY` reads an output's name only where it stands alone, and takes no key twice | `orderByInputs: "always"` | A step that sorts does so in a select of its own, by names |
 | A subquery takes neither a `WITH` nor an order without a limit | `nativeColumns.plainSubqueries` | A SQL question's `WITH` is moved to the head of the statement, and its order ends in `OFFSET 0 ROWS` (`native/derived.ts`). Two such questions that name a part alike are refused |
 | Text is compared under the database's collation where a parameter stands alone | `textConstant` | Each text of a question built from parts carries the collation text is read under; a tag's value in a hand-written question stays bare |
@@ -4489,7 +4509,7 @@ match ignoring case) where either declares `case`:
 | --- | --- | --- |
 | PostgreSQL | `text-order`, `case` | Its database's collation and character tables |
 | Redshift | `text-order`, `text-equality`, `case` | Its collation: trailing spaces, `CASE_INSENSITIVE` databases |
-| SQL Server | `text-order`, `text-equality` | Trailing blanks are not compared; characters past U+FFFF sort by their UTF-16 halves |
+| SQL Server | `text-order`, `text-equality`, `case` | Trailing blanks are not compared; characters past U+FFFF sort by their UTF-16 halves, and keep their case |
 | Databricks | `text-order`, `text-equality` | A hand-written question's column may have a collation its result does not name |
 | MySQL, MariaDB | `case` | Unicode 9.0 and 5.2 case tables |
 | InfluxDB | `case` | The 56 letters whose case arrived in Unicode 17 |
@@ -9787,7 +9807,9 @@ packages named in configuration is on the [roadmap](roadmap.md).
   (`packages/connectors/test/support/tds-standin.ts`): sign-in, TLS,
   redirects, types, stops, and errors as the protocol's specification
   says them, each statement's parameters held to what it declares, with
-  recorded answers and no SQL of its own. Questions compiled and sent by
+  recorded answers and no SQL of its own. How a statement stops as the
+  server sorts or waits is seen on one
+  (`packages/connectors/test/sqlserver.live.test.ts`). Questions compiled and sent by
   its production driver run only on a real server
   (`apps/server/test/sqlserver.live.test.ts`).
   PostgreSQL needs its programs (`NOVI_TEST_POSTGRES`, or Homebrew's or

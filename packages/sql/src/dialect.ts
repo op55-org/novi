@@ -688,7 +688,7 @@ export interface Dialect extends RenderTarget {
    * Whether the engine's planner may merge a subquery into the query around
    * it, copying each of its columns into each use, and no `fence` stops it.
    * A statement whose size so copied passes `MAX_MERGED_SIZE` is refused
-   * before it runs.
+   * before it runs; what `heldValue` holds is counted once.
    */
   mergesSubqueries: boolean;
   /** The longest list one `IN` holds; longer lists are split into several joined by `OR`. */
@@ -785,6 +785,22 @@ export interface Dialect extends RenderTarget {
    * the positions of its select's columns (`GROUP BY 1, 2`).
    */
   applies?: true | undefined;
+  /**
+   * An aggregate that gives the one value it is given, where the engine's
+   * planner copies a value named by a `CROSS APPLY` into each place that
+   * reads the name: a value to compute once is then named by an aggregate
+   * over the one row that has it, which no planner takes apart. It is
+   * computed for every row, also for one whose condition keeps it from what
+   * reads the value, so one made of a call that `neverFails` does not name
+   * is copied instead, and counted so.
+   */
+  heldValue?: ((value: Sql) => Sql) | undefined;
+  /**
+   * With `heldValue`: whether a call, as this dialect writes it, fails for
+   * no values its arguments can have. What is not known not to fail is
+   * said to.
+   */
+  neverFails?: ((context: CallContext) => boolean) | undefined;
   /**
    * For an engine whose catalog can name a type that says nothing of a
    * column's values (`IntrospectedColumn.typeAssumed`): a select that tells
@@ -1003,6 +1019,14 @@ export interface Dialect extends RenderTarget {
   textBytes: TextBytes | "own" | null;
   /** Where a grouped text can be told apart even without a key order on stored bytes. */
   groupedText?: TextBytes;
+  /**
+   * The text that stands for a group of texts the engine takes for equal
+   * though they are not the same (`departures`), where it would give any of
+   * them: the same one for the group each time it is read, and equal to
+   * each of its texts, so a filter for it finds them all. Undefined where
+   * a group's texts are the same, or the engine's own choice stands.
+   */
+  groupName?: ((text: Sql) => Sql) | undefined;
   /**
    * Set where the engine holds a column of a decimal type as a double, or
    * a whole number of 64 bits (SQLite): a decimal read from it is the

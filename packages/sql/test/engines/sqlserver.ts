@@ -1,5 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { type ParamKind, type SqlParam, sqlserver } from "../../src/index.ts";
+import type { PlanRequest, PlanShape } from "../plans.ts";
 import { LOUD_UUID, OWN_SCHEMA, UUIDS } from "./common.ts";
 import {
   decimal,
@@ -8,6 +9,7 @@ import {
   FLOAT32,
   FLOAT64,
   float,
+  heldDouble,
   int,
 } from "./descriptor.ts";
 import { PARSERS, postgresPlan } from "./postgres.ts";
@@ -92,6 +94,18 @@ async function standIn(): Promise<Session> {
   };
 }
 
+/**
+ * What a statement failed with, as one error: the server may send several
+ * for one statement, which its client gives as an `AggregateError` of no
+ * words. All of their words, and the number of the first.
+ */
+function failure(error: unknown): unknown {
+  if (!(error instanceof AggregateError)) return error;
+  const errors = error.errors as (Error & { number?: number })[];
+  const said = new Error(errors.map((each) => each.message).join(" "), { cause: error });
+  return Object.assign(said, { number: errors[0]?.number });
+}
+
 /** The lengths the driver declares text and bytes with: what is not `max`, and `max`. */
 const MOST = { text: 4_000, bytes: 8_000, max: 65_535 } as const;
 
@@ -162,7 +176,7 @@ async function server(address: string): Promise<Session> {
       const rows: unknown[][] = [];
       let names: string[] = [];
       const request = new Request(text, (error) =>
-        error ? reject(error) : resolve({ rows, names }),
+        error ? reject(failure(error)) : resolve({ rows, names }),
       );
       request.on("columnMetadata", (columns) => {
         names = (columns as { colName: string }[]).map((column) => column.colName);
@@ -210,7 +224,6 @@ const LIVE = ADDRESS !== undefined && ADDRESS !== "";
 async function open(): Promise<Engine> {
   const session = LIVE ? await server(ADDRESS) : await standIn();
   const schema = name(OWN_SCHEMA);
-  const tables = new Set<string>();
   await session.query(`CREATE SCHEMA ${schema}`, []);
   // ISO 8601 with an offset is read by each of its types of time; a column with no zone takes
   // the reading alone.
@@ -224,7 +237,6 @@ async function open(): Promise<Engine> {
     inProcess: !LIVE,
     async create(table, columns, rows) {
       const full = `${schema}.${name(table)}`;
-      tables.add(full);
       declared.set(table, columns);
       await session.query(
         `CREATE TABLE ${full} (${columns.map(([column, type]) => `${name(column)} ${type} NULL`).join(", ")})`,
@@ -234,15 +246,18 @@ async function open(): Promise<Engine> {
       const zoneless = columns.map(([, type]) =>
         /^(?:datetime2?|smalldatetime)\b(?!offset)/i.test(type),
       );
+      const doubles = columns.map(([, type]) => /^(?:float|real)$/i.test(type));
       const values = rows.map((row) =>
         row.map((value, index) =>
           value === null || value === undefined
             ? null
             : zoneless[index] && typeof value === "string"
               ? value.replace(instant, "$1")
-              : typeof value === "number"
-                ? String(value)
-                : value,
+              : doubles[index]
+                ? heldDouble(SQLSERVER, Number(value))
+                : typeof value === "number"
+                  ? String(value)
+                  : value,
         ),
       );
       // Each value as text its column's type reads; 2,096 values in a statement, 1,000 rows in a list.
@@ -253,7 +268,11 @@ async function open(): Promise<Engine> {
           (_, row) =>
             `(${columns.map(([, type], index) => cell(type, row * columns.length + index + 1)).join(", ")})`,
         );
-        await session.query(`INSERT INTO ${full} VALUES ${tuples.join(", ")}`, part.flat());
+        // A double is bound as it is: text of seventeen digits may be read as the one beside it.
+        const kinds = part.flatMap(() =>
+          doubles.map((double): ParamKind => (double ? "number" : "text")),
+        );
+        await session.query(`INSERT INTO ${full} VALUES ${tuples.join(", ")}`, part.flat(), kinds);
       }
     },
     names: async (text, params = []) => (await session.query(text, params)).names,
@@ -261,9 +280,14 @@ async function open(): Promise<Engine> {
     async close() {
       // Each whatever became of the others, and what is left is named.
       const left: string[] = [];
-      for (const removal of LIVE
-        ? [...[...tables].map((table) => `DROP TABLE IF EXISTS ${table}`), `DROP SCHEMA ${schema}`]
-        : []) {
+      // A test may make a table by a statement of its own, so the server says which there are.
+      const made = LIVE
+        ? await session.query("SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID(@p1)", [
+            OWN_SCHEMA,
+          ])
+        : { rows: [] };
+      const tables = made.rows.map(([table]) => `DROP TABLE ${schema}.${name(String(table))}`);
+      for (const removal of LIVE ? [...tables, `DROP SCHEMA ${schema}`] : []) {
         await session.query(removal, []).catch(() => left.push(removal));
       }
       await session.close();
@@ -293,6 +317,40 @@ function sequence(from: number, to: number): { from: string; n: string } {
   };
 }
 
+/**
+ * The plan the server ran a statement by, which it sends after its rows as
+ * one text of XML (`SET STATISTICS XML`). What an aggregate keeps is
+ * written there with counts of its own beside, so no states are read; no
+ * value its columns hold is checked for what they cannot.
+ */
+async function serverPlan(engine: Engine, request: PlanRequest): Promise<PlanShape> {
+  await engine.raw("SET STATISTICS XML ON", []);
+  let plan: string;
+  try {
+    const sent = await engine.raw(request.text, request.params, request.kinds);
+    plan = String(sent.at(-1)?.[0]);
+  } finally {
+    await engine.raw("SET STATISTICS XML OFF", []);
+  }
+  if (!plan.startsWith("<ShowPlanXML")) throw new Error("The server sent no plan.");
+  // What an index lacks is looked up in the table it is of: no second read of it.
+  const reads = plan.match(/<(?:IndexScan|TableScan)\b(?![^>]*\bLookup="1")/g) ?? [];
+  const sought = plan.match(/<SeekPredicates>.*?<\/SeekPredicates>/gs) ?? [];
+  const columns = sought.flatMap((seek) =>
+    [...seek.matchAll(/<RangeColumns>(.*?)<\/RangeColumns>/gs)].flatMap(([, range = ""]) =>
+      [...range.matchAll(/\bColumn="([^"]+)"/g)].map(([, column = ""]) => column),
+    ),
+  );
+  return { scans: reads.length, narrowed: columns };
+}
+
+/** The stand-in's plan, without the aggregates that hold a value computed once (`Dialect.heldValue`): they keep no group's state. */
+async function standInPlan(engine: Engine, request: PlanRequest): Promise<PlanShape> {
+  const held = request.text.match(/\bMAX\(x\d+\.v\d+\) AS v\d+/g) ?? [];
+  const shape = await postgresPlan(engine, request);
+  return { ...shape, states: shape.states && shape.states - held.length };
+}
+
 /** Text under the collation most servers have, which ignores case. */
 const COLLATION = "SQL_Latin1_General_CP1_CI_AS";
 const TEXT = `nvarchar(255) collate ${COLLATION}`;
@@ -303,7 +361,7 @@ const SPREAD =
 const PERCENTILES =
   "SQL Server's PERCENTILE_CONT is a window function: it has no aggregate for a median or a percentile";
 const ZONES =
-  "its zones' conversions are written out from tables of their changes, and the stand-in's planner copies each part into each of its uses";
+  "its zones' conversions are written out from tables of their changes, a lookup for each";
 
 export const SQLSERVER: EngineDescriptor = {
   id: "sqlserver",
@@ -420,23 +478,19 @@ WHERE c.object_id = OBJECT_ID(@p1)`,
   orderedTable: (table, columns) =>
     `CREATE TABLE ${table} (${columns.map(([column, type], index) => `${name(column)} ${type}${index === 0 ? " NOT NULL PRIMARY KEY" : " NULL"}`).join(", ")})`,
   ...(LIVE ? {} : { statistics: (table: string) => `ANALYZE ${table}` }),
-  plan: LIVE
-    ? { lacking: "SQL Server's plan is read by its own statements, which these tests do not send" }
-    : postgresPlan,
+  plan: LIVE ? serverPlan : standInPlan,
   differences: {
     costs: {
       "a wall-clock time moved a day": { text: 150, why: ZONES },
-      "a wall-clock time moved 5 times": {
-        refused: /too deeply for SQL Server/,
-        why: "each move reads the one before it more than once: the dialect refuses a statement past a size",
-      },
+      "a wall-clock time moved 5 times": { text: 150, why: ZONES },
+    },
+    caseDiffers: {
+      letters: /[\u{10000}-\u{10ffff}]/u,
+      why: "TRANSLATE replaces the halves SQL Server keeps a character past U+FFFF in, which other characters share",
     },
     normalDoubles:
-      "SQL Server's float holds 0 and numbers from 2.23E-308 up, so it is sent none nearer zero",
-    longestMove: {
-      moves: 2,
-      why: "a zone's offset is looked up in a table, or in two where the clock changed often, each of which reads the time in four places or more",
-    },
+      "SQL Server's float is documented to hold 0 and numbers from 2.23E-308 up: one nearer zero is sent as 0, though it computes and stores one",
+    longestName: { characters: 128, why: "a name is a sysname, an nvarchar(128)" },
     roundsShown: {
       significant: 15,
       why: "SQL Server reads a double as a decimal of 17 digits, not as its shortest one: it is cut to 15 significant figures first",

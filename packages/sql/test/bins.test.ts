@@ -12,6 +12,7 @@ import { binEnd, call, col, lit, metadataFrom } from "@novi/core";
 import { drills, resolve } from "@novi/query";
 import { beforeAll, describe, expect } from "vitest";
 import { compile, type SqlParam } from "../src/index.ts";
+import { heldDouble } from "./engines/descriptor.ts";
 import { type Engine, forEachEngine, run, type Value } from "./engines.ts";
 import {
   DATASOURCE,
@@ -458,7 +459,7 @@ forEachEngine(({ engines, it }) => {
           // as a double, by a power of ten).
           if (name === "d" && Math.abs(Number(ofDecimal(String(value)).n)) > 2 ** 53)
             return undefined;
-          return doubleLabel(Number(value), binning);
+          return doubleLabel(heldDouble(engine.descriptor, Number(value)), binning);
         });
         for (const expected of oracle) seen[expected === undefined ? "between" : "decided"] += 1;
         const differ = oracle.flatMap((expected, row) =>

@@ -443,6 +443,8 @@ export interface Differences {
    * with quotes, dots, and semicolons in them then make none on it.
    */
   plainNames?: string | undefined;
+  /** The most characters of a name Novi writes, where the dialect refuses a longer one before it is sent; with why. */
+  longestName?: { characters: number; why: string } | undefined;
   /**
    * The functions of the registry the engine is expected to lack: the
    * registry's function and why. `supportedFunctions` must leave out
@@ -477,8 +479,10 @@ export interface Differences {
    */
   roundsShown?: { significant: number; why: string } | undefined;
   /**
-   * Why its tables hold no double nearer zero than the smallest normal one
-   * (2^-1022), where they do not: a result nearer zero is zero.
+   * Why a double nearer zero than the smallest normal one (2^-1022) is zero
+   * where it is sent, and as a quotient or a product computed once for each
+   * group, where it is (`heldDouble`). One the engine computes for a row is
+   * itself, stored or not.
    */
   normalDoubles?: string | undefined;
   /**
@@ -517,12 +521,6 @@ export interface Differences {
    */
   caseDiffers?: { letters: RegExp; why: string } | undefined;
   /**
-   * The most moves of a time in a zone, each of the one before, a question
-   * may hold where the engine's planner copies each into its uses
-   * (`Dialect.mergesSubqueries`) and it is not three; with why.
-   */
-  longestMove?: { moves: number; why: string } | undefined;
-  /**
    * How the engine differs from what `cost.test.ts` holds a question
    * to, by the question's name.
    */
@@ -552,6 +550,10 @@ export interface QuestionCost {
   /** Why the numbers above are what they are. */
   why: string;
 }
+
+/** `value` as the engine takes it when it is sent: zero where it is nearer zero than its doubles go (`Differences.normalDoubles`). */
+export const heldDouble = ({ differences }: EngineDescriptor, value: number): number =>
+  differences.normalDoubles !== undefined && Math.abs(value) < 2 ** -1022 ? 0 : value;
 
 /**
  * The doubles that are not finite an engine stores, as constants of its

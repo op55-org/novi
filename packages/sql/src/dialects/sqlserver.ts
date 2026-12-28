@@ -1,4 +1,4 @@
-import { type BaseType, formatLocal, NoviError, type TimeUnit } from "@novi/core";
+import { type BaseType, formatLocal, formulasTooDeep, NoviError, type TimeUnit } from "@novi/core";
 import {
   binWriter,
   normalExp,
@@ -8,6 +8,7 @@ import {
   substringBounds,
   without,
 } from "../compile/functions.ts";
+import { AS_INSTANT } from "../compile/share.ts";
 import type {
   CallContext,
   ClockPart,
@@ -140,15 +141,47 @@ const joined = (parts: readonly Sql[]): Sql => {
   return sql`(${join([long(first), ...rest], " + ")})`;
 };
 
+/** Text joined without the parts that are missing: `CONCAT` leaves them out, and takes 254 values. */
+const present = (parts: readonly Sql[]): Sql => {
+  const [first = unicode(""), ...rest] = parts.slice(0, 200);
+  const others = parts.slice(200);
+  return sql`CONCAT(${join([long(first), ...rest], ", ")}, ${others.length > 0 ? present(others) : unicode("")})`;
+};
+
+/** A character past the first plane, which SQL Server keeps as two halves. */
+const HALVED = /[\u{10000}-\u{10ffff}]/u;
+const wholes = new WeakMap<CharTable, CharTable>();
+
+/**
+ * A table without the letters past the first plane (Deseret's, Adlam's):
+ * `TRANSLATE` under a binary collation replaces halves of characters, and
+ * half of such a letter is half of others too (U+1F400, a rat, would become
+ * U+1F428, a koala). Those letters keep their case.
+ */
+function firstPlane(table: CharTable): CharTable {
+  let own = wholes.get(table);
+  if (own === undefined) {
+    const to = [...table.to];
+    const kept = [...table.from].flatMap((char, index): [string, string][] =>
+      HALVED.test(char) ? [] : [[char, to[index] as string]],
+    );
+    own = { from: kept.map(([char]) => char).join(""), to: kept.map(([, char]) => char).join("") };
+    wholes.set(table, own);
+  }
+  return own;
+}
+
 /** Characters replaced one for one by a table of Novi's, whatever the engine's own case tables say. */
-const translate = (text: Sql, table: CharTable): Sql =>
-  sql`TRANSLATE(${text}, ${tableParam(table.from, "text")}, ${tableParam(table.to, "text")})`;
+function translate(text: Sql, table: CharTable): Sql {
+  const { from, to } = firstPlane(table);
+  return sql`TRANSLATE(${text}, ${tableParam(from, "text")}, ${tableParam(to, "text")})`;
+}
 
 let folded: ReadonlyMap<string, string> | undefined;
 /** Text folded here by the table `translate` folds by there. */
 function foldHere(text: string): string {
   if (folded === undefined) {
-    const table = foldTable();
+    const table = firstPlane(foldTable());
     const to = [...table.to];
     folded = new Map([...table.from].map((char, index) => [char, to[index] as string]));
   }
@@ -272,8 +305,9 @@ function storedText(column: Sql, databaseType: string): StoredText | undefined {
     sql: text,
     column,
     key: "uuid",
+    // The cast fails for a text of over 8,000 bytes; the comparison beside it decides.
     equals: (value) =>
-      sql`(${column} = TRY_CAST(${value} AS uniqueidentifier) AND ${text} = ${value})`,
+      sql`(${column} = TRY_CAST(LEFT(${value}, 36) AS uniqueidentifier) AND ${text} = ${value})`,
   };
 }
 
@@ -471,6 +505,8 @@ function asText(value: Compiled): Sql {
   }
 }
 
+/** The most bytes of a text that a cast to a number takes. */
+const MOST_CAST = 8_000;
 /** The characters `to-number` allows around a number. */
 const SPACE = raw("CONCAT(N' ', NCHAR(9), NCHAR(10), NCHAR(13))");
 
@@ -482,7 +518,8 @@ const SPACE = raw("CONCAT(N' ', NCHAR(9), NCHAR(10), NCHAR(13))");
  * letter, one point and one exponent, a digit first or after the point,
  * and an exponent of one to three digits. A number past the largest double
  * is missing, as `TRY_CAST` gives it; where it gives none for one too near
- * zero to hold, that is zero.
+ * zero to hold, that is zero. It fails for a longer text than it takes,
+ * which is missing too.
  */
 function toNumber(text: Sql): Sql {
   const number = once(sql`TRIM(${SPACE} FROM ${text})`);
@@ -494,8 +531,8 @@ function toNumber(text: Sql): Sql {
   const starts = like("[0-9]%", "[-+][0-9]%", ".[0-9]%", "[-+].[0-9]%");
   const wrong = like("%[^-+.0-9eE]%", "%[^eE][-+]%", "%.%.%", "%[eE]%.%", "%[eE]%[eE]%");
   const power = [1, 2, 3].flatMap((count) => [`%[eE]${D(count)}`, `%[eE][-+]${D(count)}`]);
-  const read = sql`COALESCE(TRY_CAST(${number} AS float), CASE WHEN ${number} LIKE ${unicode(`%[eE]-${D(3)}`)} THEN CAST(0 AS float) END)`;
-  return sql`(CASE WHEN ${starts} AND NOT ${wrong} AND (${number} NOT LIKE N'%[eE]%' OR ${like(...power)}) THEN ${read} END)`;
+  const read = sql`CASE WHEN TRY_CAST(${number} AS float) IS NOT NULL THEN TRY_CAST(${number} AS float) WHEN ${number} LIKE ${unicode(`%[eE]-${D(3)}`)} THEN CAST(0 AS float) END`;
+  return sql`(CASE WHEN DATALENGTH(${number}) <= ${raw(String(MOST_CAST))} AND ${starts} AND NOT ${wrong} AND (${number} NOT LIKE N'%[eE]%' OR ${like(...power)}) THEN ${read} END)`;
 }
 
 /** What a choice between values that are all missing is: T-SQL gives a `NULL` alone no type a `CASE` can have. */
@@ -618,7 +655,7 @@ const own: Record<string, FunctionWriter> = {
     };
   },
   concat: (context) => ({
-    sql: joined(context.args.map((arg) => sql`COALESCE(${asText(arg)}, N'')`)),
+    sql: present(context.args.map(asText)),
     type: "string",
   }),
   "to-text": (context) => ({ sql: asText(first(context)), type: "string" }),
@@ -631,7 +668,20 @@ const own: Record<string, FunctionWriter> = {
   },
 
   case: inOneType(typedMissing(standard("case"))),
-  coalesce: inOneType(typedMissing(standard("coalesce"))),
+  // As a CASE, which the planner makes of COALESCE out of sight: what it copies is then counted.
+  coalesce: inOneType(
+    typedMissing((context) => {
+      const last = context.args.length - 1;
+      return standard("case")({
+        ...context,
+        args: context.args.flatMap((arg, index): Compiled[] =>
+          index === last
+            ? [arg]
+            : [{ sql: sql`${arg.sql} IS NOT NULL`, type: "boolean", condition: true }, arg],
+        ),
+      });
+    }),
+  ),
 
   count: (context) => {
     const [value] = context.args as [Compiled | undefined];
@@ -681,6 +731,34 @@ const functions: Record<string, FunctionWriter> = {
     case: own.case as FunctionWriter,
   }),
 };
+
+/** Calls a time may be made of that fail for no values: conditions, choices, and what is made of a time. */
+const NEVER_FAIL: ReadonlySet<string> = new Set([
+  ...["and", "or", "not", "is-null", "not-null", "time-range", "now", "time-bucket"],
+  ...["=", "!=", "<", "<=", ">", ">=", "in", "case", "coalesce"],
+]);
+
+/**
+ * `Dialect.neverFails`: such a call, but not of decimals, whose digits a
+ * common type may not hold; and a time moved by an amount of 32 bits, which
+ * no unit takes past a `bigint`.
+ */
+function neverFails({ call, args }: CallContext): boolean {
+  if (call.fn.name === "time-add") {
+    const [, amount] = args;
+    const constant = amount?.literal?.value;
+    return typeof constant === "number"
+      ? Math.abs(constant) <= 2 ** 31
+      : NARROW.test(amount?.databaseType ?? "");
+  }
+  return (
+    call.fn === AS_INSTANT ||
+    (NEVER_FAIL.has(call.fn.name) &&
+      [call, ...args.filter((arg) => arg.literal === undefined)].every(
+        ({ type }) => type !== "decimal",
+      ))
+  );
+}
 
 /** Digits as text (`-12.50`) as the decimal that holds them exactly, or null past 38. */
 function decimalOf(text: string): { precision: number; scale: number } | null {
@@ -1006,16 +1084,8 @@ const ERRORS: Readonly<
       "The database user Novi signs in with may not read a column of this. Ask the database's administrator to grant it.",
   },
   // The statement nests CASE, or its parts, deeper than SQL Server reads.
-  125: {
-    code: "query-failed",
-    message:
-      "This question's formulas are nested too deeply for SQL Server. Compute part of them in a custom column of a step before.",
-  },
-  191: {
-    code: "query-failed",
-    message:
-      "This question's formulas are nested too deeply for SQL Server. Compute part of them in a custom column of a step before.",
-  },
+  125: { code: "query-failed", message: formulasTooDeep("SQL Server") },
+  191: { code: "query-failed", message: formulasTooDeep("SQL Server") },
   8631: {
     code: "query-failed",
     message:
@@ -1068,6 +1138,9 @@ function mapError(error: unknown): NoviError {
   return engineError("query-failed", error, details);
 }
 
+/** The most characters of a name (`sysname`), those past the first plane counted twice. */
+const LONGEST_NAME = 128;
+
 const checkedRows = (rows: number): string => {
   if (!Number.isSafeInteger(rows) || rows < 0)
     throw new Error(`A row limit must be a whole number, not ${rows}.`);
@@ -1086,9 +1159,10 @@ export const sqlserver: Dialect = {
   functions,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   // Text is equal and sorted without its trailing blanks, and characters
-  // past the first plane sort by their surrogates.
-  departures: new Set(["text-order", "text-equality"]),
-  // No fence: SQL Server may merge a subquery, and has no word against it.
+  // past the first plane sort by their surrogates and keep their case.
+  departures: new Set(["text-order", "text-equality", "case"]),
+  // No fence: SQL Server merges a subquery, and has no word against it. A value a writer
+  // computes once is held apart (`heldValue`).
   fence: null,
   mergesSubqueries: true,
 
@@ -1103,6 +1177,8 @@ export const sqlserver: Dialect = {
   textConstant: (placeholder) => collate(placeholder),
   count64: "COUNT_BIG",
   applies: true,
+  heldValue: (value) => sql`MAX(${value})`,
+  neverFails,
   orderByOutputs: "expression",
   orderByInputs: "always",
   // Missing values sort lowest, so they come last going down.
@@ -1132,6 +1208,12 @@ export const sqlserver: Dialect = {
       throw new NoviError(
         "invalid-query",
         "A table or column name contains a character that cannot be written.",
+      );
+    }
+    if (name.length > LONGEST_NAME) {
+      throw new NoviError(
+        "invalid-query",
+        `SQL Server takes no name of more than ${LONGEST_NAME} characters. Give “${name.slice(0, 40)}…” a shorter one in the SQL question.`,
       );
     }
     return `[${name.replaceAll("]", "]]")}]`;
@@ -1267,7 +1349,15 @@ export const sqlserver: Dialect = {
   finite: (value) => value,
   overflow: "error",
   double: float,
-  divide: (a, b) => quotientOf(asDouble(a), asDouble(b), b, (value) => sql`NULLIF(${value}, 0)`),
+  divide: (a, b) =>
+    quotientOf(
+      asDouble(a),
+      asDouble(b),
+      b,
+      (value) =>
+        // The CASE the planner makes of NULLIF, so what it copies is counted.
+        sql`CASE WHEN ${value} <> 0 THEN ${value} END`,
+    ),
   quotient: (a, b) => sql`(${float(a)} / ${float(b)})`,
   intDivide: (a, b) => sql`(${a} / ${b})`,
   truncate: (value) => sql`CAST(${value} AS bigint)`,
@@ -1283,6 +1373,8 @@ export const sqlserver: Dialect = {
   textBytes: null,
   // A character after the last blank keeps blanks inside the text compared.
   groupedText: { order: (text) => sql`(${long(text)} + NCHAR(1))` },
+  // "a" and "a " are one group, which would be shown as either, and another at the next reading.
+  groupName: (text) => sql`RTRIM(${text})`,
   freeOrder: singleKeyOrder,
   output: (value) => plainOutput(sqlserver, value),
   mapError,

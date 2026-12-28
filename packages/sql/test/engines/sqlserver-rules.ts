@@ -186,6 +186,7 @@ class Reader {
     const [first] = own;
     if (first?.kind === "group") {
       const inner = tight(first.nodes);
+      if (isWord(inner[0], "WITH")) this.broken.push("WITH in a select another reads");
       const alias = nameOf(own[1]) ?? "";
       if (isWord(inner[0], "SELECT")) {
         const columns = this.select(first.nodes, scope, true);
@@ -251,6 +252,17 @@ class Reader {
   /** The value of an expression: what `OR` joins, and so on down to a name. */
   value(nodes: readonly Node[], scope: Scope): Value {
     return new Expression(tight(nodes), scope, this).whole();
+  }
+
+  /** Letters replaced one for one must be whole: a character past U+FFFF is two halves, which others share. */
+  replaced(letters: readonly Node[]): void {
+    for (const node of letters) {
+      if (node.kind !== "param") continue;
+      const table = this.#values[Number(node.text.slice(2)) - 1];
+      if (typeof table === "string" && /[\u{10000}-\u{10ffff}]/u.test(table)) {
+        this.broken.push("TRANSLATE of characters past U+FFFF, which it takes by their halves");
+      }
+    }
   }
 
   param(text: string): Value {
@@ -628,6 +640,7 @@ class Expression {
         name,
       );
     }
+    if (name === "TRANSLATE") this.#reader.replaced(tight(split(nodes)[1] ?? []));
     const distinct = isWord(tight(nodes)[0], "DISTINCT");
     const args = this.#args(distinct ? tight(nodes).slice(1) : nodes);
     const [first = OTHER] = args;

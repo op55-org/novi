@@ -4,7 +4,7 @@ import { builtinFunctions, type FunctionDef, resolve } from "@novi/query";
 import { beforeAll, describe, expect } from "vitest";
 import { NUMBER_OVERFLOW } from "../src/dialects/common.ts";
 import { compile, dialectSupport, type SqlParam } from "../src/index.ts";
-import { isLacking } from "./engines/descriptor.ts";
+import { heldDouble, isLacking } from "./engines/descriptor.ts";
 import {
   type Engine,
   forEachEngine,
@@ -127,7 +127,8 @@ const finiteOnly = (engine: Engine): boolean => isLacking(engine.descriptor.nonF
 function constant(engine: Engine, value: number | null): string {
   const { nonFinite } = engine.descriptor;
   if (value === null) return "NULL";
-  if (Number.isFinite(value)) return engine.descriptor.asDouble(`'${String(value)}'`);
+  if (Number.isFinite(value))
+    return engine.descriptor.asDouble(`'${String(heldDouble(engine.descriptor, value))}'`);
   if (isLacking(nonFinite))
     throw new Error(`${engine.name} stores no ${value}: ${nonFinite.lacking}`);
   if (Number.isNaN(value)) return isLacking(nonFinite.nan) ? "NULL" : nonFinite.nan;
@@ -376,7 +377,10 @@ forEachEngine(({ engines, it }) => {
       value: finiteOf(group.values).filter((value) => value > 0).length,
       within: 0,
     }),
-    "sum-if": (group) => exactSum(finiteOf(group.values).filter((value) => value > 0)),
+    "sum-if": (group) => {
+      const summed = finiteOf(group.values).filter((value) => value > 0);
+      return summed.length === 0 ? { within: 0 } : exactSum(summed);
+    },
     share: (group) => ({
       value: finiteOf(group.values).filter((value) => value > 0).length / group.values.length,
       within: 4 * U,
@@ -490,7 +494,10 @@ forEachEngine(({ engines, it }) => {
           const found = await answersApart(engine, each.expr, form, heldBy(engine));
           for (const group of heldBy(engine)) {
             const got = found.get(group.g) ?? { answer: null };
-            const want = answer(group, each);
+            const values = group.values.map((value) =>
+              value === null ? null : heldDouble(engine.descriptor, value),
+            );
+            const want = answer({ ...group, values }, each);
             const context = {
               aggregate: each.label,
               form,

@@ -10,10 +10,11 @@ import type {
   TableSource,
   TemplateTag,
 } from "@novi/core";
-import { isTemporal, NoviError, SQL_LANGUAGE, storedName } from "@novi/core";
+import { formulasTooDeep, isTemporal, NoviError, SQL_LANGUAGE, storedName } from "@novi/core";
 import {
   hasErrors,
   type JoinColumn,
+  PLACE_BYTES,
   type ResolvedExpr,
   type ResolvedNamed,
   type ResolvedQuery,
@@ -27,8 +28,8 @@ import {
 import type { Compiled, Dialect, Presence, StoredRead, TimeRep } from "../dialect.ts";
 import type { NativeSource } from "../native/columns.ts";
 import { nativeFragment } from "../native/render.ts";
-import { chunkSize, empty, ident, join, raw, type Sql, sql, word } from "../sql.ts";
-import { AppliedValues } from "./applied.ts";
+import { chunkSize, empty, ident, join, mayFail, raw, type Sql, sql, word } from "../sql.ts";
+import { type Applied, AppliedValues, NAMED_SIZE } from "./applied.ts";
 import {
   bounded,
   type ColumnReader,
@@ -166,6 +167,8 @@ interface SubqueryColumn extends Carried {
    * it is read.
    */
   unclassified?: string | undefined;
+  /** For what an earlier step computed: whether it may fail for some row (`Sql.mayFail`). */
+  mayFail?: boolean | undefined;
 }
 
 /**
@@ -208,8 +211,11 @@ const carried = (value: Carried): Carried => ({
 });
 
 /** A value a select passed on (`passedOn`), read from `column` of that select. */
-const readFrom = (column: Sql, value: Carried): Compiled => ({
-  sql: column,
+const readFrom = (
+  column: Sql,
+  value: Carried & { sql?: Sql; mayFail?: boolean | undefined },
+): Compiled => ({
+  sql: (value.mayFail ?? value.sql?.mayFail) ? mayFail(column) : column,
   ...carried(value),
   present: presentAt(value.present, column),
 });
@@ -227,6 +233,10 @@ function groupedBy(value: Compiled): Compiled {
   if (read.keyValue === undefined || read.type === "string") return read;
   return { ...read, keyValue: sql`CASE WHEN ${read.sql} IS NOT NULL THEN ${read.keyValue} END` };
 }
+
+/** Whether an output is an aggregate itself, and not something made of one. */
+const isAggregate = (expr: ResolvedExpr | undefined): boolean =>
+  expr?.kind === "call" && expr.fn.kind === "aggregate";
 
 /** Whether a value of `type` is a number whose width a dialect may need to know. */
 const exactNumber = (type: Compiled["type"]): boolean => type === "integer" || type === "decimal";
@@ -1140,10 +1150,25 @@ export class QueryCompiler {
     let size = 0;
     for (const part of fragment.parts) {
       if (!("kind" in part)) size += this.mergedSize(part);
-      else size += part.kind === "once" ? this.mergedSize(part.of) : chunkSize(part);
+      else if (part.kind !== "once") size += chunkSize(part);
+      else {
+        // One that is held is copied by its name.
+        const own = this.mergedSize(part.of);
+        size += this.writtenAs(part.of) === "held" ? chunkSize(part) : own;
+      }
     }
     this.mergedSizes.set(fragment, size);
     return size;
+  }
+
+  /**
+   * How a value a writer repeats (`once`) is written: in place where even
+   * its copies are as short as a name; else named, and `held` unless it may
+   * fail (`Dialect.heldValue`).
+   */
+  private writtenAs(value: Sql): Applied {
+    if (this.mergedSize(value) <= NAMED_SIZE) return "in place";
+    return this.statement.dialect.heldValue === undefined || value.mayFail ? "plain" : "held";
   }
 
   /**
@@ -1173,7 +1198,9 @@ export class QueryCompiler {
     const values = new AppliedValues(
       () => this.statement.alias("x"),
       (index) => this.statement.name("v", index),
+      (value) => this.writtenAs(value),
       (reference, value) => this.merged.set(reference, this.mergedSize(value)),
+      dialect.heldValue,
     );
     // The groupings and what they read first: the rest may read a grouping by its name.
     const beside: Sql[] = [];
@@ -1640,11 +1667,18 @@ export class QueryCompiler {
       kept !== undefined && value.present?.column === value.sql && value.keyValue === undefined
         ? value.present.absent?.(value.sql)
         : undefined;
+    // Grouped by its bytes beside, a text is the only one of its group.
+    const byBytes = stage.breakouts.some(
+      ({ expr }) => expr.kind === "call" && expr.fn.name === PLACE_BYTES,
+    );
     stage.outputs.forEach((_, index) => {
       const value = values[index] as Compiled;
       const grouping = stage.grouped && index < stage.breakouts.length;
       const asIs = asComputed(index) || (final && !grouping);
-      const made = asIs ? value : bounded(value, dialect);
+      const shown = asIs ? value : bounded(value, dialect);
+      const named = grouping && shown.type === "string" && shown.storedText === undefined;
+      const name = named && !byBytes ? dialect.groupName?.(shown.sql) : undefined;
+      const made = name === undefined ? shown : { ...shown, sql: name };
       const absent = grouping ? missingAt(value) : undefined;
       if (absent !== undefined) times.push({ column: value.sql, absent });
       compiled.push(
@@ -1948,7 +1982,7 @@ export class QueryCompiler {
       this.statement.report(
         `stages[${stage.index}]`,
         "too-large",
-        `This question's formulas build on each other too deeply for ${dialect.displayName} to compute. Use fewer steps in one formula, or compute part of it in a custom column of a step before.`,
+        formulasTooDeep(dialect.displayName),
       );
     }
     return {
@@ -1957,6 +1991,13 @@ export class QueryCompiler {
         alias: outputAliases[index] as string,
         keyAlias: keyAliases.get(index),
         ...carried(value),
+        // Every group has its groupings and its aggregates computed, whatever reads them after.
+        mayFail:
+          value.sql.mayFail &&
+          !(
+            stage.grouped &&
+            (index < stage.breakouts.length || isAggregate(stage.outputs[index]?.expr))
+          ),
         type: stage.outputs[index]?.column.baseType ?? value.type,
         steady: stage.grouped
           ? index < stage.breakouts.length
@@ -2537,9 +2578,9 @@ export class QueryCompiler {
       known.clear();
       for (const [index, value] of kinds) {
         if ((lastCustom.get(index) ?? -1) <= level) continue;
-        const reference = sql`${raw(alias)}.${raw(customAlias(index))}`;
-        this.merged.set(reference, this.mergedSize(value.sql));
-        known.set(index, readFrom(reference, value));
+        const read = readFrom(sql`${raw(alias)}.${raw(customAlias(index))}`, value);
+        this.merged.set(read.sql, this.mergedSize(value.sql));
+        known.set(index, read);
       }
       const passedAt = level;
       reader = {

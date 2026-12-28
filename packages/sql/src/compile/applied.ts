@@ -23,34 +23,63 @@ const KEY: RenderTarget = {
   bind: (_index, value, type) => ({ text: `<${type} ${JSON.stringify(value)}>`, value }),
 };
 
+/** A select's columns, each by its name. */
+const named = (columns: readonly { name: Sql; value: Sql }[]): Sql =>
+  join(
+    columns.map(({ name, value }) => sql`${value} AS ${name}`),
+    ", ",
+  );
+
 /** A fragment with its values read by name, and the last apply it reads (-1 for none). */
 interface Lifted {
   sql: Sql;
   level: number;
 }
 
+/** Up to this many characters a value is as short as the name it would be read by. */
+export const NAMED_SIZE = 40;
+
+/** How a value to compute once is written: held, named without being held, or written where it is read. */
+export type Applied = "held" | "plain" | "in place";
+
+/** One `CROSS APPLY`, by its alias. */
+interface Apply {
+  alias: string;
+  columns: { name: Sql; value: Sql }[];
+}
+
 export class AppliedValues {
-  private readonly applies: { alias: string; columns: Sql[] }[] = [];
+  /** The applies of each level: one of the values held, and one of those that may not be. */
+  private readonly applies: { held?: Apply; plain?: Apply }[] = [];
   private readonly named = new Map<string, Lifted>();
   private readonly lifted = new WeakMap<Sql, Lifted>();
   /** The first apply a new value may be computed in: those before are written already. */
   private from = 0;
   private readonly alias: () => string;
   private readonly column: (index: number) => string;
+  private readonly how: (value: Sql) => Applied;
   private readonly onNamed: (reference: Sql, value: Sql) => void;
+  private readonly held: ((value: Sql) => Sql) | undefined;
 
   /**
    * `alias` gives a fresh name for an apply, `column` the name of its
-   * columns by place; `onNamed` is told of each value and what it is read by.
+   * columns by place, and `how` says how a value is written. `held` keeps
+   * the planner from copying it into each place that reads its name
+   * (`Dialect.heldValue`). `onNamed` is told of each value named without
+   * being held, and what it is read by.
    */
   constructor(
     alias: () => string,
     column: (index: number) => string,
+    how: (value: Sql) => Applied,
     onNamed: (reference: Sql, value: Sql) => void,
+    held?: ((value: Sql) => Sql) | undefined,
   ) {
     this.alias = alias;
     this.column = column;
+    this.how = how;
     this.onNamed = onNamed;
+    this.held = held;
   }
 
   /** `fragment` with each value to compute once read by its name. */
@@ -66,9 +95,21 @@ export class AppliedValues {
   take(): Sql[] {
     const taken = this.applies.slice(this.from);
     this.from = this.applies.length;
-    return taken.map(
-      ({ alias, columns }) => sql`CROSS APPLY (SELECT ${join(columns, ", ")}) AS ${raw(alias)}`,
-    );
+    const { held: hold } = this;
+    const written: Sql[] = [];
+    for (const { held, plain } of taken) {
+      if (held !== undefined && hold !== undefined) {
+        const row = raw(this.alias());
+        const kept = held.columns.map(({ name }) => ({ name, value: hold(sql`${row}.${name}`) }));
+        written.push(
+          sql`CROSS APPLY (SELECT ${named(kept)} FROM (SELECT ${named(held.columns)}) AS ${row}) AS ${raw(held.alias)}`,
+        );
+      }
+      if (plain !== undefined) {
+        written.push(sql`CROSS APPLY (SELECT ${named(plain.columns)}) AS ${raw(plain.alias)}`);
+      }
+    }
+    return written;
   }
 
   private walk(fragment: Sql): Lifted {
@@ -92,19 +133,20 @@ export class AppliedValues {
 
   private name(value: Sql): Lifted {
     const inner = this.walk(value);
+    const kind = this.how(value);
+    if (kind === "in place") return inner;
     const key = render(inner.sql, KEY).text;
     const known = this.named.get(key);
     if (known !== undefined) return known;
     const level = Math.max(inner.level + 1, this.from);
-    let apply = this.applies[level];
-    if (apply === undefined) {
-      apply = { alias: this.alias(), columns: [] };
-      this.applies[level] = apply;
-    }
-    const column = this.column(apply.columns.length);
-    apply.columns.push(sql`${inner.sql} AS ${raw(column)}`);
-    const reference = sql`${raw(apply.alias)}.${raw(column)}`;
-    this.onNamed(reference, inner.sql);
+    this.applies[level] ??= {};
+    const at = this.applies[level];
+    at[kind] ??= { alias: this.alias(), columns: [] };
+    const apply = at[kind];
+    const column = raw(this.column(apply.columns.length));
+    apply.columns.push({ name: column, value: inner.sql });
+    const reference = sql`${raw(apply.alias)}.${column}`;
+    if (kind === "plain") this.onNamed(reference, inner.sql);
     const named = { sql: reference, level };
     this.named.set(key, named);
     return named;
