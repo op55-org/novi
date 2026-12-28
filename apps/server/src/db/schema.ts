@@ -1195,12 +1195,14 @@ export const auditEvents = pgTable(
     index("audit_events_action_at_idx").on(t.action, t.at),
     index("audit_events_actor_at_idx").on(t.actorId, t.at),
     index("audit_events_person_at_idx").on(t.entityId, t.at).where(sql`${t.entityType} = 'user'`),
+    // Only what can be an id, 36 characters: an event may hold anything there, and an index
+    // refuses a row whose entry is too long for it.
     index("audit_events_user_at_idx")
       .on(sql`(${t.details}->>'userId')`, t.at)
-      .where(sql`${t.details}->>'userId' is not null`),
+      .where(sql`length(${t.details}->>'userId') = 36`),
     index("audit_events_owner_at_idx")
       .on(sql`(${t.details}->>'owner')`, t.at)
-      .where(sql`${t.details}->>'owner' is not null`),
+      .where(sql`length(${t.details}->>'owner') = 36`),
   ],
 );
 

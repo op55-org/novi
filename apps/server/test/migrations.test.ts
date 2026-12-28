@@ -1272,3 +1272,33 @@ describe("downloads recorded before what cut them was kept", () => {
     await upgradesKeepingRuns(query, () => database.migrate());
   });
 });
+
+describe("events recorded before Activity's filters had indexes", () => {
+  it("upgrades whatever an event's details name, and goes on recording the like", async () => {
+    const { query, database } = await releaseBefore("0050_activity_filters");
+    // Text that does not compress to what an index entry may take, alone and inside a document.
+    const long = Array.from({ length: 300 }, () => randomBytes(16).toString("hex"));
+    const details = [
+      { owner: long },
+      { userId: { of: long } },
+      { userId: long.join("") },
+      { owner: null },
+      { userId: "0193a000-0000-7000-8000-000000000301" },
+    ];
+    const record = () =>
+      query(
+        `INSERT INTO audit_events (id, at, actor_type, action, entity_type, details)
+         SELECT gen_random_uuid(), now(), 'system', 'token.revoke', 'token', d
+         FROM jsonb_array_elements($1::jsonb) AS d`,
+        [JSON.stringify(details)],
+      );
+    await record();
+    await database.migrate();
+    await record();
+    const { rows } = await query("SELECT details FROM audit_events");
+    expect(rows.map((row) => row.details)).toEqual(
+      expect.arrayContaining([...details, ...details]),
+    );
+    expect(rows).toHaveLength(2 * details.length);
+  });
+});

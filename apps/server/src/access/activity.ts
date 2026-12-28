@@ -138,12 +138,17 @@ async function namesOf(
   return names;
 }
 
-/** The ways an event is a person's: they did it, or it was done to them. Each has an index. */
+/**
+ * The ways an event is a person's: they did it, or it was done to them. Each
+ * has an index; those on the details hold only what is as long as an id is,
+ * which the condition says again so that the database uses them.
+ */
 const personIs = (person: string): (SQL | undefined)[] => [
   eq(auditEvents.actorId, person),
   and(eq(auditEvents.entityType, "user"), eq(auditEvents.entityId, person)),
-  sql`${auditEvents.details}->>'userId' = ${person}`,
-  sql`${auditEvents.details}->>'owner' = ${person}`,
+  ...[sql`${auditEvents.details}->>'userId'`, sql`${auditEvents.details}->>'owner'`].map(
+    (named) => sql`length(${named}) = 36 and ${named} = ${person}`,
+  ),
 ];
 
 /**

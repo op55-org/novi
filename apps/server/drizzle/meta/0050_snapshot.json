@@ -1,5 +1,5 @@
 {
-  "id": "fa1fb69d-7843-4002-8431-f505f21386d4",
+  "id": "351ab228-7966-4e45-afd3-217c87bce54e",
   "prevId": "f47b4b1d-a85b-4c3c-867c-981c9215f301",
   "version": "7",
   "dialect": "postgresql",
@@ -899,7 +899,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"audit_events\".\"details\"->>'userId' is not null",
+          "where": "length(\"audit_events\".\"details\"->>'userId') = 36",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -921,7 +921,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"audit_events\".\"details\"->>'owner' is not null",
+          "where": "length(\"audit_events\".\"details\"->>'owner') = 36",
           "concurrently": false,
           "method": "btree",
           "with": {}
