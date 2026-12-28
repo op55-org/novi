@@ -780,6 +780,7 @@ async function main() {
     if (options.shipped) await buildShipped(options.out);
   }
   if (options.shipped) process.env.NOVI_WALKTHROUGH_PROGRAM = SHIPPED;
+  mkdirSync(options.out, { recursive: true });
   const outcomes = options.shipped ? [await sourceServes(options)] : [];
   // Where no theme was asked for, the few walked in dark too are walked beside the rest.
   if (options.themes === null) options.together = true;
