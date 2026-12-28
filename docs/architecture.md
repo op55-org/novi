@@ -9696,6 +9696,16 @@ startup.
   is the image's, not the installation's; Novi and an embedded database use
   it for nothing. From the source, a first start makes the database itself,
   in such a folder too.
+- **An embedded database gets memory for what it holds**
+  (`db/buffers.ts`). PGlite holds all of `shared_buffers` from its start, so
+  each start sets it to the size of the database's files, or to four times
+  its largest table where that is more, since PostgreSQL keeps no more than a
+  part of a larger one: 16 MB for a new one, up to PostgreSQL's default of
+  128 MB. A statement over the whole of a database then reads no file twice
+  where the default would not. One that grows
+  past its room before the next start reads some again: with 32 MB for
+  tables of 63 MB, a question's row and its owner's took 3 reads of 8 kB
+  from the system's cache, and none with 64 MB.
 - **Two servers on a new data directory** cannot spoil it. A rename replaces
   nothing that has something in it, so `db/` is a whole database or not
   there, however two servers meet that both held the directory (one paused,

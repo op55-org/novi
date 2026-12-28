@@ -1,5 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
+import { startParams } from "./buffers.ts";
 import { type Database, type DatabaseHandle, migrateChecked, schemaState } from "./database.ts";
 import * as schema from "./schema.ts";
 import { embeddedSignals } from "./signals.ts";
@@ -19,7 +20,10 @@ export async function openEmbeddedDatabase(
   dataDir: string | null,
   options: { held?: () => Promise<void> } = {},
 ): Promise<DatabaseHandle> {
-  const client = dataDir === null ? new PGlite() : new PGlite(dataDir);
+  const client =
+    dataDir === null
+      ? new PGlite()
+      : new PGlite(dataDir, { startParams: await startParams(dataDir) });
   await client.waitReady;
   return embeddedDatabase(options.held ? guarded(client, options.held) : client);
 }

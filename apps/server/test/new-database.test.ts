@@ -1,9 +1,12 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.ts";
+import { startParams } from "../src/db/buffers.ts";
+import { rowsOf } from "../src/db/database.ts";
 import { openEmbeddedDatabase } from "../src/db/embedded.ts";
 import { ensureDatabase } from "../src/db/new-database.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
@@ -63,6 +66,10 @@ describe("a new database", () => {
     const database = await openEmbeddedDatabase(path);
     try {
       expect(await database.ready()).toEqual({ ok: true });
+      // PostgreSQL's own default is eight times that, held from the start.
+      expect(rowsOf(await database.db.execute(sql`show shared_buffers`))).toEqual([
+        { shared_buffers: "16MB" },
+      ]);
     } finally {
       await database.close();
     }
@@ -131,5 +138,58 @@ describe("a container's memory", () => {
     await expect(openRuntime(config, logger)).rejects.toThrow("could not start");
     const warned = logger.lines.filter(({ msg }) => /embedded mode needs 512 MB/.test(String(msg)));
     expect(warned).toHaveLength(says);
+  });
+});
+
+describe("an embedded database's room in memory", () => {
+  /** What a database whose files are of `sizes` MB is started with, PostgreSQL's templates beside it. */
+  async function room(sizes: number[]): Promise<string | undefined> {
+    for (const [name, files] of [
+      ["1", [3, 4]],
+      ["4", [3, 4]],
+      ["5", sizes],
+    ] as const) {
+      const at = join(folder, "base", name);
+      await mkdir(at, { recursive: true });
+      for (const [file, size] of files.entries()) {
+        // They take no room on the disk.
+        await writeFile(join(at, String(file)), "");
+        await truncate(join(at, String(file)), size * 1024 ** 2);
+      }
+    }
+    return (await startParams(folder)).at(-1);
+  }
+
+  it.each([
+    ["the least for a small one", [3, 4, 4], 16],
+    ["all of one of small tables", Array.from({ length: 10 }, () => 6), 64],
+    ["no more than PostgreSQL's default", [200, 300], 128],
+  ])("holds %s", async (_, sizes, buffers) => {
+    expect(await room(sizes)).toBe(`shared_buffers=${buffers}MB`);
+  });
+
+  it("is enough for a second reading of the largest table to read no file", async () => {
+    const path = join(folder, "database");
+    const reads = async (fill: boolean): Promise<unknown> => {
+      const { db, close } = await openEmbeddedDatabase(path);
+      try {
+        if (fill) {
+          await db.execute(sql`create table large as
+            select n, repeat('x', 180) as word from generate_series(1, 95000) n`);
+          await db.execute(sql`vacuum large`);
+          return null;
+        }
+        const counted = async () =>
+          JSON.stringify(
+            rowsOf(await db.execute(sql`explain (analyze, buffers) select count(*) from large`)),
+          );
+        await counted();
+        return / read=/.test(await counted());
+      } finally {
+        await close();
+      }
+    };
+    await reads(true);
+    expect(await reads(false)).toBe(false);
   });
 });
