@@ -43,6 +43,10 @@
       "@azure/core-auth": "tedious loads it to sign in with Microsoft Entra ID; Novi signs in with a user and a password",
       "@azure/identity": "as @azure/core-auth",
       "@azure/keyvault-keys": "tedious loads it to read columns encrypted with a key in Azure Key Vault; Novi does not turn that on"
+    },
+    "licences": {
+      "pg-types": "README.md",
+      "pgpass": "README.md"
     }
   }
 }

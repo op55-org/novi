@@ -9749,7 +9749,7 @@ that may be read-only.
 | `server/` | The bundled code: `main.js`, an entry for each module a process or a thread runs, and what they share. Not minified and with the names of functions and classes kept, so a stack trace can be read: each file says above a module's code where it is in the source. |
 | `files/` | The files the code reads, each at its path in the repository: migrations, fonts, common passwords, the web app. |
 | `node_modules/` | The packages that cannot be bundled, found by the native code or WebAssembly they hold, with what those need. |
-| `THIRD-PARTY-LICENSES.txt` | The licences and notices of what is bundled. The web app's are in its own folder, as `.vite/license.md`. |
+| `THIRD-PARTY-LICENSES.txt` | The licences and notices of what is bundled, and of what the source took from others. The web app's are in its own folder, as `.vite/license.md`. |
 
 - **What stands beside a file is named one way**, `new URL("./engine.ts",
   import.meta.url)`, and the build finds it there: a module becomes an entry
@@ -9757,14 +9757,25 @@ that may be read-only.
   is named with `createRequire(import.meta.url)("a-package")`. No list is
   kept, so a new engine's process needs no change to the build.
 - **What the build cannot follow stops it**: any other use of `import.meta`
-  or `createRequire` in Novi's code, a file or a package that is not there,
-  and a package that looks for files of its own once bundled.
-- **Left out**: source maps, types, the snapshots `drizzle-kit` compares, and
-  the packages a `package.json` names under `novi.leftOut`, each with why: a
-  dependency loads them and Novi never uses them. Using one is an error that
-  names it.
-- **No source map of the server is shipped**: it would be twice the size of
-  the code.
+  or `createRequire` in Novi's code, a folder with modules in it, a file or a
+  package that is not there, and a package that looks for files by where it
+  is (`__dirname`, `require.resolve`, a name made as it runs) once bundled.
+- **Left out**, within the packages and folders copied: source maps, types,
+  and the snapshots `drizzle-kit` compares. A file the code names itself is
+  always there.
+- **Packages Novi never uses** and a dependency loads are named under
+  `novi.leftOut` in a `package.json`, each with why, and left out. Using one
+  is an error that names it.
+- **A licence that is not found stops the build.** It is a file of the
+  package, Novi's own text for the Apache License, or the "License" section of
+  the file `novi.licences` names in the `package.json` that brings the
+  package. What lies beside or above a file of Novi's (`LICENSE` beside the
+  common passwords) is listed too.
+- **Only a folder the build made is replaced**, told by its `package.json`, or
+  an empty one.
+- **No source map is shipped.** The server's would be twice the size of the
+  code. The web app's are in `apps/web/dist` after `pnpm build`, and its files
+  do not name them.
 - **Node's compile cache is not used**: it is kept in a folder named after the
   user and the flags Node runs with, so one filled as the image is built
   serves no other.

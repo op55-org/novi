@@ -1,10 +1,11 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { freePort } from "./support/ports.ts";
 
@@ -25,11 +26,18 @@ const { buildFolder } = (await import(
   }>;
 };
 
+/** Away from the checkout, where nothing the folder lacks is found. */
 let folder: string;
+/** Within it, as whatever is built is. */
+let programs: string;
 beforeAll(async () => {
   folder = await mkdtemp(join(tmpdir(), "novi-build-"));
+  await mkdir(join(ROOT, "tmp"), { recursive: true });
+  programs = await mkdtemp(join(ROOT, "tmp/build-"));
 });
-afterAll(() => rm(folder, { recursive: true, force: true }));
+afterAll(async () => {
+  for (const made of [folder, programs]) await rm(made, { recursive: true, force: true });
+});
 
 describe("the folder", () => {
   let out: string;
@@ -41,6 +49,15 @@ describe("the folder", () => {
       out,
       webApp: false,
     }));
+  });
+
+  it("holds the licences of what others wrote, from wherever each says its own", async () => {
+    const all = await readFile(join(out, "THIRD-PARTY-LICENSES.txt"), "utf8");
+    // In a file of the package, in its README, and beside a list the source took over.
+    expect(all).toContain("Copyright (c) 2025 Colin McDonnell");
+    expect(all).toMatch(/Copyright \(c\) 2013-2016 Hannes Hörl\s+Permission is hereby granted/);
+    const beside = join(ROOT, "apps/server/src/identity/common-passwords/LICENSE");
+    expect(all).toContain((await readFile(beside, "utf8")).trim());
   });
 
   it("is what the image copies, whole, and has the program it runs", async () => {
@@ -102,13 +119,15 @@ describe("the folder", () => {
 describe("a build", () => {
   /** Builds a program of `files`, whose first is its entry. */
   async function build(files: Record<string, string>) {
-    const from = await mkdtemp(join(folder, "program-"));
+    const from = await mkdtemp(join(programs, "program-"));
     for (const [name, text] of Object.entries(files)) {
       await mkdir(dirname(join(from, name)), { recursive: true });
       await writeFile(join(from, name), text);
     }
     const [entry = ""] = Object.keys(files);
-    return buildFolder({ entry: join(from, entry), out: join(from, "out") });
+    const out = join(from, "out");
+    await buildFolder({ entry: join(from, entry), out });
+    return { from, out };
   }
 
   it.each([
@@ -128,6 +147,11 @@ describe("a build", () => {
       "main.ts:2: the server's build cannot follow this",
     ],
     [
+      "a folder with code in it",
+      `new URL("./workers/", import.meta.url);`,
+      "where worker.ts is code, which would be copied and not bundled",
+    ],
+    [
       "a loader made of something else",
       `import { createRequire } from "node:module";\ncreateRequire("/app/")("pg");`,
       "main.ts:2: the server's build cannot follow this",
@@ -135,15 +159,49 @@ describe("a build", () => {
     ["a file that is not there", `new URL("./gone.ts", import.meta.url);`, "which is not there"],
     ["a package that is not there", `import "no-such-package";`, "no-such-package"],
   ])("is refused for %s", async (_, code, said) => {
-    await expect(build({ "main.ts": code })).rejects.toThrow(said);
+    await expect(build({ "main.ts": code, "workers/worker.ts": "" })).rejects.toThrow(said);
   });
 
-  it("is refused for a package that looks for files of its own", async () => {
-    const program = {
-      "main.ts": `import "finds-files";`,
-      "node_modules/finds-files/package.json": `{"name":"finds-files","version":"1.0.0","license":"MIT"}`,
-      "node_modules/finds-files/index.js": `require("node:fs").readFileSync(__dirname + "/words.txt");`,
-    };
-    await expect(build(program)).rejects.toThrow("finds files by __dirname");
+  /** A program that imports a package of the one module `code`. */
+  const withPackage = (code: string, name = "index.js") => ({
+    "main.ts": `import "of-another";`,
+    "node_modules/of-another/package.json": `{"name":"of-another","version":"1.0.0","license":"MIT","main":"${name}"}`,
+    "node_modules/of-another/README.md": "## License\n\nMIT",
+    [`node_modules/of-another/${name}`]: code,
+  });
+
+  it.each([
+    ["__dirname", `require("node:fs").readFileSync(__dirname + "/words.txt");`, "index.js"],
+    ["require.resolve", `module.exports = require.resolve("./words.txt");`, "index.js"],
+    ["module.path", `module.exports = module.path + "/words.txt";`, "index.js"],
+    ["require(…)", `module.exports = (name) => require("./words/" + name);`, "index.js"],
+    ["import(…)", `export const words = (name) => import("./words/" + name);`, "index.mjs"],
+    ["import.meta", `export const words = new URL("words.txt", import.meta.url);`, "index.mjs"],
+  ])("is refused for a package that finds its files by %s", async (how, code, name) => {
+    await expect(build(withPackage(code, name))).rejects.toThrow(`finds files by ${how}`);
+  });
+
+  it("is refused for a package whose licence is only named", async () => {
+    await expect(build(withPackage("console.log(1);"))).rejects.toThrow(
+      "of-another (MIT) has no licence file",
+    );
+  });
+
+  it("copies a file the code names, whatever it is called", async () => {
+    const { out } = await build({
+      "main.ts": `import { readFileSync } from "node:fs";
+        console.log(readFileSync(new URL("./tables_snapshot.json", import.meta.url), "utf8"));`,
+      "tables_snapshot.json": "as written",
+    });
+    const { stdout } = await promisify(execFile)(process.execPath, [join(out, "server/main.js")]);
+    expect(stdout).toBe("as written\n");
+  });
+
+  it("replaces a folder it made, and none that holds anything else", async () => {
+    const { from, out } = await build({ "main.ts": "console.log(1);" });
+    const entry = join(from, "main.ts");
+    await buildFolder({ entry, out });
+    await expect(buildFolder({ entry, out: from })).rejects.toThrow("did not make");
+    expect(await readFile(entry, "utf8")).toBe("console.log(1);");
   });
 });

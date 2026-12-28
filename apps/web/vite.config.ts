@@ -31,7 +31,8 @@ export default defineConfig(({ mode }) => {
     preview: { port, strictPort: true },
     build: {
       outDir: "dist",
-      sourcemap: true,
+      // Beside the code and not named in it: a server that has them left out is asked for none.
+      sourcemap: "hidden",
       // The licences of what is bundled, as `.vite/license.md` beside it.
       license: true,
       rolldownOptions: { input: ["index.html", "public.html"] },
