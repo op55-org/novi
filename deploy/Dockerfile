@@ -20,7 +20,8 @@ COPY pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY vendor vendor
 RUN pnpm fetch
 COPY . .
-RUN pnpm install --offline --frozen-lockfile && pnpm build
+# Not --offline: pnpm asks the registry how old each version of the lockfile is.
+RUN pnpm install --prefer-offline --frozen-lockfile && pnpm build
 
 # The server and the workspace packages it imports, with production
 # dependencies only. Node runs their TypeScript as it is, which it does only
@@ -30,7 +31,7 @@ COPY pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY vendor vendor
 RUN pnpm fetch --prod
 COPY . .
-RUN pnpm install --offline --frozen-lockfile --prod --filter "@novi/server..."
+RUN pnpm install --prefer-offline --frozen-lockfile --prod --filter "@novi/server..."
 
 FROM ${NODE_IMAGE}
 ENV NODE_ENV=production \

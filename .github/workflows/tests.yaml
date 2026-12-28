@@ -138,3 +138,22 @@ jobs:
           name: walkthroughs
           path: tmp/walkthroughs
           retention-days: 7
+
+  # What people run: the image, built and started as docs/running.md says, until it is healthy.
+  image:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - run: docker build --progress plain -f deploy/Dockerfile -t novi .
+      - run: docker run -d --name novi --health-interval 1s -v novi-data:/data novi
+      - run: |
+          # Two minutes at most.
+          for _ in $(seq 120); do
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' novi)" = healthy ]; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - if: ${{ !cancelled() }}
+        run: docker logs novi

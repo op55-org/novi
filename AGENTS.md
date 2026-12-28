@@ -239,6 +239,7 @@ These hold on every screen; each was a real defect found in review.
   and SQL Server's on servers of theirs, the oldest version Novi takes and
   the newest of each. On those it runs the blocks whose name names the
   engine: a test that needs one of these servers is in such a block. It
+  builds the image too, and starts it until it is healthy. It
   does not run `pnpm several-servers`.
 - A walkthrough is for what only the served app in a real browser shows: the
   content security policy, layout and focus as a browser gives them, a real
