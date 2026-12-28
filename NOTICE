@@ -13,4 +13,6 @@ The web app as built includes works under their own licences:
 - Icon shapes from Lucide (https://lucide.dev), ISC License; see
   packages/viz/src/visualizations/ICONS-LICENSE.txt.
 
-Every other dependency keeps the licence in its own package.
+Every other dependency keeps the licence in its own package. The image lists
+those of the server's bundled code in THIRD-PARTY-LICENSES.txt, and the web
+app as built those of its own in .vite/license.md.

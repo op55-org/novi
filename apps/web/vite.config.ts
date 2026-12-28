@@ -32,6 +32,8 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: "dist",
       sourcemap: true,
+      // The licences of what is bundled, as `.vite/license.md` beside it.
+      license: true,
       rolldownOptions: { input: ["index.html", "public.html"] },
     },
     test: {

@@ -1,5 +1,3 @@
-import { createRequire } from "node:module";
-
 /**
  * What `tedious` reads wrong, read again from the same bytes:
  *
@@ -170,13 +168,14 @@ export function readingExactly(read: ReadValue, collation: ReadCollation): ReadV
 let done = false;
 
 /** Has `tedious`, once loaded, read those values right; once for the process. */
-export function readValuesExactly(): void {
+export async function readValuesExactly(): Promise<void> {
   if (done) return;
   done = true;
-  const load = createRequire(import.meta.url);
-  const parser = load("tedious/lib/value-parser.js") as { readValue: ReadValue };
-  const { Collation } = load("tedious/lib/collation.js") as {
-    Collation: { fromBuffer(bytes: Buffer): unknown };
-  };
-  parser.readValue = readingExactly(parser.readValue, (bytes) => Collation.fromBuffer(bytes));
+  const [parser, { Collation }] = await Promise.all([
+    import("tedious/lib/value-parser.js"),
+    import("tedious/lib/collation.js"),
+  ]);
+  // The object the client itself looks the reader up on, not this module's view of it.
+  const exports = (parser as unknown as { default: { readValue: ReadValue } }).default;
+  exports.readValue = readingExactly(exports.readValue, (bytes) => Collation.fromBuffer(bytes));
 }

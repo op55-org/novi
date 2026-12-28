@@ -37,5 +37,12 @@
     "@types/pg-cursor": "^2.7.2",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "novi": {
+    "leftOut": {
+      "@azure/core-auth": "tedious loads it to sign in with Microsoft Entra ID; Novi signs in with a user and a password",
+      "@azure/identity": "as @azure/core-auth",
+      "@azure/keyvault-keys": "tedious loads it to read columns encrypted with a key in Azure Key Vault; Novi does not turn that on"
+    }
   }
 }

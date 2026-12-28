@@ -130,8 +130,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           engines: true
-      # In the Chrome that comes with the runner.
-      - run: pnpm walkthroughs --lanes 2
+      # On what the image ships, in the Chrome that comes with the runner.
+      - run: pnpm walkthroughs --shipped --lanes 2
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

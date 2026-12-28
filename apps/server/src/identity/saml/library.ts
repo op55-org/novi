@@ -7,8 +7,6 @@ import { createRequire } from "node:module";
  * are Node's.
  */
 
-const load = createRequire(import.meta.url);
-
 /** A node as the parser makes it. */
 interface XmlNode {
   readonly nodeType: number;
@@ -33,7 +31,7 @@ export interface XmlElement extends XmlNode {
 
 type OnError = (message: string) => never;
 
-export const { DOMParser } = load("@xmldom/xmldom") as {
+export const { DOMParser } = createRequire(import.meta.url)("@xmldom/xmldom") as {
   DOMParser: new (options: {
     errorHandler: { warning: OnError; error: OnError; fatalError: OnError };
   }) => {
@@ -58,6 +56,6 @@ export interface Verifier {
   getSignedReferences(): string[];
 }
 
-export const { SignedXml } = load("xml-crypto") as {
+export const { SignedXml } = createRequire(import.meta.url)("xml-crypto") as {
   SignedXml: new (options: { publicCert?: string; getCertFromKeyInfo: () => null }) => Verifier;
 };

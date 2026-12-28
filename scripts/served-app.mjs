@@ -61,11 +61,20 @@ export function run(command, args, { cwd, env, log, listed = false }) {
 }
 
 /** Builds the web app, its log in `out`; throws, saying where the log is, when it fails. */
-export async function buildWebApp(out) {
+export const buildWebApp = (out) => built("build", out);
+
+/** The program of the folder the image ships, where `buildShipped` puts it. */
+export const SHIPPED = join(ROOT, "dist/server/main.js");
+
+/** Builds the folder the image ships (`build-server.mjs`) from the web app built before, as `buildWebApp` does. */
+export const buildShipped = (out) => built("build:server", out);
+
+/** Runs a building script of the workspace. */
+async function built(script, out) {
   mkdirSync(out, { recursive: true });
-  const log = join(out, "build.log");
-  const built = await run("pnpm", ["build"], { cwd: ROOT, env: {}, log });
-  if (built.code !== 0) {
+  const log = join(out, `${script.replace(":", "-")}.log`);
+  const { code } = await run("pnpm", [script], { cwd: ROOT, env: {}, log });
+  if (code !== 0) {
     console.log(tail(log, 30));
     throw new Error(`The build failed. Its log is ${log}.`);
   }

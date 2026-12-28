@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+const FONTS = new URL("../../fonts/", import.meta.url);
+
 /** These are the only fonts available to the rasterizer. */
 export const fontFiles = ["latin", "latin-ext"].map((part) =>
-  fileURLToPath(
-    new URL(`../../fonts/atkinson-hyperlegible-next-${part}-wght-normal.ttf`, import.meta.url),
-  ),
+  fileURLToPath(new URL(`atkinson-hyperlegible-next-${part}-wght-normal.ttf`, FONTS)),
 );
 
 // Both packaged faces have Unicode format 4 cmaps. In each segment a

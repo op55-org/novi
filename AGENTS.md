@@ -51,6 +51,7 @@ Run from the repository root.
 pnpm install             # install everything
 pnpm dev                 # server on :3000 and web on :5173, both reloading
 pnpm build               # build the web app into apps/web/dist
+pnpm build:server        # bundle the server into dist, the folder the image ships, after pnpm build
 pnpm start               # run the server, which serves the built web app
 pnpm typecheck           # type-check every package
 pnpm lint                # biome: lint and format check
@@ -82,7 +83,11 @@ Keep this list in step with `package.json`.
   `.ts` or `.tsx`. Types are imported with `import type`.
 - **Packages export their source** (`"exports": "./src/index.ts"`); there
   is no build step for packages. Node runs the server's TypeScript as it
-  is; the web app is built by Vite.
+  is; the web app is built by Vite, and the image ships the server bundled
+  ([docs/architecture.md](docs/architecture.md#the-image)). So a module of
+  the server's names what stands beside it with
+  `new URL("./name.ts", import.meta.url)`, the name written out, and nothing
+  else: the build follows it, and refuses what it cannot follow.
 - **Contracts are zod schemas in `core`.** Infer types from them. Anything
   that crosses a package or the network is parsed at the boundary, and
   stored documents carry a `version`; an unknown version is refused, not
@@ -224,7 +229,8 @@ These hold on every screen; each was a real defect found in review.
   `pnpm walkthroughs` builds it, starts servers on empty data
   directories, and runs every walkthrough in `apps/web/scripts/walkthroughs/`
   with `--strict` on those new installations, four of them at a time
-  (`--lanes <n>`): in the light theme, and in the dark one too where what
+  (`--lanes <n>`), from the source or, with `--shipped`, from the folder the
+  image ships, as GitHub does: in the light theme, and in the dark one too where what
   it checks differs there (`--themes light,dark` for everything in both,
   `--together` for both at once; `--only <names>` for some). A walkthrough passes on a new
   installation with only those it `needs` before it, whichever others

@@ -9,7 +9,9 @@
 //
 //   node scripts/walkthroughs.mjs [options]
 //
-//   --no-build        use apps/web/dist as it is
+//   --shipped         serve from the folder the image ships (pnpm build:server),
+//                     bundled, not from the source: GitHub walks this
+//   --no-build        use apps/web/dist as it is, and with --shipped dist too
 //   --themes <list>   light, dark: walks in each what is worth walking in it.
 //                     Without it, a walkthrough is walked in light, and in
 //                     dark too only where what it checks differs there. Each
@@ -47,7 +49,7 @@ import {
   stopAll,
   stopWhenEnding,
 } from "../apps/web/scripts/servers.mjs";
-import { buildWebApp, ROOT, run, tail, WEB } from "./served-app.mjs";
+import { buildShipped, buildWebApp, ROOT, run, SHIPPED, tail, WEB } from "./served-app.mjs";
 
 /** Where an engine or a kind of synced source lists the walkthroughs of its own, a file for each. */
 const SOURCES = join(WEB, "scripts/walkthroughs/sources");
@@ -349,6 +351,7 @@ const THEMES = ["light", "dark"];
 function parseArgs(argv) {
   const options = {
     build: true,
+    shipped: false,
     /** The themes asked for; null for what each walkthrough is worth. */
     themes: null,
     only: null,
@@ -360,6 +363,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--no-build") options.build = false;
+    else if (arg === "--shipped") options.shipped = true;
     else if (arg === "--keep") options.keep = true;
     else if (arg === "--together") options.together = true;
     else {
@@ -737,7 +741,9 @@ async function main() {
   if (options.build) {
     console.log("Building the web app.");
     await buildWebApp(options.out);
+    if (options.shipped) await buildShipped(options.out);
   }
+  if (options.shipped) process.env.NOVI_WALKTHROUGH_PROGRAM = SHIPPED;
   const outcomes = [];
   // Where no theme was asked for, the few walked in dark too are walked beside the rest.
   if (options.themes === null) options.together = true;

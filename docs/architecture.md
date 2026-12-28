@@ -54,6 +54,7 @@ exploration are outside its scope. One installation serves one organization.
 | Language | TypeScript everywhere, Node.js 22+ | Herceg is TypeScript-first and renders in Node, so query semantics and chart building are shared by client and server. |
 | Workspace | pnpm workspaces, Biome, Vitest | One lockfile; cheap worktrees. |
 | Server | Hono on `@hono/node-server` | Small, standard `Request`/`Response`, handlers testable without a socket. |
+| Running the server | Node runs the TypeScript as it is in development, the tests, `pnpm start`, and a build of one's own; the image ships it bundled by Rolldown, which Vite brings | No build step to work on it; a start and an engine's process that load a few files, not every module and its types. See [The image](#the-image). |
 | API contract | Route contracts (zod) in `@novi/core`, read by server and client | One definition validates requests, types handlers, and types the client. |
 | Application database | PostgreSQL through Drizzle ORM; PGlite (PostgreSQL in WebAssembly) in embedded mode | One SQL dialect and one set of migrations for both modes. |
 | Web app | React 19, Vite, TanStack Router and Query, Radix primitives | Herceg's React adapter; typed routes; cached server state; accessible controls. |
@@ -9735,6 +9736,38 @@ startup.
   is never written. Nor does it need every server to see a write at once:
   a server learns a copy's name, which is new each time, from the
   application database, after the file was closed and renamed.
+
+### The image
+
+`pnpm build:server` (`scripts/build-server.mjs`) makes the folder the image
+ships, `dist/`, from the source and the web app `pnpm build` left. It runs
+with Node alone, on the kind of machine it was built on, from a file system
+that may be read-only.
+
+| In the folder | Holds |
+| --- | --- |
+| `server/` | The bundled code: `main.js`, an entry for each module a process or a thread runs, and what they share. Not minified and with the names of functions and classes kept, so a stack trace can be read: each file says above a module's code where it is in the source. |
+| `files/` | The files the code reads, each at its path in the repository: migrations, fonts, common passwords, the web app. |
+| `node_modules/` | The packages that cannot be bundled, found by the native code or WebAssembly they hold, with what those need. |
+| `THIRD-PARTY-LICENSES.txt` | The licences and notices of what is bundled. The web app's are in its own folder, as `.vite/license.md`. |
+
+- **What stands beside a file is named one way**, `new URL("./engine.ts",
+  import.meta.url)`, and the build finds it there: a module becomes an entry
+  of its own, a file or a folder is copied. A package an `import` cannot load
+  is named with `createRequire(import.meta.url)("a-package")`. No list is
+  kept, so a new engine's process needs no change to the build.
+- **What the build cannot follow stops it**: any other use of `import.meta`
+  or `createRequire` in Novi's code, a file or a package that is not there,
+  and a package that looks for files of its own once bundled.
+- **Left out**: source maps, types, the snapshots `drizzle-kit` compares, and
+  the packages a `package.json` names under `novi.leftOut`, each with why: a
+  dependency loads them and Novi never uses them. Using one is an error that
+  names it.
+- **No source map of the server is shipped**: it would be twice the size of
+  the code.
+- **Node's compile cache is not used**: it is kept in a folder named after the
+  user and the flags Node runs with, so one filled as the image is built
+  serves no other.
 
 [Running Novi](running.md) has the steps: the image, the compose file, a
 proxy in front, new versions, backups, and AWS.

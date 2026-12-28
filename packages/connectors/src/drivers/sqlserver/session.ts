@@ -59,8 +59,8 @@ let loading: Promise<Tedious> | undefined;
  * sign-in library, which a server that reads no SQL Server need not hold.
  */
 function tedious(): Promise<Tedious> {
-  loading ??= import("tedious").then((loaded) => {
-    readValuesExactly();
+  loading ??= import("tedious").then(async (loaded) => {
+    await readValuesExactly();
     return (loaded as Tedious & { default?: Tedious }).default ?? loaded;
   });
   return loading;

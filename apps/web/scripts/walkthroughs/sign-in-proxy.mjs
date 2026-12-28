@@ -29,7 +29,14 @@ import { mkdirSync, rmSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { freePort, SERVER, setUp, startServer, stopWhenEnding } from "../servers.mjs";
+import {
+  freePort,
+  SERVER,
+  serverProgram,
+  setUp,
+  startServer,
+  stopWhenEnding,
+} from "../servers.mjs";
 
 stopWhenEnding();
 
@@ -268,7 +275,7 @@ async function unlisted() {
 /** 2. Every address listed: Novi does not start, and says plainly what that would mean. */
 function everyAddress() {
   for (const listed of ["0.0.0.0/0", "::/0"]) {
-    const started = spawnSync(process.execPath, ["src/main.ts"], {
+    const started = spawnSync(process.execPath, [serverProgram()], {
       cwd: SERVER,
       encoding: "utf8",
       timeout: 60_000,

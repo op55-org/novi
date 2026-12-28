@@ -13,6 +13,14 @@ import { fileURLToPath } from "node:url";
 
 export const SERVER = resolve(fileURLToPath(import.meta.url), "../../../server");
 
+/**
+ * The program that is the server, from `SERVER`: its source, or what the
+ * environment names, for a run on what the image ships (`--shipped` of
+ * scripts/walkthroughs.mjs). Read at each start: the runner sets it for
+ * itself and for the walkthroughs it runs.
+ */
+export const serverProgram = () => process.env.NOVI_WALKTHROUGH_PROGRAM || "src/main.ts";
+
 /** The administrator `setUp` creates. */
 export const ADMIN = { email: "ada@example.com", password: "walkthrough-admin", name: "Ada Admin" };
 
@@ -89,7 +97,7 @@ export async function startNovi({
   log,
   port,
   env = {},
-  program = "src/main.ts",
+  program = serverProgram(),
   nodeArgs = [],
   ipc = false,
 }) {

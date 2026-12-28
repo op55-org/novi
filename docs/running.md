@@ -4575,7 +4575,7 @@ whoever they are; their password is set when they open the link.
 
 ```sh
 # PostgreSQL mode: beside the running server
-docker compose -f deploy/compose.yaml exec novi node apps/server/src/main.ts recovery-link you@example.com
+docker compose -f deploy/compose.yaml exec novi node server/main.js recovery-link you@example.com
 
 # Embedded mode: only one process may use the data directory, so stop Novi first
 docker stop -t 30 novi
