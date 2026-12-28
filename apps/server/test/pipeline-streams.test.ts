@@ -252,30 +252,6 @@ describe("a client that does not read", () => {
     await reader.cancel().catch(() => undefined);
   });
 
-  it("is written a large result in pieces, each a line of its own", async () => {
-    const events = await rawRunEvents(world.clients.viewer, runRoutes.question, {
-      params: { id: world.ids.questions.plainOrders },
-      body: {},
-    });
-    const pieces = events.filter((event) => event.type === "result-values");
-    expect(pieces.length).toBeGreaterThan(4);
-    for (const piece of pieces) {
-      expect(JSON.stringify(piece).length).toBeLessThan(2 * PIECE_BYTES);
-    }
-    const last = events.at(-1);
-    expect(last?.type === "result" ? last.result.data : null).toEqual([]);
-    const assembler = new ResultAssembler();
-    let assembled = null;
-    for (const event of events) assembled = assembler.add(event) ?? assembled;
-    const whole = await runResult(world.clients.viewer, runRoutes.question, {
-      params: { id: world.ids.questions.plainOrders },
-      body: {},
-    });
-    expect(assembled === null ? null : resultRows(assembled)).toEqual(resultRows(whole));
-    expect(whole.rowCount).toBe(2000);
-    expect(QUEUE_BYTES).toBeGreaterThan(PIECE_BYTES);
-  });
-
   it("makes a large value's line as it writes it, from the value itself, as JSON writes it", () => {
     // Characters JSON escapes, ones of three bytes, and a pair of code units at the end.
     const large = `${'é"\n\u0001'.repeat(400_000)}😀`;
@@ -720,7 +696,7 @@ describe("the bound on results the server holds", () => {
   });
 });
 
-describe("a fresh run", () => {
+describe("a run under the usual limits", () => {
   let world: SampleWorld;
   beforeAll(async () => {
     world = await sampleWorld();
@@ -731,7 +707,31 @@ describe("a fresh run", () => {
   });
   afterAll(() => world?.stop());
 
-  it("skips the cache, replaces its entry, and is authorized as any run", async () => {
+  it("writes a large result in pieces, each a line of its own", async () => {
+    const events = await rawRunEvents(world.clients.viewer, runRoutes.question, {
+      params: { id: world.ids.questions.plainOrders },
+      body: {},
+    });
+    const pieces = events.filter((event) => event.type === "result-values");
+    expect(pieces.length).toBeGreaterThan(4);
+    for (const piece of pieces) {
+      expect(JSON.stringify(piece).length).toBeLessThan(2 * PIECE_BYTES);
+    }
+    const last = events.at(-1);
+    expect(last?.type === "result" ? last.result.data : null).toEqual([]);
+    const assembler = new ResultAssembler();
+    let assembled = null;
+    for (const event of events) assembled = assembler.add(event) ?? assembled;
+    const whole = await runResult(world.clients.viewer, runRoutes.question, {
+      params: { id: world.ids.questions.plainOrders },
+      body: {},
+    });
+    expect(assembled === null ? null : resultRows(assembled)).toEqual(resultRows(whole));
+    expect(whole.rowCount).toBe(2000);
+    expect(QUEUE_BYTES).toBeGreaterThan(PIECE_BYTES);
+  });
+
+  it("asked for fresh skips the cache, replaces its entry, and is authorized as any run", async () => {
     const run = (fresh?: boolean) =>
       runResult(world.clients.viewer, runRoutes.question, {
         params: { id: world.ids.questions.byStatus },
