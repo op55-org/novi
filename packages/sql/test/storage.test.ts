@@ -1,5 +1,5 @@
 import type { Expr, RelationInfo, StructuredQuery } from "@novi/core";
-import { call, col, lit, metadataFrom, parseIsoText } from "@novi/core";
+import { call, col, keyClassification, lit, metadataFrom, parseIsoText } from "@novi/core";
 import { resolve, resolveRelativeTimes } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { compile, type Dialect, ident, raw, render, sql, storedPresence } from "../src/index.ts";
@@ -116,6 +116,20 @@ forEachDialect((descriptor) => {
         const checks = [present, visible].flatMap((check) =>
           check ? [render(check, shape).text] : [],
         );
+        // A count whose type promises no whole number is compared as it is read too, beside its range.
+        const counted = keyClassification(
+          { baseType: "integer", databaseType: descriptor.types[spec.kind] },
+          dialect.keyTypes,
+        );
+        if (spec.storage.startsWith("epoch") && typeof counted?.keepsKeyOnTransfer === "string") {
+          const reading = { type: "datetime", sourceZone: NY } as const;
+          const read = shape.time.read(
+            sql`${raw("t0")}.${ident(spec.name)}`,
+            spec.storage,
+            reading,
+          );
+          checks.push(render(read.sql, shape).text);
+        }
         for (const [label, filter] of filters(spec.name)) {
           const written = whereOf({ ...descriptor, dialect: shape }, label, filter);
           const where = checks.reduce(

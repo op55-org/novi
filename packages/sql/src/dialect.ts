@@ -763,6 +763,16 @@ export interface Dialect extends RenderTarget {
    */
   orderByOutputs: "alias" | "expression";
   /**
+   * A sort key (`orderKey`) that is a grouping of the select it sorts, by
+   * its expression `value` and the output's own `name`, for an engine that
+   * does not see the expression a statement groups by when it is written
+   * again in `ORDER BY` inside a larger one or with a bound value in it
+   * (MySQL). `name` may only stand alone. Null, or left out, where
+   * `orderKey` serves: an engine that refuses it there fails every sorted
+   * summary of the shared tests.
+   */
+  groupingKey?: ((value: Sql, name: Sql, direction: "asc" | "desc") => Sql) | null;
+  /**
    * Where `ORDER BY` reads a sort key that is not a column of the select
    * (a column of the input, a time sorted by its instant): in the same
    * select, or (`subquery`) as an extra column of a select of its own,

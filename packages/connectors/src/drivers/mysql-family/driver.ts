@@ -96,6 +96,11 @@ export interface MysqlFamilyServer {
   minimum: { version: readonly [number, number, number]; because: string } | null;
   /** The session setting that limits a statement's time, and its value for `ms` milliseconds. */
   timeLimit(ms: number): [name: string, value: number];
+  /**
+   * Whether the catalog keeps the one digit of an unsigned `TINYINT(1)`, and so
+   * names its column true or false: MySQL calls it `tinyint unsigned`.
+   */
+  unsignedFlags: boolean;
   /** The error numbers of a statement its time limit stopped. */
   timeoutErrors: readonly number[];
   /** The command an administrator runs to load the named time zones. */
@@ -449,9 +454,20 @@ class MysqlFamilyConnection implements Connection {
     const secrets = [this.#settings.password];
     const network = networkMessage(error, this.#where);
     if (network !== undefined) return unavailable(network);
+    const code = errorField(error, "code");
+    // Before the messages every driver shares, one of which says to turn encryption off:
+    // the first of these is the answer to that.
+    const encryption =
+      code === "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED"
+        ? KEY_IN_THE_CLEAR
+        : code === "HANDSHAKE_NO_SSL_SUPPORT"
+          ? NO_ENCRYPTION
+          : undefined;
+    if (encryption !== undefined) {
+      return new NoviError("datasource-unavailable", encryption, { details: { field: "tls" } });
+    }
     const tls = tlsMessage(error) ?? handshakeMessage(error);
     if (tls !== undefined) return unavailable(tls);
-    const code = errorField(error, "code");
     const errno = errorField(error, "errno");
     const message = String(errorField(error, "sqlMessage") ?? messageOf(error));
     if (typeof errno === "number" && this.#server.timeoutErrors.includes(errno)) {
@@ -499,10 +515,6 @@ class MysqlFamilyConnection implements Connection {
       case "ER_TOO_MANY_USER_CONNECTIONS":
         return unavailable(
           "The database server has too many connections open. Try again later, or lower the connections other programs use.",
-        );
-      case "HANDSHAKE_NO_SSL_SUPPORT":
-        return unavailable(
-          "The server does not accept encrypted connections. Turn encryption off for this data source, or enable TLS on the server.",
         );
       case "PROTOCOL_CONNECTION_LOST":
       case "PROTOCOL_SEQUENCE_TIMEOUT":
@@ -731,6 +743,7 @@ class MysqlFamilyConnection implements Connection {
       gate.unwatch();
       await finish(connection);
     };
+    const fieldType = (field: MysqlField) => mysqlFieldType(field, this.#server.unsignedFlags);
     try {
       const limit = control.engineLimit();
       deadline = Date.now() + limit;
@@ -756,7 +769,7 @@ class MysqlFamilyConnection implements Connection {
       // in the same read, so what converting a row needs is set as they do.
       const fieldsReady = new Promise<MysqlField[]>((resolve, reject) => {
         command.on("fields", (received: MysqlField[]) => {
-          readings = (received ?? []).map((field) => mysqlFieldType(field).reading);
+          readings = (received ?? []).map((field) => fieldType(field).reading);
           resolve(received ?? []);
         });
         command.on("end", () => resolve([]));
@@ -774,7 +787,7 @@ class MysqlFamilyConnection implements Connection {
       throw control.settle(this.#translate(error));
     }
     const columns: RunColumn[] = fields.map((field, index) => {
-      const type = mysqlFieldType(field);
+      const type = fieldType(field);
       const name = (field as { name?: unknown }).name;
       return {
         name: typeof name === "string" ? name : `column ${index + 1}`,
@@ -817,6 +830,24 @@ class MysqlFamilyConnection implements Connection {
     if (killers !== null) await new Promise<void>((resolve) => killers.end(() => resolve()));
   }
 }
+
+/**
+ * Shown where a server asks for the password of an account that signs in with
+ * `caching_sha2_password` (MySQL's own choice for every account since 8.0) or
+ * `sha256_password` over a connection without TLS. The client could ask the
+ * server for a key to encrypt the password with, but anyone on the way could
+ * answer with their own and read it, so it never does.
+ */
+const KEY_IN_THE_CLEAR =
+  "This account's password can only be sent over an encrypted connection. Choose “Encrypted, certificate not checked”, which works with the certificate a MySQL server makes for itself, or “Encrypted and verified”. If the server offers no encryption, an administrator must turn TLS on there first.";
+
+/**
+ * Shown where encryption is chosen and the server offers none. Turning it
+ * off is the way on only for an account whose password needs none, which
+ * nothing says before it is tried.
+ */
+const NO_ENCRYPTION =
+  "The server does not accept encrypted connections. An administrator must turn TLS on at the server. “Off (trusted networks only)” connects only an account whose password may be sent without encryption, and data then crosses the network in the clear.";
 
 /**
  * The message for a failed TLS handshake: `mysql2` puts its own code on

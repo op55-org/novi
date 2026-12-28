@@ -33,7 +33,7 @@ const T = {
 } as const;
 
 /** The protocol's column flags (`FieldPacket.flags`) that Novi reads. */
-const FLAG = { UNSIGNED: 0x20, ENUM: 0x100, SET: 0x800 } as const;
+const FLAG = { UNSIGNED: 0x20, ZEROFILL: 0x40, ENUM: 0x100, SET: 0x800 } as const;
 
 /** The character set number the server gives binary strings and blobs. */
 const BINARY_CHARSET = 63;
@@ -95,15 +95,21 @@ function decimalType(column: MysqlField, unsigned: boolean): string {
  * question's columns) knows what a table's column would have told it. A
  * text column's character set is not part of the name: the protocol gives
  * the result's, not the column's.
+ *
+ * A `TINYINT` of one digit is true or false where the product's catalog names
+ * its column so too: an unsigned one only with `unsignedFlags`
+ * (`MysqlFamilyServer`), or a question over the table and one written by hand
+ * would read its 255 as different things.
  */
-export function mysqlFieldType(column: MysqlField): FieldType {
+export function mysqlFieldType(column: MysqlField, unsignedFlags = true): FieldType {
   const flags = typeof column.flags === "number" ? column.flags : 0;
   const unsigned = (flags & FLAG.UNSIGNED) !== 0 ? " unsigned" : "";
   const binary = column.characterSet === BINARY_CHARSET;
   switch (column.columnType) {
     case T.TINY:
       // BOOLEAN is TINYINT(1).
-      return column.columnLength === 1
+      return column.columnLength === 1 &&
+        (unsignedFlags || unsigned === "" || (flags & FLAG.ZEROFILL) !== 0)
         ? field("boolean", "tinyint(1)")
         : field("integer", `tinyint${unsigned}`);
     case T.SHORT:

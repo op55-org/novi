@@ -399,10 +399,27 @@ forEachEngine(({ engines, it }) => {
     );
   }
 
-  /** Whether `got` is allowed for `group` by `want`. */
-  function allowed(group: Group, want: Want, got: number | null): boolean {
+  /**
+   * Whether `got` is allowed for `group` by `want`. A variance (`spread`)
+   * is found without the total of the values or of their squares, so it is
+   * missing for finite values only where it is itself past the range, or
+   * where the engine computes the squares (`squares`).
+   */
+  function allowed(
+    group: Group,
+    want: Want,
+    got: number | null,
+    spread: boolean,
+    squares: boolean,
+  ): boolean {
     const empty = want.value !== undefined && Number.isNaN(want.value);
-    if (got === null) return empty || want.value === undefined || atTheEdge(group);
+    const stored = group.values.filter((value) => value !== null);
+    const finite = finiteOf(group.values);
+    const edge = spread
+      ? finite.length < stored.length ||
+        (squares && finite.some((value) => Math.abs(value) > 2 ** 440))
+      : atTheEdge(group);
+    if (got === null) return empty || want.value === undefined || edge;
     if (!Number.isFinite(got) || empty || want.value === undefined) return false;
     if (want.atMost !== undefined) return got >= want.value && got <= want.atMost;
     return Math.abs(got - want.value) <= want.within;
@@ -492,6 +509,8 @@ forEachEngine(({ engines, it }) => {
           const answer = ANSWERS[each.fn.name];
           if (answer === undefined) continue;
           const found = await answersApart(engine, each.expr, form, heldBy(engine));
+          const spread = ["variance", "stddev"].includes(each.fn.name);
+          const squares = engine.descriptor.differences.varianceSquares !== undefined;
           for (const group of heldBy(engine)) {
             const got = found.get(group.g) ?? { answer: null };
             const values = group.values.map((value) =>
@@ -506,11 +525,16 @@ forEachEngine(({ engines, it }) => {
             };
             if ("failed" in got) {
               // A running total past the range fails the question where the engine holds no infinity.
+              const total = ["sum", "avg", "sum-if"].includes(each.fn.name) && atTheEdge(group);
+              // A variance does where it is itself past the range, and its root with it.
+              const variance =
+                engine.descriptor.differences.varianceFails !== undefined &&
+                spread &&
+                want.value === undefined;
               const fails =
                 engine.dialect.overflow !== "infinity" &&
                 got.failed === NUMBER_OVERFLOW &&
-                ["sum", "avg", "sum-if"].includes(each.fn.name) &&
-                atTheEdge(group);
+                (total || variance);
               if (!fails) differ.push({ ...context, failed: got.failed });
               continue;
             }
@@ -520,7 +544,7 @@ forEachEngine(({ engines, it }) => {
               value === 0 &&
               engine.descriptor.differences.normalDoubles !== undefined &&
               Math.abs(want.value ?? 1) < 2 ** -1022;
-            if (!zero && !allowed(group, want, value))
+            if (!zero && !allowed(group, want, value, spread, squares))
               differ.push({ ...context, got: value, want });
           }
         }

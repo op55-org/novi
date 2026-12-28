@@ -20,6 +20,7 @@ import type {
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
 import {
+  countWithin,
   dateTrunc,
   doubleQuotient,
   engineError,
@@ -93,6 +94,9 @@ const NEGATIVE_INFINITY = raw("CAST('-inf' AS FLOAT)");
 const WHOLE = "NUMBER(38, 0)";
 const whole = (value: Sql): Sql => sql`CAST(${value} AS ${raw(WHOLE)})`;
 const double = (value: Sql): Sql => sql`CAST(${value} AS FLOAT)`;
+
+/** The milliseconds since 1970 of years 1 to 9999, those a timestamp's text shows with four digits. */
+const COUNTS = [-62_135_596_800_000, 253_402_300_800_000] as const;
 
 /** How times are written as text and read from it, so no parameter of the session decides. */
 const DAY = raw("'YYYY-MM-DD'");
@@ -500,9 +504,15 @@ export const snowflake: Dialect = {
           };
         }
         case "epoch-seconds":
-          return { sql: fromMicroseconds(sql`ROUND(${column} * 1000000)`), time: "instant" };
+          return {
+            sql: fromMicroseconds(sql`ROUND(${countWithin(column, 1, COUNTS)} * 1000000)`),
+            time: "instant",
+          };
         case "epoch-ms":
-          return { sql: fromMicroseconds(sql`ROUND(${column} * 1000)`), time: "instant" };
+          return {
+            sql: fromMicroseconds(sql`ROUND(${countWithin(column, 1000, COUNTS)} * 1000)`),
+            time: "instant",
+          };
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),

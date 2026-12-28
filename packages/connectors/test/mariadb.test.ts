@@ -87,11 +87,11 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
         `CREATE TABLE oddities (id INT PRIMARY KEY, bit1 BIT(1), bit12 BIT(12), tiny TINYINT(1),
            doc JSON, place POINT, mood ENUM('z', 'a', 'm'), moods SET('z', 'a', 'm'),
            twice INT AS (id * 2) VIRTUAL, kept INT AS (id * 3) STORED,
-           big BIGINT UNSIGNED, small TINYINT UNSIGNED)`,
-        `INSERT INTO oddities (id, bit1, bit12, tiny, doc, place, mood, moods, big, small) VALUES
-           (1, b'1', b'111111111111', 2, '{"b": [1, 2]}', ST_GeomFromText('POINT(1 2)'), 'a', 'z,a', 18446744073709551615, 255),
-           (2, b'0', b'000000000101', -1, NULL, NULL, 'z', '', 0, 0),
-           (3, NULL, NULL, 1, NULL, NULL, NULL, NULL, NULL, NULL)`,
+           big BIGINT UNSIGNED, small TINYINT UNSIGNED, narrow TINYINT(1) UNSIGNED)`,
+        `INSERT INTO oddities (id, bit1, bit12, tiny, doc, place, mood, moods, big, small, narrow) VALUES
+           (1, b'1', b'111111111111', 2, '{"b": [1, 2]}', ST_GeomFromText('POINT(1 2)'), 'a', 'z,a', 18446744073709551615, 255, 255),
+           (2, b'0', b'000000000101', -1, NULL, NULL, 'z', '', 0, 0, 0),
+           (3, NULL, NULL, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL)`,
         `CREATE TABLE parted (id INT NOT NULL, at DATE NOT NULL, PRIMARY KEY (id, at))
            PARTITION BY RANGE (YEAR(at)) (PARTITION p2023 VALUES LESS THAN (2024),
            PARTITION later VALUES LESS THAN MAXVALUE)`,
@@ -194,7 +194,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
     it("reads bits, flags, JSON, geometry, sets, generated and unsigned columns", async () => {
       const { column } = await rowsOf(
         connection,
-        "SELECT bit1, bit12, tiny, doc, place, mood, moods, twice, kept, big, small FROM oddities ORDER BY id",
+        "SELECT bit1, bit12, tiny, doc, place, mood, moods, twice, kept, big, small, narrow FROM oddities ORDER BY id",
       );
       expect(column("bit1")).toMatchObject({ baseType: "boolean", values: [true, false, null] });
       expect(column("bit12")).toMatchObject({ baseType: "integer", values: [4095, 5, null] });
@@ -209,6 +209,12 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       expect(column("kept").values).toEqual([3, 6, 9]);
       expect(column("big").values).toEqual(["18446744073709551615", "0", null]);
       expect(column("small").values).toEqual([255, 0, null]);
+      // MySQL's catalog calls it a tinyint unsigned, as it does `small`; MariaDB's keeps its one digit.
+      expect(column("narrow")).toMatchObject(
+        target.name === "MySQL"
+          ? { baseType: "integer", values: [255, 0, null] }
+          : { baseType: "boolean", values: [true, false, null] },
+      );
     });
 
     it("lists odd columns with their types, and text with its character set", async () => {
@@ -224,6 +230,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       const odd = columns("oddities");
       expect(odd.bit1?.[0]).toBe("boolean");
       expect(odd.bit12?.[0]).toBe("integer");
+      expect(odd.narrow?.[0]).toBe(target.name === "MySQL" ? "integer" : "boolean");
       expect(odd.place?.[0]).toBe("binary");
       expect(odd.mood).toEqual([
         "string",
@@ -605,6 +612,29 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
         await admin.end();
       }
     });
+
+    it.runIf(target.tls === "require")(
+      "says to choose an encryption where a password would need a key asked for in the clear",
+      async () => {
+        // An account of its own: one that has signed in is let in without the key until the server forgets.
+        const own = await fixture(target, "clear");
+        try {
+          const source = await target
+            .driver()
+            .connect(settings(target, own.database, own.user, { tls: "disable" }), context());
+          await expect(source.test()).rejects.toMatchObject({
+            code: "datasource-unavailable",
+            message: expect.stringMatching(
+              /encrypted connection.*“Encrypted, certificate not checked”.*administrator must turn TLS on/,
+            ),
+            details: { field: "tls" },
+          });
+          await source.close();
+        } finally {
+          await own.drop();
+        }
+      },
+    );
 
     it.runIf(target.ca !== null)(
       "encrypts, and verifies the server against an authority",

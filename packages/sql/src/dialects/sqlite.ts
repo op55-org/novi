@@ -14,6 +14,7 @@ import type {
 import { ident, join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   asciiName,
+  countWithin,
   describeSelect,
   divisionOperands,
   doubleHolds,
@@ -87,6 +88,9 @@ function isoKey(value: unknown, sourceZone: string) {
     spelling: `${separator}${fraction.length}:${zone ?? `local:${sourceZone}`}`,
   };
 }
+
+/** The milliseconds since 1970 a result shows, from the first to before the second. */
+const COUNTS = [-RESULT_READERS.EPOCH_LIMIT, RESULT_READERS.EPOCH_LIMIT + 1] as const;
 
 const integer = (value: Sql): Sql => sql`CAST(${value} AS INTEGER)`;
 
@@ -354,10 +358,13 @@ export const sqlite: Dialect = {
         case "epoch-ms": {
           // Multiplication reads arbitrary text as zero. Passing text
           // through unchanged lets the collector read it as an ISO date.
-          const epoch =
-            storage === "epoch-ms" ? column : sql`${column} * ${param(1000, "integer")}`;
+          // A count past the result's calendar is missing here, not only where it is shown, so
+          // it sorts with the missing; a fraction is cut to the millisecond shown, before 1970
+          // too, so a comparison finds it there.
+          const held = countWithin(column, storage === "epoch-ms" ? 1000 : 1, COUNTS);
+          const epoch = storage === "epoch-ms" ? held : sql`${held} * ${param(1000, "integer")}`;
           return {
-            sql: sql`CASE WHEN TYPEOF(${column}) IN (${param("integer", "text")}, ${param("real", "text")}) THEN ${epoch} END`,
+            sql: sql`CASE WHEN TYPEOF(${column}) IN (${param("integer", "text")}, ${param("real", "text")}) THEN FLOOR(${epoch}) END`,
             time: "instant",
           };
         }
@@ -579,8 +586,7 @@ export const sqlite: Dialect = {
         sourceZone,
       });
       if (storage === "epoch-ms" || storage === "epoch-seconds") {
-        const limit = param(RESULT_READERS.EPOCH_LIMIT, "number");
-        return sql`(${read.sql} BETWEEN -${limit} AND ${limit})`;
+        return sql`(${read.sql} IS NOT NULL)`;
       }
       return sql`${read.sql} IS NOT NULL`;
     }

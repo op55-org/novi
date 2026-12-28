@@ -165,19 +165,8 @@ forEachEngine(({ engines, descriptor, it }) => {
     const [day, clock, instant] =
       typeof keys.blankCalendar === "string" ? [null, null, null] : keys.blankCalendar;
     const [s, ms] = typeof keys.blankEpoch === "string" ? [null, null] : keys.blankEpoch;
-    const extra: Reading[] = [];
-    if (keys.visibleLargeEpoch) {
-      // The two visible readings may be identical. Match only the
-      // original count, even at an end of the engine's clock.
-      const [seconds, millis] = keys.visibleLargeEpoch;
-      extra.push(
-        ["large_s", "integer", t.bigint, "epoch-seconds", null, seconds, seconds + 1],
-        ["large_ms", "integer", t.bigint, "epoch-ms", null, millis, millis + 1],
-      );
-    }
     for (const engine of engines)
       await check(engine, [
-        ...extra,
         [
           "iso_code",
           "string",

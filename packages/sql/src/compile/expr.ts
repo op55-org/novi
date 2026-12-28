@@ -60,8 +60,10 @@ export function storedPresence(
   if (storage === "iso-text") return sql`${read.sql} IS NOT NULL`;
   // An engine can have either a narrower clock than the result
   // reader or a wider one. Require a date on both calendars.
-  const limit = param(RESULT_READERS.EPOCH_LIMIT / (storage === "epoch-ms" ? 1 : 1000), "number");
-  return sql`(${value} BETWEEN -${limit} AND ${limit} AND ${read.sql} IS NOT NULL)`;
+  const limit = RESULT_READERS.EPOCH_LIMIT / (storage === "epoch-ms" ? 1 : 1000);
+  // The lower is bound as itself, not as the upper with a minus before it: MySQL gives a
+  // parameter its column's type, and an unsigned one fails when negated.
+  return sql`(${value} BETWEEN ${param(-limit, "number")} AND ${param(limit, "number")} AND ${read.sql} IS NOT NULL)`;
 }
 
 /** Shared by everything compiled into one statement. */

@@ -5,7 +5,7 @@ import {
 } from "@duckdb/node-api";
 import { duckdb, type SqlParam } from "../../src/index.ts";
 import { compared, explain, type PlanShape, texts } from "../plans.ts";
-import { infinities, LOUD_UUID, MOODS, quote, UUIDS } from "./common.ts";
+import { infinities, LOUD_UUID, MOODS, quote, RESULT_CALENDAR, UUIDS } from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -219,6 +219,7 @@ export const DUCKDB: EngineDescriptor = {
   ],
   flagTypes: { lacking: "DuckDB keeps true and false in BOOLEAN, which holds nothing else" },
   fineInstant: { type: "TIMESTAMPTZ", storage: "instant", value: (iso) => iso },
+  countedTimes: RESULT_CALENDAR,
   fineLocal: { type: "TIMESTAMP", storage: "local", value: (iso) => iso },
   times: {
     instant: (s) => `TIMESTAMPTZ '1970-01-01 00:00:00+00' + to_seconds(${s})`,

@@ -51,8 +51,6 @@ export interface EngineDescriptor {
     }[];
     /** The physical time type where the general text fixture is not a key. */
     clockType?: string;
-    /** Whole counts beyond the result clock that the engine still displays as a time. */
-    visibleLargeEpoch?: [number, number];
     /** The spelling the connector's catalog query reports, by column name. */
     catalog(engine: Engine, table: string): Promise<unknown[][]>;
     /** Extra catalog and result spellings with their independent fixture group. */
@@ -132,6 +130,12 @@ export interface EngineDescriptor {
   fineInstant: FineTime | Lacking;
   /** The same for wall-clock readings. */
   fineLocal: FineTime | Lacking;
+  /**
+   * The first and last millisecond since 1970 the engine reads a stored
+   * number of seconds or milliseconds as, within a result's calendar; a
+   * number past either is missing.
+   */
+  countedTimes: readonly [number, number];
   /**
    * SQL that makes an index named `name` by which the engine reads a range
    * of `column` of `table` (a name as `nativeTable` writes it), made before
@@ -485,6 +489,16 @@ export interface Differences {
    * itself, stored or not.
    */
   normalDoubles?: string | undefined;
+  /**
+   * Why a variance or a standard deviation of doubles past the range fails
+   * the question, as a running total does, where it is not missing.
+   */
+  varianceFails?: string | undefined;
+  /**
+   * Why a variance and a standard deviation are missing where a value is
+   * past 2^440, though the variance itself is within a double's range.
+   */
+  varianceSquares?: string | undefined;
   /**
    * How the engine steps between two stored values for a median or a
    * percentile, where not as `a + f · (b - a)` at a position between them:

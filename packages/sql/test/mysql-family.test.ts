@@ -374,7 +374,9 @@ describe("MySQL's text", () => {
     ).toContain(`(t0.\`v\` = ? AND ${text} = ?)`);
     expect(
       where(mysql, "varchar(20) character set latin1 collate latin1_swedish_ci", "="),
-    ).toContain(`(t0.\`v\` = (CONVERT(? USING latin1) COLLATE latin1_swedish_ci) AND ${text} = ?)`);
+    ).toContain(
+      `(t0.\`v\` = (CONVERT(CONVERT(? USING utf8mb4) USING latin1) COLLATE latin1_swedish_ci) AND ${text} = ?)`,
+    );
     expect(where(mysql, "int", "<")).not.toContain("CONVERT");
   });
 });
@@ -587,8 +589,7 @@ forEachDialect(
       it("writes a summary", () => {
         const compiled = compile(resolve(summary("mysql", "shop"), metadata), mysql, WRITTEN);
         // A named zone converts only within the server's range; outside it, missing.
-        const convertible = (value: string) =>
-          `(FROM_UNIXTIME(NULLIF(UNIX_TIMESTAMP(FROM_UNIXTIME(NULLIF(UNIX_TIMESTAMP(${value}), 0)) + INTERVAL '3:14:08' HOUR_SECOND), 0)) - INTERVAL '3:14:08' HOUR_SECOND)`;
+        const convertible = (value: string) => `FROM_UNIXTIME(NULLIF(UNIX_TIMESTAMP(${value}), 0))`;
         // A date that names no day is missing, read and filtered alike.
         const month = `CAST(DATE_FORMAT(CONVERT_TZ(${convertible(dated("t0.`created_at`"))}, '+00:00', ?), '%Y-%m-01') AS DATETIME(6))`;
         // Text by code point, whatever the column's collation.
@@ -601,9 +602,9 @@ forEachDialect(
             // The stored column first, so its index serves the filter, then the text exactly.
             `WHERE (t0.\`status\` = ? AND (CONVERT(t0.\`status\` USING utf8mb4) COLLATE utf8mb4_0900_bin) = ?) AND (((t0.\`created_at\` >= CAST(? AS DATETIME(6))) AND ${namesADay("t0.`created_at`")}))`,
             "GROUP BY 1, 2",
-            // Outputs by their expressions: inside one, an alias names an input's column first.
-            // Missing values sort last descending already.
-            `ORDER BY SUM(t0.\`total\`) DESC, (${month} IS NULL), ${month} ASC, (${category} IS NULL), ${category} ASC`,
+            // Missing values sort last descending already. A grouping's expression is not known
+            // again inside another, nor with a zone bound in it: by its name, and any value of it.
+            `ORDER BY SUM(t0.\`total\`) DESC, (ANY_VALUE(${month}) IS NULL), c0 ASC, (ANY_VALUE(${category}) IS NULL), c1 ASC`,
             "LIMIT 10",
           ].join("\n"),
         );
@@ -612,7 +613,6 @@ forEachDialect(
           "paid",
           "paid",
           "2026-01-01 05:00:00.000",
-          "America/New_York",
           "America/New_York",
         ]);
       });
@@ -674,11 +674,11 @@ forEachDialect(
         const label = "(CONVERT(t0.`label` USING utf8mb4) COLLATE utf8mb4_0900_bin)";
         expect(where).toMatch(/^WHERE \(\((REPLACE\()+LOWER\(REPLACE\(/u);
         expect(where).toContain(
-          `LOWER(REPLACE((CONVERT(${label} USING utf8mb4) COLLATE utf8mb4_0900_bin), 'İ', '\ufdd0')), 'ſ', 's')`,
+          `LOWER(REPLACE(REPLACE(REPLACE((CONVERT(${label} USING utf8mb4) COLLATE utf8mb4_0900_bin), 'İ', '\ufdd0'), 'Ⱥ', 'ⱥ'), 'Ⱦ', 'ⱦ')), 'ſ', 's')`,
         );
         expect(where).toContain("'ẛ', 'ṡ') COLLATE utf8mb4_0900_bin) LIKE (");
         expect(where).toContain(
-          "LOWER(REPLACE((CONVERT(? USING utf8mb4) COLLATE utf8mb4_0900_bin), 'İ', '\ufdd0'))",
+          "LOWER(REPLACE(REPLACE(REPLACE((CONVERT(? USING utf8mb4) COLLATE utf8mb4_0900_bin), 'İ', '\ufdd0'), 'Ⱥ', 'ⱥ'), 'Ⱦ', 'ⱦ'))",
         );
         expect(where).toContain(
           `ESCAPE '!') AND ((CONVERT(${label} USING utf8mb4) COLLATE utf8mb4_0900_bin) LIKE (CONVERT(? USING utf8mb4) COLLATE utf8mb4_0900_bin) ESCAPE '!')`,

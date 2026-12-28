@@ -11,7 +11,7 @@ for each, and the account to give it, is under
 | Engine | Written by hand in | Its data is read |
 | --- | --- | --- |
 | PostgreSQL | SQL | As each question runs |
-| MySQL (experimental) | SQL | As each question runs |
+| MySQL | SQL | As each question runs |
 | MariaDB | SQL | As each question runs |
 | SQLite | SQL | As each question runs |
 | DuckDB | SQL | As each question runs |

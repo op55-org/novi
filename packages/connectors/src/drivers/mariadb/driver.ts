@@ -12,6 +12,7 @@ export const MARIADB_SERVER: MysqlFamilyServer = {
   timeLimit: (ms) => ["max_statement_time", Math.max(1, Math.floor(ms)) / 1000],
   // ER_STATEMENT_TIMEOUT
   timeoutErrors: [1969],
+  unsignedFlags: true,
   loadZones: "mariadb-tzinfo-to-sql /usr/share/zoneinfo | mariadb -u root -p mysql",
 };
 

@@ -40,3 +40,13 @@ export const LOUD_UUID = (UUIDS[0] as string).toUpperCase();
 export const IPV4 = ["10.0.0.10", "10.0.0.2", "9.0.0.1", null];
 /** Labels of an enum declared `z`, `a`, `m`: the type's order is not the text's. */
 export const MOODS = ["z", "a", "m", null];
+
+/** Spans of milliseconds since 1970 (`countedTimes`): years 1 to 9999, for engines of four-digit years; */
+export const YEARS_1_TO_9999 = [
+  Date.parse("0001-01-01T00:00:00.000Z"),
+  Date.parse("9999-12-31T23:59:59.999Z"),
+] as const;
+/** a result's calendar, for engines whose own goes further; */
+export const RESULT_CALENDAR = [-8.64e15, 8.64e15] as const;
+/** and the same from the first day PostgreSQL and its kin have, 24 November 4714 BC. */
+export const SINCE_4714_BC = [-210_866_803_200_000, 8.64e15] as const;

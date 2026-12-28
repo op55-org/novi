@@ -298,6 +298,8 @@ export const TRINO: EngineDescriptor = {
     storage: "instant",
     value: (iso) => iso.replace("T", " ").replace("Z", " UTC"),
   },
+  // Its times end 2^51 milliseconds either side of 1970.
+  countedTimes: [-(2 ** 51) + 1, 2 ** 51 - 1],
   fineLocal: {
     type: "timestamp(6)",
     storage: "local",

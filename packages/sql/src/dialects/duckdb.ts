@@ -19,6 +19,8 @@ import type {
 import { join, param, raw, render, type Sql, sql, word } from "../sql.ts";
 import {
   asciiName,
+  asDoubleText,
+  countWithin,
   engineError,
   errorField,
   finiteRead,
@@ -36,6 +38,7 @@ import {
   quoted,
   quoteWith,
   quotientOf,
+  RESULT_COUNTS,
   scaleOf,
   spaced,
   translateFold,
@@ -73,6 +76,9 @@ function decimalDigits(number: Compiled): { precision: number; scale: number } |
   const found = /^DECIMAL\((\d+),\s*(\d+)\)$/i.exec(number.databaseType ?? "");
   return found === null ? undefined : { precision: Number(found[1]), scale: Number(found[2]) };
 }
+
+/** The types of whole numbers. */
+const WHOLE_TYPE = /^(?:U?(?:TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT))$/i;
 
 /** The most places a decimal binned exactly may have: its remainder then stays within 31 digits. */
 const BIN_PLACES = 12;
@@ -404,9 +410,21 @@ export const duckdb: Dialect = {
           };
         }
         case "epoch-seconds":
-          return { sql: sql`TO_TIMESTAMP(${column})`, time: "instant" };
-        case "epoch-ms":
-          return { sql: sql`TO_TIMESTAMP(${column} / 1000.0)`, time: "instant" };
+          return {
+            sql: sql`TO_TIMESTAMP(${countWithin(column, 1, RESULT_COUNTS, asDoubleText)})`,
+            time: "instant",
+          };
+        case "epoch-ms": {
+          const count = countWithin(column, 1000, RESULT_COUNTS, asDoubleText);
+          return {
+            // TO_TIMESTAMP takes a double, which past the year 2255 holds no whole number of
+            // microseconds exactly. A FLOAT is divided as one, unless cast.
+            sql: WHOLE_TYPE.test(context.databaseType ?? "")
+              ? sql`MAKE_TIMESTAMPTZ(CAST(${count} AS BIGINT) * 1000)`
+              : sql`TO_TIMESTAMP(CAST(${count} AS DOUBLE) / 1000)`,
+            time: "instant",
+          };
+        }
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),

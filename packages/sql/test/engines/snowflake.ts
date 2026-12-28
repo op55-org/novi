@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { type SqlParam, snowflake } from "../../src/index.ts";
-import { qualified, quote, UUIDS } from "./common.ts";
+import { qualified, quote, UUIDS, YEARS_1_TO_9999 } from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -195,6 +195,7 @@ export const SNOWFLAKE: EngineDescriptor = {
   textTypes: [{ name: "uid", type: "UUID", values: UUIDS, foreign: ["nope"], stored: false }],
   flagTypes: { lacking: "Snowflake keeps true and false in BOOLEAN, which holds nothing else" },
   fineInstant: { type: "TIMESTAMP_LTZ(9)", storage: "instant", value: (iso) => iso },
+  countedTimes: YEARS_1_TO_9999,
   fineLocal: { type: "TIMESTAMP_NTZ(9)", storage: "local", value: (iso) => iso },
   times: {
     instant: (s) => `TO_TIMESTAMP_LTZ(CAST(${s} AS NUMBER(38, 0)), 0)`,

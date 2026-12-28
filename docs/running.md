@@ -834,7 +834,7 @@ port 3306.
 | | MySQL | MariaDB |
 | --- | --- | --- |
 | Versions | 8.0.28 or later, on a 64-bit server | 10.6 or later |
-| Status | Experimental: not yet run against a MySQL server | Tested against MariaDB 10.6 |
+| Status | Tested against MySQL 8.0.28 and 8.4 | Tested against MariaDB 10.6 |
 | Times converted to a report's zone | 1970-01-01 to 3001-01-18 (UTC) | 1970-01-01 to 2038-01-19 (UTC) on 10.6; later releases may cover more |
 | Exact numbers in a question | Up to 30 digits after the point | Up to 38 digits after the point |
 | Case of letters | Unicode 9.0's tables: a letter given a case later keeps its own (`upper('ა')` is `ა`), unlike other engines | Unicode 5.2's tables: likewise, so `contains('Ɦ', 'ɦ')` ignoring case is false |
@@ -861,6 +861,18 @@ verified" needs the server's host name as its certificate names it: an IP
 address is refused, since the client library cannot check a certificate
 against one.
 
+MySQL creates accounts that sign in with `caching_sha2_password`, whose
+password is sent over an encrypted connection only. With **Encryption
+(TLS)** off, testing the connection says to choose an encryption:
+"Encrypted, certificate not checked" works at once with a MySQL that made
+a certificate for itself when it was first started, as it does unless told
+otherwise. A server that offers no encryption connects such an account
+only once an administrator turns TLS on there. An account the
+server still remembers from an encrypted sign-in may connect without one,
+until the server restarts. Novi never asks the server for the key that
+would let the password be sent without encryption: anyone on the way could
+answer with a key of their own, and read it.
+
 **What Novi reads differently from the server.**
 
 - `TIMESTAMP` is an instant; `DATETIME` is a wall-clock time, read in the
@@ -881,7 +893,9 @@ against one.
   text. A filter for one value still uses the column's index.
 - `TINYINT(1)` and `BIT(1)` are true or false, and any number but 0 is
   true: a column holding -1, 1, and 2 is one group of true, and a filter
-  for true finds all three.
+  for true finds all three. An unsigned `TINYINT(1)` is true or
+  false on MariaDB, and on MySQL where it is `ZEROFILL`; another is a whole
+  number there, since MySQL's catalog does not keep its one digit.
 - A product, sum, or total of decimals whose declared digits are more
   than the server computes exactly (a `DECIMAL(38, 10)` squared, a total
   of a `DECIMAL(65, 30)`) is refused, whatever its values: the server
@@ -916,29 +930,22 @@ MySQL's tests run against a server named by `NOVI_TEST_MYSQL_URL`
 (`mysql://user:password@host:3306`), an account that may create
 databases and users. Without either, their tests are skipped and say so.
 
-**Before MySQL's status changes.** Run the `sql` and `connectors` suites
-on MySQL 8.0 (8.0.28 or later) and on 8.4, then check what only a MySQL
-server shows. The tests named run on MariaDB 10.6 here; MySQL's side of
-each was written from its documentation.
+The `sql` and `connectors` suites run on MySQL 8.0.28 and 8.4.13 at every
+push, on servers GitHub starts. What they do not hold, asked of both
+servers by hand:
 
-| Check | Where |
+| Asked | Answered |
 | --- | --- |
-| A double's shortest text, and `round` over the whole range, halves included | Typed-column vectors (`packages/sql/test/typed-vectors.test.ts`) |
-| Arithmetic on unsigned columns, `BIGINT UNSIGNED` at its ends | The same |
-| Decimals at their limits: `DECIMAL(65, 30)` at its ends; products, sums, differences, and totals of generated decimal types are exact or refused, never near (`dialects/mysql-exact.ts`, MySQL's places 30 where MariaDB's are 38); a hand-written question's decimal column carries the digits the protocol reports | The same, `decimals.test.ts`, and `packages/connectors/test/mysql-family.test.ts`; by hand: MySQL multiplies and adds in nine words as MariaDB does |
-| A `TIMESTAMP` is an instant and a `DATETIME` a wall-clock time, through a table, a hand-written question, a saved question, and a join of the two | `time.test.ts`, `clock.test.ts`; the join by hand |
-| `TINYINT(1)` and `BIT(1)` holding 0, 1, 2, -1, and missing: one group of true, a filter for true finds all three, and its plan is a range of the index | Typed-column vectors (booleans stored as numbers); the plan by `EXPLAIN` |
-| The zero date, `2024-00-10`, `2024-02-31` (`ALLOW_INVALID_DATES`), and year 0 are missing through a table, a hand-written question, a saved question, and a field filter; `LAST_DAY` gives missing for a month it cannot read | `time.test.ts` (times the server holds that name no day) |
-| Times within two days of each end of the converted range (to 3001-01-18), east and west of UTC; `CONVERT_TZ` returns its input past the end | `zones-ends.test.ts` (times near the ends of the range a server converts) |
-| A filter on a bucket or a day, and a click on a bucket's bar, within two days of each end of the converted range, east and west of UTC, select exactly the rows whose bucket is shown, for instants and for wall-clock times | `zones-ends.test.ts` (days near each end, and the generated property) |
-| The upper end of the range against the guard: the manual gives `CONVERT_TZ`'s end as 3001-01-18 23:59:59 UTC in one place and 3001-01-19 03:14:07.999999 in another. Which instants the server converts, and that `lastConvertible` (`dialects/mysql.ts`) names the last of them | `zones-ends.test.ts` at that end; by hand with `CONVERT_TZ` either side of both |
-| An unsigned `TINYINT(1)` holding 0, 1, 2, 255, and missing: offered as true or false, one group of true, and a filter for true finds 1, 2, and 255 | Typed-column vectors (booleans stored as numbers), with the unsigned type added |
-| The cost of moved times: a `DATETIME` read in a named zone moved once and five times (budgeted), and chains of two, three, and ten moves of it and of a `TIMESTAMP`, over a million rows, the stored time read once in a derived table (`EXPLAIN FORMAT=JSON`), against the same moves with no zone | `node scripts/measure-statements.mjs --engines mysql --only 'moved\|moves'`; the plan in `cost.test.ts` |
-| Chains of five and ten moved times answer, and the `LIMIT` fence materializes each step (`EXPLAIN` shows a derived table) | `zones.test.ts`; the plan by hand |
-| Table names are read a page at a time, under `lower_case_table_names` 0, 1, and 2; a cancelled catalog read stops waiting for a connection | `packages/connectors/test/mariadb.test.ts`, MySQL's part |
-| The connection test's probes: `ICU_VERSION()`, `REGEXP_LIKE('a', 'A', 'c')`, and `CONVERT_TZ` in 2999 answer as recorded, and an 8.0.27 is refused as too old | `mysql-family.test.ts` (recorded answers) against the server's own |
-| Case: the letters `upper` and `lower` leave alone under Unicode 9.0, written from the tables rather than a server | `text.test.ts`, from `MYSQL_CASE` in `packages/sql/test/engines/mysql-family.ts`: correct the list to what the server gives |
-| A join of two text columns under `utf8mb4_0900_bin` checks the bytes as well as using the common order | `mysql-family.test.ts` |
+| Which instants does `CONVERT_TZ` convert with a named zone? | 1970-01-01 00:00:01 to 3001-01-18 23:59:59.999999 (UTC). `UNIX_TIMESTAMP` and `FROM_UNIXTIME` take the same, and it gives any other back unchanged |
+| Does a filter for true read a `TINYINT(1)`'s or a `BIT(1)`'s index? | Yes, two ranges of it |
+| Does a `LIMIT` keep a moved time's steps apart? | Yes: `EXPLAIN` shows a derived table for each |
+| Is an older MySQL refused? | 8.0.27 is, saying that it does not convert times past 2038 |
+| Are tables read under `lower_case_table_names = 1`? | Yes, by the names in lower case the server gives (8.4.13) |
+| What does a time moved in a named zone cost, against the same moves with no zone? (100,000 rows, moved once, five, and ten times) | An instant 12, 52, and 101 times on 8.0, and 17, 74, and 156 on 8.4; a wall-clock time 29, 70, and 119, and 46, 106, and 176. 8.4 takes less time for both, and the plain moves half of 8.0's |
+
+Not tried: `lower_case_table_names = 2`, which a server takes only on a
+file system that sets case aside (macOS, Windows), a 32-bit server, and
+"Encrypted and verified" with a certificate an authority signed.
 
 ### SQL Server and Azure SQL Database
 

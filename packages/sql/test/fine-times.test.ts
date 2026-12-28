@@ -141,6 +141,27 @@ forEachEngine(({ engines, descriptor, it }) => {
   });
 
   for (const [kind, table, fine] of kinds) {
+    // "Never" in many tables; no constant names the millisecond or the day after it.
+    it(`compares ${kind} finer than the millisecond with the last time of year 9999`, async (context) => {
+      if (isLacking(fine)) {
+        context.skip(fine.lacking);
+        return;
+      }
+      for (const engine of engines) {
+        for (const last of [
+          lit("9999-12-31T23:59:59.999Z", "datetime"),
+          lit("9999-12-31", "date"),
+        ]) {
+          const kept: Record<string, number[]> = {};
+          for (const operator of ["=", "<=", ">"]) {
+            const filter = call(operator, [col("time"), last]);
+            kept[operator] = await idsWhere(engine, table, fine, "named", filter);
+          }
+          expect(kept, engine.name).toEqual({ "=": [], "<=": [1, 2, 3, 4], ">": [] });
+        }
+      }
+    });
+
     for (const [operator, ids] of EXPECTED) {
       it(`compares ${kind} finer than the millisecond with a shown time by its millisecond: ${operator}`, async (context) => {
         if (isLacking(fine)) {

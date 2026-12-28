@@ -1791,7 +1791,9 @@ covers. What most often needs care:
   range where an equality would do, so a column whose type Novi was not
   told is compared so too wherever this is given. Where the engine reads
   such a type wider than Novi's instants, read it cut to the millisecond
-  too (`storedRead`, as InfluxDB does).
+  too (`storedRead`, as InfluxDB does). A decimal or a double that counts
+  seconds or milliseconds since 1970 is one of these types too where it is
+  read finer than the millisecond.
 - **Sort keys the select does not output** (`orderByInputs`): where the
   engine finds an output's name ambiguous beside a column of the input
   with that name which `ORDER BY` reads (DataFusion), `subquery` computes
@@ -1938,9 +1940,9 @@ infinity. The shared
 `presence.test.ts` holds every filter, list, count, and group of these
 values to the rows the engine shows. If the usual text fixture is not a
 time key, supply its declared type in `keys.clockType`.
-Set `keys.visibleLargeEpoch` if the engine returns a visible time even
-for counts beyond the result calendar. Adjacent counts must match only
-themselves, even when the engine displays the same time for both.
+A count past the engine's calendar reads as missing: where the engine
+fails on one, or shows an end of its calendar for it, give the reader the
+count through `countWithin` (`dialects/common.ts`).
 
 Use `keyGuard` to check live types where the engine can do so cheaply.
 Check its plan with both a single reference and a large join. For
@@ -1976,7 +1978,7 @@ let ordinary equality serve the index alongside the byte comparison.
 
 Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite, ClickHouse, Trino and
 Athena qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
-MySQL, Redshift, Snowflake, BigQuery, Databricks, Trino, Athena and SQL Server declarations need verification against those servers.
+Redshift, Snowflake, BigQuery, Databricks, Trino, Athena and SQL Server declarations need verification against those servers.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
@@ -2147,6 +2149,13 @@ What MySQL and MariaDB taught, first run against a server:
 | Is one dialect enough for two products on one protocol? | No: functions (`REGEXP_LIKE`), limits (a `DECIMAL`'s 30 or 38 places), case tables, the range of `CONVERT_TZ`, and error numbers differ | One family module; each product its own file, dialect, and driver; the connection test refuses the other product's server |
 | Does a version string say which product it is? | Not always: a proxy may report none or its own, a build may leave "MariaDB" out, and forks look like MySQL | Probes only one product answers, of what its dialect writes; the version only as a second opinion |
 | Where may an alias appear in `ORDER BY`? | MariaDB reads an alias inside an expression (`(c0 IS NULL)`) as the input's column of that name, and refuses an aggregate's | Outputs by their expressions (`orderByOutputs`) |
+| Is a grouping's expression known again in `ORDER BY`? | MariaDB: yes. MySQL: only alone, and not with a bound value in it; `(expression IS NULL)` is refused | By the output's name alone, and `ANY_VALUE` inside an expression (`groupingKey`) |
+| How is a comparison's result sent? | MariaDB: as a 32-bit number. MySQL: as a 64-bit one, which the client hands over as text (`"1"`) | Read by the declared type, never by comparing with 1 (`RESULT_READERS.flag`) |
+| Does a change of case keep the rest of the text? | MySQL cuts a result at the bytes the text had, so a letter whose other case is longer loses what follows | Those letters replaced first (`growing`) |
+| What character set has a bound value? | MySQL gives it the one the statement converts it to, and refuses the statement where that cannot hold it | Converted from `utf8mb4` by the statement |
+| Can a difference of a date's parts be negative? | `YEAR` is unsigned: MySQL 8.4 fails, 8.0.28 does not | The year cast to a signed number |
+| What is a time before year 1? | MySQL gives `0000-00-00` for one computed, without an error | Missing below year 1 |
+| Can a password be sent without TLS? | MySQL's `caching_sha2_password` needs a key from the server, which the client would have to trust | Refused, saying which encryption to choose |
 | What does a pattern's `$` match? | The end, or just before a final newline (PCRE, ICU) | `(?!(?s:.))` in its place |
 | Does a regular expression keep case? | MariaDB's follows the collation | `(?-i)` before the pattern |
 | What does a column's collation change? | Equality, grouping, sorting, trailing spaces, case tables; mixing character sets is an error | Text read as `utf8mb4` under a binary collation, the session's the same; for the stored comparison the value is converted to the column's character set |
@@ -2509,6 +2518,7 @@ read it, in the engine's descriptor (`declare module "vitest"`).
 | Native queries | `packages/sql/test/native.test.ts` | The lexer, template tags, optional clauses, field filters. |
 | SQL text | `packages/sql/test/compile.test.ts`, `<id>.test.ts` | The SQL as text. |
 | Times finer than milliseconds | `packages/sql/test/fine-times.test.ts` | A filter on a time as shown selects the rows shown at it, instants and wall-clock readings. |
+| Times kept as numbers | `packages/sql/test/counted-times.test.ts` | A number read as seconds or milliseconds since 1970 is its time within the times the engine's descriptor names (`countedTimes`) and missing past them, at both ends of every number type; filters and orders agree with what is shown, a fraction's too. |
 | The tests' engines | `registry.test.ts` in `packages/sql` and `packages/connectors` | The descriptors are the engines the server registers (`registered.json`), each once. |
 | The guide | `packages/connectors/test/guide.test.ts` | Every block of code in this section is in the file named over it; its commands name packages and files that exist. |
 | Registration | `apps/server/test/engines.test.ts` | An engine added from outside goes the whole way, in SQL and in a language of its own, with and without a dialect. |
@@ -2532,7 +2542,7 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 ```
 
 An engine that cannot run here is checked as SQL text, through the code
-it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
+it shares with one that runs (Athena, through Trino's), or on stand-ins
 (Redshift's functions, Databricks' API, Snowflake's, BigQuery's, Trino, Athena), and declares
 `experimental: true` until its suites have run against a server: the form that offers it then says **Experimental** beside
 its name. A synced kind declares the same until it has read its service.

@@ -13,6 +13,7 @@ import { upperTable } from "./case.ts";
 import { exactWriters } from "./clickhouse-exact.ts";
 import { bindList } from "./clickhouse-lists.ts";
 import {
+  asDoubleText,
   divisionOperands,
   engineError,
   errorField,
@@ -105,6 +106,30 @@ const SETTINGS = {
   skip_unavailable_shards: 0,
   precise_float_parsing: 1,
 } as const;
+
+/**
+ * The seconds since 1970 a `DateTime64(3)` holds, each end as a server of
+ * 26.8 or later has it (years 1 to 9999) and as an earlier one does (1900 to
+ * 2299), which shows the end of its years for a count past it. The server is
+ * asked which it is, a constant of the statement.
+ */
+const FIRST_SECOND = [-62_135_596_800, -2_208_988_800] as const;
+const END_SECOND = [253_402_300_800, 10_413_792_000] as const;
+
+/**
+ * A stored count since 1970 (`perSecond` 1 or 1000) as `convert` reads it,
+ * missing past those years. The conversion works out the value beneath a
+ * missing one too, and fails where that is infinite or past an `Int64`, so
+ * it is given 0 there.
+ */
+function fromCount(count: Sql, perSecond: 1 | 1000, convert: (count: Sql) => Sql): Sql {
+  const [from, to] = [FIRST_SECOND, END_SECOND].map((ends) => {
+    const [wide, narrow] = ends.map((end) => raw(asDoubleText(end * perSecond))) as [Sql, Sql];
+    return sql`if(toYear(toDateTime64(253402300799, 3, 'UTC')) = 9999, ${wide}, ${narrow})`;
+  }) as [Sql, Sql];
+  const held = sql`if(${count} >= ${from} AND ${count} < ${to}, ${count}, NULL)`;
+  return sql`if(isNull(${held}), NULL, ${convert(sql`ifNull(${held}, 0)`)})`;
+}
 
 const zone = (name: string): Sql => param(name, "zone");
 
@@ -513,10 +538,27 @@ export const clickhouse: Dialect = {
             time: "instant",
           };
         }
-        case "epoch-seconds":
-          return { sql: sql`toDateTime64(${column}, 3, 'UTC')`, time: "instant" };
+        case "epoch-seconds": {
+          // Multiplied in its own type, a single would be minutes off.
+          const single = /Float32/.test(context.databaseType ?? "");
+          return {
+            sql: fromCount(
+              column,
+              1,
+              (count) => sql`toDateTime64(${single ? sql`toFloat64(${count})` : count}, 3, 'UTC')`,
+            ),
+            time: "instant",
+          };
+        }
         case "epoch-ms":
-          return { sql: sql`fromUnixTimestamp64Milli(toInt64(${column}), 'UTC')`, time: "instant" };
+          return {
+            sql: fromCount(
+              column,
+              1000,
+              (count) => sql`fromUnixTimestamp64Milli(toInt64(floor(${count})), 'UTC')`,
+            ),
+            time: "instant",
+          };
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
@@ -677,9 +719,8 @@ export const clickhouse: Dialect = {
   keyPresent(value, field, settings) {
     const storage = field.temporalStorage;
     if (storage !== "epoch-ms" && storage !== "epoch-seconds") return;
-    // DateTime64 can display a time at the limit of its clock even
-    // for a count outside the result calendar. Compare the counts,
-    // and ask the conversion itself whether it returned a time.
+    // The reading is missing outside the server's own years, which are
+    // fewer than the result calendar's: no other bound is needed.
     const read = clickhouse.time.read(value, storage, {
       type: "datetime",
       sourceZone: settings.sourceTimeZone,

@@ -138,7 +138,7 @@
   {
     "id": "mysql",
     "displayName": "MySQL",
-    "experimental": true,
+    "experimental": false,
     "form": {
       "sections": [
         {

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { TestAccount } from "../../../../scripts/bigquery-test-account.ts";
 import { bigquery, type SqlParam } from "../../src/index.ts";
+import { YEARS_1_TO_9999 } from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -183,6 +184,7 @@ export const BIGQUERY: EngineDescriptor = {
   ],
   flagTypes: { lacking: "BigQuery keeps true and false in BOOL, which holds nothing else" },
   fineInstant: { type: "TIMESTAMP", storage: "instant", value: (iso) => iso },
+  countedTimes: YEARS_1_TO_9999,
   fineLocal: { type: "DATETIME", storage: "local", value: (iso) => iso.replace("Z", "") },
   times: {
     instant: (s) => `TIMESTAMP_SECONDS(${s})`,

@@ -45,6 +45,8 @@ export interface Target {
   admin: mysql.ConnectionOptions;
   host: string;
   port: number;
+  /** The choice of encryption the tests connect with, unless they say. */
+  tls: "disable" | "require";
   /** The authority that signed the server's certificate, where it offers TLS that way. */
   ca: string | null;
   /** What the product's dialect asks of each session (`Dialect.session`). */
@@ -68,6 +70,7 @@ export function mariadbTarget(): Target | string {
     admin: { host: server.host, port: server.port, user: server.user, password: server.password },
     host: server.host,
     port: server.port,
+    tls: "disable",
     ca: server.ca,
     session: {
       settings: {
@@ -90,7 +93,6 @@ export function mysqlTarget(): Target | string {
     return "MySQL tests skipped: set NOVI_TEST_MYSQL_URL to an administrator's address (mysql://user:password@host:port) on MySQL 8.0.28 or later; docs/running.md says how.";
   }
   const parsed = new URL(url);
-  const digits = (letter: string) => `(SELECT d FROM digits) AS ${letter}`;
   return {
     id: "mysql",
     name: "MySQL",
@@ -99,6 +101,8 @@ export function mysqlTarget(): Target | string {
     admin: { uri: url },
     host: parsed.hostname,
     port: Number(parsed.port || 3306),
+    // Its accounts' passwords are sent over TLS alone, with the certificate it made itself.
+    tls: "require",
     ca: null,
     session: {
       settings: {
@@ -107,9 +111,16 @@ export function mysqlTarget(): Target | string {
         collation_connection: "utf8mb4_0900_bin",
       },
     },
-    // Up to a hundred million numbers from a table of digits.
-    rows: (count, width) =>
-      `SELECT n AS x, ${width === null ? "CONCAT('row ', n)" : `REPEAT('x', ${width})`} AS label FROM (SELECT 1 + a.d + 10 * b.d + 100 * c.d + 1000 * d.d + 10000 * e.d + 100000 * f.d + 1000000 * g.d + 10000000 * h.d AS n FROM ${["a", "b", "c", "d", "e", "f", "g", "h"].map(digits).join(", ")}) AS t WHERE n <= ${count}`,
+    // The numbers of as many digits as `count` needs, from a table of digits, in order: the
+    // first place outermost, and no join that reads its rows in blocks.
+    rows: (count, width) => {
+      const places = Array.from({ length: String(count - 1).length }, (_, place) => place);
+      const n = `(1 + ${places.map((place) => `${10 ** place} * d${place}.d`).join(" + ")})`;
+      return `SELECT /*+ NO_BNL() */ ${n} AS x, ${width === null ? `CONCAT('row ', ${n})` : `REPEAT('x', ${width})`} AS label FROM ${places
+        .map((place) => `digits AS d${place}`)
+        .reverse()
+        .join(" STRAIGHT_JOIN ")} WHERE ${n} <= ${count}`;
+    },
     limit: "SELECT @@max_execution_time AS ms",
   };
 }
@@ -201,7 +212,7 @@ export const settings = (
   database,
   user,
   password: PASSWORD,
-  tls: "disable",
+  tls: target.tls,
   maxConnections: 1,
   ...extra,
 });

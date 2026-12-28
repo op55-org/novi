@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { type ParamKind, type SqlParam, sqlserver } from "../../src/index.ts";
 import type { PlanRequest, PlanShape } from "../plans.ts";
-import { LOUD_UUID, OWN_SCHEMA, UUIDS } from "./common.ts";
+import { LOUD_UUID, OWN_SCHEMA, UUIDS, YEARS_1_TO_9999 } from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -465,6 +465,7 @@ WHERE c.object_id = OBJECT_ID(@p1)`,
   ],
   flagTypes: { lacking: "SQL Server keeps true and false in bit, which holds nothing but 0 and 1" },
   fineInstant: { type: "datetimeoffset(7)", storage: "instant", value: (iso) => iso },
+  countedTimes: YEARS_1_TO_9999,
   fineLocal: { type: "datetime2(7)", storage: "local", value: (iso) => iso },
   times: {
     instant: (s) =>

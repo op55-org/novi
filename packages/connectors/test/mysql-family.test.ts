@@ -1,4 +1,5 @@
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
+import { type AddressInfo, createServer } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { BATCH_BYTES, ByteMeter, READ_SLACK } from "../src/batch-bytes.ts";
 import { MARIADB_SERVER } from "../src/drivers/mariadb/driver.ts";
@@ -44,6 +45,24 @@ const config = (port: number) => ({
   tls: "disable",
 });
 
+/** What a server says first, of the capabilities `mysql2` needs without `CLIENT_SSL` (0x800). */
+const GREETING = (() => {
+  const capabilities = Buffer.alloc(4);
+  capabilities.writeUInt32LE(0x200 | 0x8000 | 0x80000); // PROTOCOL_41, SECURE_CONNECTION, PLUGIN_AUTH
+  const body = Buffer.concat([
+    Buffer.from("\x0a8.4.0\0", "latin1"),
+    Buffer.from([1, 0, 0, 0]), // the connection's number
+    Buffer.from("12345678\0", "latin1"),
+    capabilities.subarray(0, 2),
+    Buffer.from([255, 2, 0]), // the character set and the status
+    capabilities.subarray(2),
+    Buffer.from([21]),
+    Buffer.alloc(10),
+    Buffer.from("123456789012\0caching_sha2_password\0", "latin1"),
+  ]);
+  return Buffer.concat([Buffer.from([body.length, 0, 0, 0]), body]);
+})();
+
 describe("the columns a table is partitioned by", () => {
   it.each([
     ["to_days(`at`)", [["at"]]],
@@ -77,9 +96,9 @@ describe.each([
   { id: "mysql", name: "MySQL", driver: mysqlDriver },
   { id: "mariadb", name: "MariaDB", driver: mariadbDriver },
 ])("the $name driver", ({ id, name, driver: makeDriver }) => {
-  it("declares itself experimental only where it has not run against a server, and not in its name", () => {
+  it("declares itself tried against its server, by the product's own name", () => {
     const driver = makeDriver();
-    expect(driver.experimental).toBe(driver.id === "mysql");
+    expect(driver.experimental).toBe(false);
     expect(driver.displayName).toBe(name);
     expect(driver.capabilities.readOnly).toBe("transaction");
   });
@@ -120,6 +139,26 @@ describe.each([
       expect((error as { message: string }).message).not.toContain("secret-password");
     } finally {
       await source.close();
+    }
+  });
+
+  it("says who turns TLS on where the server offers none, and what connects without", async () => {
+    const server = createServer((socket) => socket.on("error", () => {}).write(GREETING));
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const source = await makeDriver().connect({ ...config(port), tls: "require" }, contextFor(id));
+    try {
+      await expect(source.test()).rejects.toMatchObject({
+        code: "datasource-unavailable",
+        message: expect.stringMatching(
+          /administrator must turn TLS on at the server\. “Off .*may be sent without encryption/,
+        ),
+        details: { field: "tls" },
+      });
+    } finally {
+      await source.close();
+      server.close();
     }
   });
 
@@ -196,11 +235,10 @@ describe("the session", () => {
 
   /**
    * What servers answer to the connection test's probes (`PROBES`):
-   * MariaDB's as MariaDB 10.6 answered here, MySQL's as its manual gives
-   * them. A probe the server refuses (a function or collation it lacks) is
-   * missing.
+   * MariaDB's as MariaDB 10.6 answered here, MySQL's as 8.4.13 answered. A
+   * probe the server refuses (a function or collation it lacks) is missing.
    */
-  const MYSQL_ANSWER = ["73.2", 0, "2999-01-01 01:00:00"];
+  const MYSQL_ANSWER = ["77.1", 0, "2999-01-01 01:00:00"];
   /** Before 8.0.28, or on a 32-bit server, CONVERT_TZ leaves a time past 2038 as it is. */
   const OLD_MYSQL_ANSWER = ["69.1", 0, "2999-01-01 00:00:00"];
   const MARIADB_ANSWER = ['{"a":1}', 0];

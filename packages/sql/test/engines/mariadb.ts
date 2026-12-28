@@ -1,6 +1,6 @@
 import { inject } from "vitest";
 import { mariadb } from "../../src/index.ts";
-import { OWN_SCHEMA } from "./common.ts";
+import { OWN_SCHEMA, YEARS_1_TO_9999 } from "./common.ts";
 import type { Engine, EngineDescriptor, Lacking } from "./descriptor.ts";
 import {
   FAMILY_FINE_INSTANT,
@@ -64,6 +64,7 @@ export const MARIADB: EngineDescriptor = {
   textTypes: FAMILY_TEXT_TYPES,
   flagTypes: FAMILY_FLAG_TYPES,
   fineInstant: FAMILY_FINE_INSTANT,
+  countedTimes: YEARS_1_TO_9999,
   fineLocal: FAMILY_FINE_LOCAL,
   times: FAMILY_TIMES,
   rangeIndex: familyIndex,
