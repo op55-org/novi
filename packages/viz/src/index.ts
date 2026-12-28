@@ -185,7 +185,6 @@ export {
   checkPicture,
   drawPicture,
   drawsAsPicture,
-  escapeText,
   PICTURE_SCALE,
   PICTURE_SIZE,
   type Picture,
@@ -283,3 +282,4 @@ export {
   VIZ_MESSAGES,
   wordsOf,
 } from "./words.ts";
+export { escapeText } from "./xml.ts";
