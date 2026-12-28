@@ -4109,9 +4109,12 @@ An address means one IPv4 address or an IPv6 /64.
 
 A refusal gives the number of seconds to wait in `Retry-After`.
 All visitors at one link share one person's query limits and share of
-result memory, separate from the publisher. If a card cannot get a turn
-or enough room for its answer, the visitor sees "Busy. Try again in a
-moment." and can retry.
+result memory, separate from the publisher. A page asks for 12 cards at a
+time, those nearest the window first. If a card cannot get a turn or enough
+room for its answer, the page asks for it again by itself, up to four times,
+after waits that grow, and for two cards at a time from then on. Each try
+counts against the limits above. After the last, or once a minute's limit
+is used up, the visitor sees "Busy. Try again in a moment." and can retry.
 
 An idle page does not check for changes. If a visitor requests a card or
 filter list after the copy changes, the page loads the current copy once

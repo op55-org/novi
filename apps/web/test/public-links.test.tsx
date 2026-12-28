@@ -1540,28 +1540,71 @@ describe("a visitor", () => {
     await screen.findByRole("heading", { name: "After" });
     expect(wire.callsTo("GET", /page$/)).toHaveLength(2);
   });
-  it.each(["request", "stream"])(
-    "offers Retry when the %s is busy and closes on revocation",
-    async (when) => {
-      const wire = visitor();
-      wire.interrupt("POST", /run$/, () =>
-        when === "request"
-          ? refuse(429, "rate-limited", "Try again in 10 seconds.")
-          : ok({
-              type: "error",
-              error: { code: "rate-limited", message: "Busy. Try again in a moment." },
-            }),
-      );
-      render(<PublicView token={token} />);
-      await screen.findByText("Busy. Try again in a moment.");
-      expect(wire.callsTo("POST", /run$/)).toHaveLength(1);
-      wire.interrupt("POST", /run$/, () => refuse(404, "not-found", CLOSED_LINK));
-      click("Retry");
-      await screen.findByText(CLOSED_LINK);
-      expect(screen.queryByRole("heading")).toBeNull();
-      expect(screen.queryByRole("button")).toBeNull();
-    },
-  );
+  it("offers Retry when the minute is used up and closes on revocation", async () => {
+    const wire = visitor();
+    wire.interrupt("POST", /run$/, () =>
+      refuse(429, "rate-limited", "Busy. Try again in 10 seconds.", { retryAfterSeconds: 10 }),
+    );
+    render(<PublicView token={token} />);
+    await screen.findByText("Busy. Try again in a moment.");
+    expect(wire.callsTo("POST", /run$/)).toHaveLength(1);
+    wire.interrupt("POST", /run$/, () => refuse(404, "not-found", CLOSED_LINK));
+    click("Retry");
+    await screen.findByText(CLOSED_LINK);
+    expect(screen.queryByRole("heading")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+  it("asks again by itself for a card that did not get its turn", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const wire = visitor();
+    const error = { code: "rate-limited", message: "Busy. Try again in a moment." };
+    wire.interrupt("POST", /run$/, () => ok({ type: "error", error }));
+    render(<PublicView token={token} />);
+    await screen.findByText("29");
+    expect(wire.callsTo("POST", /run$/)).toHaveLength(2);
+  });
+  it("asks for nothing more of a link that closed while its cards wait", async () => {
+    const [original] = page.cards;
+    const cards = Array.from({ length: 15 }, () => ({ ...original, id: newId() }));
+    const wire = visitor({ page: { ...page, cards } as PublicPage });
+    wire.interrupt("POST", /run$/, () => refuse(404, "not-found", CLOSED_LINK));
+    const runs = wire.hold("POST", /run$/);
+    render(<PublicView token={token} />);
+    await waitFor(() => expect(runs.count()).toBe(12));
+    runs.release();
+    await screen.findByText(CLOSED_LINK);
+    expect(wire.callsTo("POST", /run$/)).toHaveLength(12);
+  });
+  it("asks for nothing more of a copy that is replaced while its cards wait", async () => {
+    const [original] = page.cards;
+    const cards = Array.from({ length: 15 }, (_, i) => ({
+      ...original,
+      id: newId(),
+      title: `C${i}`,
+    }));
+    const state = { page: { ...page, cards } as PublicPage };
+    const wire = visitor(state);
+    // One was refused and waits with the three that were not asked for yet.
+    const error = { code: "rate-limited", message: "Busy. Try again in a moment." };
+    wire.interrupt("POST", /run$/, () => ok({ type: "error", error }));
+    wire.interrupt("POST", /run$/, () => refuse(409, "conflict", "The page changed."));
+    const runs = wire.hold("POST", /run$/);
+    render(<PublicView token={token} />);
+    await waitFor(() => expect(runs.count()).toBe(12));
+    runs.release();
+    await waitFor(() => expect(runs.count()).toBe(11));
+    const old = state.page.publicationId;
+    const doc = wire.hold("GET", /page$/);
+    state.page = { ...state.page, name: "After", publicationId: newId() };
+    runs.release();
+    await waitFor(() => expect(doc.count()).toBe(1));
+    runs.end();
+    doc.end();
+    await waitFor(() => expect(screen.getAllByText("29")).toHaveLength(15));
+    expect(wire.callsTo("GET", /page$/)).toHaveLength(2);
+    const asked = wire.callsTo("POST", /run$/).filter(({ body }) => body?.publicationId === old);
+    expect(asked).toHaveLength(12);
+  });
 });
 
 describe("public link settings", () => {

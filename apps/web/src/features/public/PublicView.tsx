@@ -46,11 +46,12 @@ import {
 } from "../visualization/registry.tsx";
 import { SignedInProvider } from "../visualization/signedIn.tsx";
 import { Visualization } from "../visualization/Visualization.tsx";
+import { CardLine } from "./line.ts";
 
 type Question = Extract<PublicPage["cards"][number], { kind: "question" }>;
 
-/** Why a copy's requests are stopped: the link was published again, and a new copy is read. */
-const REPLACED = new DOMException("The page was published again.", "AbortError");
+/** Why a copy's requests are stopped: the link was published again, and a new copy is read, or it closed. */
+const REPLACED = new DOMException("The page is no longer this one.", "AbortError");
 
 /**
  * What a card or a list asks of its copy of the page. Asked of a copy that
@@ -97,7 +98,8 @@ export function PublicView({
   const [registry] = useState(
     () => visualizations ?? createVisualizationRegistry(builtinVisualizations()),
   );
-  const [api] = useState(() => {
+  const [{ api, line }] = useState(() => {
+    const line = new CardLine();
     const visitor = createApiClient({
       fetch: async (url, init) => {
         const headers = new Headers(init?.headers);
@@ -110,18 +112,23 @@ export function PublicView({
           cache: "no-store",
         });
         if (!init?.signal?.aborted) {
-          if (response.status === 404) setClosed(true);
-          if (response.status === 409 && init?.method === "POST") {
+          const replaced = response.status === 409 && init?.method === "POST";
+          if (response.status === 404 || replaced) {
             // All cards and choice lists belong to this reading. Abort together
-            // before another response can schedule a second document read.
+            // before another response can schedule a second document read, or
+            // another card be asked of a link that closed.
             visitor.endRequests(REPLACED);
+            line.drop(REPLACED);
+          }
+          if (response.status === 404) setClosed(true);
+          if (replaced) {
             setReading((r) => ({ number: r.number + 1, automatic: true, blocked: r.automatic }));
           }
         }
         return response;
       },
     });
-    return visitor;
+    return { api: visitor, line };
   });
   useEffect(
     () => () => {
@@ -142,6 +149,7 @@ export function PublicView({
             ) : (
               <Page
                 api={api}
+                line={line}
                 reading={reading.number}
                 automatic={reading.automatic}
                 blocked={reading.blocked}
@@ -188,12 +196,14 @@ function useKeptPlace(publicationId: string | undefined) {
  */
 function Page({
   api,
+  line,
   reading,
   automatic,
   blocked,
   reload,
 }: {
   api: ApiClient;
+  line: CardLine;
   reading: number;
   /** Whether the page is being read again of itself, not because someone asked. */
   automatic: boolean;
@@ -338,7 +348,16 @@ function Page({
           const card = items.find((c) => c.id === id);
           if (!card) return null;
           if (card.kind !== "question") return <StaticCard card={card} />;
-          return <Answer api={api} card={card} values={values} page={page} outdated={outdated} />;
+          return (
+            <Answer
+              api={api}
+              line={line}
+              card={card}
+              values={values}
+              page={page}
+              outdated={outdated}
+            />
+          );
         }}
       />
       {!items.length ? <p>{t("Nothing here yet.")}</p> : null}
@@ -360,12 +379,14 @@ function busy(error: unknown) {
 
 function Answer({
   api,
+  line,
   card,
   values,
   page,
   outdated,
 }: {
   api: ApiClient;
+  line: CardLine;
   card: Question;
   values: ParameterValues;
   page: PublicPage;
@@ -394,7 +415,7 @@ function Answer({
     enabled: seen && !missing && !outdated,
     queryFn: async ({ signal }) => {
       let answer: ResultSet | undefined;
-      await ofCopy(
+      const run = () =>
         api.runStream(visitorRoutes.run.path, body, {
           signal,
           onEvent: (event) => {
@@ -405,8 +426,8 @@ function Answer({
               throw new NoviError(told ? code : "unavailable", message);
             }
           },
-        }),
-      );
+        });
+      await ofCopy(line.ask(element.current, signal, run));
       if (!answer) throw new Error("The answer did not arrive.");
       return answer;
     },

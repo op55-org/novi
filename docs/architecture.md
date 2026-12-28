@@ -636,6 +636,16 @@ until an administrator reviews and publishes each one again.
   visitor sees only “This question cannot be shown.” on failure.
   A visit never updates a question. A missing table can
   prevent one card from running while the others still answer.
+- **A page's cards wait in the browser** (`CardLine`), each to be asked for
+  by a request of its own: 12 at a time, the nearest to the window first.
+  So one visitor does not fill the link's [line](#running-a-query) on the
+  server with cards nobody looks at yet. From the first card refused because
+  the line is full or its turn did not come, the page asks for two at a time;
+  the others refused with it go back to wait in the page. One of those two
+  that is refused is asked for again after about 1, 2, 4 or 8 seconds, by
+  how often it was refused, up to half shorter or longer so visitors refused
+  together do not come back together. No card is asked for more than five
+  times by itself. A refusal by the limits a minute is told at once.
 
 ## Queries
 
