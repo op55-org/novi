@@ -1,4 +1,6 @@
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { DuckDBConnection, DuckDBDataChunk } from "@duckdb/node-api";
 import {
   type FileChoices,
@@ -23,7 +25,13 @@ const format =
 // The sniffer guesses a dialect. Its padded width can include the very
 // field we should refuse. Use the physical records to set read_csv's
 // width, retaining at most three records' dimensions and no field values.
-async function recordWidth(file: string, delimiter: string | undefined, header: boolean) {
+// `widthOnly` stops once they have, for a file whose other records are known to fit.
+async function recordWidth(
+  file: string,
+  delimiter: string | undefined,
+  header: boolean,
+  widthOnly = false,
+) {
   type RecordSize = { line: number; width: number; trailing: boolean };
   const first: RecordSize[] = [];
   const fits = (row: RecordSize, width: number) =>
@@ -96,6 +104,7 @@ async function recordWidth(file: string, delimiter: string | undefined, header: 
           else opening = line;
         }
       }
+      if (widthOnly && expected) return expected;
     }
     decoder.decode();
   } catch (error) {
@@ -271,18 +280,108 @@ function profile(c: string, vote: string) {
     max(if(${vote}>${NUMBER},if(${whole} in ('0','+0','-0'),0,strlen(${whole})-if(${c}<'0',1,0)),0))`;
 }
 
+/**
+ * What a whole reading of a file finds that no correction changes: its rows, and for
+ * each column what `profile` gives. It holds no value of the file.
+ */
+interface Facts {
+  version: 1;
+  rows: number;
+  columns: [fits: number, scale: number, whole: number][];
+}
+/** More than 2,000 columns can need, each number being at most a 2 MB row's length. */
+const FACTS_BYTES = 48 * 1024;
+/**
+ * What facts are for: one file's bytes, one way to read them, and the rules that found them,
+ * by their own text. A copy that keeps a file's time of writing has its own time of change.
+ */
+export async function factsOf(file: string, delimiter: string, header: boolean, engine: unknown) {
+  const { size, mtimeNs, ctimeNs } = await stat(file, { bigint: true });
+  const rules = [engine, votes("c"), profile("c", "v"), source(1, header), recordWidth, findFacts];
+  return [size, mtimeNs, ctimeNs, delimiter, header, ...rules].join("\n");
+}
+/** Facts as they are kept: a digest of what they are for and of themselves, then themselves. */
+export const sealed = (of: string, body: string) =>
+  `${createHash("sha256").update(`${of}\n${body}`).digest("hex")}\n${body}`;
+/** The facts kept at a path, if they are `of` this reading and as `findFacts` could have found them. */
+async function keptFacts(path: string, of: string, file: string): Promise<Facts | undefined> {
+  try {
+    const kept = await stat(path);
+    if (!kept.isFile() || kept.size > FACTS_BYTES) return;
+    const text = await readFile(path, "utf8");
+    const body = text.slice(text.indexOf("\n") + 1);
+    if (text !== sealed(of, body)) return;
+    const { version, rows, columns } = JSON.parse(body) as Facts;
+    // A row and each digit take at least a byte of the file.
+    const { size } = await stat(file);
+    const upTo = (most: number, n: unknown) =>
+      Number.isSafeInteger(n) && Number(n) >= 0 && Number(n) <= most;
+    const sound =
+      version === 1 &&
+      upTo(size, rows) &&
+      columns.every(
+        ([fits, scale, whole]) =>
+          upTo(2 * NUMBER - 1, fits) && upTo(size, scale) && upTo(size, whole),
+      );
+    const facts: Facts = { version, rows, columns: columns.map(([a, b, c]) => [a, b, c]) };
+    // Written again it is the same text: nothing else was in it.
+    if (sound && JSON.stringify(facts) === body) return facts;
+  } catch {
+    // Facts that cannot be read are none.
+  }
+}
+/** Facts save a reading and nothing else, so a draft goes on where they cannot be written. */
+async function keepFacts(path: string, of: string, facts: Facts) {
+  const part = `${path}.${randomUUID()}`;
+  try {
+    await writeFile(part, sealed(of, JSON.stringify(facts)), { mode: 0o600 });
+    await rename(part, path);
+  } catch {
+    await rm(part, { force: true }).catch(() => {});
+  }
+}
+async function findFacts(
+  query: (sql: string) => Promise<unknown[][]>,
+  width: number,
+  from: string,
+): Promise<Facts> {
+  const facts: Facts = { version: 1, rows: 0, columns: [] };
+  // Keep the plan and aggregate state bounded even on a very wide file.
+  for (let at = 0; at < width; at += 64) {
+    const group = Array.from({ length: Math.min(64, width - at) }, (_, i) => at + i);
+    const stats =
+      (
+        await query(
+          `select count(*),${group.map((i) => profile(`c${i}`, `v${i}`)).join(",")} from (select ${group.map((i) => `c${i},${votes(`c${i}`)} v${i}`).join(",")} from ${from})`,
+        )
+      )[0] ?? [];
+    facts.rows = Number(stats[0]);
+    group.forEach((_, j) => {
+      const stat = (n: number) => Number(stats[3 * j + n] ?? 0);
+      facts.columns.push([stat(1), stat(2), stat(3)]);
+    });
+  }
+  return facts;
+}
+
 /** Bounds on an unconfirmed file, before it is in any data source. */
 export interface SampleOptions {
   file: string;
+  /** Where what the first reading finds is kept, so that a correction need not read it all again. */
+  facts?: string;
   choices: FileChoices;
   maxColumns: number;
   maxRows: number;
   maxBytes: number;
 }
 
-/** Inspect the whole file with the reader that writes it. Only short samples leave the writer. */
+/**
+ * Inspect the whole file with the reader that writes it. Only short samples leave the writer.
+ * With the facts of an earlier look, only the values that do not fit a corrected type are counted.
+ */
 export async function sampleFile({
   file,
+  facts: path,
   choices,
   maxColumns,
   maxRows,
@@ -292,7 +391,7 @@ export async function sampleFile({
   return read(file, async (db) => {
     const [sniff] = await jsonRows(
       db,
-      `select Delimiter,HasHeader from sniff_csv($1,sample_size=1024,compression='none',comment='',quote='"',escape='"',null_padding=true)`,
+      `select Delimiter,HasHeader,version() from sniff_csv($1,sample_size=1024,compression='none',comment='',quote='"',escape='"',null_padding=true)`,
       [file],
     ).catch(async (error) => {
       // Even when no dialect was detected, report invalid bytes and
@@ -304,7 +403,11 @@ export async function sampleFile({
     if (delimiter !== "," && delimiter !== ";" && delimiter !== "\t" && delimiter !== "|")
       throw invalid(format);
     const header = choices.header ?? sniff?.[1] === true;
-    const width = await recordWidth(file, delimiter, header);
+    const of = path && (await factsOf(file, delimiter, header, sniff?.[2]));
+    let known = path && of ? await keptFacts(path, of, file) : undefined;
+    if (known && known.columns.length !== (await recordWidth(file, delimiter, header, true)))
+      known = undefined;
+    const width = known?.columns.length ?? (await recordWidth(file, delimiter, header));
     if (width > maxColumns || width > 2000)
       throw invalid(
         `A file can have at most ${maxColumns.toLocaleString("en-US")} columns. Remove columns or ask the operator about the column limit.`,
@@ -315,43 +418,29 @@ export async function sampleFile({
     if (!first) throw invalid("This file has no rows. Choose another file.");
     const labels = names(header ? first : first.map(() => null), choices);
     const from = source(width, header);
+    const facts = known ?? (await findFacts(query, width, from));
+    if (path && of && !known) await keepFacts(path, of, facts);
     const columns: Column[] = [];
     const problems: FileSample["problems"] = [];
-    // Whether the first pass found that every value fits the column's type.
+    // Whether every value is known to fit the column's type.
     const fitting: boolean[] = [];
-    let rows = 0;
-    // Keep the plan and aggregate state bounded even on a very wide file.
-    for (let at = 0; at < width; at += 64) {
-      const group = labels.slice(at, at + 64);
-      const stats =
-        (
-          await query(
-            `select count(*),${group.map((_, i) => profile(`c${i + at}`, `v${i + at}`)).join(",")} from (select ${group.map((_, i) => `c${i + at},${votes(`c${i + at}`)} v${i + at}`).join(",")} from ${from})`,
-          )
-        )[0] ?? [];
-      rows = Number(stats[0]);
-      group.forEach((name, j) => {
-        const i = at + j;
-        const edit = choices.columns?.[i];
-        const mask = Number(stats[3 * j + 1]);
-        const scale = Number(stats[3 * j + 2] ?? 0);
-        const whole = Number(stats[3 * j + 3] ?? 0);
-        const fits = kinds.filter(
-          (kind, n) => (mask & (1 << n)) !== 0 && (kind !== "decimal" || whole + scale <= 15),
-        );
-        const ambiguous = fits.includes("day-first") && fits.includes("month-first");
-        const type = edit?.type ?? (ambiguous ? "text" : (fits[0] ?? "text"));
-        columns.push({
-          name,
-          type,
-          scale: type === "decimal" ? Math.min(38, scale) : 0,
-          omit: edit?.omit ?? false,
-          emptyInvalid: edit?.emptyInvalid ?? false,
-        });
-        problems.push({ count: 0, examples: [], ambiguous });
-        fitting.push(type === "text" || fits.includes(type));
+    facts.columns.forEach(([mask, scale, whole], i) => {
+      const edit = choices.columns?.[i];
+      const fits = kinds.filter(
+        (kind, n) => (mask & (1 << n)) !== 0 && (kind !== "decimal" || whole + scale <= 15),
+      );
+      const ambiguous = fits.includes("day-first") && fits.includes("month-first");
+      const type = edit?.type ?? (ambiguous ? "text" : (fits[0] ?? "text"));
+      columns.push({
+        name: labels[i] ?? "",
+        type,
+        scale: type === "decimal" ? Math.min(38, scale) : 0,
+        omit: edit?.omit ?? false,
+        emptyInvalid: edit?.emptyInvalid ?? false,
       });
-    }
+      problems.push({ count: 0, examples: [], ambiguous });
+      fitting.push(type === "text" || fits.includes(type));
+    });
     const corrections = columns.flatMap(({ type, scale, omit }, i) => {
       if (omit || fitting[i]) return [];
       const bad = `c${i} is not null and (${convert(`c${i}`, type, scale)}) is null`;
@@ -392,7 +481,11 @@ export async function sampleFile({
       if (bytes > maxBytes) break;
       values.push(sample);
     }
-    return { reading: { version: 1, delimiter, header, columns, rows }, values, problems };
+    return {
+      reading: { version: 1, delimiter, header, columns, rows: facts.rows },
+      values,
+      problems,
+    };
   });
 }
 

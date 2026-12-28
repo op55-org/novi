@@ -1,11 +1,11 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { type FileChoices, fileProblem } from "@novi/core";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { previewFile, uploadedFiles } from "../src/index.ts";
-import { loadFile } from "../src/synced/delimited.ts";
+import { factsOf, loadFile, sampleFile, sealed } from "../src/synced/delimited.ts";
 import { CopyHarness } from "./support/copy-harness.ts";
 import { closeNetwork } from "./support/no-network.ts";
 
@@ -31,6 +31,10 @@ afterAll(() => rm(folder, { recursive: true, force: true }));
 /** Longer than any busy machine takes: no test here is of the time a preview may take. */
 const AMPLE_MS = 600_000;
 let n = 0;
+const engineVersion = await (async () => {
+  const db = await (await DuckDBInstance.create()).connect();
+  return (await db.runAndReadAll("select version()")).getRowsJson()[0]?.[0];
+})();
 async function preview(text: string | Buffer, choices: FileChoices = {}, columnOrder?: string[]) {
   const file = join(folder, String(++n));
   await writeFile(file, text);
@@ -131,6 +135,81 @@ describe("an immutable delimited input", () => {
       passes: 2,
       misfits: [0, 1, 2],
     });
+  });
+  it("reads a file whole once, and again only for another header, other bytes, or facts not its own", async () => {
+    const file = join(folder, "kept");
+    const facts = `${file}.facts`;
+    await writeFile(file, "a,b,c\n1,x,1.5\n2,secret,2.25");
+    const look = async (choices: FileChoices) => {
+      const options = { file, choices, maxBytes: 1024 * 1024, maxColumns: 2000, maxRows: 10 };
+      const { signal } = new AbortController();
+      const whole = await previewFile(options, signal, AMPLE_MS);
+      passes.made = 0;
+      expect(await previewFile({ ...options, facts }, signal, AMPLE_MS)).toEqual(whole);
+      return passes.made;
+    };
+    const renamed = { header: true, columns: [{ name: "n" }, { omit: true }] };
+    const misfit = { header: true, columns: [{ name: "n" }, { type: "date" as const }] };
+    expect(await look({})).toBe(1);
+    const kept = await readFile(facts, "utf8");
+    expect(kept).toMatch(/^[0-9a-f]{64}\n\{"version":1,"rows":2,"columns":\[\[[\d,[\]]+\]\]\}$/);
+    expect(await look(renamed)).toBe(0);
+    // Only the values that do not fit are counted.
+    expect(await look(misfit)).toBe(1);
+    expect(await look({})).toBe(0);
+    expect(await look({ header: false })).toBe(1);
+    expect(await look({ header: false, columns: [{ omit: true }] })).toBe(0);
+    expect(await look(renamed)).toBe(1);
+    await writeFile(facts, kept.replace('"rows":2', '"rows":3'));
+    expect(await look(renamed)).toBe(1);
+    // The same size and time of writing: only the time of change tells the two apart.
+    await utimes(file, 1_700_000_000, 1_700_000_000);
+    expect(await look(renamed)).toBe(1);
+    await writeFile(file, "a,b,c\n1,x,1.5\nx,secret,2.25");
+    await utimes(file, 1_700_000_000, 1_700_000_000);
+    expect(await look(renamed)).toBe(1);
+    // Facts found by other rules are for something else: the rules' own text says which.
+    const of = await factsOf(file, ",", true, engineVersion);
+    expect(of).toContain("function recordWidth(");
+    expect(of).toContain("function findFacts(");
+    // A draft goes on where nothing can be written beside its file.
+    await rm(facts);
+    await mkdir(facts);
+    expect(await look(renamed)).toBe(1);
+  });
+  it.each([
+    ["another version", { version: 2 }],
+    ["more rows than the file has bytes", { rows: 28 }],
+    ["part of a row", { rows: 1.5 }],
+    ["a number that is not exact", { rows: 2 ** 53 }],
+    ["a column too few", { columns: [[1, 0, 1]] }],
+    ["a column too many", { columns: Array(3).fill([1, 0, 1]) }],
+    ["no columns", { columns: null }],
+    ["a kind there is not", { columns: Array(2).fill([512, 0, 1]) }],
+    ["a scale below none", { columns: Array(2).fill([1, -1, 1]) }],
+    ["a number in words", { columns: Array(2).fill([1, 0, "1"]) }],
+    ["a number missing", { columns: Array(2).fill([1, 0]) }],
+    ["something else besides", { note: "" }],
+    ["nothing readable", null],
+  ])("reads the file as if there were no facts when they hold %s", async (_, wrong) => {
+    const file = join(folder, String(++n));
+    const facts = `${file}.facts`;
+    await writeFile(file, "a,b\n1,2\n3,4\n5,6");
+    const options = { file, maxBytes: 1024 * 1024, maxColumns: 2000, maxRows: 10 };
+    const look = async () => {
+      passes.made = 0;
+      const { reading } = await sampleFile({ ...options, facts, choices: { header: true } });
+      return { passes: passes.made, rows: reading.rows, columns: reading.columns.length };
+    };
+    const forge = async (changes: object | null) => {
+      const right = { version: 1, rows: 3, columns: Array(2).fill([1, 0, 1]) };
+      const of = await factsOf(file, ",", true, engineVersion);
+      await writeFile(facts, sealed(of, changes ? JSON.stringify({ ...right, ...changes }) : "{"));
+    };
+    await forge({});
+    expect(await look()).toEqual({ passes: 0, rows: 3, columns: 2 });
+    await forge(wrong);
+    expect(await look()).toEqual({ passes: 1, rows: 3, columns: 2 });
   });
   it.each([
     ["-0.123456789012345", "decimal", 15],

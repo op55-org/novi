@@ -3399,12 +3399,27 @@ DuckDB's CSV sniffer for comma, tab, semicolon or pipe and the header.
 The reader has external access disabled except for that file, no
 extension loading and a locked configuration. File and delimiter are
 bound values. Columns in the reader have generated ordinals. The copy
-uses the store's quoted identifiers. Each correction makes a fresh
-reading of the whole file under the query timeout (at most five minutes).
+uses the store's quoted identifiers. Every preview runs under
+the query timeout (at most five minutes).
 Types are found in one pass over every value, 64 columns at a time. A
 value is tried only as the types its characters allow: a word is never
 tried as a date, nor a number as a time. A second pass counts the values
 that do not fit a corrected type, unless the first found that all do.
+
+The first preview keeps what no correction changes in `facts`, beside the
+file in its upload's folder: the number of rows and, for each column, which
+types all its values fit and the most digits before and after the point. It
+holds no value of the file, and at most about 45 KB for 2,000 columns. A
+renamed, omitted or retyped column then reads the first rows, and all rows
+only to count values that do not fit. The facts are sealed with the file's
+size and its times of writing and of change, by which the file is known, its
+delimiter and header, the engine's version and the text of the rules they
+were found by. If any of these differs, or the facts are
+damaged or missing, or are not what a reading of this file could have found,
+the whole file is read again. They go when the draft is confirmed or ends,
+and what a preview still running then adds goes within a minute. The stored
+upload plan does not hold them.
+
 The sample contains at most 12 rows, 2,400 cells and 1 MiB of JSON row
 arrays, further limited by the query row and byte limits. Column names,
 types, examples of problems and affected uses are outside this byte count.

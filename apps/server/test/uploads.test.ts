@@ -1,9 +1,10 @@
 import { channel } from "node:diagnostics_channel";
-import { stat } from "node:fs/promises";
+import { rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   dashboardRoutes,
   EVERYONE_GROUP_ID,
+  type FileChoices,
   meRoutes,
   newId,
   type Query,
@@ -20,7 +21,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { canUpload } from "../src/access/uploads.ts";
 import { dataSources, jobs as queue, syncedCopies, tables, uploads } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
-import { filePath, tidyUploads } from "../src/uploads/files.ts";
+import { factsPath, filePath, tidyUploads } from "../src/uploads/files.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
 import { rawRequest, runResult } from "./support/sample-world.ts";
 import type { TestClient, TestServer } from "./support/server.ts";
@@ -419,6 +420,30 @@ it.each([false, true])(
     }
   },
 );
+
+it("keeps what a draft's first preview found until the draft ends, and goes on without it", async () => {
+  const params = { id: await ready("code,qty\n007,2\n008,x") };
+  const facts = factsPath(server.services, params.id);
+  const look = (columns: FileChoices["columns"]) =>
+    admin.ok(routes.preview, { params, body: { header: true, columns } });
+  await look([]);
+  const { ino } = await stat(facts);
+  await tidyUploads(server.services);
+  const corrected = await look([{ name: "id" }, { type: "integer", emptyInvalid: true }]);
+  expect(corrected.problems[1]).toMatchObject({ count: 1, examples: ["x"] });
+  expect((await stat(facts)).ino).toBe(ino);
+  await rm(facts);
+  const { token } = await look([{ name: "id" }, { type: "integer", emptyInvalid: true }]);
+  await admin.ok(routes.confirm, { params, body: { name: "Codes", token } });
+  await jobs();
+  const [row] = await server.services.db.select().from(uploads).where(eq(uploads.id, params.id));
+  expect(row).toMatchObject({ stage: "done", plan: { reading: corrected.reading } });
+  await expect(stat(facts)).rejects.toThrow();
+  // As a preview overtaken by the one confirmed leaves them.
+  await writeFile(facts, "");
+  await tidyUploads(server.services);
+  await expect(stat(facts)).rejects.toThrow();
+});
 
 it("says a preview's process ended in a file's words, and in the log with its source and nothing of the file", async () => {
   const params = { id: await ready("secret_heading,qty\nprivate_value,2") };

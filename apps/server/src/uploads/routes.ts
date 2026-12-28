@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { allowedName, previewFile } from "@novi/connectors";
 import {
   type FileChoices,
@@ -42,6 +43,7 @@ import {
   discard,
   ensureSource,
   expires,
+  factsPath,
   filePath,
   finish,
   holdUploads,
@@ -138,6 +140,7 @@ async function review(
   const sample = await previewFile(
     {
       file: filePath(services, id),
+      facts: factsPath(services, id),
       choices,
       maxColumns: services.config.uploads.columns,
       maxBytes: Math.min(1024 * 1024, services.pipeline.limits.maxResultBytes),
@@ -301,9 +304,12 @@ export function registerUploads(router: Router, services: Services) {
   router.route(uploadRoutes.preview, async ({ subject, params, body, c }) =>
     read(subject.userId, () => review(services, subject, params.id, body, c.req.raw.signal)),
   );
-  router.route(uploadRoutes.confirm, async ({ actor, params, body }) =>
-    status(services, actor.subject, await confirm(services, actor, params.id, body)),
-  );
+  router.route(uploadRoutes.confirm, async ({ actor, params, body }) => {
+    const row = await confirm(services, actor, params.id, body);
+    // Only a draft is previewed again. What a preview still running adds goes with the minute job.
+    await rm(factsPath(services, row.id), { force: true }).catch(() => {});
+    return status(services, actor.subject, row);
+  });
   router.route(uploadRoutes.mine, ({ subject, query }) =>
     ownTables(services, subject, query.after),
   );

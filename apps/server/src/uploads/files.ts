@@ -30,6 +30,8 @@ const root = (services: Services) => join(services.config.syncDir, "uploads");
 const folder = (services: Services, id: string) => join(root(services), id);
 /** Only generated ids are used on disk. */
 export const filePath = (services: Services, id: string) => join(folder(services, id), "data");
+/** What the first preview found of the file, for the next ones. No value of it, and it can go at any time. */
+export const factsPath = (services: Services, id: string) => join(folder(services, id), "facts");
 const temporary = (services: Services, id: string) => join(folder(services, id), newId());
 const live = or(
   inArray(uploads.stage, ["reading", "published", "done"]),
@@ -338,7 +340,9 @@ export async function discard(services: Services, user: UserSubject, id: string)
       ),
     )
     .returning({ id: uploads.id });
-  if (removed.length) await rm(folder(services, id), { recursive: true, force: true });
+  // A preview that ends just now can still add its facts to the folder being removed.
+  if (removed.length)
+    await rm(folder(services, id), { recursive: true, force: true, maxRetries: 3 });
 }
 
 /** List before deciding. A folder or part is created only after its reservation. */
@@ -364,7 +368,8 @@ export async function tidyUploads(services: Services) {
       await rm(folder(services, id), { recursive: true, force: true });
     else if (row.stage !== "sending") {
       for (const part of await readdir(folder(services, id)).catch(() => [] as string[])) {
-        if (part !== "data") await rm(join(folder(services, id), part), { force: true });
+        if (part !== "data" && !(part === "facts" && row.stage === "ready"))
+          await rm(join(folder(services, id), part), { force: true });
       }
     }
   }
