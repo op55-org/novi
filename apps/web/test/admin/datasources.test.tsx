@@ -110,8 +110,12 @@ describe("adding a data source from nothing", () => {
     // Its name says nothing of it, nor does a form's of one that has.
     expect(ENGINES.filter((each) => /experimental/i.test(each.displayName))).toEqual([]);
 
-    await user.click(within(kinds).getByRole("link", { name: /^MySQL/ }));
-    const title = await screen.findByRole("heading", { level: 1, name: /MySQL/ });
+    await user.click(
+      within(kinds)
+        .getAllByRole("link")
+        .find((link) => within(link).queryByText("Experimental") !== null) as HTMLElement,
+    );
+    const title = await screen.findByRole("heading", { level: 1, name: /New data source/ });
     expect(within(title).getByText("Experimental")).toBeTruthy();
     expect(screen.getAllByText("Experimental")).toHaveLength(1);
   });

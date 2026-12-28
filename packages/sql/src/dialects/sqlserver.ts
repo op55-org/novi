@@ -607,7 +607,7 @@ const timeAdd: FunctionWriter = (context) => {
   const small =
     typeof constant === "number"
       ? Math.abs(constant) <= 2 ** 31
-      : NARROW.test(amount.databaseType ?? "");
+      : constant === null || NARROW.test(amount.databaseType ?? "");
   if (small) return standard("time-add")(context);
   const count = once(amount.sql);
   const most = raw(String(MINUTES_HELD));
@@ -867,8 +867,13 @@ function countHeld(value: Sql, scale: 1 | 1000): Sql {
 
 /** The types of whole numbers. */
 const WHOLE_TYPE = /^(?:tiny|small|big)?int$/i;
-/** The type of doubles of single precision, as the catalog names it. */
-const SINGLE_TYPE = /^real$/i;
+/**
+ * A column that counts seconds or milliseconds since 1970, to compare with
+ * a bound: a `real` as a double, since a bound beside it is rounded to a
+ * `real` too, by hours near the year 9999.
+ */
+const counted = (column: Sql, databaseType: string | null | undefined): Sql =>
+  /^real$/i.test(databaseType ?? "") ? float(column) : column;
 
 const DAY_TEXT = `${D(4)}-${D(2)}-${D(2)}`;
 const MINUTE_TEXT = `${DAY_TEXT}[T ]${D(2)}:${D(2)}`;
@@ -1305,8 +1310,7 @@ export const sqlserver: Dialect = {
               time: "instant",
             };
           }
-          // Beside a REAL, a bound is rounded to one too: by hours, near the year 9999.
-          const count = SINGLE_TYPE.test(context.databaseType ?? "") ? float(column) : column;
+          const count = counted(column, context.databaseType);
           return { sql: fromMicroseconds(count, seconds ? 1_000_000 : 1_000), time: "instant" };
         }
       }
@@ -1432,8 +1436,8 @@ export const sqlserver: Dialect = {
       });
       return sql`${read.sql} IS NOT NULL`;
     }
-    if (temporalStorage === "epoch-seconds") return countHeld(value, 1000);
-    return temporalStorage === "epoch-ms" ? countHeld(value, 1) : undefined;
+    if (temporalStorage !== "epoch-seconds" && temporalStorage !== "epoch-ms") return undefined;
+    return countHeld(counted(value, databaseType), temporalStorage === "epoch-ms" ? 1 : 1000);
   },
   keyText(left, right, a, b) {
     const read = (value: Sql, type: string) => textRead(value, type).sql;
