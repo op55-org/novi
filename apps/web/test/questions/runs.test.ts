@@ -1,6 +1,6 @@
-import { NoviError, type ResultSet, type RunEvent } from "@novi/core";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { QuestionRunner } from "../../src/features/questions/runs.ts";
+import { NoviError, type ResultSet, type RunEvent, type StructuredQuery } from "@novi/core";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { answersRequest, QuestionRunner } from "../../src/features/questions/runs.ts";
 import { ordersQuery } from "./fixtures.tsx";
 
 afterEach(() => {
@@ -230,6 +230,103 @@ describe("running a question", () => {
     runs[1]?.send({ type: "result", result: result("late") });
     await settle();
     expect(runner.getSnapshot().result?.runId).toBe("r1");
+  });
+
+  it("runs a change by itself at once, of a row of quick ones the first and the last, and none a page takes back as it opens", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const runs = stubRuns();
+    const runner = new QuestionRunner();
+    const asking = (limit: number) => ({
+      kind: "query" as const,
+      query: { ...ordersQuery(), stages: [{ limit }] },
+    });
+    const limits = () =>
+      runs.map(({ body }) => (body as { query: StructuredQuery }).query.stages[0]?.limit);
+    runner.ask(asking(0));
+    vi.advanceTimersByTime(119);
+    runner.ask(null);
+    vi.advanceTimersByTime(500);
+    expect(limits()).toEqual([]);
+    // What the page asks on its way to a change is not asked of the source.
+    runner.ask(asking(9));
+    runner.ask(asking(1));
+    vi.advanceTimersByTime(0);
+    expect(limits()).toEqual([1]);
+    for (const limit of [2, 3, 4]) {
+      vi.advanceTimersByTime(100);
+      runner.ask(asking(limit));
+    }
+    expect(runs[0]?.cancelled()).toBe(true);
+    vi.advanceTimersByTime(119);
+    expect(limits()).toEqual([1]);
+    vi.advanceTimersByTime(1);
+    expect(limits()).toEqual([1, 4]);
+    // Rested since: the next is a change by itself again.
+    vi.advanceTimersByTime(1);
+    runner.ask(asking(5));
+    vi.advanceTimersByTime(0);
+    expect(limits()).toEqual([1, 4, 5]);
+    // Nothing that can run, a run of the person's own, and leaving each end one that waits.
+    const ends = [() => runner.ask(null), () => runner.run(asking(7)), () => runner.dispose()];
+    for (const end of ends) {
+      runner.ask(asking(6));
+      end();
+      vi.advanceTimersByTime(500);
+    }
+    expect(limits()).toEqual([1, 4, 5, 7]);
+  });
+
+  it("runs on Retry the change that waits, not the request that failed before it, nor one taken back", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const runs = stubRuns();
+    const runner = new QuestionRunner();
+    const asking = (limit: number) => ({ ...ordersQuery(), stages: [{ limit }] });
+    runner.ask({ kind: "query", query: asking(1) });
+    await vi.advanceTimersByTimeAsync(500);
+    runner.ask({ kind: "query", query: asking(2) });
+    await vi.advanceTimersByTimeAsync(0);
+    runs[1]?.send({ type: "error", error: { code: "query-failed", message: "Refused." } });
+    await vi.advanceTimersByTimeAsync(50);
+    runner.ask({ kind: "query", query: asking(3) });
+    // The change waits, and the failure before it is still shown with its Retry.
+    expect(runner.getSnapshot()).toMatchObject({ busy: false, run: { status: "failed" } });
+    runner.retry();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(runs.slice(2).map((run) => run.body)).toEqual([{ query: asking(3) }]);
+
+    // The page takes a change back before it ran: what ran is all there is to try again.
+    runs[2]?.send({ type: "error", error: { code: "query-failed", message: "Refused." } });
+    await vi.advanceTimersByTimeAsync(0);
+    runner.ask({ kind: "query", query: asking(4) });
+    runner.ask(null);
+    runner.retry();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(runs.slice(3).map((run) => run.body)).toEqual([{ query: asking(3) }]);
+  });
+
+  it("asks nothing by itself after a refusal, and on Retry what the page asks now", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const runs = stubRuns();
+    const runner = new QuestionRunner();
+    runner.onFailure = () => true;
+    runner.run({ kind: "query", query: ordersQuery(), answerKey: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    runs[0]?.send({ type: "error", error: { code: "not-found", message: "No such table." } });
+    runs[0]?.end();
+    await vi.advanceTimersByTimeAsync(0);
+    // The page read again what the question reads, and asks the same of it.
+    const now = { kind: "query" as const, query: ordersQuery(), answerKey: 2 };
+    runner.ask(now);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(runs).toHaveLength(1);
+    runner.retry();
+    await vi.advanceTimersByTimeAsync(0);
+    runs[1]?.send({ type: "result", result: result("r2") });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answersRequest(runner.getSnapshot(), now)).toBe(true);
   });
 
   it("cancels what is running when the page leaves", async () => {

@@ -9600,9 +9600,17 @@ Every response carries one (`apps/server/src/http/security.ts`).
   and clicks, to the server.
 - A question runs one run at a time: every change of what should run, to
   nothing included (a draft that cannot run), stops the run under way at
-  once, and after 200 ms the page says whether the run waits for other
-  questions or is being worked on, with Cancel. Refresh asks past the
-  cache (`fresh`). An answer carries its request, the access keys of
+  once. A change by itself runs at once, when the page has settled on it;
+  one within 120 ms of another waits until nothing has changed for as
+  long, so of a row of quick changes the first and the last run, and none
+  between. The first run of a page being opened waits so
+  too, since what the page reads may still take it back. What is typed (a
+  formula, a filter's value, a limit) is a change when its button or Enter
+  adds it, not a letter at a time.
+  After 200 ms the page says whether the run waits for other
+  questions or is being worked on, with Cancel. Retry and Refresh run
+  what ran last, or the change that waits; Refresh asks past the cache
+  (`fresh`). An answer carries its request, the access keys of
   the tables it reads and the revisions of its saved inputs, including
   those read through other questions. The editor and dashboard share
   that reading. Learning of a change retires the affected answers and

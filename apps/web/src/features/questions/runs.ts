@@ -113,9 +113,17 @@ export class QuestionRunner {
   #snapshot: RunSnapshot = IDLE;
   #listeners = new Set<() => void>();
   #controller: AbortController | null = null;
-  #last: { request: RunRequest; fresh: boolean } | null = null;
+  /** What ran last; the page's own reading of it, once its access is another. */
+  #last: RunRequest | null = null;
   onFailure: ((request: RunRequest, error: unknown) => boolean) | undefined;
   #refused: string | null = null;
+  /** When the page last asked something else (`Date.now()`), and the run that waits for it to rest. */
+  #askedAt: number | null = null;
+  #resting: number | undefined;
+  /** What that run asks. */
+  #waiting: RunRequest | null = null;
+  /** Whether the run that waits is of a change by itself, and waits only for the page to settle. */
+  #settling = false;
 
   /** A metadata refresh after a refusal must not start the same refused run again. */
   refused(request: RunRequest): boolean {
@@ -165,12 +173,45 @@ export class QuestionRunner {
     for (const listener of this.#listeners) listener();
   }
 
+  /**
+   * The page asks `request` from now on, or nothing it can run. The run
+   * under way stops at once: its answer would be to a question the page no
+   * longer asks. A change by itself runs as soon as the page has settled on
+   * it: what the page asks on the way there never runs. One that follows another
+   * within `REST_MS` runs once nothing has changed for as long, so of a row
+   * of quick changes the first and the last run, and none between. So does
+   * what a page asks first: what it reads as it opens may still take it back.
+   */
+  ask(request: RunRequest | null): void {
+    this.abandon();
+    const settling = this.#settling;
+    this.#stopWaiting();
+    if (request === null) return;
+    const now = Date.now();
+    const rested = this.#askedAt !== null && Math.abs(now - this.#askedAt) >= REST_MS;
+    this.#askedAt = now;
+    if (this.refused(request)) {
+      this.#last = request;
+      return;
+    }
+    this.#waiting = request;
+    this.#settling = settling || rested;
+    this.#resting = window.setTimeout(() => this.run(request), this.#settling ? 0 : REST_MS);
+  }
+
+  #stopWaiting(): void {
+    window.clearTimeout(this.#resting);
+    this.#waiting = null;
+    this.#settling = false;
+  }
+
   /** Runs `request`, cancelling the run under way. `fresh` asks past the cache. */
   run(request: RunRequest, fresh = false): void {
+    this.#stopWaiting();
     this.#controller?.abort();
     const controller = new AbortController();
     this.#controller = controller;
-    this.#last = { request, fresh };
+    this.#last = request;
     this.#refused = null;
     const previous = this.#snapshot.result;
     this.#set({
@@ -222,9 +263,13 @@ export class QuestionRunner {
     });
   }
 
-  /** Runs the last request again. */
+  /**
+   * Runs again what ran last. While a change waits to run, that is run in
+   * its place; one the page has taken back is not.
+   */
   retry(fresh = false): void {
-    if (this.#last) this.run(this.#last.request, fresh);
+    const request = this.#waiting ?? this.#last;
+    if (request) this.run(request, fresh);
   }
 
   /** Stops the run under way; the result before it, if any, stays on screen. */
@@ -255,18 +300,17 @@ export class QuestionRunner {
 
   /** Cancels what is running; the page is leaving. */
   dispose(): void {
+    this.#stopWaiting();
     this.#controller?.abort();
     this.#controller = null;
   }
 }
 
 /**
- * Runs `request` whenever it changes (a short while after the last change,
- * so quick successive edits run once), cancels on leaving, and gives the
- * runner and its snapshot. Every change of what should run, to nothing
- * included, stops the run under way at once: its answer would be to a
- * question the page no longer asks. `onOtherRevision` is called when a
- * saved question's answer is for another revision than the one asked about.
+ * Runs `request` whenever it changes (`QuestionRunner.ask`), cancels on
+ * leaving, and gives the runner and its snapshot. `onOtherRevision` is
+ * called when a saved question's answer is for another revision than the
+ * one asked about.
  */
 export function useQuestionRun(
   request: RunRequest | null,
@@ -282,12 +326,7 @@ export function useQuestionRun(
   const snapshot = useSyncExternalStore(runner.subscribe, runner.getSnapshot);
   const key = request === null ? null : requestKey(request);
   useEffect(() => () => runner.dispose(), [runner]);
-  useEffect(() => {
-    runner.abandon();
-    if (request === null || runner.refused(request)) return;
-    const timer = window.setTimeout(() => runner.run(request), RUN_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [runner, key]);
+  useEffect(() => runner.ask(request), [runner, key]);
   return { runner, snapshot };
 }
 
@@ -300,5 +339,5 @@ export function answersRequest(snapshot: RunSnapshot, request: RunRequest | null
   );
 }
 
-/** How long after a change a run starts, so changes made in quick succession run once. */
-const RUN_DELAY_MS = 120;
+/** How long nothing may have changed for the last of a row of quick changes to run, in milliseconds. */
+const REST_MS = 120;
