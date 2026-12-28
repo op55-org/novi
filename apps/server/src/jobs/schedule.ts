@@ -44,6 +44,8 @@ import { emptyTrash } from "./trash.ts";
  */
 export function registerJobs(services: Services): void {
   registerReports(services);
+  /** The syncs of this server that write a copy, by job, for as long as they do. */
+  const writing = new Set<string>();
   services.jobs.register(
     "sync",
     async (payload, run) => {
@@ -56,12 +58,17 @@ export function registerJobs(services: Services): void {
       if (source && services.syncedKinds.get(source.engine)) {
         // The tables are read again only from a copy just published, by the sync that still holds
         // its claim: one whose job was taken from it, or that was stopped, reads and writes none.
-        await syncCopy(services, id, {
-          jobId: run.id,
-          holdsJob: run.holds,
-          signal: run.signal,
-          afterPublish: (hold) => syncDatasource(services, id, { signal: run.signal, hold }),
-        });
+        writing.add(run.id);
+        try {
+          await syncCopy(services, id, {
+            jobId: run.id,
+            holdsJob: run.holds,
+            signal: run.signal,
+            afterPublish: (hold) => syncDatasource(services, id, { signal: run.signal, hold }),
+          });
+        } finally {
+          writing.delete(run.id);
+        }
         return;
       }
       await syncDatasource(services, id, { signal: run.signal });
@@ -69,7 +76,7 @@ export function registerJobs(services: Services): void {
     {
       concurrency: SYNCS_AT_ONCE,
       timeoutMs: SYNC_JOB_TIMEOUT_MS,
-      mayTake: (running) => maySync(services, running),
+      mayTake: (running) => maySync(services, { running, writing: writing.size > 0 }),
     },
   );
   services.membership?.onBeat(() => showWorkingCopies(services));

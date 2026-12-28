@@ -12,7 +12,7 @@ import type { JobHandler, JobQueue } from "../src/jobs/queue.ts";
 import { registerJobs } from "../src/jobs/schedule.ts";
 import { createFakeDriver, fakeState } from "./support/fake-driver.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
-import { opening, waitFor } from "./support/waiting.ts";
+import { opening, settled, waitFor } from "./support/waiting.ts";
 
 /**
  * The `sync` job of a synced source reads the published copy's tables only
@@ -151,11 +151,22 @@ describe("the syncs of one server", () => {
     const publish = opening();
     calls.publish = publish.promise;
     const working = server.services.jobs.runDue();
+    const others: Promise<unknown>[] = [];
     try {
       const status = async (of: string) =>
         (await db.select().from(jobs).where(sql`${jobs.payload} ->> 'datasourceId' = ${of}`))[0]
           ?.status;
       await waitFor(async () => (await status(database)) === "done", "the database's sync");
+      expect(calls.copies).toEqual([first]);
+      expect(await status(second)).toBe("queued");
+      // Its source deleted, the copy is still being written.
+      await admin.ok(datasourceRoutes.delete, { params: { id: first } });
+      const looking = server.services.jobs.runDue();
+      others.push(looking);
+      await waitFor(
+        async () => (await settled(looking)) || calls.copies.length > 1,
+        "the end of another look",
+      );
       expect(calls.copies).toEqual([first]);
       expect(await status(second)).toBe("queued");
       publish.open();
@@ -164,7 +175,7 @@ describe("the syncs of one server", () => {
       expect(calls.copies.slice(0, 2)).toEqual([first, second]);
     } finally {
       publish.open();
-      await working;
+      await Promise.all([working, ...others]);
     }
   });
 });
