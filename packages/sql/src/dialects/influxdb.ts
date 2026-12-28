@@ -400,7 +400,7 @@ const STAND_IN = "\uFDD0";
  * `TRANSLATE` replaces whole and `UPPER` leaves alone. U+0345 has an
  * uppercase and is not one of the marks.
  */
-const UPPER_HELD = (() => {
+function heldLetters() {
   const table = upperTable();
   const simple = new Map([...table.from].map((char, index) => [char, [...table.to][index]]));
   const held: string[] = [];
@@ -419,7 +419,9 @@ const UPPER_HELD = (() => {
     (_, index) => `${STAND_IN}${String.fromCodePoint(marks[index] as number)}`,
   );
   return { held: held.join(""), stand: stand.join(""), shown: shown.join("") };
-})();
+}
+
+let heldOnce: ReturnType<typeof heldLetters> | undefined;
 
 /**
  * Uppercase one character to one: Unicode's simple uppercase mapping
@@ -432,10 +434,13 @@ const UPPER_HELD = (() => {
  * `STAND_IN` `0`, so no stored text is ever read as a stand-in or a fence.
  */
 function upper(text: Sql): Sql {
+  // At its first use: every server loads this module, and few read InfluxDB.
+  heldOnce ??= heldLetters();
+  const { held, stand, shown: simple } = heldOnce;
   const escaped = sql`replace(${text}, ${quoted(STAND_IN)}, ${quoted(`${STAND_IN}0`)})`;
-  const fenced = sql`regexp_replace(${escaped}, ${quoted(`([${UPPER_HELD.held}])`)}, ${quoted(`${STAND_IN}1$1${STAND_IN}1`)}, 'g')`;
-  const standing = sql`translate(${fenced}, ${quoted(UPPER_HELD.held)}, ${quoted(UPPER_HELD.stand)})`;
-  const shown = sql`translate(upper(${standing}), ${quoted(UPPER_HELD.stand)}, ${quoted(UPPER_HELD.shown)})`;
+  const fenced = sql`regexp_replace(${escaped}, ${quoted(`([${held}])`)}, ${quoted(`${STAND_IN}1$1${STAND_IN}1`)}, 'g')`;
+  const standing = sql`translate(${fenced}, ${quoted(held)}, ${quoted(stand)})`;
+  const shown = sql`translate(upper(${standing}), ${quoted(stand)}, ${quoted(simple)})`;
   const unfenced = sql`replace(${shown}, ${quoted(`${STAND_IN}1`)}, '')`;
   return sql`replace(${unfenced}, ${quoted(`${STAND_IN}0`)}, ${quoted(STAND_IN)})`;
 }

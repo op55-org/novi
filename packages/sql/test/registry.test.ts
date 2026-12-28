@@ -1,6 +1,6 @@
 import { SQL_LANGUAGE } from "@novi/core";
 import { builtinFunctions } from "@novi/query";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { supportedFunctions } from "../src/index.ts";
 import { DESCRIPTORS } from "./engines/index.ts";
 import registered from "./engines/registered.json" with { type: "json" };
@@ -77,5 +77,19 @@ forEachDialect((descriptor) => {
         expect(why.length).toBeGreaterThan(0);
       }
     });
+  });
+});
+
+describe("loading the dialects", () => {
+  it("goes through no alphabet, which every server's start would pay for", async () => {
+    const letters = vi.spyOn(String, "fromCodePoint");
+    try {
+      vi.resetModules();
+      await import("../src/index.ts");
+      // A table of cases tries each of 131,072 characters.
+      expect(letters.mock.calls.length).toBeLessThan(1000);
+    } finally {
+      letters.mockRestore();
+    }
   });
 });
