@@ -2590,7 +2590,10 @@ the signal and clock, and counts the stop until it is confirmed.
   and progress marks. Service access stays in the server. A failed
   pass never publishes. A later pass resumes at a committed batch.
 - A temporary SQLite host builds the sample database. The server
-  publishes the file only after the host has finished and exited.
+  publishes the file only after the host has finished and exited. The
+  host has 30 seconds to load, as every host has, and then five minutes
+  to write, so that a server given a twentieth of a processor gets its
+  sample; one that takes longer is ended as hanging.
 - Combining opens a private process for the step's in-memory database.
   Each input is loaded before the next. Closing drops the process and
   its entire database.

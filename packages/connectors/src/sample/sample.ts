@@ -114,13 +114,22 @@ CREATE INDEX order_items_order ON order_items (order_id);
 CREATE INDEX order_items_product ON order_items (product_id);
 CREATE INDEX reviews_product ON reviews (product_id);`;
 
-const writer = new HostLauncher<{ write: typeof writeSample }>(
+const writer = new HostLauncher<ReturnType<typeof sampleWriter>>(
   new URL("./sample.ts", import.meta.url),
 );
+/**
+ * How long writing the sample may take before its process counts as hanging, in milliseconds.
+ * It is a second's work of a whole processor, and a container may be given a twentieth of one.
+ */
+const WRITE_MS = 300_000;
 
 /** A host writes only the temporary file. Publication and cleanup belong to the parent. */
 export default function sampleWriter() {
-  return { write: writeSample };
+  return {
+    /** Answered once the process has loaded, which has a time of its own to take. */
+    ready() {},
+    write: writeSample,
+  };
 }
 
 /** Writes the sample database to `path`, replacing what is there. */
@@ -132,21 +141,16 @@ export async function createSampleDatabase(
   // Servers sharing a folder may write it at the same moment: each to a file of its own.
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
-    let rows: Record<string, number> = {};
-    const host = await writer.start(
-      0,
-      {},
-      async (child) => {
-        rows = await child.pipe.call(
-          "write",
-          temporary,
-          options.seed ?? 7,
-          options.now ?? Date.now(),
-        );
-      },
-      { of: path, ended: options.engineEnded },
-    );
-    await host.kill();
+    const host = await writer.start(0, {}, (child) => child.pipe.call("ready"), {
+      of: path,
+      ended: options.engineEnded,
+    });
+    const rows = await host
+      .within(
+        WRITE_MS,
+        host.pipe.call("write", temporary, options.seed ?? 7, options.now ?? Date.now()),
+      )
+      .finally(() => host.kill());
     await rename(temporary, path);
     return { path, rows };
   } catch (error) {

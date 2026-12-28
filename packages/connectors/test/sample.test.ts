@@ -4,10 +4,11 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   collect,
   createSampleDatabase,
+  type EngineEnd,
   type IntrospectedTable,
   sqliteDriver,
 } from "../src/index.ts";
@@ -165,6 +166,43 @@ describe("createSampleDatabase", () => {
       expect(readdirSync(base).filter((name) => name.endsWith(".tmp"))).toEqual([]);
     } finally {
       requests.unsubscribe(kill);
+    }
+  });
+
+  it("gives a slow machine minutes to write it, and ends a process that hangs", async () => {
+    const requests = channel("novi.engine.request");
+    const ends: EngineEnd[] = [];
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    /** Makes one whose process stands still from the moment it is asked to write. */
+    const held = async () => {
+      const writing = new Promise<number>((resolve) => {
+        const hold = (event: unknown) => {
+          const { pid, method } = event as { pid: number; method: string };
+          if (method !== "write") return;
+          requests.unsubscribe(hold);
+          process.kill(pid, "SIGSTOP");
+          resolve(pid);
+        };
+        requests.subscribe(hold);
+      });
+      const made = createSampleDatabase(join(base, "slow.db"), {
+        now: NOW,
+        engineEnded: (end) => ends.push(end),
+      });
+      return { made, pid: await writing };
+    };
+    try {
+      const slow = await held();
+      vi.advanceTimersByTime(120_000);
+      process.kill(slow.pid, "SIGCONT");
+      expect((await slow.made).rows.products).toBeGreaterThan(0);
+
+      const hanging = await held();
+      vi.advanceTimersByTime(300_000);
+      await expect(hanging.made).rejects.toMatchObject({ code: "query-failed" });
+      expect(ends).toMatchObject([{ cause: "unresponsive" }]);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
