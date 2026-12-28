@@ -351,6 +351,13 @@
       "when": 1798253424278,
       "tag": "0049_agent_authorization",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798463868329,
+      "tag": "0050_activity_filters",
+      "breakpoints": true
     }
   ]
 }

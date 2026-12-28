@@ -90,24 +90,6 @@ afterAll(() => world.server.stop());
 /** The statements a piece of work ran that read a table of Novi's own first. */
 const read = (work: Counted, table: string) => work.byTable[table]?.statements ?? 0;
 
-/** The rows every step of a statement went over, those it left out included, as the database counted them. */
-async function rowsGoneOver(query: { text: string; params: unknown[] }): Promise<number> {
-  type Step = Record<string, unknown> & { Plans?: Step[] };
-  const answer = await counted.client.query<{ "QUERY PLAN": { Plan: Step }[] }>(
-    `explain (analyze, format json) ${query.text}`,
-    query.params,
-  );
-  const over = (step: Step): number => {
-    const count = (name: string) => Number(step[name] ?? 0);
-    const rows =
-      count("Actual Rows") + count("Rows Removed by Filter") + count("Rows Removed by Join Filter");
-    return (step.Plans ?? []).reduce((sum, each) => sum + over(each), rows * count("Actual Loops"));
-  };
-  const plan = answer.rows[0]?.["QUERY PLAN"][0]?.Plan;
-  if (!plan) throw new Error("The statement has no plan.");
-  return over(plan);
-}
-
 describe("what deciding many questions reads", () => {
   it("goes over the tables Novi knows once for a list, not once for each question", async () => {
     // Every one of the questions holds the word, and is decided before they are ranked.
@@ -120,7 +102,7 @@ describe("what deciding many questions reads", () => {
     expect(list.text).toMatch(/jsonb_to_recordset/);
     // A few steps go over each question and each table once; one over every table for
     // each question would be MANY times MANY.
-    expect(await rowsGoneOver(list)).toBeLessThan(10 * MANY);
+    expect(await counted.rowsGoneOver(list)).toBeLessThan(10 * MANY);
   });
 
   it("reads a data source once, and its tables together, for a part of a collection", async () => {

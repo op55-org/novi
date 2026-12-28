@@ -24,6 +24,8 @@ export interface CountedDatabase {
   client: PGlite;
   /** Runs `work` and counts what it read. */
   measure<T>(work: () => Promise<T>): Promise<Counted & { value: T }>;
+  /** The rows every step of a statement goes over, those it leaves out included, as the database counts them. */
+  rowsGoneOver(query: { text: string; params: unknown[] }): Promise<number>;
 }
 
 export async function openCountedDatabase(): Promise<CountedDatabase> {
@@ -74,6 +76,27 @@ export async function openCountedDatabase(): Promise<CountedDatabase> {
       } finally {
         counting = null;
       }
+    },
+    async rowsGoneOver(query) {
+      type Step = Record<string, unknown> & { Plans?: Step[] };
+      const answer = await client.query<{ "QUERY PLAN": { Plan: Step }[] }>(
+        `explain (analyze, format json) ${query.text}`,
+        query.params,
+      );
+      const over = (step: Step): number => {
+        const count = (name: string) => Number(step[name] ?? 0);
+        const rows =
+          count("Actual Rows") +
+          count("Rows Removed by Filter") +
+          count("Rows Removed by Join Filter");
+        return (step.Plans ?? []).reduce(
+          (sum, each) => sum + over(each),
+          rows * count("Actual Loops"),
+        );
+      };
+      const plan = answer.rows[0]?.["QUERY PLAN"][0]?.Plan;
+      if (!plan) throw new Error("The statement has no plan.");
+      return over(plan);
     },
   };
 }

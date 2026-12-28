@@ -1189,9 +1189,18 @@ export const auditEvents = pgTable(
   },
   (t) => [
     index("audit_events_at_idx").on(t.at),
-    index("audit_events_agent_token_idx").on(t.agentTokenId),
     index("audit_events_entity_idx").on(t.entityType, t.entityId),
-    index("audit_events_actor_idx").on(t.actorId),
+    // One for each way Activity is filtered (`access/activity.ts`), each in the order it is read
+    // in: a kind or a person whose events are all old is found without going over newer ones.
+    index("audit_events_action_at_idx").on(t.action, t.at),
+    index("audit_events_actor_at_idx").on(t.actorId, t.at),
+    index("audit_events_person_at_idx").on(t.entityId, t.at).where(sql`${t.entityType} = 'user'`),
+    index("audit_events_user_at_idx")
+      .on(sql`(${t.details}->>'userId')`, t.at)
+      .where(sql`${t.details}->>'userId' is not null`),
+    index("audit_events_owner_at_idx")
+      .on(sql`(${t.details}->>'owner')`, t.at)
+      .where(sql`${t.details}->>'owner' is not null`),
   ],
 );
 

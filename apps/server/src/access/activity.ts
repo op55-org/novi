@@ -5,11 +5,18 @@ import {
   linkReference,
   NoviError,
 } from "@novi/core";
-import { and, eq, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, type SQL, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
-import { cursorSeal, decodeCursor, encodeCursor, type KeyPart, readKeyed } from "../db/pages.ts";
+import {
+  cursorSeal,
+  decodeCursor,
+  encodeCursor,
+  firstIds,
+  type KeyPart,
+  readKeyed,
+} from "../db/pages.ts";
 import {
   accessTokens,
   agentClients,
@@ -131,22 +138,13 @@ async function namesOf(
   return names;
 }
 
-/** Only an administrator's events, or those about them; only one kind's. */
-function filterOf(input: { person?: string | undefined; kind?: AuditAction | undefined }) {
-  const person = input.person;
-  const conditions: (SQL | undefined)[] = [
-    input.kind === undefined ? undefined : eq(auditEvents.action, input.kind),
-    person === undefined
-      ? undefined
-      : or(
-          eq(auditEvents.actorId, person),
-          and(eq(auditEvents.entityType, "user"), eq(auditEvents.entityId, person)),
-          sql`${auditEvents.details}->>'userId' = ${person}`,
-          sql`${auditEvents.details}->>'owner' = ${person}`,
-        ),
-  ];
-  return and(...conditions);
-}
+/** The ways an event is a person's: they did it, or it was done to them. Each has an index. */
+const personIs = (person: string): (SQL | undefined)[] => [
+  eq(auditEvents.actorId, person),
+  and(eq(auditEvents.entityType, "user"), eq(auditEvents.entityId, person)),
+  sql`${auditEvents.details}->>'userId' = ${person}`,
+  sql`${auditEvents.details}->>'owner' = ${person}`,
+];
 
 /**
  * A part of what was done, newest first (by when, then by id), from
@@ -171,6 +169,17 @@ export async function listActivity(
     { expr: sql`${auditEvents.id}::text`, kind: "text", direction: "desc" },
   ];
   const limit = input.limit ?? 50;
+  const cursor = decodeCursor(parts, input.cursor, seal);
+  const kind = input.kind === undefined ? undefined : eq(auditEvents.action, input.kind);
+  const theirs =
+    input.person === undefined
+      ? undefined
+      : sql`${auditEvents.id} in (${sql.join(
+          personIs(input.person).map((is) =>
+            firstIds(auditEvents, auditEvents.id, parts, and(is, kind), cursor, limit + 1),
+          ),
+          sql` union `,
+        )})`;
   // One more than the part, to know whether another follows.
   const read = await readKeyed<Row>(
     services.db,
@@ -188,8 +197,8 @@ export async function listActivity(
       agentTool: auditEvents.agentTool,
     },
     parts,
-    filterOf(input),
-    decodeCursor(parts, input.cursor, seal),
+    theirs ?? kind,
+    cursor,
     limit + 1,
   );
   const part = read.slice(0, limit).map(({ row }) => ({ ...row, entityId: spelled(row.entityId) }));

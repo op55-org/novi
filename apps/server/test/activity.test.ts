@@ -1,6 +1,16 @@
-import { ADMIN_GROUP_ID, activityRoutes, authRoutes, groupRoutes, newId } from "@novi/core";
+import {
+  ADMIN_GROUP_ID,
+  type AuditAction,
+  activityRoutes,
+  authRoutes,
+  groupRoutes,
+  type Json,
+  newId,
+} from "@novi/core";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents } from "../src/db/schema.ts";
+import { type CountedDatabase, openCountedDatabase } from "./support/counted-database.ts";
 import { createTestServer, makeGroup, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
@@ -9,6 +19,7 @@ import { createTestServer, makeGroup, type TestClient, type TestServer } from ".
  * deleted thing's as the event kept it.
  */
 
+let counted: CountedDatabase;
 let server: TestServer;
 let admin: TestClient;
 let adminId: string;
@@ -17,7 +28,8 @@ let boId: string;
 let sales: string;
 
 beforeAll(async () => {
-  server = await createTestServer();
+  counted = await openCountedDatabase();
+  server = await createTestServer({ database: counted.database });
   admin = await server.setupAdmin();
   adminId = (await admin.me()).user.id;
   bo = await server.addUser(admin, { email: "bo@example.com", name: "Bo" });
@@ -141,5 +153,102 @@ describe("what it says", () => {
       query: { limit: 1, cursor: part.nextCursor ?? "" },
     });
     expect(elsewhere.status).toBe(400);
+  });
+});
+
+describe("filtered, among many events", () => {
+  /** So many that a database finds a few by an index sooner than it reads them all. */
+  const MANY = 12_000;
+  /** Someone whose every event is older than all of the others. */
+  const left = newId();
+  const kinds: AuditAction[] = ["group.add-member", "token.revoke", "user.update"];
+  let events: (typeof auditEvents.$inferInsert)[];
+
+  beforeAll(async () => {
+    const start = server.clock.now().getTime() - 400 * 24 * 60 * 60_000;
+    const others = Array.from({ length: 40 }, () => newId());
+    const event = (
+      n: number,
+      event: { actorId: string; action: AuditAction; entityType: string } & {
+        entityId?: string;
+        details?: Record<string, Json>;
+      },
+    ) => ({
+      ...{ id: newId(), actorType: "user", entityId: newId(), details: {}, ...event },
+      // Several at one time, which only their ids order.
+      at: new Date(start + Math.floor(n / 3) * 1000),
+    });
+    const [other = ""] = others;
+    events = [
+      ...Array.from({ length: 60 }, (_, n) => {
+        const action = kinds[Math.floor(n / 6) % 3] ?? "user.update";
+        // Theirs in each of the ways an event is, in two of them at once, and in none.
+        return [
+          event(n, { actorId: left, action, entityType: "group" }),
+          event(n, { actorId: other, action, entityType: "user", entityId: left }),
+          event(n, { actorId: other, action, entityType: "group", details: { userId: left } }),
+          event(n, { actorId: other, action, entityType: "token", details: { owner: left } }),
+          event(n, { actorId: left, action, entityType: "group", details: { userId: left } }),
+          event(n, { actorId: other, action, entityType: "group", entityId: left }),
+        ][n % 6] as (typeof events)[number];
+      }),
+      ...Array.from({ length: MANY }, (_, n) =>
+        event(100 + n, {
+          actorId: others[n % others.length] ?? other,
+          action: "question.create",
+          entityType: "question",
+        }),
+      ),
+    ];
+    for (let from = 0; from < events.length; from += 1000) {
+      await server.services.db.insert(auditEvents).values(events.slice(from, from + 1000));
+    }
+    await server.services.db.execute(sql`analyze audit_events`);
+  });
+
+  /** Every event of the filters, read in parts, by id. */
+  async function read(filters: { person?: string; kind?: AuditAction }) {
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const query = { ...filters, limit: 7, ...(cursor === undefined ? {} : { cursor }) };
+      const part = await admin.ok(activityRoutes.list, { query });
+      ids.push(...part.events.map((event) => event.id));
+      cursor = part.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+    return ids;
+  }
+
+  it.each([undefined, ...kinds])(
+    "finds what someone did and what was done to them: %s",
+    async (kind) => {
+      const theirs = events
+        .filter(
+          ({ actorId, entityType, entityId, details, action }) =>
+            (kind === undefined || action === kind) &&
+            (actorId === left ||
+              (entityType === "user" && entityId === left) ||
+              details?.userId === left ||
+              details?.owner === left),
+        )
+        .sort((a, b) => b.at.getTime() - a.at.getTime() || (b.id < a.id ? -1 : 1));
+      expect(theirs.length).toBeGreaterThan(14);
+      expect(await read({ person: left, ...(kind === undefined ? {} : { kind }) })).toEqual(
+        theirs.map((event) => event.id),
+      );
+    },
+  );
+
+  it.each([
+    { filter: "someone with only old events", query: () => ({ person: left }) },
+    { filter: "a kind with only old events", query: () => ({ kind: "token.revoke" as const }) },
+    { filter: "a kind there is none of", query: () => ({ kind: "dashboard.delete" as const }) },
+  ])("goes over few of the events for $filter", async ({ query }) => {
+    const work = await counted.measure(() =>
+      admin.ok(activityRoutes.list, { query: { ...query(), limit: 5 } }),
+    );
+    const list = work.queries.find(({ text }) => /from "audit_events"/.test(text));
+    if (!list) throw new Error("It read no events.");
+    expect(await counted.rowsGoneOver(list)).toBeLessThan(MANY / 20);
   });
 });

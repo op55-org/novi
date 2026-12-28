@@ -1,6 +1,6 @@
 import { NoviError } from "@novi/core";
 import { and, or, type SQL, sql } from "drizzle-orm";
-import type { PgTable, SelectedFields } from "drizzle-orm/pg-core";
+import type { PgColumn, PgTable, SelectedFields } from "drizzle-orm/pg-core";
 import type { SecretBox } from "../platform/secret-box.ts";
 import type { Executor } from "./database.ts";
 
@@ -277,6 +277,26 @@ export async function judgedPart<R, I>(input: {
     if (exhausted) return { items, nextCursor: null };
     size = BATCH;
   }
+}
+
+/**
+ * The ids of the first `limit` rows of `table` that `where` chooses, after
+ * `cursor` in the key's order, as a statement. A list of rows that any of
+ * several conditions chooses reads `id in` the union of theirs: each finds
+ * its rows through its own index, where the conditions joined by "or"
+ * would read the whole table.
+ */
+export function firstIds(
+  table: PgTable,
+  id: PgColumn,
+  parts: readonly KeyPart[],
+  where: SQL | undefined,
+  cursor: readonly KeyValue[] | null,
+  limit: number,
+): SQL {
+  const beyond = cursor === null ? undefined : (after(parts, cursor) ?? undefined);
+  return sql`(select ${id} from ${table} where ${and(where, beyond) ?? sql`true`}
+    order by ${sql.join(orderOf(parts), sql`, `)} limit ${limit})`;
 }
 
 /** A key part's value as the database gives it: numbers may come as text (a bigint). */
