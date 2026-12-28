@@ -2,11 +2,20 @@ import { fork } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
 import type { EngineEnd, EngineWork } from "../types.ts";
 import { Channel, type Methods, restarted } from "./channel.ts";
+import { type IdleHosts, idleHosts } from "./idle.ts";
 import { endedForMemory } from "./memory.ts";
 
 const events = channel("novi.engine.host");
 const requests = channel("novi.engine.request");
 const HEAP_MB = 512;
+/** The most memory a process may hold before it ends itself, in bytes, with the engine's own allowance. */
+const mostBytes = (nativeMb: number) => (HEAP_MB + 512 + nativeMb) * 1024 * 1024;
+/**
+ * The part of that a process is started with room for. Few come near the
+ * most they may take: at work on 100,000 rows, a process of each kind
+ * held less than a twelfth of it.
+ */
+const ROOM_SHARE = 1 / 8;
 /** Long enough to interrupt a statement, within the server's stop grace. */
 export const GRACE_MS = 2000;
 /** Idle lifetime of an open pool member in milliseconds. */
@@ -27,11 +36,10 @@ export class EngineHost<Remote extends Methods<Remote>> {
   constructor(entry: URL, nativeMb: number, local: object, ended?: (end: EngineEnd) => void) {
     // No inherited inspector, loader, environment, or output (even an
     // abort's diagnostics could quote a statement or a value).
-    const bytes = (HEAP_MB + 512 + nativeMb) * 1024 * 1024;
     const before = endedForMemory();
     const child = fork(
       new URL("./child.ts", import.meta.url),
-      [entry.href, String(process.pid), String(bytes)],
+      [entry.href, String(process.pid), String(mostBytes(nativeMb))],
       {
         env: {},
         execArgv: [`--max-old-space-size=${HEAP_MB}`],
@@ -136,14 +144,19 @@ const DELAY_KEPT_MS = 60_000;
 /** A registration's restart delays. Never respawn in the absence of a caller. */
 export class HostLauncher<Remote extends Methods<Remote>> {
   readonly #entry: URL;
+  readonly #idle: IdleHosts;
   /** Failures to start in a row, and when the next start may be tried, by what was started. */
   readonly #delays = new Map<string, { failures: number; retryAt: number }>();
 
-  constructor(entry: URL) {
+  constructor(entry: URL, idle: IdleHosts = idleHosts) {
     this.#entry = entry;
+    this.#idle = idle;
   }
 
-  /** Starts through the first reply, with backoff only for failure to start. */
+  /**
+   * Starts through the first reply, with backoff only for failure to start.
+   * Idle processes end first where the machine has too little memory left.
+   */
   async start(
     nativeMb: number,
     local: object,
@@ -153,7 +166,12 @@ export class HostLauncher<Remote extends Methods<Remote>> {
     if (Date.now() < (this.#delays.get(of)?.retryAt ?? 0)) throw restarted();
     let host: EngineHost<Remote> | undefined;
     const abort = () => void host?.kill();
+    const started = this.#idle.starting(mostBytes(nativeMb) * ROOM_SHARE);
     try {
+      if (this.#idle.short) {
+        await this.#idle.makeRoom();
+        signal?.throwIfAborted();
+      }
       host = new EngineHost<Remote>(this.#entry, nativeMb, local, ended);
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) abort();
@@ -176,6 +194,7 @@ export class HostLauncher<Remote extends Methods<Remote>> {
       if (!host) throw restarted();
       throw error;
     } finally {
+      started();
       signal?.removeEventListener("abort", abort);
     }
   }

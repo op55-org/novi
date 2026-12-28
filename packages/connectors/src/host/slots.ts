@@ -7,13 +7,17 @@ import type { Source } from "./protocol.ts";
 /** Opens a process for the slot. The member number is stable across idle restarts. */
 export type Start = (slot: Slot, signal: AbortSignal) => Promise<EngineHost<Source>>;
 
+/** Has an idle process closed in time (`IdleHosts.rest`); what it returns keeps the process. */
+export type Rest = (close: () => Promise<void>) => () => void;
+
 /** A slot can outlive several processes. Never give an old operation a replacement process. */
 export class Slot {
   readonly #start: Start;
-  readonly #idleMs: number;
+  readonly #rest: Rest;
   #current?: Promise<EngineHost<Source>>;
   #closing?: Promise<void>;
-  #idle?: NodeJS.Timeout;
+  /** Set while its process is idle. */
+  #wake?: (() => void) | undefined;
   #users = 0;
   /** Stops sent to this member that its process has yet to acknowledge. */
   stops = 0;
@@ -24,12 +28,12 @@ export class Slot {
   readonly runs = new Map<number, string>();
   readonly reports = new Map<number, ReadReport>();
 
-  constructor(start: Start, idleMs: number, member = 0, key?: string, closing?: Promise<void>) {
+  constructor(start: Start, rest: Rest, member = 0, key?: string, closing?: Promise<void>) {
     this.member = member;
     this.key = key;
     this.#closing = closing;
     this.#start = start;
-    this.#idleMs = idleMs;
+    this.#rest = rest;
   }
 
   get busy(): boolean {
@@ -37,7 +41,7 @@ export class Slot {
   }
 
   reserve(): void {
-    clearTimeout(this.#idle);
+    this.#wake?.();
     this.#users++;
   }
 
@@ -65,7 +69,7 @@ export class Slot {
 
   give(): void {
     if (--this.#users === 0 && this.#current) {
-      this.#idle = setTimeout(() => void this.close(), this.#idleMs).unref();
+      this.#wake = this.#rest(() => this.close());
     }
   }
 
@@ -82,7 +86,7 @@ export class Slot {
     if (permanent) this.#closed = true;
     this.#opening?.abort();
     this.#opening = undefined;
-    clearTimeout(this.#idle);
+    this.#wake?.();
     const current = this.#current;
     if (!current) return this.#closing;
     this.#current = undefined;
@@ -103,7 +107,7 @@ export interface SharedPool {
   ordinary: Slot;
   free: number;
   start: Start;
-  idleMs: number;
+  rest: Rest;
   context: ConnectContext;
 }
 
@@ -148,7 +152,7 @@ export class HostGroup {
     if (key === undefined) return pool.ordinary;
     const entry = this.#apart.get(member);
     if (entry?.pool === pool && entry.slot.key === key) return entry.slot;
-    const slot = new Slot(pool.start, pool.idleMs, member, key, entry?.slot.close(true));
+    const slot = new Slot(pool.start, pool.rest, member, key, entry?.slot.close(true));
     this.#apart.set(member, { pool, slot });
     return slot;
   }

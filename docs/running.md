@@ -491,7 +491,15 @@ being tested. The two extra processes are shared across all pools of
 that source on this server. Count them only once. Leave headroom
 above these figures for spikes.
 
-Hosts open on demand. Unused pool members exit after 30 seconds.
+Hosts open on demand. Unused pool members exit after 30 seconds, or
+earlier where another process is about to start and the container has
+less memory free than an eighth of that process's threshold (128 MiB for
+SQLite, 384 MiB for DuckDB at its default): the longest idle first, and
+only as many as that takes. Without a container's limit the machine's
+free memory counts. Files the system only keeps cached count as free. A
+process with a statement, or with rows still to read, is never ended for
+room, and a start never waits for one: where that leaves too little, the
+system decides, as below.
 Each has a 512 MiB V8 old-space limit. DuckDB's own memory
 limit covers its managed data. The resident threshold makes room for
 both and for native allocations, buffers, and threads. A host keeps

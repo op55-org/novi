@@ -11,10 +11,11 @@ import type {
   RunRequest,
 } from "../types.ts";
 import { restarted } from "./channel.ts";
+import { type IdleHosts, idleHosts } from "./idle.ts";
 import { type EngineHost, GRACE_MS, HostLauncher, IDLE_MS } from "./process.ts";
 import type { ServerCalls, Session, Source } from "./protocol.ts";
 import { runHosted, type StatementLease, stopStream } from "./run.ts";
-import { HostGroup, type SharedPool, Slot, type Start } from "./slots.ts";
+import { HostGroup, type Rest, type SharedPool, Slot, type Start } from "./slots.ts";
 
 /** One pool per data source. Exclusive hosts run a single operation at a time. */
 export interface Hosting {
@@ -37,11 +38,14 @@ export interface Hosting {
     settings?: unknown;
   };
   idleMs?: number;
+  /** The processes its own make room beside: the server's, unless a test gives others. */
+  idle?: IdleHosts;
 }
 
 /** Register the public driver without importing its engine in the server. */
 export function hostedDriver(driver: Omit<Driver, "connect">, hosting: Hosting): Driver {
-  const launcher = new HostLauncher<Source>(hosting.entry);
+  const { entry, idle = idleHosts, idleMs = IDLE_MS } = hosting;
+  const launcher = new HostLauncher<Source>(entry, idle);
   return {
     ...driver,
     async connect(config, context) {
@@ -85,7 +89,7 @@ export function hostedDriver(driver: Omit<Driver, "connect">, hosting: Hosting):
             },
           );
         },
-        hosting.idleMs ?? IDLE_MS,
+        (close) => idle.rest(close, idleMs),
         context,
       );
     },
@@ -107,21 +111,21 @@ class HostedConnection implements Connection {
     exclusive: number | undefined,
     atOnce: number | undefined,
     start: Start,
-    idleMs: number,
+    rest: Rest,
     context: ConnectContext,
   ) {
     if (exclusive === undefined) {
       this.#shared = {
         hosts: context.hosts ?? new HostGroup(),
-        ordinary: new Slot(start, idleMs),
+        ordinary: new Slot(start, rest),
         free: atOnce ?? Infinity,
         start,
-        idleMs,
+        rest,
         context,
       };
     } else
       this.#pool = new ResourcePool(exclusive, {
-        create: async () => new Slot(start, idleMs),
+        create: async () => new Slot(start, rest),
         destroy: (slot) => slot.close(true),
       });
   }

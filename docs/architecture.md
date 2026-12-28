@@ -2612,7 +2612,13 @@ the signal and clock, and counts the stop until it is confirmed.
   database by destination file, a combining step by the question's
   execution key, and a version check on its own. Each reports an
   unexpected exit to its caller for the operator's log.
-  An unused pool member closes after 30 seconds. If the server dies,
+  An unused pool member closes after 30 seconds, or earlier for room
+  (`IdleHosts`): before a host starts, a server whose container, or
+  machine where nothing limits it, has less memory left than those
+  starting may need ends its idle hosts of any data source, the longest
+  idle first, each gone before the next is chosen. A host leaves the idle
+  ones in the step that gives it work, and work that reaches one already
+  chosen waits for its exit and starts another. If the server dies,
   the host exits on disconnect. A separate thread watches the parent
   and resident memory even when a native call blocks the event loop.
   See [running Novi](running.md#engine-hosts) for capacity planning.
