@@ -111,11 +111,13 @@ Parameters:
   ServerSize:
     Type: String
     Default: medium
-    AllowedValues: [small, medium, large, xlarge]
+    AllowedValues: [tiny, small, medium, large, xlarge]
     Description: >-
-      Each server's size: small is half a vCPU with 2 GiB, medium 1 vCPU
-      with 4 GiB, large 2 vCPU with 8 GiB, xlarge 4 vCPU with 16 GiB.
-      Results are held in memory while they are read.
+      Each server's size: tiny is a quarter of a vCPU with 512 MiB, small half
+      a vCPU with 2 GiB, medium 1 vCPU with 4 GiB, large 2 vCPU with 8 GiB,
+      xlarge 4 vCPU with 16 GiB. Results are held in memory while they are
+      read: tiny is for a small team whose data is in databases, not in files
+      (docs/running.md, "How small a server can be").
   ServerDisk:
     Type: Number
     Default: 50
@@ -166,6 +168,7 @@ Parameters:
 
 Mappings:
   ServerSizes:
+    tiny: { Cpu: "256", Memory: "512" }
     small: { Cpu: "512", Memory: "2048" }
     medium: { Cpu: "1024", Memory: "4096" }
     large: { Cpu: "2048", Memory: "8192" }

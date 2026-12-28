@@ -38,8 +38,8 @@ docker run --name novi -p 127.0.0.1:3000:3000 -v novi:/data novi
 address, Docker publishes it on every network the machine is on. To keep
 the data in a folder instead of a volume, make the folder writable by user
 1000, which is who Novi runs as in the image. Give the container 256 MB of
-memory or more: that is enough to start and look around, and
-[questions on much data need more](#statements-at-once-and-memory).
+memory or more: that is [enough for a small team](#how-small-a-server-can-be),
+and [questions on much data need more](#statements-at-once-and-memory).
 
 From a checkout, without Docker (Node 22.18 or later, pnpm 12):
 
@@ -271,6 +271,37 @@ admits at most the source's limit plus 100 at that source, counting
 personal queues, refreshes and upkeep too. After a decrease there can
 be more until some finish. A busy source leaves other sources their
 own allowances.
+
+### How small a server can be
+
+The least the image was measured to do a small team's day on, on Linux with
+the container held to these limits: opening and refreshing a dashboard of
+eight cards, ten people at once, questions of 50,000 rows, a sync, a copy of
+a synced source, an upload, a report with seven pictures, and a million rows
+as a file.
+
+| Mode | Memory | Processor | Healthy after | A dashboard | A report |
+| --- | --- | --- | --- | --- | --- |
+| PostgreSQL, its database elsewhere | 192 MB | 1 | 6 s | 0.5 s | 1.5 s |
+| | 512 MB | 0.25 | 6 s | 3.5 s | 8.5 s |
+| | 192 MB | 0.1 | 13 s | 7 s | 21 s |
+| | 192 MB | 0.05 | 20 s | 11 to 13 s | 35 to 42 s |
+| Embedded | 256 MB | 1 | 6 s | 0.9 s | 2.2 s |
+| | 256 MB | 0.1 | 31 s | 9 s | 33 s |
+
+- With less memory than this, processes are ended for want of it: at 160 MB
+  with PostgreSQL, and at 224 MB embedded, not every step was done.
+- With 0.1 of a processor or less, the million rows as a file were not done
+  after a minute, which is as long as was waited for them.
+- Large answers from databases (four people with 62 MB each, millions of
+  numbers) ended no server with PostgreSQL and 256 MB or more, nor an
+  embedded one with 512 MB. With less, some did, above all answers of
+  millions of short values: 192 MB with PostgreSQL and 256 MB embedded are
+  for answers of ordinary size. Give 1 GB or more for large answers from
+  files and synced sources: DuckDB reads those in a process of its own,
+  beside the server.
+- What a server holds of answers follows its memory
+  ([below](#statements-at-once-and-memory)).
 
 ## Statements at once and memory
 
@@ -4827,7 +4858,8 @@ the shared files.
    `ServiceSecurityGroup` in their security groups.
 
 `ServerSize` chooses each server's CPU and memory (`medium`, 1 vCPU with
-4 GiB, by default), `ServerDisk` its own disk (50 GiB), and `DesiredCount`
+4 GiB, by default; `tiny`, a quarter of a vCPU with 512 MiB, is the least
+AWS runs and [enough for a small team](#how-small-a-server-can-be)), `ServerDisk` its own disk (50 GiB), and `DesiredCount`
 how many run. A sync makes a source's next copy on that disk: raise it
 with a source's largest copy.
 
