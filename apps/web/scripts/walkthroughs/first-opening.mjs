@@ -98,38 +98,51 @@ const { revision, seal } = await send("public-links/preview", target);
 const link = { target, revision, seal, label: "First opening", ends: null, lifetime: 3600 };
 const { token } = await send("public-links", link);
 
-/** Every card in the window shows its answer. */
-const drawn = (cards) => (page) =>
-  page.waitForFunction(
-    (cards) =>
-      document.querySelectorAll(".viz-tile, .viz-chart svg, .hg-body [role=row]").length >= cards &&
-      document.querySelector("[aria-busy=true], .viz-skeleton") === null,
-    cards,
+/**
+ * Waits until each of `count` places (a dashboard's cards, a question's page) has drawn its answer
+ * or says why not, and refuses one that does: what failed to load would count as less to load.
+ */
+const drawn = (place, count) => async (page) => {
+  const failures = ".viz-state, .viz-state__line";
+  await page.waitForFunction(
+    ([place, count, settled]) => {
+      const places = [...document.querySelectorAll(place)];
+      return (
+        places.length === count &&
+        places.every((each) => each.querySelector(settled) !== null) &&
+        document.querySelector("[aria-busy=true], .viz-skeleton") === null
+      );
+    },
+    [place, count, `.viz-tile, .viz-chart svg, .hg-body [role=row]:not([data-state]), ${failures}`],
   );
+  assert.deepEqual(await page.locator(failures).allInnerTexts(), [], "A drawing failed");
+};
+const cards = drawn(".dash-card", 4);
+const question = drawn("main", 1);
 const titled = (page) => page.locator("main h1").first().waitFor();
 
 /** The most files and KB each screen may load, and what says it is open. */
 const LIMITS = [
-  { path: "/", files: 6, kb: 332, open: titled },
-  { path: `/dashboard/${board.id}`, says: "a dashboard", files: 50, kb: 855, open: drawn(4) },
-  { path: `/question/${questions.table}`, says: "a table", files: 36, kb: 785, open: drawn(1) },
-  { path: `/question/${questions.bar}`, says: "a chart", files: 45, kb: 860, open: drawn(1) },
+  { path: "/", files: 7, kb: 332, open: titled },
+  { path: `/dashboard/${board.id}`, says: "a dashboard", files: 51, kb: 855, open: cards },
+  { path: `/question/${questions.table}`, says: "a table", files: 37, kb: 785, open: question },
+  { path: `/question/${questions.bar}`, says: "a chart", files: 46, kb: 860, open: question },
   {
     path: "/question/new",
-    files: 20,
+    files: 21,
     kb: 435,
     open: (page) => page.getByRole("combobox").first().waitFor(),
   },
-  { path: "/browse", files: 9, kb: 336, open: titled },
-  { path: "/admin/people", files: 11, kb: 346, open: titled },
-  { path: "/admin/permissions", files: 15, kb: 355, open: titled },
-  { path: "/admin/datasources", files: 11, kb: 346, open: titled },
+  { path: "/browse", files: 10, kb: 336, open: titled },
+  { path: "/admin/people", files: 12, kb: 346, open: titled },
+  { path: "/admin/permissions", files: 16, kb: 355, open: titled },
+  { path: "/admin/datasources", files: 12, kb: 346, open: titled },
   {
     path: `/public#${token}`,
     says: "a public dashboard",
     files: 41,
     kb: 758,
-    open: drawn(4),
+    open: cards,
     visitor: true,
   },
 ];
@@ -144,8 +157,9 @@ for (const { path, says = path, files, kb, open, visitor } of LIMITS) {
   const loaded = new Map();
   page.on("response", (response) => {
     const { pathname } = new URL(response.url());
-    if (/^\/assets\/.*\.(js|css)$/.test(pathname)) {
-      loaded.set(pathname.slice("/assets/".length), Number(response.headers()["content-length"]));
+    // The page's first script stands beside the assets, by its own name.
+    if (/^\/(first\.js|assets\/.*\.(js|css))$/.test(pathname)) {
+      loaded.set(pathname.slice(1), Number(response.headers()["content-length"]));
     }
   });
   await page.goto(path);
