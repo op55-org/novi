@@ -807,22 +807,3 @@ function sourceAccessOver(
   }
   return { level, native };
 }
-
-/**
- * Why a row policy does nothing for some people: the other groups that give
- * the same table without one, in no order. Only a group with a grant that
- * covers the table can be among them.
- */
-export function groupsLiftingPolicy(
-  grants: DataGrantIndex,
-  policy: DataGrant,
-  table: PlacedTable,
-): string[] {
-  const places = coveringTable(grants, policy.datasourceId, table);
-  const groups = new Set(places.flatMap((grants) => [...grants.keys()]));
-  groups.delete(policy.groupId);
-  return [...groups].filter((groupId) => {
-    const access = accessOver(places, [groupId]);
-    return access.level !== "none" && access.rows === "all";
-  });
-}

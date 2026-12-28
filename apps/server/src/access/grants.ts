@@ -11,7 +11,6 @@ import {
   type Expr,
   explainTableAccess,
   type GroupSummary,
-  groupsLiftingPolicy,
   NoviError,
   newId,
   ROOT_COLLECTION_ID,
@@ -241,42 +240,16 @@ async function dataPermissionsIn(
     .from(dataGrants)
     .where(eq(dataGrants.datasourceId, datasourceId));
   const grants = rows.map(toDataGrant);
-  const index = new DataGrantIndex(grants);
   const tableIds = [
     ...new Set(
       grants.flatMap((grant) => (grant.scope.kind === "table" ? [grant.scope.tableId] : [])),
     ),
   ];
-  // The tables the grants name, gone ones too: a policy on one is still said to be lifted.
-  const named =
-    tableIds.length === 0
-      ? []
-      : await executor
-          .select({ id: tables.id, schema: tables.schema })
-          .from(tables)
-          .where(and(eq(tables.datasourceId, datasourceId), inIds(tables.id, tableIds)));
-  const byId = new Map(named.map((table) => [table.id, table]));
-  const allGroups = await groupSummaries(executor);
-  const names = new Map(allGroups.map((group) => [group.id, group]));
-  const liftedPolicies: DataPermissions["liftedPolicies"] = [];
-  for (const grant of grants) {
-    if (grant.rowPolicy === undefined || grant.scope.kind !== "table") continue;
-    const table = byId.get(grant.scope.tableId);
-    if (!table) continue;
-    const lifting = groupsLiftingPolicy(index, grant, { tableId: table.id, schema: table.schema });
-    if (lifting.length === 0) continue;
-    liftedPolicies.push({
-      groupId: grant.groupId,
-      tableId: table.id,
-      liftedBy: lifting.flatMap((id) => names.get(id) ?? []),
-    });
-  }
   return {
     datasourceId,
     revision: source.grantsRevision,
-    groups: allGroups,
+    groups: await groupSummaries(executor),
     grants,
-    liftedPolicies,
     overlaps: await groupOverlaps(executor),
     tables: await tableSummaries(executor, checker, datasourceId, tableIds),
     ...(await grantedCounts(executor, datasourceId, grants)),

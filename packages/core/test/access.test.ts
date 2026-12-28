@@ -10,7 +10,6 @@ import {
   DataGrantIndex,
   explainTableAccess,
   grantChangesNothing,
-  groupsLiftingPolicy,
   groupsThatCanSee,
   resolveContentLevel,
   resolveGroupSourceAccess,
@@ -361,21 +360,6 @@ describe("explainTableAccess", () => {
   });
 });
 
-describe("groupsLiftingPolicy", () => {
-  it("names the groups that give the table without a policy", () => {
-    const restricted = grant(sales, { kind: "table", tableId: orders.tableId }, "view", {
-      rowPolicy: policy("region"),
-    });
-    const grants = [
-      restricted,
-      grant(everyone, { kind: "source" }, "view"),
-      grant(analysts, { kind: "schema", schema: "hr" }, "query"),
-    ];
-    expect(groupsLiftingPolicy(new DataGrantIndex(grants), restricted, orders)).toEqual([everyone]);
-    expect(groupsLiftingPolicy(new DataGrantIndex([restricted]), restricted, orders)).toEqual([]);
-  });
-});
-
 /**
  * The rules once more, as a plain search of every grant for each question:
  * the most specific of a group's grants that covers a table, and the most
@@ -446,7 +430,7 @@ describe("grants looked up, not searched", () => {
   it("answers as a search of every grant does, over many sets of grants", () => {
     const random = mulberry32(3);
     const next = (n: number) => Math.floor(random() * n);
-    const answers = { none: 0, all: 0, limited: 0, lifted: 0, native: 0, narrowed: 0 };
+    const answers = { none: 0, all: 0, limited: 0, native: 0, narrowed: 0 };
     for (let round = 0; round < 400; round += 1) {
       const grants = randomGrants(next);
       const index = new DataGrantIndex(grants);
@@ -484,12 +468,6 @@ describe("grants looked up, not searched", () => {
         expect(widerLevel(index, groupId, source, scope, place.schema), said).toBe(
           searched(without, [groupId], place).level,
         );
-        if (!table || !grant.rowPolicy) continue;
-        const lifting = people.filter(
-          (each) => each !== groupId && searched(grants, [each], table).rows === "all",
-        );
-        expect(groupsLiftingPolicy(index, grant, table).sort(), said).toEqual(lifting);
-        if (lifting.length > 0) answers.lifted += 1;
       }
       for (const groupId of people) {
         // A whole source: its own grant there, lowered by the least any narrower one gives.
@@ -512,7 +490,7 @@ describe("grants looked up, not searched", () => {
     for (const times of Object.values(answers)) expect(times).toBeGreaterThan(20);
   });
 
-  it("goes over the grants once, however many tables are decided and policies explained", () => {
+  it("goes over the grants once, however many tables are decided", () => {
     let looks = 0;
     const count = 2000;
     const limited = policy("region");
@@ -530,7 +508,6 @@ describe("grants looked up, not searched", () => {
     for (const [n, grant] of grants.entries()) {
       const table = { tableId: `t${n}`, schema: "public" };
       expect(resolveTableAccess(index, groups(grant.groupId), source, table).rows).toHaveLength(1);
-      expect(groupsLiftingPolicy(index, grant, table)).toEqual([]);
     }
     expect(looks).toBe(made);
   });

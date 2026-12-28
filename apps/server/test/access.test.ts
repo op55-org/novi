@@ -513,7 +513,7 @@ describe("data permissions", () => {
     );
   });
 
-  it("explains a person's access and reports policies other grants lift", async () => {
+  it("explains a person's access, whose policy another group's grant lifts", async () => {
     const before = await world.admin.ok(permissionRoutes.explain, {
       params: { id: world.ids.source, userId: world.ids.seller },
     });
@@ -530,18 +530,6 @@ describe("data permissions", () => {
     expect(before.source).toEqual({ level: "none", native: false });
 
     const data = await world.admin.ok(permissionRoutes.data, { params: { id: world.ids.source } });
-    // Everyone (view) and Analysts (query on the source) both give orders without a policy.
-    expect(data.liftedPolicies).toEqual([
-      {
-        groupId: world.ids.sales,
-        tableId: world.ids.orders,
-        liftedBy: [
-          { id: EVERYONE_GROUP_ID, name: "Everyone" },
-          { id: world.ids.analysts, name: "Analysts" },
-        ],
-      },
-    ]);
-
     await world.admin.ok(permissionRoutes.replaceData, {
       params: { id: world.ids.source },
       body: {

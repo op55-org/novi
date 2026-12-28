@@ -14,7 +14,6 @@ import {
   type EffectiveAccess,
   type Expr,
   grantChangesNothing,
-  groupsLiftingPolicy,
   lit,
   permissionRoutes,
   type Query,
@@ -43,9 +42,8 @@ import { listedTables } from "./support/tables.ts";
  * answered three ways that must agree:
  *
  * - what the permissions screen says: the data grants as its route reads
- *   them, with the notes it shows beside a policy (`liftedPolicies`) and
- *   the facts its sentences read from core (`resolveGroupSourceAccess`,
- *   `grantChangesNothing`, `groupsLiftingPolicy`);
+ *   them, with the facts its sentences read from core
+ *   (`resolveGroupSourceAccess`, `grantChangesNothing`);
  * - what the explanation of one person's access says (its route);
  * - what the server does when that person runs a query.
  *
@@ -200,14 +198,6 @@ function sentence(group: string) {
   return { level, native, sqlTakenBy: loweredBy.length };
 }
 
-/** The groups the screen names beside a group's policy on customers, as lifting it. */
-function liftedBy(group: string): string[] {
-  const lifted = permissions.liftedPolicies.find(
-    (each) => each.groupId === groups[group] && each.tableId === tables.customers,
-  );
-  return (lifted?.liftedBy ?? []).map((each) => each.name);
-}
-
 /** The explanation of one person's access to a table, in group names. */
 async function explained(person: string): Promise<EffectiveAccess> {
   return admin.ok(permissionRoutes.explain, {
@@ -337,9 +327,6 @@ describe("combining grants: the screen, the explanation, and the server agree", 
   });
 
   it("rows are the union of what each group shows", async () => {
-    // Screen: neither policy lifts the other.
-    expect(liftedBy("Sweden")).not.toContain("India");
-    expect(liftedBy("India")).not.toContain("Sweden");
     expect(await tableExplained("union", "customers")).toEqual({
       level: "query",
       levelBy: ["India", "Sweden"],
@@ -352,18 +339,6 @@ describe("combining grants: the screen, the explanation, and the server agree", 
   });
 
   it("a policy another group lifts limits nothing, and the group that lets them build is named", async () => {
-    // Screen: beside Sweden's policy, AllCustomers is named as lifting it.
-    expect(liftedBy("Sweden")).toContain("AllCustomers");
-    const sweden = permissions.grants.find(
-      (grant) => grant.groupId === groups.Sweden && grant.rowPolicy !== undefined,
-    );
-    if (!sweden) throw new Error("No policy for Sweden.");
-    expect(
-      groupsLiftingPolicy(new DataGrantIndex(permissions.grants), sweden, {
-        tableId: tables.customers,
-        schema: null,
-      }),
-    ).toContain(groups.AllCustomers);
     expect(await tableExplained("lifted", "customers")).toEqual({
       level: "query",
       levelBy: ["Sweden"],

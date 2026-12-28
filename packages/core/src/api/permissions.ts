@@ -33,14 +33,6 @@ export const contentPermissionsSchema = z.strictObject({
 });
 export type ContentPermissions = z.infer<typeof contentPermissionsSchema>;
 
-/** A row policy that changes nothing for some people, and why. */
-export const liftedPolicySchema = z.strictObject({
-  groupId: idSchema,
-  tableId: idSchema,
-  /** Groups that give the same table without a policy; their members see every row. */
-  liftedBy: z.array(groupSummarySchema),
-});
-
 /**
  * How one group's members are among other groups' (core's `GroupOverlap`):
  * what a change to its grants does to its people depends on them.
@@ -79,8 +71,6 @@ export const dataPermissionsSchema = z.strictObject({
    */
   tableCount: z.number().int().min(0),
   schemaCount: z.number().int().min(0),
-  /** Row policies that other groups' grants lift, to show beside each policy. */
-  liftedPolicies: z.array(liftedPolicySchema),
   /**
    * For each group with members, the groups that hold all of them and those
    * that hold some (Administrators, who may do everything, left out): for

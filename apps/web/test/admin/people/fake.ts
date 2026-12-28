@@ -551,7 +551,6 @@ export class FakePeopleNovi {
       revision: held.revision,
       groups: this.summaries(),
       grants: held.grants,
-      liftedPolicies: [],
       overlaps: this.overlaps(),
       tables: tables
         .filter((each) => named.has(each.id))
