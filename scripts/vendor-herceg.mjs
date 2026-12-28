@@ -10,6 +10,10 @@
 // be older than the checkout's head), and the checkout is not written to.
 // A file of one of the packages that the compiler reads from anywhere else,
 // however it was asked for, fails the packing, naming it and what asked.
+//
+// What is packed runs and has its types. Its source and source maps are left
+// out: they are most of a tarball, each new one stays in this repository's
+// history whole, and they are in the checkout at the commit herceg.json names.
 
 import { execFileSync } from "node:child_process";
 import {
@@ -156,7 +160,7 @@ try {
     mkdirSync(stage, { recursive: true });
 
     for (const entry of ["package.json", "README.md", "LICENSE", ...(manifest.files ?? [])]) {
-      if (entry === "dist" || !existsSync(join(source, entry))) continue;
+      if (entry === "dist" || entry === "src" || !existsSync(join(source, entry))) continue;
       cpSync(join(source, entry), join(stage, entry), { recursive: true });
     }
     console.log(`Compiling ${name} ${manifest.version}...`);
@@ -165,7 +169,12 @@ try {
       config,
       JSON.stringify({
         extends: join(source, "tsconfig.build.json"),
-        compilerOptions: { outDir: join(stage, "dist"), paths: staged },
+        compilerOptions: {
+          outDir: join(stage, "dist"),
+          paths: staged,
+          sourceMap: false,
+          declarationMap: false,
+        },
       }),
     );
     const strays = strayFiles(compile(config), source);

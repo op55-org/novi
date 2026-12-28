@@ -277,7 +277,8 @@ These hold on every screen; each was a real defect found in review.
 ## Herceg
 
 Herceg is not on npm yet. `vendor/` holds tarballs of `herceg` and
-`@herceg/react` packed from a checkout by `pnpm vendor:herceg`;
+`@herceg/react` packed from a checkout by `pnpm vendor:herceg`, without
+their source and source maps;
 `vendor/herceg.json` records the commit. Its documentation is in the
 checkout (`docs/README.md` indexes it), by default at `../Herceg`.
 
