@@ -147,10 +147,12 @@ is listed, and is sealed with the new key when it is entered again.
 
 Each server opens three kinds of connection: its pool (10), one for its
 heartbeat, and one it listens for the others' signals on. A connection
-pooler in front of PostgreSQL must let `LISTEN` through (session
-pooling), or the servers fall back to looking five times a second while
-they wait, and a sync or a report asked for begins within 5 seconds
-instead of at once.
+pooler in front of PostgreSQL must pool by session. One that pools by
+transaction gives each to any connection: the limits below, and the lock
+that lets one server upgrade the schema at a time, may then hold for
+another's work and not for Novi's. And where `LISTEN` does not get through,
+the servers look five times a second while they wait, and a sync or a report
+asked for begins within 5 seconds instead of at once.
 
 ### Limits on every connection
 
@@ -294,13 +296,17 @@ as a file.
   with PostgreSQL, and at 224 MB embedded, not every step was done.
 - With 0.1 of a processor or less, the million rows as a file were not done
   after a minute, which is as long as was waited for them.
-- Large answers from databases (four people with 62 MB each, millions of
-  numbers) ended no server with PostgreSQL and 256 MB or more, nor an
-  embedded one with 512 MB. With less, some did, above all answers of
-  millions of short values: 192 MB with PostgreSQL and 256 MB embedded are
-  for answers of ordinary size. Give 1 GB or more for large answers from
-  files and synced sources: DuckDB reads those in a process of its own,
-  beside the server.
+- Large answers of long texts and of numbers from databases (four people with
+  62 MB each, 3.4 million numbers) ended no server with PostgreSQL and 256 MB
+  or more, nor an embedded one with 512 MB. With less, some did: 192 MB with
+  PostgreSQL and 256 MB embedded are for answers of ordinary size.
+- Large answers of short texts, nearly all different, take about five times
+  their size in memory. One person's 60 MB, or four people's 15 MB each at
+  once, ended every server of 512 MB. Four people's 60 MB each ended every one
+  of 1 GB with PostgreSQL. Larger servers were not measured.
+- Large answers from files and synced sources need more: DuckDB reads those in
+  a process of its own, beside the server. Give 1 GB or more. Four people's
+  62 MB each at once ended every server of 1 GB too.
 - What a server holds of answers follows its memory
   ([below](#statements-at-once-and-memory)).
 
