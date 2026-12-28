@@ -40,8 +40,9 @@ USER node
 VOLUME /data
 EXPOSE 3000
 
+# Asked by the shell: a Node of its own twice a minute is much for a small machine.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.NOVI_PORT || 3000) + '/api/v1/health/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${NOVI_PORT:-3000} && printf 'GET /api/v1/health/ready HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r _ status _ <&3 && [ \"$status\" = 200 ]"]
 
 # Commands: serve (the default), migrate, recovery-link <email>.
 ENTRYPOINT ["node", "server/main.js"]

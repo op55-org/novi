@@ -9901,6 +9901,12 @@ that may be read-only.
   user and the flags Node runs with, so one filled as the image is built
   serves no other.
 
+Docker asks the image for its health every 30 seconds with a few words of
+`bash`, at the address of `NOVI_PORT`, and takes a 200 of
+`/api/v1/health/ready` for healthy. A Node started for it takes 60 ms of the
+processor each time, which over a minute is more than a server at rest on
+PostgreSQL, and 13 MB.
+
 [Running Novi](running.md) has the steps: the image, the compose file, a
 proxy in front, new versions, backups, and AWS.
 
