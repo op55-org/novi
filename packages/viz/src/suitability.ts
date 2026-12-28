@@ -322,6 +322,40 @@ export function treemapFit(
   return fit(shape.names.length >= 2 ? 0.5 : 0.3);
 }
 
+/**
+ * A grouping a box plot or a violin draws a shape for each value of: names
+ * that are not each row's own key.
+ */
+export const isSpreadGroup = (column: VizColumn): boolean =>
+  (family(column) === "string" || family(column) === "boolean") && column.semanticType !== "key";
+
+/** A number whose values spread: not a key, which names rows. */
+export const isSpreadValue = (column: VizColumn): boolean =>
+  isNumber(column) && column.semanticType !== "key";
+
+/**
+ * Why a result cannot show how a number spreads in each group, or
+ * undefined where it can. A summary has one number for each group, whose
+ * spread is lost: `summary` says so in the chart's own words.
+ */
+export function needsSpread(
+  columns: readonly VizColumn[],
+  stats: ResultStats,
+  summary: string,
+): string | undefined {
+  const shape = shapeOf(columns, stats);
+  if (shape.summary && columns.some((column) => column.kind === "aggregation")) {
+    return summary;
+  }
+  const grouped = columns.some(isSpreadGroup);
+  if (shape.numbers.length === 0) {
+    return grouped
+      ? "Needs rows with a number."
+      : "Needs rows with a number and a grouping of names.";
+  }
+  return grouped ? undefined : "Needs rows with a grouping of names.";
+}
+
 const PRICE_NAMES = {
   open: /^(open|opening)/i,
   high: /^(high|max)/i,

@@ -1,4 +1,3 @@
-import { isSpreadGroup, needsSpread } from "../../charts/spread.ts";
 import type { VizColumn } from "../../columns.ts";
 import {
   GROUPS,
@@ -8,7 +7,7 @@ import {
 } from "../../contracts.ts";
 import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
-import { distinct, fit, misfit } from "../../suitability.ts";
+import { distinct, fit, isSpreadGroup, misfit, needsSpread } from "../../suitability.ts";
 
 /** Rows a group needs, on average, for the shape of its values to say more than the values do. */
 const ROWS_FOR_A_SHAPE = 20;

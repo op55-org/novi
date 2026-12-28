@@ -7,13 +7,7 @@ import {
   valueAxisFormat,
   wholeTicks,
 } from "../../charts/common.ts";
-import {
-  isSpreadGroup,
-  isSpreadValue,
-  quartileRules,
-  spreadGroup,
-  spreadValue,
-} from "../../charts/spread.ts";
+import { quartileRules, spreadGroup, spreadValue } from "../../charts/spread.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
 import {
@@ -24,6 +18,7 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
+import { isSpreadGroup, isSpreadValue } from "../../suitability.ts";
 import type { HercegTable } from "../../table.ts";
 import { paletteColor } from "../../theme.ts";
 

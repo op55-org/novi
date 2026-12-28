@@ -1,12 +1,12 @@
 import type { FieldRule, ValueMapping } from "herceg/fields";
-import { family, isMeasure, isNumber, type VizColumn } from "../columns.ts";
+import { isMeasure, type VizColumn } from "../columns.ts";
 import type { BuildInput } from "../contracts.ts";
 import { amountsOf, carriedAsDigits, quartilesOf, writeDigits } from "../exact.ts";
 import { formatOf } from "../fields.ts";
 import type { IssueList } from "../issues.ts";
 import type { CommonSettings } from "../settings.ts";
 import { type ResultStats, statsOf } from "../stats.ts";
-import { shapeOf } from "../suitability.ts";
+import { isSpreadGroup, isSpreadValue } from "../suitability.ts";
 import type { HercegTable } from "../table.ts";
 import { wordsOf } from "../words.ts";
 import { type SaidAmount, sayApproximate } from "./amounts.ts";
@@ -14,40 +14,10 @@ import { isFormatChosen, valueNames } from "./common.ts";
 
 /**
  * What charts of how a number spreads in each group share (a box plot, a
- * violin): which columns group the rows, which number spreads, what each
- * takes when no one has chosen, and which results have neither.
+ * violin) once drawn: which column groups the rows and which number spreads
+ * when no one has chosen, and how each group's quartiles are written. Which
+ * results have neither is their fit (`needsSpread`).
  */
-
-/** A grouping such a chart draws a shape for each value of: names that are not each row's own key. */
-export const isSpreadGroup = (column: VizColumn): boolean =>
-  (family(column) === "string" || family(column) === "boolean") && column.semanticType !== "key";
-
-/** A number whose values spread: not a key, which names rows. */
-export const isSpreadValue = (column: VizColumn): boolean =>
-  isNumber(column) && column.semanticType !== "key";
-
-/**
- * Why a result cannot show how a number spreads in each group, or
- * undefined where it can. A summary has one number for each group, whose
- * spread is lost: `summary` says so in the chart's own words.
- */
-export function needsSpread(
-  columns: readonly VizColumn[],
-  stats: ResultStats,
-  summary: string,
-): string | undefined {
-  const shape = shapeOf(columns, stats);
-  if (shape.summary && columns.some((column) => column.kind === "aggregation")) {
-    return summary;
-  }
-  const grouped = columns.some(isSpreadGroup);
-  if (shape.numbers.length === 0) {
-    return grouped
-      ? "Needs rows with a number."
-      : "Needs rows with a number and a grouping of names.";
-  }
-  return grouped ? undefined : "Needs rows with a grouping of names.";
-}
 
 /**
  * The grouping drawn when no one has chosen: one of a few values,

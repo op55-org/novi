@@ -1,4 +1,3 @@
-import { needsSpread } from "../../charts/spread.ts";
 import type { VizColumn } from "../../columns.ts";
 import {
   GROUPS,
@@ -8,7 +7,7 @@ import {
 } from "../../contracts.ts";
 import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
-import { fit, misfit } from "../../suitability.ts";
+import { fit, misfit, needsSpread } from "../../suitability.ts";
 
 /** How well it fits a result. */
 function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
