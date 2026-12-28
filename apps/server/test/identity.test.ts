@@ -11,7 +11,14 @@ import {
 } from "@novi/core";
 import { desc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { memberships, sessions, signInProviders, userTokens } from "../src/db/schema.ts";
+import {
+  auditEvents,
+  memberships,
+  sessions,
+  signInProviders,
+  users,
+  userTokens,
+} from "../src/db/schema.ts";
 import { ensureSetupLink, recoveryLink } from "../src/identity/accounts.ts";
 import { countSessions } from "../src/identity/sessions.ts";
 import {
@@ -127,8 +134,8 @@ describe("sign-in and sessions", () => {
   let first: string;
 
   beforeAll(async () => {
-    const users = await server.services.db.query.users.findMany();
-    first = users[0]!.email;
+    const people = await server.services.db.select().from(users);
+    first = people[0]!.email;
     admin = server.client();
     await admin.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
   });
@@ -771,7 +778,7 @@ describe("a person's revision", () => {
 
 describe("audit", () => {
   it("records changes with who made them and from where, without secrets", async () => {
-    const events = await server.services.db.query.auditEvents.findMany();
+    const events = await server.services.db.select().from(auditEvents);
     const actions = new Set(events.map((event) => event.action));
     for (const action of [
       "instance.setup",

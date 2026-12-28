@@ -17,7 +17,6 @@ import {
 } from "./errors.ts";
 import { DATABASE_LIMITS } from "./limits.ts";
 import { fillQuestionDepths, fillQuestionReads } from "./question-reads.ts";
-import * as schema from "./schema.ts";
 import { postgresSignals, type Signals } from "./signals.ts";
 import { fillSortKeys } from "./sort-keys.ts";
 
@@ -26,10 +25,13 @@ import { fillSortKeys } from "./sort-keys.ts";
  * service runs the same code on PGlite and on PostgreSQL.
  */
 
-export type Schema = typeof schema;
-
-/** The database as services use it. */
-export type Database = PgDatabase<PgQueryResultHKT, Schema>;
+/**
+ * The database as services use it. Drizzle is given no schema, which only
+ * its `db.query` reads: it would work the tables' relations out anew each
+ * time a transaction begins. So `db.query` has no tables here, as its type
+ * says; `select()` names its own.
+ */
+export type Database = PgDatabase<PgQueryResultHKT>;
 
 /** A transaction, or the database itself: what a service writes through. */
 export type Executor = Database | Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -530,11 +532,11 @@ function markErrors(pool: pg.Pool): void {
  * would never end.
  */
 function pooled(pool: pg.Pool): Database {
-  const db = drizzleNodePg({ client: pool, schema }) as unknown as Database;
+  const db = drizzleNodePg({ client: pool }) as unknown as Database;
   const transaction: Database["transaction"] = async (work, config) => {
     const client = await pool.connect();
     try {
-      const own = drizzleNodePg({ client, schema }) as unknown as Database;
+      const own = drizzleNodePg({ client }) as unknown as Database;
       return await own.transaction(work, config);
     } finally {
       client.release();
@@ -584,9 +586,7 @@ export async function openPostgresDatabase(
         await connection.query("select set_config('statement_timeout', '0', false)");
         await connection.query("select pg_advisory_lock($1)", [MIGRATION_LOCK]);
         try {
-          await migrateChecked(
-            drizzleNodePg({ client: connection, schema }) as unknown as Database,
-          );
+          await migrateChecked(drizzleNodePg({ client: connection }) as unknown as Database);
         } finally {
           await connection.query("select pg_advisory_unlock($1)", [MIGRATION_LOCK]);
           // Back to the limit every other statement runs under, before the pool hands it on.

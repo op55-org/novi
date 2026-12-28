@@ -2,7 +2,6 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { startParams } from "./buffers.ts";
 import { type Database, type DatabaseHandle, migrateChecked, schemaState } from "./database.ts";
-import * as schema from "./schema.ts";
 import { embeddedSignals } from "./signals.ts";
 
 /**
@@ -47,7 +46,7 @@ function guarded(client: PGlite, held: () => Promise<void>): PGlite {
 
 /** The application database over a PGlite instance that is ready; closing the handle closes it. */
 export function embeddedDatabase(client: PGlite): DatabaseHandle {
-  const db = drizzle({ client, schema }) as unknown as Database;
+  const db = drizzle({ client }) as unknown as Database;
   return {
     db,
     heartbeat: db,
