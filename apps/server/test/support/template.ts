@@ -5,12 +5,14 @@ import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import type { TestProject } from "vitest/node";
-import { embeddedDatabase, openPostgresDatabase } from "../../src/db/database.ts";
+import { openPostgresDatabase } from "../../src/db/database.ts";
+import makeNewDatabase from "../../src/db/new-database.ts";
 
 /**
  * Makes the application databases the run's tests copy, once for the run:
- * a PGlite's files, and a database on the run's PostgreSQL server where it
- * has one, each empty and migrated as a server migrates it. Making and
+ * the files of a new embedded database, as an installation starts on them,
+ * and a database on the run's PostgreSQL server where it has one, migrated
+ * as a server migrates it. Making and
  * migrating a PGlite takes some 400 ms of the processor, and opening a copy
  * (`embedded.ts`) 70; the suite opens hundreds.
  *
@@ -19,9 +21,10 @@ import { embeddedDatabase, openPostgresDatabase } from "../../src/db/database.ts
 export default async function template(project: TestProject): Promise<() => Promise<void>> {
   const folder = await mkdtemp(join(tmpdir(), "novi-template-"));
   const file = join(folder, "database.tar");
-  const client = await PGlite.create();
+  const made = join(folder, "database");
+  await makeNewDatabase(made);
+  const client = await PGlite.create(made);
   try {
-    await embeddedDatabase(client).migrate();
     const files = await client.dumpDataDir("none");
     await writeFile(file, Buffer.from(await files.arrayBuffer()));
   } finally {

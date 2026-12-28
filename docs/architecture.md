@@ -9636,6 +9636,28 @@ startup.
   its own at each heartbeat, and before any statement once its last
   heartbeat is older than one can be, so one stopped past the watch
   writes nothing more and exits.
+- **A new embedded database is copied, not made**
+  (`db/new-database.ts`). PGlite's `initdb` takes about 600 MB more than a
+  server needs from then on, and the process keeps most of it. So the build
+  makes a database once, from the PGlite and the migrations it ships (43 MB,
+  5 MB compressed), and a first start copies it into a folder of its own
+  beside `db/` (`db.being-made-` and six characters), for the user Novi runs
+  as alone, and renames that to `db/`. A `db/` that is there is PGlite's to
+  open, or to make a database in where it is empty: it may be a volume,
+  which no folder can be renamed over. Every start then migrates, and finds
+  nothing to do on a new one. The database holds what migrations write, with
+  fixed ids and the time of the build, and no secret. Its system identifier
+  is the image's, not the installation's; Novi and an embedded database use
+  it for nothing. From the source, a first start makes the database itself,
+  in such a folder too.
+- **Two servers on a new data directory** cannot spoil it. A rename replaces
+  nothing that has something in it, so `db/` is a whole database or not
+  there, however two servers meet that both held the directory (one paused,
+  and its lock was taken over): the first to rename has made it. Where that
+  is the one that took over, the other stops. Where it is the paused one,
+  both stop, that one for its lost lock, and the next start opens what it
+  made. What attempts that were cut off left is removed at a start once
+  `db/` is there, when none of them can be renamed any more.
 - **One container.** The server serves the API and the built web app on
   one port. `docker run -p 3000:3000 -v novi:/data novi` starts in embedded
   mode.
@@ -9776,7 +9798,7 @@ that may be read-only.
 | In the folder | Holds |
 | --- | --- |
 | `server/` | The bundled code: `main.js`, an entry for each module a process or a thread runs, and what they share. Not minified and with the names of functions and classes kept, so a stack trace can be read: each file says above a module's code where it is in the source. |
-| `files/` | The files the code reads, each at its path in the repository: migrations, fonts, common passwords, the web app. |
+| `files/` | The files the code reads, each at its path in the repository: migrations, fonts, common passwords, the web app, a new embedded database. |
 | `node_modules/` | The packages that cannot be bundled, found by the native code or WebAssembly they hold, with what those need. |
 | `THIRD-PARTY-LICENSES.txt` | The licences and notices of what is bundled, the server's and the web app's, and of what the source took from others. |
 
@@ -9784,7 +9806,9 @@ that may be read-only.
   import.meta.url)`, and the build finds it there: a module becomes an entry
   of its own, a file or a folder is copied. A package an `import` cannot load
   is named with `createRequire(import.meta.url)("a-package")`. No list is
-  kept, so a new engine's process needs no change to the build.
+  kept, so a new engine's process needs no change to the build. Where nothing
+  has the name and a module does with `.ts` after it, the build has that
+  module's default export make it (`db/new-database.ts`).
 - **What the build cannot follow stops it**: any other use of `import.meta`
   or `createRequire` in Novi's code, a folder with modules in it, and a file
   or a package that is not there. In a package's code, what the bundler could
@@ -9804,6 +9828,9 @@ that may be read-only.
   comes without, which `novi.licences` names in the `package.json` that brings
   it. What lies beside or above a file of Novi's (`LICENSE` beside the common
   passwords) is listed too.
+- **Everyone may read the folder**, and only its owner write it, whatever the
+  umask of the build: in the image it is root's, and Novi runs as another
+  user, of any number.
 - **Only a folder the build made is replaced**, told by its `package.json`, or
   an empty one.
 - **No source map is shipped.** The server's would be twice the size of the

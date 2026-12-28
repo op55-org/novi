@@ -12,12 +12,14 @@
 //   node_modules/  the packages that cannot be bundled (native code, WebAssembly)
 //   THIRD-PARTY-LICENSES.txt, LICENSE, NOTICE, package.json
 //
-// Nothing is listed here. Novi's code names what stands beside it in two ways,
+// Nothing is listed here. Novi's code names what stands beside it in these ways,
 // and the build follows them wherever they are:
 //
 //   new URL("./engine.ts", import.meta.url)       a module a process or a thread
 //                                                 runs: an entry of its own
 //   new URL("../../drizzle", import.meta.url)     a file or a folder: copied
+//   new URL("./new-database", import.meta.url)    nothing, but `new-database.ts` is there: made,
+//                                                 by its default export, given the path
 //   createRequire(import.meta.url)("a-package")   a package loaded that way: bundled
 //
 // Any other use of `import.meta` or `createRequire` stops the build, and so do
@@ -33,6 +35,7 @@
 // that has it.
 
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -160,6 +163,10 @@ function named(program, code, file) {
   return { urls, requires };
 }
 
+/** The module that makes what is named at `path`, where nothing is; null for a path that has something, or no such module. */
+const makerOf = (path) =>
+  !existsSync(path) && existsSync(`${path}.ts`) ? pathToFileURL(`${path}.ts`).href : null;
+
 /** The first file of a folder that is code; undefined where there is none, or `path` is a file. */
 const firstModule = (path) =>
   statSync(path).isDirectory()
@@ -228,7 +235,8 @@ function noviFolder({ files, apart, leftOut, webApp }) {
         if (place.startsWith("../")) {
           throw new Error(`${relative(ROOT, id)} names ${path}, outside the repository.`);
         }
-        if (!existsSync(path) && (webApp || place !== WEB_APP)) {
+        const isMade = makerOf(path) !== null;
+        if (!existsSync(path) && !isMade && (webApp || place !== WEB_APP)) {
           throw new Error(`${relative(ROOT, id)} names ${place}, which is not there.`);
         }
         let text;
@@ -238,7 +246,7 @@ function noviFolder({ files, apart, leftOut, webApp }) {
           const entry = this.emitFile({ type: "chunk", id: path, name });
           text = `import.meta.ROLLDOWN_FILE_URL_${entry}`;
         } else {
-          const module = place === WEB_APP ? undefined : firstModule(path);
+          const module = place === WEB_APP || isMade ? undefined : firstModule(path);
           if (module !== undefined) {
             throw new Error(
               `${relative(ROOT, id)} names the folder ${place}, where ${module} is code, which would be copied and not bundled. Name each module that runs by itself: new URL("./name.ts", import.meta.url).`,
@@ -412,6 +420,20 @@ function emptied(out) {
 }
 
 /**
+ * Lets everyone read all of `folder`, and only its owner write it, whatever
+ * the checkout, the umask, and what made a file gave: whoever runs Novi is
+ * seldom who built it. What could be run still can be.
+ */
+function readableByAll(folder) {
+  chmodSync(folder, 0o755);
+  for (const each of readdirSync(folder, { recursive: true, withFileTypes: true })) {
+    const path = join(each.parentPath, each.name);
+    if (each.isDirectory()) chmodSync(path, 0o755);
+    else if (each.isFile()) chmodSync(path, statSync(path).mode & 0o111 ? 0o755 : 0o644);
+  }
+}
+
+/**
  * Bundles the program at `entry` into `out` (`emptied`). Returns the
  * entries found, the files copied, and the packages kept apart. Without
  * `webApp`, for a test of the server alone, the folder has none.
@@ -467,6 +489,11 @@ export async function buildFolder({ entry, out, webApp = true }) {
 
   if (!webApp) files.delete(WEB_APP);
   for (const file of files) {
+    const maker = makerOf(join(ROOT, file));
+    if (maker !== null) {
+      await (await import(maker)).default(join(out, "files", file));
+      continue;
+    }
     cpSync(join(ROOT, file), join(out, "files", file), {
       recursive: true,
       filter: (path) =>
@@ -489,10 +516,12 @@ export async function buildFolder({ entry, out, webApp = true }) {
     : [];
   writeFileSync(join(out, "THIRD-PARTY-LICENSES.txt"), `${licences([...bundled], listed, own)}\n`);
   for (const file of ["LICENSE", "NOTICE"]) cpSync(join(ROOT, file), join(out, file));
+  const packages = copyApart(apart, out);
+  readableByAll(out);
   return {
     entries: output.filter((chunk) => chunk.isEntry).map((chunk) => chunk.fileName),
     files: [...files],
-    packages: copyApart(apart, out),
+    packages,
   };
 }
 

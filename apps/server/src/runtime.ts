@@ -1,5 +1,6 @@
 import { type Config, mayHoldSecret } from "./config.ts";
 import { type DatabaseHandle, openEmbeddedDatabase, openPostgresDatabase } from "./db/database.ts";
+import { ensureDatabase } from "./db/new-database.ts";
 import { openDataDirectory } from "./platform/data-dir.ts";
 import type { Logger } from "./platform/logger.ts";
 import type { StopStep } from "./platform/stopping.ts";
@@ -19,6 +20,23 @@ export interface Runtime {
   where: string;
   /** Closes the database and gives up the data directory. */
   close(step?: StopStep): Promise<void>;
+}
+
+/** What a server in embedded mode needs to start, in MB, as a container's limit counts it. */
+const EMBEDDED_NEEDS_MB = 512;
+
+/**
+ * Says so where a container's limit leaves embedded mode too little memory:
+ * the system ends a process over it without a word.
+ */
+function warnOfLittleMemory(logger: Logger): void {
+  // 0, or more than the machine has, where nothing limits this process.
+  const limitMb = Math.floor(process.constrainedMemory() / 1024 ** 2);
+  if (limitMb === 0 || limitMb >= EMBEDDED_NEEDS_MB) return;
+  logger.warn(
+    `Novi may use ${limitMb} MB of memory here, and embedded mode needs ${EMBEDDED_NEEDS_MB} MB. If it stops without another word, the system ended it for its memory: give the container more.`,
+    { limitMb, neededMb: EMBEDDED_NEEDS_MB },
+  );
 }
 
 /**
@@ -48,6 +66,7 @@ export async function openRuntime(config: Config, logger: Logger): Promise<Runti
       close: (step) => database.close(step),
     };
   }
+  warnOfLittleMemory(logger);
   const directory = await startStep(
     {
       doing: `opening its data directory ${config.dataDir}`,
@@ -63,7 +82,11 @@ export async function openRuntime(config: Config, logger: Logger): Promise<Runti
         cause: ownWords,
         left: "Novi stopped before changing anything in it. If its files are damaged, restore the data directory from your backup.",
       },
-      () => openEmbeddedDatabase(directory.databasePath, { held: directory.held }),
+      async () => {
+        const { databasePath, held } = directory;
+        await ensureDatabase(databasePath, held);
+        return openEmbeddedDatabase(databasePath, { held });
+      },
     );
     return {
       database,

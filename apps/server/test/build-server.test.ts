@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -70,7 +70,21 @@ describe("the folder", () => {
     expect(existsSync(join(out, program))).toBe(true);
   });
 
-  it("starts with nothing beside it, and runs an engine's process", async () => {
+  it("can be read, and not written, by a user who did not build it", async () => {
+    const wrong: string[] = [];
+    for (const name of ["", ...(await readdir(out, { recursive: true }))]) {
+      const at = await stat(join(out, name));
+      const others = at.isDirectory() ? 0o055 : at.mode & 0o100 ? 0o055 : 0o044;
+      if ((at.mode & 0o077) !== others) wrong.push(name);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  /** By which PostgreSQL tells one `initdb`'s files from another's: the first 8 bytes of this file. */
+  const drawn = async (database: string) =>
+    (await readFile(join(database, "global/pg_control"))).readBigUInt64LE(0);
+
+  it("starts with nothing beside it, on the database made ahead, and runs an engine's process", async () => {
     const server = spawn(process.execPath, ["server/main.js"], {
       cwd: out,
       env: { NOVI_PORT: String(await freePort()), NOVI_DATA_DIR: join(folder, "data") },
@@ -89,6 +103,12 @@ describe("the folder", () => {
       await ended;
     }
     expect(said.at(-1)).toContain('"tables":6');
+    expect(await drawn(join(folder, "data/db"))).toBe(
+      await drawn(join(out, "files/apps/server/src/db/new-database")),
+    );
+    // Everyone's to read in the folder, and the installation's alone as its database.
+    expect((await stat(join(folder, "data/db"))).mode & 0o777).toBe(0o700);
+    expect((await stat(join(folder, "data/db/PG_VERSION"))).mode & 0o777).toBe(0o600);
   });
 
   /** The files of the bundle that load with `entry`. */
