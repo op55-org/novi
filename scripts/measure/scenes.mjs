@@ -505,7 +505,8 @@ export const SCENES = [
     marks: {
       content: () => true,
       usable: () => document.querySelector("main h1") !== null,
-      answer: () => document.querySelectorAll(".perm-exception").length > 100,
+      // Of the first 50 groups, which the page shows before the rest are asked for.
+      answer: () => document.querySelectorAll(".perm-exception").length > 40,
     },
     part: ".perm-exception",
   },
