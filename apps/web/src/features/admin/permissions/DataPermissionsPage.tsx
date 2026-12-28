@@ -90,6 +90,7 @@ import { useGrantDraft } from "./useGrantDraft.ts";
 import {
   dataLevelWords,
   grantWords,
+  heldWords,
   scopeChoices,
   sourceChoices,
   sourceChoiceWords,
@@ -313,6 +314,7 @@ function DataGrantsEditor({
           effects={effects}
           onKnow={know}
           onChange={update}
+          onSay={setAnnouncement}
         />
       )}
     </GrantsEditor>
@@ -374,6 +376,8 @@ interface GroupGrantsProps {
   /** Keeps a place chosen for a new exception, to name it until the grants read again do. */
   onKnow: (place: ChosenPlace) => void;
   onChange: (next: Map<string, DataGrant>, said: string) => void;
+  /** Says something that changed nothing, for whoever hears the page. */
+  onSay: (said: string) => void;
 }
 
 /**
@@ -395,6 +399,7 @@ function GroupGrants({
   attributes,
   onKnow,
   onChange,
+  onSay,
 }: GroupGrantsProps) {
   const navigate = useNavigate();
   const supports = useMemo(
@@ -474,7 +479,10 @@ function GroupGrants({
               // Shown where the list would not draw it; the keyboard stays with the picker's button.
               goTo(grantTarget({ groupId: group.id, scope }), { focus: false });
             }}
-            onHeld={(scope) => goTo(grantTarget({ groupId: group.id, scope }))}
+            onHeld={(scope) => {
+              onSay(heldWords(group.name, effects.placeName(scope)));
+              goTo(grantTarget({ groupId: group.id, scope }));
+            }}
           />
           <IconButton
             size="compact"

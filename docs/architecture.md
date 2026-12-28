@@ -8116,7 +8116,8 @@ and by the admin screens to explain):
   searched for stays only while its change is not saved or the keyboard is
   in it. Going to an exception that is not drawn searches for it by its
   place, and so does adding one; adding one where the group has been given
-  a grant meanwhile goes to that grant instead of replacing it. The data
+  a grant meanwhile goes to that grant instead of replacing it, and the
+  page's live region says why. The data
   permissions screen says the effect on each change it
   confirms and beside a standing exception or policy, naming the grant
   that decides and going to it, and shows each person's effective access.

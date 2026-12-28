@@ -37,6 +37,14 @@ export function sqlWords(access: SourceAccess, place: string): string {
     : t("Can see questions written in SQL on {place}.", { place });
 }
 
+/** Why adding different access to a place changed nothing, and went to what someone else gave there. */
+export function heldWords(group: string, place: string): string {
+  return t("Someone else has already given {group} different access to {place}. Nothing changed.", {
+    group,
+    place,
+  });
+}
+
 /** The choices for a whole source, most permissive last. */
 export function sourceChoices(): { value: SourceChoice; label: string }[] {
   return (["none", "view", "query", "native"] as const).map((value) => ({

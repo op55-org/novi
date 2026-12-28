@@ -322,6 +322,11 @@ describe("a group with different access to many tables", () => {
       expect(document.activeElement).toBe(screen.getByRole("combobox", { name: level("T119") })),
     );
     expect(document.activeElement?.textContent).toBe("can build questions");
+    expect(
+      screen.getByText(
+        "Someone else has already given Everyone different access to T119. Nothing changed.",
+      ),
+    ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
   });
 
@@ -427,6 +432,11 @@ describe("a group with different access to many collections", () => {
     expect(level.textContent).toBe("cannot see");
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(level));
+    expect(
+      screen.getByText(
+        "Someone else has already given Everyone different access to Zagreb. Nothing changed.",
+      ),
+    ).toBeTruthy();
   });
 
   it("draws a part at a time, and starts no list again for a change or a removal", async () => {

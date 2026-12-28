@@ -32,7 +32,7 @@ import { GoToContext, type WantedGrant } from "./effects.tsx";
 import { GrantsEditor, groupNames } from "./GrantsEditor.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { useGrantDraft } from "./useGrantDraft.ts";
-import { contentChoices, contentLevelWords } from "./words.ts";
+import { contentChoices, contentLevelWords, heldWords } from "./words.ts";
 
 /** What each group may see and edit in the collections, from the top one down. */
 export function CollectionPermissionsPage() {
@@ -140,6 +140,7 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
           rootName={rootName}
           placeName={placeName}
           onChange={update}
+          onSay={setAnnouncement}
           onPicked={(place) => setPicked((now) => new Map(now).set(place.id, place))}
         />
       )}
@@ -183,6 +184,7 @@ function GroupContent({
   rootName,
   placeName,
   onChange,
+  onSay,
   onPicked,
 }: {
   /** A grant of the group's to draw, wherever it is in its list. */
@@ -195,6 +197,8 @@ function GroupContent({
   rootName: string;
   placeName: (id: string) => string;
   onChange: (next: Map<string, ContentGrant>, said: string) => void;
+  /** Says something that changed nothing, for whoever hears the page. */
+  onSay: (said: string) => void;
   /** A collection was picked for a new grant: where it is, to name it. */
   onPicked: (place: Place) => void;
 }) {
@@ -277,7 +281,10 @@ function GroupContent({
               // Shown where the list would not draw it; the keyboard stays with the picker's button.
               goTo(target(collectionId), { focus: false });
             }}
-            onHeld={(collectionId) => goTo(target(collectionId))}
+            onHeld={(collectionId) => {
+              onSay(heldWords(group.name, placeName(collectionId)));
+              goTo(target(collectionId));
+            }}
           />
         </span>
       </div>
