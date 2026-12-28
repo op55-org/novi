@@ -1,5 +1,7 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { MemoryRefusal, ResultMemory } from "../src/pipeline/memory.ts";
+import { type MemoryHold, MemoryRefusal, ResultMemory } from "../src/pipeline/memory.ts";
 
 /**
  * A run's place in the line for the room it takes once it can read
@@ -196,6 +198,39 @@ describe("a run's place in the line for its room", () => {
     );
     expect(ends).toEqual(["query-cancelled", "query-cancelled"]);
     expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 95, waiting: 0 });
+  });
+});
+
+describe("a refusal made as another run gives its room back", () => {
+  it("keeps nothing of that run, however long it is remembered", async () => {
+    setFlagsFromString("--expose-gc");
+    const collect = runInNewContext("gc") as () => void;
+    const memory = new ResultMemory(100, 600_000, 10);
+    /** A run whose answer is written, and what it held of it. */
+    class Finished {
+      readonly answer = new Array(1_000).fill("row");
+      readonly hold: MemoryHold;
+      constructor(hold: MemoryHold) {
+        this.hold = hold;
+      }
+      end() {
+        this.hold.release();
+      }
+    }
+    const growing = [await memory.reserve("ada", 30, never), await memory.reserve("bo", 30, never)];
+    let finished: Finished | null = new Finished(await memory.reserve("cy", 40, never));
+    const kept = new WeakRef(finished);
+    // Both wait for more than there is once the third is done: the younger is refused then.
+    const waits = growing.map((hold) => hold.grow(80, never).catch((error: unknown) => error));
+    finished.end();
+    finished = null;
+    const refusal = await waits[1];
+    expect(refusal).toMatchObject({ why: "standstill" });
+    // A reference read in one turn holds its object to the turn's end.
+    await new Promise((resolve) => setTimeout(resolve));
+    collect();
+    expect(kept.deref()).toBeUndefined();
+    expect((refusal as Error).stack).toContain("end");
   });
 });
 

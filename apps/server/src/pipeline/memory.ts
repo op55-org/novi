@@ -146,6 +146,10 @@ export class MemoryRefusal extends NoviError {
     });
     this.why = why;
     this.ownShare = ownShare;
+    // Written out now: until it is, an error keeps every object its stack was in. A refusal is
+    // often made as another run gives its room back, and would keep that run's whole answer,
+    // counted no more, for as long as the run refused remembers why.
+    void this.stack;
   }
 }
 
