@@ -6,13 +6,7 @@ import { tRich } from "../../../i18n/rich.tsx";
 import { LoadMore, matches, useShownPart, useToast } from "../../../ui/index.ts";
 import { SearchField } from "../people/PeoplePage.tsx";
 import { DraftBar } from "./DraftBar.tsx";
-import {
-  GoToContext,
-  type GoToGrant,
-  grantTarget,
-  type WantedGrant,
-  whenDrawn,
-} from "./effects.tsx";
+import { GoToContext, type GoToGrant, type WantedGrant, whenDrawn } from "./effects.tsx";
 import type { GrantDraft } from "./useGrantDraft.ts";
 
 /** A group's name; one removed since is said to be so. */
@@ -60,8 +54,8 @@ export function GrantsEditor<G>({
   );
   const part = useShownPart(found, search);
   const [wanted, setWanted] = useState<WantedGrant | null>(null);
-  const goTo: GoToGrant = (grant, { focus = true } = {}) => {
-    const { groupId } = grant;
+  const goTo: GoToGrant = (next, { focus = true } = {}) => {
+    const { groupId } = next;
     if (!part.shown.some((group) => group.id === groupId)) {
       // Its group is hidden by a search, or further down: found by its name.
       const name = others.find((group) => group.id === groupId)?.name ?? "";
@@ -72,7 +66,6 @@ export function GrantsEditor<G>({
         name,
       );
     }
-    const next = { groupId, target: grantTarget(grant) };
     setWanted(next);
     whenDrawn(next.target, focus, () => setWanted((now) => (now === next ? null : now)));
   };

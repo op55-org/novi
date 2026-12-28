@@ -26,15 +26,7 @@ import { type FunctionSupport, functionSupport, tableNames } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
-import {
-  type ReactNode,
-  type SyntheticEvent,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type SyntheticEvent, useContext, useMemo, useState } from "react";
 import {
   addressOf,
   apiQuery,
@@ -56,20 +48,16 @@ import {
   EmptyState,
   ErrorState,
   IconButton,
-  LoadMore,
   listEnd,
-  matches,
   Notice,
-  PART,
   Popover,
   PopoverContent,
   PopoverTrigger,
   Select,
   Skeleton,
-  useShownPart,
 } from "../../../ui/index.ts";
 import { useReportZone } from "../../filters/index.ts";
-import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
+import { ListSkeleton } from "../people/PeoplePage.tsx";
 import {
   dataKey,
   type GrantChange,
@@ -82,6 +70,7 @@ import {
   withScopeLevel,
   withSourceChoice,
 } from "./draft.ts";
+import { ExceptionList, type ExceptionWords, useAfterRemoval } from "./ExceptionList.tsx";
 import {
   changeLine,
   type EffectContext,
@@ -435,20 +424,7 @@ function GroupGrants({
   const goTo = useContext(GoToContext);
   const policyOf = usePolicyWords(tableById, supports);
 
-  const item = useRef<HTMLLIElement>(null);
-  // The place in the list of a row just removed, whose button had the keyboard.
-  const removed = useRef<number | null>(null);
-  useEffect(() => {
-    if (removed.current === null || !item.current) return;
-    const at = removed.current;
-    removed.current = null;
-    const left = item.current.querySelectorAll<HTMLElement>(".perm-exception__head > .ui-button");
-    const next =
-      left[Math.min(at, left.length - 1)] ??
-      item.current.querySelector<HTMLElement>(".perm-differs input") ??
-      item.current.querySelector<HTMLElement>(".perm-group__actions button");
-    next?.focus();
-  }, [exceptions]);
+  const { item, removed } = useAfterRemoval(exceptions);
 
   const setChoice = (next: SourceChoice) =>
     onChange(
@@ -464,7 +440,7 @@ function GroupGrants({
     <li className="perm-group" ref={item}>
       <div
         className="perm-group__head"
-        data-grant={grantTarget({ groupId: group.id, scope: { kind: "source" } })}
+        data-grant={dataKey({ groupId: group.id, scope: { kind: "source" } })}
       >
         <p className="perm-sentence">
           {tRich("{group} {level} on {place}", {
@@ -496,9 +472,9 @@ function GroupGrants({
             onAdd={(next, scope, said) => {
               onChange(next, said);
               // Shown where the list would not draw it; the keyboard stays with the picker's button.
-              goTo({ groupId: group.id, scope }, { focus: false });
+              goTo(grantTarget({ groupId: group.id, scope }), { focus: false });
             }}
-            onHeld={(scope) => goTo({ groupId: group.id, scope })}
+            onHeld={(scope) => goTo(grantTarget({ groupId: group.id, scope }))}
           />
           <IconButton
             size="compact"
@@ -515,9 +491,15 @@ function GroupGrants({
         <ExceptionList
           group={group}
           exceptions={exceptions}
+          keyOf={dataKey}
+          wordsOf={(grant) => exceptionWords(effects, policyOf, grant)}
+          counted={(total, found) =>
+            found === undefined
+              ? t("{count} tables and schemas", { count: total })
+              : t("{count} of {total} tables and schemas", { count: found, total })
+          }
+          unmatched={(search) => t("No table or schema matches “{search}”", { search })}
           changed={changed}
-          effects={effects}
-          policyOf={policyOf}
           wanted={wanted}
         >
           {(grant, index, onVisit) => (
@@ -534,7 +516,7 @@ function GroupGrants({
               onVisit={onVisit}
               onChange={onChange}
               onRemove={(next, said) => {
-                removed.current = index;
+                removed(index);
                 onChange(next, said);
               }}
             />
@@ -574,12 +556,12 @@ function usePolicyWords(
   }, [queryClient, tableById, functions, supports, timeZone]);
 }
 
-/** What an exception's row says, to search it by: its place, and everything with it. */
+/** What an exception's row says, to search it by. */
 function exceptionWords(
   effects: EffectContext,
   policyOf: (grant: DataGrant) => string,
   grant: DataGrant,
-) {
+): ExceptionWords {
   const place = effects.placeName(grant.scope);
   const effect = effectOf(effects, grant, undefined);
   return {
@@ -591,195 +573,6 @@ function exceptionWords(
       effectWords(effects, effect, grant)?.text ?? "",
     ].join(" "),
   };
-}
-
-/** What a search finds in a group's exceptions, by their keys. */
-interface Found {
-  search: string;
-  /** The list it was looked for in. */
-  exceptions: readonly DataGrant[];
-  /** Those whose place it names, listed first, and those that say it otherwise. */
-  named: ReadonlySet<string>;
-  other: ReadonlySet<string>;
-  /** Those it found before the grants changed, and finds no longer. */
-  past: ReadonlySet<string>;
-}
-
-const NOTHING_FOUND = {
-  named: new Set<string>(),
-  other: new Set<string>(),
-  past: new Set<string>(),
-};
-
-/**
- * A group's exceptions, a part at a time: a group may have one on each of
- * thousands of tables. A list longer than one part has a search over all of
- * them, by what their rows say now. One it found that no longer says it
- * stays only while its change is not saved, or the keyboard is in it.
- * `wanted` is drawn wherever it is, by a search for its place where it is
- * not drawn.
- */
-function ExceptionList({
-  group,
-  exceptions,
-  changed,
-  effects,
-  policyOf,
-  wanted,
-  children,
-}: {
-  group: GroupSummary;
-  exceptions: readonly DataGrant[];
-  changed: ReadonlySet<string>;
-  effects: EffectContext;
-  policyOf: (grant: DataGrant) => string;
-  wanted: WantedGrant | null;
-  children: (
-    grant: DataGrant,
-    index: number,
-    onVisit: (event: SyntheticEvent) => void,
-  ) => ReactNode;
-}) {
-  const box = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<Found>(() => ({ search: "", exceptions, ...NOTHING_FOUND }));
-  const [editing, held] = useRowInUse(exceptions.length > PART);
-  const find = (search: string, before?: Found): Found => {
-    const named = new Set<string>();
-    const other = new Set<string>();
-    if (search.trim() !== "") {
-      for (const grant of exceptions) {
-        const words = exceptionWords(effects, policyOf, grant);
-        if (matches(words.place, search)) named.add(dataKey(grant));
-        else if (matches(words.all, search)) other.add(dataKey(grant));
-      }
-    }
-    const past = new Set(before ? [...before.named, ...before.other, ...before.past] : []);
-    for (const key of [...named, ...other]) past.delete(key);
-    return { search, exceptions, named, other, past };
-  };
-  /** The rows of what was found, as the grants are now. */
-  const rowsOf = ({ search, named, other, past }: Found): readonly DataGrant[] => {
-    if (search.trim() === "") return exceptions;
-    const kept = (key: string) => past.has(key) && (changed.has(key) || key === editing);
-    return [
-      ...exceptions.filter((grant) => named.has(dataKey(grant))),
-      ...exceptions.filter((grant) => other.has(dataKey(grant)) || kept(dataKey(grant))),
-    ];
-  };
-
-  let found = state;
-  if (state.exceptions !== exceptions) {
-    found = find(state.search, state);
-    setState(found);
-  }
-  const rows = useMemo(() => rowsOf(found), [found, exceptions, changed, editing]);
-  const part = useShownPart(rows, found.search);
-  // The row in use stays drawn where others came before it meanwhile.
-  const behind = rows.slice(part.shown.length).find((grant) => dataKey(grant) === editing);
-  const drawn = behind ? [...part.shown, behind] : part.shown;
-  const [went, setWent] = useState<WantedGrant | null>(null);
-  if (wanted !== went) {
-    setWent(wanted);
-    const at = (list: readonly DataGrant[]) =>
-      list.findIndex((grant) => dataKey(grant) === wanted?.target);
-    const grant = exceptions[at(exceptions)];
-    if (grant && at(part.shown) === -1) {
-      const next = find(effects.placeName(grant.scope));
-      setState(next);
-      part.reach(at(rowsOf(next)), next.search);
-    }
-  }
-  // Once here the search stays, so clearing it in a list grown short leaves the keyboard in it.
-  const [long, setLong] = useState(false);
-  if (exceptions.length > PART && !long) setLong(true);
-  const total = exceptions.length;
-  return (
-    <div className="perm-differs" ref={box}>
-      {long ? (
-        <SearchField
-          value={found.search}
-          onChange={(search) => setState(find(search))}
-          label={t("Search {group}'s different access", { group: group.name })}
-          count={
-            found.search.trim() === ""
-              ? t("{count} tables and schemas", { count: total })
-              : t("{count} of {total} tables and schemas", { count: rows.length, total })
-          }
-        />
-      ) : null}
-      {rows.length === 0 ? (
-        <EmptyState
-          title={t("No table or schema matches “{search}”", { search: found.search.trim() })}
-          action={
-            <Button
-              onClick={() => {
-                setState(find(""));
-                // The button goes with the words, and would take the focus with it.
-                box.current?.querySelector("input")?.focus();
-              }}
-            >
-              {t("Clear the search")}
-            </Button>
-          }
-          size="compact"
-        />
-      ) : (
-        <ul
-          className="perm-exceptions"
-          aria-label={t("Where {group}'s access differs", { group: group.name })}
-        >
-          {drawn.map((grant, index) => children(grant, index, held(dataKey(grant))))}
-        </ul>
-      )}
-      {total > PART ? (
-        <LoadMore
-          hasMore={part.hasMore}
-          onMore={part.more}
-          onlyPressed
-          status={
-            rows.length > PART
-              ? t("Showing {count} of {total}", { count: drawn.length, total: rows.length })
-              : undefined
-          }
-        />
-      ) : null}
-    </div>
-  );
-}
-
-/**
- * The key of the row the keyboard is in, or in something the row opened,
- * and what each row is given to say so. It is kept while the window itself
- * has no focus, so what is being typed there is not lost, and until the
- * keyboard or a press is elsewhere on the page. Told only of a list that is
- * `long`: every row of a short one is drawn whatever is done.
- */
-function useRowInUse(
-  long: boolean,
-): [string | null, (key: string) => (event: SyntheticEvent) => void] {
-  const [key, setKey] = useState<string | null>(null);
-  const inRow = useRef<Event | null>(null);
-  useEffect(() => {
-    if (key === null) return;
-    // Rows hear it first: what a row opened is outside it in the page, not in React.
-    const moved = (event: Event) => {
-      if (inRow.current !== event) setKey(null);
-    };
-    document.addEventListener("focusin", moved);
-    document.addEventListener("pointerdown", moved);
-    return () => {
-      document.removeEventListener("focusin", moved);
-      document.removeEventListener("pointerdown", moved);
-    };
-  }, [key]);
-  return [
-    key,
-    (row) => (event) => {
-      if (!long) return;
-      inRow.current = event.nativeEvent;
-      setKey(row);
-    },
-  ];
 }
 
 /** Sorts schemas before their tables, and tables by schema. */
@@ -816,7 +609,6 @@ function ExceptionRow({
   table: TableSummary | undefined;
   supports: FunctionSupport | undefined;
   attributes: readonly string[];
-  /** The keyboard came to the row, or to something it opened. */
   /** Told when the keyboard or a press comes into the row, or into what it opened. */
   onVisit: (event: SyntheticEvent) => void;
   onChange: (next: Map<string, DataGrant>, said: string) => void;
@@ -837,7 +629,7 @@ function ExceptionRow({
   const line = effectLine(effects, effect, grant);
   return (
     <li className="perm-exception" onFocus={onVisit} onPointerDown={onVisit}>
-      <div className="perm-exception__head" data-grant={grantTarget(grant)}>
+      <div className="perm-exception__head" data-grant={dataKey(grant)}>
         <p className="perm-sentence">
           {tRich("{level} on {place}", {
             level: (

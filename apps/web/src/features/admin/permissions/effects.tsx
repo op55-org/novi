@@ -59,22 +59,19 @@ export const ReviewContext = createContext<(() => void) | null>(null);
 /** A grant asked for on the page: its group's list, and then the group's, draw it wherever it is in them. */
 export interface WantedGrant {
   groupId: string;
-  /** Its `grantTarget`. */
+  /** Its key, which the element that holds its control on the page has as `data-grant`. */
   target: string;
 }
 
 /** Has the page draw a grant, and goes to it unless told to leave the keyboard where it is. */
-export type GoToGrant = (
-  grant: Pick<DataGrant, "groupId" | "scope">,
-  options?: { focus?: boolean },
-) => void;
+export type GoToGrant = (grant: WantedGrant, options?: { focus?: boolean }) => void;
 
 /** How a line goes to a grant, given by the list that holds the page's groups. */
 export const GoToContext = createContext<GoToGrant>(() => {});
 
-/** The element that holds a grant's control on the page, for going to it. */
-export function grantTarget(grant: Pick<DataGrant, "groupId" | "scope">): string {
-  return dataKey(grant);
+/** A grant on data, for going to it. */
+export function grantTarget(grant: Pick<DataGrant, "groupId" | "scope">): WantedGrant {
+  return { groupId: grant.groupId, target: dataKey(grant) };
 }
 
 /**
@@ -114,7 +111,7 @@ function GoTo({ grant, group }: { grant: DataGrant; group: string }) {
       variant="quiet"
       onClick={() => {
         close?.();
-        goTo(grant);
+        goTo(grantTarget(grant));
       }}
     >
       {t("Go to {group}", { group })}
