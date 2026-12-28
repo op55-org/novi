@@ -163,17 +163,17 @@ export const SETTINGS = [
       },
       {
         name: "NOVI_QUERY_MAX_RESULT_MB",
-        default: "64",
+        unset: "64, or less on a server with less memory",
         holds: "The largest answer; past it the answer is cut and says so.",
       },
       {
         name: "NOVI_QUERY_HELD_RESULTS_MB",
-        unset: "Four times `NOVI_QUERY_MAX_RESULT_MB`",
+        unset: "Four times `NOVI_QUERY_MAX_RESULT_MB`, or less on a server with less memory",
         holds: "The answers a server holds at once, for everyone.",
       },
       {
         name: "NOVI_QUERY_CACHE_MB",
-        default: "128",
+        unset: "128, or less on a server with less memory",
         holds: "Each server's memory for answers kept to serve again.",
       },
       {

@@ -281,13 +281,13 @@ grown to, not what it might grow to.
 
 | A server holds at most | Set by |
 | --- | --- |
-| Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and a download of a question over several data sources until its file is read. In memory a value takes up to about twice its text, and a large one is held again while it is read and while it is written: up to three times the count in all (measured below) | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half, except that a person's only result may grow to its own limit: set below twice `NOVI_QUERY_MAX_RESULT_MB`, one large result can hold more than half, and all of it when set no higher than that limit. |
+| Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and a download of a question over several data sources until its file is read. In memory a value takes up to about twice its text, and a large one is held again while it is read and while it is written: up to three times the count in all (measured below). Many short texts, no two alike, take about five times theirs, and numbers with blanks among them more than three | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default, or [fewer on a small server](#what-a-server-of-each-size-holds). One person holds at most half, except that a person's only result may grow to its own limit: set below twice `NOVI_QUERY_MAX_RESULT_MB`, one large result can hold more than half, and all of it when set no higher than that limit. |
 | Beyond that, for each statement running: what its driver holds uncounted (below) | The engine |
 | For each answer or file being written: what waits for its client to read, 256 kB and a piece of 64 kB, and the response's piece the socket has not taken yet | Fixed |
 | For each download of one data source's rows: the batch read for it and not yet written, which ends with the row that takes it past 4 MB (a row is 64 MB at most), and as much again where the driver reads the next batch ahead (PostgreSQL's family); from Snowflake, the rows of the partition being read; not counted with the results above | 4 MB and a row, or twice that; 128 MB from Snowflake, past which the download is refused; a data source's `statementLimit` bounds how many are open |
-| Cached results in its own memory | `NOVI_QUERY_CACHE_MB` (128 MB) |
+| Cached results in its own memory | `NOVI_QUERY_CACHE_MB` (128 MB, or less on a small server) |
 
-Give Node's heap at least three times `NOVI_QUERY_HELD_RESULTS_MB`, plus
+Where you set these, Novi takes them as they are. Give Node's heap at least three times `NOVI_QUERY_HELD_RESULTS_MB`, plus
 `NOVI_QUERY_CACHE_MB`, plus 128 MB of the server's own: 1 GB with the
 defaults (`NODE_OPTIONS=--max-old-space-size=1024`). The combining step
 and DuckDB sources use memory of their own, outside the heap (below).
@@ -319,8 +319,8 @@ no environment, and flags of their own. `pnpm start` sets none of this.
 
 - A statement takes room for one batch of its rows and a small result
   (4.25 MB) once it holds its connection, and keeps a batch of room ahead
-  of its rows as they arrive, where the server has it. With the defaults,
-  60 statements run before the next waits for room; a statement waiting
+  of its rows as they arrive, where the server has it. With 256 MB held,
+  60 statements run before the next waits for room, and with 64 MB, 15; a statement waiting
   for a connection holds none.
 - A row with no room waits at the data source while its run asks for
   room, where the engine allows (below). A run that cannot have room (the
@@ -355,6 +355,47 @@ What each engine's driver holds uncounted, for each statement running:
 
 Of a message that is not a row (an error, a notice), every engine's
 driver keeps the first 16 kB, however long the engine made it.
+
+### What a server of each size holds
+
+Not set, `NOVI_QUERY_MAX_RESULT_MB`, `NOVI_QUERY_HELD_RESULTS_MB` and
+`NOVI_QUERY_CACHE_MB` follow the memory the server has. The log says at the
+start which of them are less than the defaults, and what they are
+(`largestAnswerMb`, `heldResultsMb`, `cacheMb`).
+
+| Memory of the container | Results held at once | Cached | The largest answer |
+| --- | --- | --- | --- |
+| 192 MB, with PostgreSQL | 46 MB | 1 MB | 46 MB |
+| 256 MB, with PostgreSQL | 64 MB | 12 MB | 64 MB |
+| 256 MB, embedded | 64 MB | 2 MB | 64 MB |
+| 320 MB, with PostgreSQL | 66 MB | 33 MB | 64 MB |
+| 320 MB, embedded | 64 MB | 24 MB | 64 MB |
+| 512 MB | 88 MB | 44 MB | 64 MB |
+| 768 MB | 176 MB | 88 MB | 64 MB |
+| 1 GB or more | 256 MB | 128 MB | 64 MB |
+
+- What counts is Node's heap (256 MB in a container of 512 MB or less, half
+  the memory in a larger one), or what the container leaves for it where
+  that is less: its memory without 100 MB, or 128 MB with the embedded
+  database. Of the heap 120 MB are the server's own; two thirds of the
+  rest are for results held and a third for cached ones. One largest
+  answer may always be held: 64 MB, or half the heap where that is less.
+  A larger one is cut and says so, as on every server.
+- Set `NOVI_QUERY_MAX_RESULT_MB` or `NOVI_QUERY_HELD_RESULTS_MB`, and
+  neither follows the memory: the one not set is its default. The cache
+  follows it until its own is set.
+- Servers on one database that cut answers at different sizes do not share
+  them: each asks the data source for its own.
+- With 64 MB held, one answer of 64 MB has it all, and only while its
+  person has nothing else open: beside another result of theirs it may
+  grow to half. The next large answer waits up to 15 seconds for the
+  first to be read, and is then refused as busy.
+- With 64 MB held and a data source's `statementLimit` raised past 15,
+  dashboards of slow statements that several people open at once can have
+  cards refused as busy: a card waits 15 seconds for room at most.
+- Large answers from DuckDB data sources want 1 GB or more: the engine's
+  memory is beside the server's, and in a smaller container the system
+  mostly ends the engine for it, and now and then the server.
 
 ## What data sources may reach
 

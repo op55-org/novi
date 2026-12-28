@@ -151,14 +151,16 @@ const SMALL_SHARE = 16;
 
 /**
  * A server's pipeline: its limits, what it shares with other servers (null
- * for one alone), and the functions queries may call, Novi's own when absent.
+ * for one alone), the functions queries may call, Novi's own when absent,
+ * and the heap its limits must fit, as large as they need when absent.
  */
 export function createPipeline(
   limits: Partial<RunLimits> = {},
   shared: SharedDeps | null = null,
   functions: FunctionRegistry = createFunctions(),
+  heapBytes?: number,
 ): Pipeline {
-  const resolved = resolveRunLimits(limits);
+  const resolved = resolveRunLimits(limits, heapBytes);
   const hooks = new Map<HookPoint, AnyHook[]>();
   const supports = new Map<string, FunctionSupport>();
   const lifetime = new AbortController();

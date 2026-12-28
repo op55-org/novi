@@ -74,6 +74,8 @@ export interface AppDependencies {
   drawing?: DrawingLimits;
   /** Limits of query runs beyond those configuration sets (tests lower them). */
   runLimits?: Partial<RunLimits>;
+  /** The heap the results this process holds must fit, in bytes; not looked at when absent. */
+  heapBytes?: number | undefined;
   connectContext: ConnectContextFactory;
   logger: Logger;
   secrets: SecretBox;
@@ -177,6 +179,7 @@ export function createApp(deps: AppDependencies): NoviApp {
             DEFAULT_STATEMENT_LIMIT,
         },
     deps.functions,
+    deps.heapBytes,
   );
   /** Whether stopping has begun: readiness answers not ready from then on. */
   let stopping = false;

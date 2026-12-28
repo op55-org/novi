@@ -445,6 +445,8 @@ export interface ClusterOptions {
   delayMs?: number;
   timing?: Partial<ClusterTiming>;
   runLimits?: Partial<RunLimits>;
+  /** Each server's heap, in bytes, in order; one with none has as much as its limits need. */
+  heapBytes?: readonly (number | undefined)[];
   /**
    * `bus`: signals reach every server, as `LISTEN` would; `none`: servers
    * only poll. On PostgreSQL servers listen unless this is `none`.
@@ -536,6 +538,7 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
         timing: { ...FAST_TIMING, ...options.timing },
       },
       ...(options.runLimits ? { runLimits: options.runLimits } : {}),
+      heapBytes: options.heapBytes?.[servers.length],
     });
     await novi.start();
     const server = {

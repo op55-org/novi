@@ -120,13 +120,13 @@ export interface Config {
   queries: {
     /** How long one run may take at its data source, in milliseconds. */
     timeoutMs: number;
-    /** Bytes a result may hold as sent (each value's JSON in UTF-8) before it is cut. */
-    maxResultBytes: number;
-    /** Bytes of results the cache may hold in each server's memory; 0 turns caching off. */
-    cacheBytes: number;
+    /** Bytes a result may hold as sent (each value's JSON in UTF-8) before it is cut; by the heap when not set. */
+    maxResultBytes?: number;
+    /** Bytes of results the cache may hold in each server's memory; 0 turns caching off; by the heap when not set. */
+    cacheBytes?: number;
     /** Bytes of results kept in the application database for every server (PostgreSQL mode), as stored. */
     sharedCacheBytes: number;
-    /** Bytes of results the server holds at once; four results at the limit when not set. */
+    /** Bytes of results the server holds at once; four results at the limit, or fewer by the heap, when not set. */
     heldResultBytes?: number;
     /** How long listing a filter's values may take, in milliseconds. */
     valuesTimeoutMs: number;
@@ -258,7 +258,12 @@ export function askedLogLevel(env: Record<string, string | undefined>): LogLevel
  */
 export function loadConfig(env: Record<string, string | undefined>, cwd = process.cwd()): Config {
   const problems: string[] = [];
-  const read = <T>(name: string, schema: z.ZodType<T>, fallback: T, hint: string): T => {
+  const read = <T, F extends T | undefined>(
+    name: string,
+    schema: z.ZodType<T>,
+    fallback: F,
+    hint: string,
+  ): T | F => {
     const raw = env[name];
     if (raw === undefined || raw.trim() === "") return fallback;
     const parsed = schema.safeParse(raw.trim());
@@ -461,13 +466,13 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
   const maxResultMb = read(
     "NOVI_QUERY_MAX_RESULT_MB",
     z.coerce.number().min(1).max(4096),
-    DEFAULT_RUN_LIMITS.maxResultBytes / MB,
+    undefined,
     "it must be a number of megabytes, 1 to 4096.",
   );
   const cacheMb = read(
     "NOVI_QUERY_CACHE_MB",
     z.coerce.number().min(0).max(65_536),
-    DEFAULT_RUN_LIMITS.cacheBytes / MB,
+    undefined,
     "it must be a number of megabytes, 0 (no cache) to 65536.",
   );
   const sharedCacheMb = read(
@@ -519,14 +524,12 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     DEFAULT_RUN_LIMITS.combineMemoryBytes / MB,
     "it must be a whole number of megabytes, 16 to 65536.",
   );
-  const heldMb = env.NOVI_QUERY_HELD_RESULTS_MB
-    ? read(
-        "NOVI_QUERY_HELD_RESULTS_MB",
-        z.coerce.number().min(1).max(1_048_576),
-        4 * maxResultMb,
-        "it must be a number of megabytes, 1 or more.",
-      )
-    : undefined;
+  const heldMb = read(
+    "NOVI_QUERY_HELD_RESULTS_MB",
+    z.coerce.number().min(1).max(1_048_576),
+    undefined,
+    "it must be a number of megabytes, 1 or more.",
+  );
 
   // Embedded mode is one server: there is nowhere else to send people.
   const stopNotReadySeconds = read(
@@ -564,8 +567,8 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     logLevel,
     queries: {
       timeoutMs: Math.round(queryTimeoutSeconds * 1000),
-      maxResultBytes: Math.round(maxResultMb * MB),
-      cacheBytes: Math.round(cacheMb * MB),
+      ...(maxResultMb === undefined ? {} : { maxResultBytes: Math.round(maxResultMb * MB) }),
+      ...(cacheMb === undefined ? {} : { cacheBytes: Math.round(cacheMb * MB) }),
       sharedCacheBytes: Math.round(sharedCacheMb * MB),
       ...(heldMb === undefined ? {} : { heldResultBytes: Math.round(heldMb * MB) }),
       valuesTimeoutMs: Math.round(valuesTimeoutSeconds * 1000),

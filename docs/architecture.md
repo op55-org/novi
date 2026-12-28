@@ -3870,10 +3870,14 @@ read the cache, if there is one.
 
 **Results held.** The server holds at most `NOVI_QUERY_HELD_RESULTS_MB` of
 results at once, across sources and requests (four results at the result
-limit by default), and a result holds what it has grown to, not what it
-might grow to (`pipeline/memory.ts`). So memory is not what bounds how
-many statements a server runs at once: its sources' statement limits and
-each person's runs are.
+limit by default, or fewer, and a lower result limit, where the server has
+less memory: `resolveRunLimits`, told by `heapForResults`, and
+[the figures](running.md#what-a-server-of-each-size-holds)), and a result
+holds what it has grown to, not what it might grow to
+(`pipeline/memory.ts`). So memory is not what bounds how many statements a
+server runs at once: its sources' statement limits and each person's runs
+are. The result limit is part of a statement's key, so an answer one server
+cut is never another's whole one.
 
 - **A run's room is its driver's budget** (`RunRoom`,
   `packages/connectors/src/room.ts`; `pipeline/room.ts`). What a driver
@@ -9839,15 +9843,15 @@ startup.
 | `NOVI_SYNC_SERVER_CREDENTIALS` | `false` | `true` lets a synced source's form choose to sign in as the server itself (its cloud role, or its environment's credentials); the server warns at every start that it is set. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. The first, naming the version, is written at every level. |
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
-| `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
-| `NOVI_QUERY_CACHE_MB` | `128` | Each server's memory for cached results; `0` turns the cache off. |
+| `NOVI_QUERY_MAX_RESULT_MB` | `64`, or less where the server has less memory | The size limit of one result. |
+| `NOVI_QUERY_CACHE_MB` | `128`, or less where the server has less memory | Each server's memory for cached results; `0` turns the cache off. |
 | `NOVI_QUERY_SHARED_CACHE_MB` | `1024` | PostgreSQL mode: cached results kept in the application database for every server, as stored (compressed and sealed); between tidies it may hold about a quarter more per server writing. |
 | `NOVI_STOP_NOT_READY_SECONDS` | `2` in PostgreSQL mode, `0` in embedded mode | How long a stopping server answers not ready, still serving, before it stops. |
 | `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
 | `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take, from its start to its client's reading of its last byte. |
 | `NOVI_TABLE_MAX_SKIP_ROWS` | `100000` | The most rows a window may skip from its place. Each list's scrollbar grows by at most one such jump past the furthest place read. A place also counts at most as many rows alike before it, so a window's statement skips at most twice this. See [Large tables](#large-tables). |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
-| `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests, counted as they grow, running statements' included; one person holds at most half, or their only result where that is larger (keep it at least twice `NOVI_QUERY_MAX_RESULT_MB` for the half to hold). It does not bound how many statements run at once. |
+| `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB`, or less where the server has less memory | Results the server holds at once, across sources and requests, counted as they grow, running statements' included; one person holds at most half, or their only result where that is larger (keep it at least twice `NOVI_QUERY_MAX_RESULT_MB` for the half to hold). It does not bound how many statements run at once. |
 | `NOVI_COMBINE_MAX_VALUES` | `100000` | The values (rows times columns) all inputs of one question over several data sources may hand to the step that combines them, together; past it the run is refused. At most `5000000`. |
 | `NOVI_COMBINE_AT_ONCE` | `2` | Combining steps each server runs at once. |
 | `NOVI_COMBINE_MEMORY_MB` | `256` | The memory one combining step may use, beside the results the server holds: `NOVI_COMBINE_AT_ONCE` times this at most. |

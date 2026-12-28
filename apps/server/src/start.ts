@@ -2,8 +2,9 @@ import { constants } from "node:fs";
 import { access, mkdir } from "node:fs/promises";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
+import { getHeapStatistics } from "node:v8";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
-import { createConnectContext } from "@novi/connectors";
+import { createConnectContext, memoryLimit } from "@novi/connectors";
 import { isNoviError, NoviError } from "@novi/core";
 import { BUILTIN_FUNCTIONS, createFunctionRegistry, type FunctionRegistry } from "@novi/query";
 import { sql } from "drizzle-orm";
@@ -38,6 +39,7 @@ import { ensureSetupLink, recoveryLink } from "./identity/accounts.ts";
 import { builtinSignInProviders } from "./identity/builtin.ts";
 import { createSignInRegistry, type SignInProvider } from "./identity/providers.ts";
 import { offered, PARTS } from "./offered.ts";
+import { type RunLimits, resolveRunLimits } from "./pipeline/limits.ts";
 import { createLogger, type Logger } from "./platform/logger.ts";
 import { createSecretBox } from "./platform/secret-box.ts";
 import { reportingStop } from "./platform/stopping.ts";
@@ -344,6 +346,7 @@ async function runServer(config: Config, logger: Logger, options: StartOptions):
       );
     }
     signals = runtime.database.signals(logger);
+    const heapBytes = heapForResults(config.mode);
     novi = createApp({
       config,
       db: runtime.database.db,
@@ -354,12 +357,14 @@ async function runServer(config: Config, logger: Logger, options: StartOptions):
       secrets: createSecretBox(runtime.secretKeys),
       webDist: options.webDist ? fileURLToPath(options.webDist) : DEFAULT_WEB_DIST,
       signals,
+      heapBytes,
       // Servers on one PostgreSQL database share query work; one in embedded mode is alone.
       cluster:
         runtime.database.mode === "postgres" ? { heartbeat: runtime.database.heartbeat } : null,
     });
     begun = novi;
     const app = novi;
+    sayMemory(logger, config, app.services.pipeline.limits);
     const nothingServed = "Novi stopped before serving anything or running any background work.";
     await startStep(
       {
@@ -542,6 +547,43 @@ async function printRecoveryLink(
   } finally {
     await runtime.close();
   }
+}
+
+const MB = 1024 * 1024;
+
+/** What a server takes of its container's memory beside its heap and an answer's garbage, in MB. */
+const BESIDE_HEAP_MB = { postgres: 100, embedded: 128 } as const;
+
+/**
+ * The heap this process may fill, in bytes: V8's own limit, or what the
+ * container (or machine) leaves for it where that is less, since V8 takes no
+ * less than 256 MB for its own however small the container is. V8's limit
+ * counts its space for new objects too, 3/128 of the rest in a container and
+ * 48 MB at most.
+ */
+export function heapForResults(
+  mode: Config["mode"],
+  limit = getHeapStatistics().heap_size_limit,
+  memory = memoryLimit(),
+): number {
+  const own = limit - Math.min(48 * MB, (limit * 3) / 131);
+  return Math.min(own, memory - BESIDE_HEAP_MB[mode] * MB);
+}
+
+/** Says which of its limits on results this server's memory makes less than Novi's defaults. */
+function sayMemory(logger: Logger, config: Config, limits: RunLimits): void {
+  const usual = resolveRunLimits(config.queries);
+  const less: Record<string, number> = {};
+  if (limits.heldResultBytes < usual.heldResultBytes)
+    less.heldResultsMb = limits.heldResultBytes / MB;
+  if (limits.cacheBytes < usual.cacheBytes) less.cacheMb = limits.cacheBytes / MB;
+  if (limits.maxResultBytes < usual.maxResultBytes)
+    less.largestAnswerMb = limits.maxResultBytes / MB;
+  if (Object.keys(less).length === 0) return;
+  logger.info(
+    "This server has less memory than Novi's defaults need, so it takes less for results. Give the container more memory, or Node a larger heap, to raise this.",
+    less,
+  );
 }
 
 /** Runs the command in `process.argv` (serving by default) with what `options` offers. */

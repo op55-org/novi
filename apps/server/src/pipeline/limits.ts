@@ -70,7 +70,8 @@ export interface RunLimits {
   /**
    * Bytes of results the whole server holds at once, across sources and
    * requests (measured as `maxResultBytes` is); four results at the limit
-   * by default. A run's result holds what it has grown to (`memory.ts`).
+   * by default, or fewer where the heap is small (`resolveRunLimits`). A
+   * run's result holds what it has grown to (`memory.ts`).
    */
   heldResultBytes: number;
   /**
@@ -166,14 +167,42 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   combineThreads: 2,
 };
 
+const MB = 1024 * 1024;
+
+/** The heap a server keeps for its own work, in bytes: what it holds of results shares the rest. */
+const OWN_HEAP_BYTES = 120 * MB;
+
 /**
  * The limits with `overrides` applied. Unless they are given, the bytes held
  * at once and a result's first grant follow the result limit: four results
  * at it, and a batch and a small result within it.
+ *
+ * A heap of `heapBytes` too small for the defaults makes them less, in whole
+ * megabytes: what the cache keeps is a third of what the heap has beyond the
+ * server's own work, and what is held is two thirds of it, or one result at
+ * the limit where that is more. A result is cut at half the heap at most, so
+ * one at the limit can always be held. With either of the two given, both
+ * are as in any other server.
  */
-export function resolveRunLimits(overrides: Partial<RunLimits>): RunLimits {
+export function resolveRunLimits(
+  overrides: Partial<RunLimits>,
+  heapBytes = Number.POSITIVE_INFINITY,
+): RunLimits {
   const limits: RunLimits = { ...DEFAULT_RUN_LIMITS, ...overrides };
-  if (overrides.heldResultBytes === undefined) limits.heldResultBytes = 4 * limits.maxResultBytes;
+  // Never none, which would turn caching off.
+  const third = MB * Math.max(1, Math.floor((heapBytes - OWN_HEAP_BYTES) / 3 / MB));
+  if (overrides.cacheBytes === undefined) limits.cacheBytes = Math.min(limits.cacheBytes, third);
+  if (overrides.heldResultBytes === undefined) {
+    limits.heldResultBytes = 4 * limits.maxResultBytes;
+    if (overrides.maxResultBytes === undefined) {
+      const half = MB * Math.floor(heapBytes / 2 / MB);
+      limits.maxResultBytes = Math.min(limits.maxResultBytes, Math.max(2 * BATCH_BYTES, half));
+      limits.heldResultBytes = Math.min(
+        limits.heldResultBytes,
+        Math.max(limits.maxResultBytes, 2 * third),
+      );
+    }
+  }
   if (overrides.resultGrantBytes === undefined) {
     limits.resultGrantBytes = Math.min(BATCH_BYTES + SMALL_RESULT_BYTES, limits.maxResultBytes);
   }

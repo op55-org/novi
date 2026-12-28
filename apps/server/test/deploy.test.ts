@@ -5,6 +5,7 @@ import { DEFAULT_COPY_LIMIT_GB } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { builtinChannels, createChannelRegistry } from "../src/channels/registry.ts";
 import { loadConfig, settingNames, unknownSettings } from "../src/config.ts";
+import { resolveRunLimits } from "../src/pipeline/limits.ts";
 import { createHttpServer } from "../src/start.ts";
 import { composeFile, interpolate } from "./support/compose.ts";
 import { guideCommands } from "./support/guide.ts";
@@ -234,11 +235,12 @@ describe("the compose file", () => {
       for (const { name, value, index } of shown) {
         if (!lines[index]?.startsWith("#") || examples.includes(name)) continue;
         const given = loadConfig(container({ ...filled, [name]: value }), "/app");
-        if (name === "NOVI_QUERY_HELD_RESULTS_MB") {
-          expect(given.queries.heldResultBytes).toBe(4 * without.queries.maxResultBytes);
-        } else {
-          expect({ [name]: given }).toEqual({ [name]: without });
-        }
+        // Three of them follow the memory where they are not set: this is a server with enough.
+        const taken = [given, without].map((config) => ({
+          ...config,
+          queries: resolveRunLimits(config.queries),
+        }));
+        expect({ [name]: taken[0] }).toEqual({ [name]: taken[1] });
       }
     });
   });

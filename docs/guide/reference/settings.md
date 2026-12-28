@@ -51,9 +51,9 @@ Set out in [Statements at once and memory](../../running.md#statements-at-once-a
 | Variable | Unset | What it is for |
 | --- | --- | --- |
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | How long one question may run. Takes a number of seconds, 1 to 86,400. |
-| `NOVI_QUERY_MAX_RESULT_MB` | `64` | The largest answer; past it the answer is cut and says so. Takes a number of megabytes, 1 to 4096. |
-| `NOVI_QUERY_HELD_RESULTS_MB` | Four times `NOVI_QUERY_MAX_RESULT_MB` | The answers a server holds at once, for everyone. Takes a number of megabytes, 1 or more. |
-| `NOVI_QUERY_CACHE_MB` | `128` | Each server's memory for answers kept to serve again. Takes a number of megabytes, 0 (no cache) to 65,536. |
+| `NOVI_QUERY_MAX_RESULT_MB` | 64, or less on a server with less memory | The largest answer; past it the answer is cut and says so. Takes a number of megabytes, 1 to 4096. |
+| `NOVI_QUERY_HELD_RESULTS_MB` | Four times `NOVI_QUERY_MAX_RESULT_MB`, or less on a server with less memory | The answers a server holds at once, for everyone. Takes a number of megabytes, 1 or more. |
+| `NOVI_QUERY_CACHE_MB` | 128, or less on a server with less memory | Each server's memory for answers kept to serve again. Takes a number of megabytes, 0 (no cache) to 65,536. |
 | `NOVI_QUERY_SHARED_CACHE_MB` | `1024` | With PostgreSQL: answers kept in Novi's database for every server. Takes a number of megabytes, 1 or more. |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take. Takes a number of seconds, 1 to 600. |
 | `NOVI_TABLE_MAX_SKIP_ROWS` | `100000` | How far one jump of the scrollbar may go in a table that reads on from the database. Takes a whole number of rows, 1 to 10,000,000. |
