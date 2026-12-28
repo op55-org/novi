@@ -1850,6 +1850,7 @@ on every engine, or its default is never wrong, only slower:
 | `outsideStar` | `SELECT *` gives every column the driver lists | Nothing on an embedded engine: a driver that lists a pseudo-column names it here, or whoever reads the table under a row policy is offered a column their statements fail on |
 | `time.moveInstant` | A move as three calls | Never wrong: a longer statement |
 | `keyAbsent` | The first groups by a time, and the first rows of a step after such a summary, read every row | Never wrong: slower on a large table. Where given, it must be true exactly where the time reads as missing and false elsewhere: `postgres.test.ts` shows how to hold it to every limit. An engine that keeps the rows of a common table expression read twice needs `nativeColumns.again` beside it |
+| `valuesLook` | A list of values to filter by is `SELECT DISTINCT` with a limit over the whole table | Never wrong: slower on a large table where the engine reads every row before it gives the first value, which its plan or its count of rows read shows. Where given, `value-lists.test.ts` holds the lists to those without it |
 | A driver's `readingRevision` | 1 | Never wrong until a release changes what a value reads as, which must raise it |
 
 ### Stored column comparisons

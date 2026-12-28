@@ -38,6 +38,7 @@ import {
   storedColumn,
   storedPresence,
 } from "./expr.ts";
+import { listedBy } from "./functions.ts";
 import { splitGroups } from "./groups.ts";
 import { intoQuestion, withFiltersMoved } from "./move.ts";
 import { passedOn, presence, presentAt, readable } from "./presence.ts";
@@ -120,6 +121,12 @@ export interface StatementOptions {
    * native question nested here reads its fields as it does when run alone.
    */
   field?: ((field: NonNullable<TemplateTag["field"]>) => ColumnInfo | undefined) | undefined;
+  /**
+   * Set where the last step lists its grouping's values to filter by: bytes
+   * are none of them (`ofChoices`), and they are any values up to the limit,
+   * which may be found sooner than by reading the table (`Dialect.valuesLook`).
+   */
+  choices?: true | undefined;
 }
 
 /** How many saved question bodies one statement may hold, repeats counted. */
@@ -135,6 +142,9 @@ export const MAX_TABLE_READS = 256;
  * runs, rather than left to exhaust the planner's memory.
  */
 export const MAX_MERGED_SIZE = 1_000_000;
+
+/** How many times the rows looked at a table holds before a look is worth its cost where it finds too little. */
+const WORTH_A_LOOK = 2;
 
 /** How each output of a step after its groupings is merged so; undefined where one of them is not. */
 function mergesOf(stage: ResolvedStage): string[] | undefined {
@@ -307,6 +317,8 @@ interface FromItem {
   nativeIndex?: number;
   /** Its column that marks the rows made from a blank or a missing time (`AsKept`). */
   mark?: string | undefined;
+  /** For a table read as it is, with no row policy: its name. */
+  table?: Sql;
 }
 
 /**
@@ -807,7 +819,7 @@ export class QueryCompiler {
       table.schema === null ? [] : schemaPath(table.schema, this.statement.dialect.syntax);
     const name = join([...schema, table.table].map(ident), ".");
     const policy = this.options.rowPolicy?.({ schema: table.schema, table: table.table });
-    if (policy === undefined) return { sql: sql`${name} AS ${raw(alias)}`, alias };
+    if (policy === undefined) return { sql: sql`${name} AS ${raw(alias)}`, alias, table: name };
 
     const inner = this.statement.alias("p");
     const resolved = resolveTableExpression(policy, relation, {
@@ -1983,6 +1995,22 @@ export class QueryCompiler {
         most,
         skip,
       );
+      if (
+        final &&
+        this.options.choices &&
+        distinct &&
+        stage.outputs.length === 1 &&
+        joins.length === 0 &&
+        !layered &&
+        kept === undefined &&
+        select.length + keyAliases.size + skip === 0
+      ) {
+        const first = this.firstRows(stage, input);
+        if (first !== undefined) {
+          const look = this.select({ columns: columns(), distinct, from: first, clauses }, limit);
+          statement = this.lookedFor(look, statement, limit);
+        }
+      }
     }
     if (dialect.mergesSubqueries && this.mergedSize(statement) > MAX_MERGED_SIZE) {
       this.statement.report(
@@ -2018,6 +2046,65 @@ export class QueryCompiler {
         timeFirst,
       },
     };
+  }
+
+  /**
+   * The first rows the engine comes to of the table a stage lists a column's
+   * values of, where they are worth looking at before all of it
+   * (`Dialect.valuesLook`): a table known to hold twice as many. Nothing is
+   * known of a view, whose rows may cost much to come to.
+   *
+   * Only for a list asked of that column alone: whole, or searched. Any
+   * other condition, a row policy's among them, is one the engine may use to
+   * leave rows, whole partitions among them, unread, which it cannot once
+   * the condition is asked of rows already taken.
+   */
+  private firstRows(stage: ResolvedStage, input: FromItem): Sql | undefined {
+    const { dialect } = this.statement;
+    const listed = stage.breakouts[0]?.expr;
+    if (
+      dialect.valuesLook === undefined ||
+      input.table === undefined ||
+      stage.input.type !== "table" ||
+      (stage.input.relation.rowEstimate ?? 0) < dialect.valuesLook * WORTH_A_LOOK ||
+      listed?.kind !== "column" ||
+      listed.column.read.type !== "table"
+    ) {
+      return undefined;
+    }
+    const key = columnKey(listed.column);
+    for (const filter of stage.filters) {
+      const asked = listedBy(filter);
+      if (asked?.kind !== "column" || columnKey(asked.column) !== key) return undefined;
+    }
+    const read = {
+      columns: ident(storedName(listed.column.read.info)),
+      clauses: [sql`FROM ${input.table}`],
+      order: [],
+    };
+    return sql`(${limited(dialect, read, dialect.valuesLook)}) AS ${raw(input.alias)}`;
+  }
+
+  /**
+   * A list of any `limit` values: those a look at some of the rows found
+   * where they are enough, else the list as `whole` writes it. The two are
+   * never mixed: a list shorter than the limit is `whole`'s own, every value
+   * of the column. The look is read more than once and computed once.
+   */
+  private lookedFor(look: Sql, whole: Sql, limit: number): Sql {
+    const found = raw(this.statement.alias("g"));
+    const value = raw(this.statement.name("c", 0));
+    const count = sql`(SELECT COUNT(*) FROM ${found})`;
+    const enough = raw(String(limit));
+    return join(
+      [
+        sql`WITH ${found} AS (${look})`,
+        sql`SELECT ${value} FROM ${found} WHERE ${count} >= ${enough}`,
+        sql`UNION ALL`,
+        sql`SELECT ${value} FROM (${whole}) AS ${raw(this.statement.alias())} WHERE ${count} < ${enough}`,
+      ],
+      "\n",
+    );
   }
 
   /**

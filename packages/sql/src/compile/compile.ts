@@ -38,8 +38,6 @@ export interface CompileOptions extends StatementOptions {
    * reader is told that no other window of it will do (`refusal`).
    */
   reads?: "pivot" | undefined;
-  /** Set where the last step lists its grouping's values to filter by, which bytes are not. */
-  choices?: true | undefined;
 }
 
 /** A statement ready for a driver, and how to read what it returns. */

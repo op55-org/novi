@@ -548,6 +548,9 @@ export const postgres: Dialect = {
   // A primary key has a B-tree index, which gives the first rows in its
   // order without reading the rest ("Indexes and ORDER BY").
   freeOrder: singleKeyOrder,
+  // `DISTINCT` hashes or sorts every row before the first value comes out,
+  // but where an index of the column gives the values in order.
+  valuesLook: 50_000,
   mapError: (error) =>
     sqlstateError(error, (message) =>
       /timeout/i.test(message) ? "query-timeout" : "query-cancelled",

@@ -1056,6 +1056,15 @@ export interface Dialect extends RenderTarget {
    * ever free.
    */
   freeOrder: ((table: RelationInfo) => readonly string[]) | null;
+  /**
+   * Set where the engine reads every row before `SELECT DISTINCT … LIMIT`
+   * gives its first value: how many of a large table's rows a list of values
+   * to filter by looks for enough of them in, before it reads the table.
+   * The engine must compute a common table expression once where it is read
+   * more than once, and not compute the part of a `UNION ALL` whose
+   * condition reads none of its rows and is false.
+   */
+  valuesLook?: number | undefined;
   /** The engine's error as a Novi error, with a code and a message a person can act on. */
   mapError(error: unknown): NoviError;
   /**

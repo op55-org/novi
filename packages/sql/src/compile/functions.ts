@@ -1,5 +1,5 @@
 import { type BaseType, type Binning, binEdges, HUGE_BINS } from "@novi/core";
-import { type Comparison, FLIPPED } from "@novi/query";
+import { type Comparison, FLIPPED, type ResolvedExpr } from "@novi/query";
 import {
   type CallContext,
   type Compiled,
@@ -362,6 +362,20 @@ export function likePattern(needle: Compiled, where: TextMatch, dialect: Dialect
         ? [escaped, percent]
         : [percent, escaped];
   return dialect.joinText(parts);
+}
+
+/**
+ * What a condition of a list of values is asked of: the value that must be
+ * there, or the one a search looks for text in, a number's as text. Undefined
+ * for any other condition. Asked of a stored column, neither leaves the
+ * engine a part of the table to pass over, but for its missing values.
+ */
+export function listedBy(condition: ResolvedExpr): ResolvedExpr | undefined {
+  if (condition.kind !== "call") return undefined;
+  const [value, needle] = condition.args;
+  if (condition.fn.name === "not-null") return value;
+  if (condition.fn.name !== "contains" || needle?.kind !== "literal") return undefined;
+  return value?.kind === "call" && value.fn.name === "to-text" ? value.args[0] : value;
 }
 
 function textMatch(where: TextMatch): FunctionWriter {

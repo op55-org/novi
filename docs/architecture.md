@@ -787,8 +787,10 @@ written with no order, and which rows come is the engine's choice:
 Groupings alone with no sort under a limit, as a value list asks, are
 written `SELECT DISTINCT`, which MariaDB, MySQL, DuckDB, and
 ClickHouse stop reading at the limit (their `GROUP BY` reads every row
-first). A person's sort is always written as given. A question that needs
-the same rows each time sorts them.
+first). PostgreSQL reads every row for either, unless the column has an
+index, so a value list looks at a large table's first rows before it
+([Value lists](#running-a-query)). A person's sort is always written as
+given. A question that needs the same rows each time sorts them.
 
 **A complete order.** Where a sorted stage's limit cuts rows and where rows
 leave the statement, the order is complete, so the same question picks
@@ -3651,7 +3653,24 @@ reads the catalog and closes the connection when the request ends.
   missing ones left out, narrowed by a search (a substring, ignoring
   case), with a limit (one more than asked, to know whether there are
   more) and no order. A complete list is sorted on the server; an
-  incomplete one (`truncated`) is in no particular order.
+  incomplete one (`truncated`) is any of the values, in no particular
+  order.
+- PostgreSQL reads every row before `SELECT DISTINCT` gives its first
+  value, unless the column has an index. There (`Dialect.valuesLook`) the
+  list of one column of one table, whole or searched, is looked for in the
+  first 50,000 rows the engine comes to, in the same statement, and where
+  they hold as many values as asked for, those are the answer. Where they
+  hold fewer, the look is dropped and the table is read as elsewhere, so a
+  complete list is always the whole table's. That is done for a table the
+  metadata counts as at least twice as many rows
+  (`RelationInfo.rowEstimate`). A smaller one, one the metadata has no
+  count of (a view, a foreign table, a table PostgreSQL has not counted
+  yet), and a list over a join, a saved question, or a computed column are
+  read once, whole. So is a list with any other
+  condition, a row policy's or another filter's: asked of rows already
+  taken, it could not keep the engine from the partitions and the parts of
+  an index it rules out, so a person a policy limits waits for the whole
+  read of a large table.
 - At most 1,000 values, and 10 seconds for the whole request
   (`NOVI_VALUES_TIMEOUT_SECONDS`), waiting for a place at the source
   included. A list out of time is not an error: it says `timedOut`, and
@@ -4954,7 +4973,7 @@ bounded.
 | Rule | How | Status |
 | --- | --- | --- |
 | Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling reads some rows, a bounded number, within a time budget per statement and per source: in the order the engine reads the table in for nothing, or none, so the engine stops at them (on twenty million rows without a key, MariaDB reads 20,000 rows where a sort read every one, and ClickHouse 20,000 where it read 20 million), in a class of work that cannot take the slots people's questions need; it can be turned off per source and is off by default where the engine bills by data read (`billsByRead`). A sample is stored as a sample: it never stands for the whole table. | Exists |
-| Value lists never hold up a filter | A filter on a field Novi knows little about, or knows to have many values, is a typed input. A list is offered when the field's profile holds all of its values (answered from the profile, with no statement, for people without a row policy), or from a statement the engine can stop early: some distinct values (`SELECT DISTINCT`) with a limit and no sorting, under its own short time limit. PostgreSQL hashes every row's value before it gives the first, so there a list reads the whole table, within that time limit (80 ms for three million rows). An administrator can point a field's list at another table's column or a fixed list. | Exists, with the filter controls; a field's list from another table's column or a fixed list is planned |
+| Value lists never hold up a filter | A filter on a field Novi knows little about, or knows to have many values, is a typed input. A list is offered when the field's profile holds all of its values (answered from the profile, with no statement, for people without a row policy), or from a statement the engine can stop early: some distinct values (`SELECT DISTINCT`) with a limit and no sorting, under its own short time limit. PostgreSQL reads every row before it gives the first value, so there a large table's first 50,000 rows are looked at first, and the whole table is read, within that time limit, only where they hold too few values ([Running a query](#running-a-query)). An administrator can point a field's list at another table's column or a fixed list. | Exists, with the filter controls; a field's list from another table's column or a fixed list is planned |
 | Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. A bucket a clock change sends readings back across the edge of is compared as computed, with a range of the stored column that surely holds it beside it. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. A double read with its infinities as missing is compared as stored with the infinity beside it as a second bound ([Stored values read as missing](#structured-queries)). | Exists; asserted per storage kind and dialect, and checked in DuckDB's and ClickHouse's plans |
 | The database reduces | Grouping, bucketing, binning, sorting, and limits are always in the statement. No chart is fed raw rows to reduce in the browser beyond the row limit. | Exists |
 | A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. It is what a new grouping by time starts with, and nothing is asked of the database to decide it ([Automatic units and bins](#structured-queries)). | Exists |
