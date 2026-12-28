@@ -303,6 +303,19 @@ written) stayed under 650 MB. The process at its peak used up to 1.1 GB
 more than when idle, garbage not yet collected included: give the
 machine or container the heap and about 1 GB more.
 
+The image starts Node with settings for the memory the container may use, or
+the machine's where that is less:
+
+| Memory | Set at each start |
+| --- | --- |
+| Any | `MALLOC_ARENA_MAX=2`, `MALLOC_TRIM_THRESHOLD_=131072`, and `MALLOC_MMAP_THRESHOLD_=131072`: freed memory goes back to the system |
+| 384 MB or less | Also `--max-semi-space-size=2` in `NODE_OPTIONS`: Node keeps 6 MB for new objects and not 48. It holds about 30 MB less, and takes more of the processor: about a quarter on long lists, three quarters on a download of a million rows. And `--wasm-num-compilation-tasks=1`: the embedded database's code is compiled by one task at a time |
+
+A variable you give the container yourself wins: with
+`NODE_OPTIONS=--max-semi-space-size=16` a small container keeps Node's own
+48 MB. These are the server's own: the processes it starts for engines get
+no environment, and flags of their own. `pnpm start` sets none of this.
+
 - A statement takes room for one batch of its rows and a small result
   (4.25 MB) once it holds its connection, and keeps a batch of room ahead
   of its rows as they arrive, where the server has it. With the defaults,

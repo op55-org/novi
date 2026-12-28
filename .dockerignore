@@ -10,6 +10,7 @@ tmp
 .env.*
 docs
 deploy
+!deploy/start.sh
 coverage
 test-results
 playwright-report

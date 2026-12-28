@@ -31,6 +31,8 @@ WORKDIR /app
 COPY --from=build /app/dist/node_modules node_modules
 COPY --from=build /app/dist/files files
 COPY --from=build /app/dist/server server
+# Read by a user who did not build the image, whatever the checkout's own permissions.
+COPY --chmod=0644 deploy/start.sh ./
 COPY --from=build /app/dist/package.json /app/dist/LICENSE /app/dist/NOTICE /app/dist/THIRD-PARTY-LICENSES.txt ./
 
 # The data directory holds the embedded database, the secret key file, and
@@ -42,8 +44,8 @@ EXPOSE 3000
 
 # Asked by the shell: a Node of its own twice a minute is much for a small machine.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${NOVI_PORT:-3000} && printf 'GET /api/v1/health/ready HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r _ status _ <&3 && [ \"$status\" = 200 ]"]
+  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${NOVI_PORT:-3000} && printf 'GET /api/v1/health/ready HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r status <&3 && [[ $status == 'HTTP/1.1 200 '* ]]"]
 
 # Commands: serve (the default), migrate, recovery-link <email>.
-ENTRYPOINT ["node", "server/main.js"]
+ENTRYPOINT ["sh", "start.sh"]
 CMD ["serve"]

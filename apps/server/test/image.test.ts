@@ -1,17 +1,18 @@
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createHttpServer } from "../src/start.ts";
 import { freePort } from "./support/ports.ts";
 import { createTestServer } from "./support/server.ts";
 
 /**
- * What the image runs beside Novi: the check of its health. That Docker
- * takes it as it is is shown by GitHub, which builds the image and starts
- * it until it is healthy.
+ * What the image runs beside Novi: the program that starts it, and the
+ * check of its health. That Docker and Linux take them as they are is shown
+ * by GitHub, which builds the image and starts it until it is healthy.
  */
 
 const DEPLOY = join(import.meta.dirname, "../../../deploy");
@@ -49,5 +50,73 @@ describe("the check of its health", () => {
     }
     expect(await checked(async () => new Response("Not ready.", { status: 503 }))).toBe(1);
     expect(await check({ NOVI_PORT: String(await freePort()) })).toBe(1);
+  });
+});
+
+describe("the start", () => {
+  /** Stands for the container's own files. */
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "novi-start-"));
+    // Says what Node would be started with.
+    await put("bin/node", '#!/bin/sh\nprintf "%s\\n" "$NODE_OPTIONS" "$MALLOC_ARENA_MAX" "$*"\n');
+    await chmod(join(root, "bin/node"), 0o755);
+  });
+  afterAll(() => rm(root, { recursive: true, force: true }));
+
+  async function put(path: string, text: string) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), text);
+  }
+
+  const V2 = "sys/fs/cgroup/memory.max";
+  const V1 = "sys/fs/cgroup/memory/memory.limit_in_bytes";
+  const mb = (count: number) => String(count * 1024 ** 2);
+
+  /** What `docker run novi <args>` starts Node with where the machine has `machine` MB. */
+  async function started(
+    machine: number,
+    limits: Record<string, string>,
+    { env = {}, args = ["serve"] }: { env?: Record<string, string>; args?: string[] } = {},
+  ) {
+    await rm(join(root, "sys"), { recursive: true, force: true });
+    await put("proc/meminfo", `MemTotal:       ${machine * 1024} kB\nMemFree:        1024 kB\n`);
+    for (const [path, text] of Object.entries(limits)) await put(path, `${text}\n`);
+    const script = await readFile(join(DEPLOY, "start.sh"), "utf8");
+    await put("start.sh", script.replace(/(?=\/(?:sys|proc)\/)/g, root));
+    const { stdout, stderr } = await run("sh", [join(root, "start.sh"), ...args], {
+      env: { PATH: `${join(root, "bin")}:${process.env.PATH}`, ...env },
+    });
+    expect(stderr).toBe("");
+    const [options, arenas, command] = stdout.split("\n");
+    return { options, arenas, command };
+  }
+
+  const small = {
+    options: "--max-semi-space-size=2",
+    command: "--wasm-num-compilation-tasks=1 server/main.js serve",
+  };
+  const large = { options: "", command: "server/main.js serve" };
+
+  it.each([
+    ["a small container", 16_000, { [V2]: mb(384) }, small],
+    ["a larger one", 16_000, { [V2]: mb(385) }, large],
+    ["a small container of version 1", 16_000, { [V1]: mb(256) }, small],
+    ["one with no limit, on version 2", 16_000, { [V2]: "max" }, large],
+    ["one with no limit, on version 1", 16_000, { [V1]: "9223372036854771712" }, large],
+    ["a small machine that limits nothing", 380, { [V2]: "max" }, small],
+    ["a machine that says nothing of limits", 16_000, {}, large],
+  ])("suits %s", async (_, machine, limits, settings) => {
+    expect(await started(machine, limits)).toEqual({ arenas: "2", ...settings });
+  });
+
+  it("leaves the last word to the operator, and hands on the command", async () => {
+    const env = { NODE_OPTIONS: "--max-semi-space-size=8", MALLOC_ARENA_MAX: "4" };
+    const args = ["recovery-link", "ada@example.com"];
+    expect(await started(16_000, { [V2]: mb(256) }, { env, args })).toEqual({
+      options: `${small.options} --max-semi-space-size=8`,
+      arenas: "4",
+      command: "--wasm-num-compilation-tasks=1 server/main.js recovery-link ada@example.com",
+    });
   });
 });

@@ -66,8 +66,9 @@ describe("the folder", () => {
       ([, sources = ""]) => sources.split(" ").map((path) => path.replace("/app/dist/", "")),
     );
     expect(copied.sort()).toEqual((await readdir(out)).sort());
-    const [, program = ""] = /^ENTRYPOINT \["node", "(.+)"\]$/m.exec(image ?? "") ?? [];
-    expect(existsSync(join(out, program))).toBe(true);
+    const start = await readFile(join(ROOT, "deploy/start.sh"), "utf8");
+    const [, program] = /^exec node (\S+) "\$@"$/m.exec(start) ?? [];
+    expect(program && existsSync(join(out, program))).toBe(true);
   });
 
   it("can be read, and not written, by a user who did not build it", async () => {

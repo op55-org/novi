@@ -9901,6 +9901,14 @@ that may be read-only.
   user and the flags Node runs with, so one filled as the image is built
   serves no other.
 
+The image starts by a script, `deploy/start.sh`, which reads the container's
+memory limit (control groups, version 2 or 1) or the machine's memory, sets
+[what suits it](running.md#statements-at-once-and-memory), and hands its
+process over to Node, so signals reach the server. It is a script because
+Node takes the size of its young generation, and glibc its settings, only
+before a program runs. Where no limit can be read, as in a container that
+shares the machine's control groups, it goes by the machine's memory.
+
 Docker asks the image for its health every 30 seconds with a few words of
 `bash`, at the address of `NOVI_PORT`, and takes a 200 of
 `/api/v1/health/ready` for healthy. A Node started for it takes 60 ms of the
