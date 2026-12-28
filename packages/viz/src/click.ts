@@ -221,12 +221,7 @@ function itemValues(
     (group) => "from" in group && mark.dimensions.includes(group.field),
   );
   const positions = target.rows?.().positions;
-  const row =
-    positions?.length === 1
-      ? positions[0]
-      : positions?.length
-        ? undefined
-        : (target.row ?? mark.rowOf?.(target));
+  const row = positions?.length ? (positions.length === 1 ? positions[0] : undefined) : target.row;
   const at = positions?.length ? [...positions] : row === undefined ? [] : [row];
   const rows = resultRows(mark, at);
   // The mark's groupings that are the same in all its rows, as they are

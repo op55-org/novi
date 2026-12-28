@@ -563,7 +563,9 @@ describe("the result rows behind a mark", () => {
         const click = itemClick(mark.table, {
           markId: "radar",
           key: items[0]?.key ?? "",
-          groups: [],
+          row: items[0]?.row,
+          groups: [{ field: "skill", value: "Speed" }],
+          positions: [...(items[0]?.rows ?? [])],
         });
         expect(clickedValues(click, { result, drawing })).toEqual([
           { column: "skill", value: "Speed" },

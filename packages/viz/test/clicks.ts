@@ -346,19 +346,16 @@ function listedFaults(
   let firstStray: string | undefined;
   let outside = 0;
   for (const drawn of own) {
-    const value = drawn.kind === "value";
     // A dial of no value is listed too; one of no row stands for nothing.
-    if (value && mark.spec.type === "gauge" && items.length === 0) {
-      const target = valueTarget(mark, index, drawn);
+    if (mark.spec.type === "gauge" && items.length === 0) {
+      const target = clickOn(mark, index, drawn, []);
       const clicked = clickedValues({ target }, { result: sourceResult(result), drawing });
       if (mark.table.length === 0 && clicked.length > 0) {
         faults.push(`a click on the empty ${id} stands for ${written(clicked)}`);
       }
       continue;
     }
-    const candidates = value
-      ? valuesNamed(drawn, items, drawing)
-      : (byRows.get(JSON.stringify(drawn.rows)) ?? []);
+    const candidates = byRows.get(JSON.stringify(drawn.rows)) ?? [];
     // Of a mark of several value fields, the field its series names.
     const series = drawn.series?.series;
     const item =
@@ -367,9 +364,7 @@ function listedFaults(
       candidates[0];
     if (item === undefined) {
       stray++;
-      firstStray ??= value
-        ? `a value of key ${drawn.key}`
-        : `a ${drawn.kind} of rows ${drawn.rows.join(", ") || "none"}`;
+      firstStray ??= `a ${drawn.kind} of rows ${drawn.rows.join(", ") || "none"}`;
       continue;
     }
     // Items alike in their rows are told apart by the field shown, where one is.
@@ -407,22 +402,9 @@ function listedFaults(
   let wrong = 0;
   let first: string | undefined;
   for (const { drawn, item } of spread(pairs)) {
-    const row = drawn.kind === "value" ? item.row : drawn.row;
-    const own = {
-      kind: "item",
-      mark: index,
-      markId: id,
-      item: drawn.key,
-      series: drawn.seriesKey,
-      row: drawn.row,
-      panel: drawn.panel,
-      box: drawn.box,
-      provenance: { groups: item.groups, condition: null, source: undefined },
-      rows: () => ({ table: mark.table, positions: Uint32Array.from(drawn.rows) }),
-    } as unknown as ItemTarget;
-    const target = drawn.kind === "value" ? valueTarget(mark, index, drawn) : own;
+    const target = clickOn(mark, index, drawn, item.groups);
     const clicked = clickedValues({ target }, { result: sourceResult(result), drawing });
-    const fault = clickFault(mark, { ...item, row }, clicked, result, rowsOf);
+    const fault = clickFault(mark, { ...item, row: drawn.row }, clicked, result, rowsOf);
     if (fault === "nothing") nothing++;
     else if (fault !== undefined) {
       wrong++;
@@ -438,37 +420,25 @@ function listedFaults(
   return faults;
 }
 
-/** The click a browser gives on a radar's or a gauge's value: its key, with no row and no groups. */
-const valueTarget = ({ spec, table }: DataMark, index: number, drawn: DrawnItem): ItemTarget =>
+/** The click a browser gives on an item Herceg lists, with the groups its guide says the item carries. */
+const clickOn = (
+  { spec, table }: DataMark,
+  index: number,
+  drawn: DrawnItem,
+  groups: readonly ProvenanceGroup[],
+): ItemTarget =>
   ({
     kind: "item",
     mark: index,
     markId: String(spec.id),
     item: drawn.key,
+    series: drawn.seriesKey,
+    row: drawn.row,
     panel: drawn.panel,
     box: drawn.box,
-    provenance: { groups: [], condition: null },
-    rows: () => ({ table, positions: new Uint32Array() }),
+    provenance: { groups, condition: null, source: undefined },
+    rows: () => ({ table, positions: Uint32Array.from(drawn.rows) }),
   }) as unknown as ItemTarget;
-
-/**
- * The items a listed value may be. Herceg lists a radar's and a gauge's
- * values without their rows, which its key tells apart: a radar's names its
- * series and then its spoke, and a dial has one value.
- */
-function valuesNamed(
-  drawn: DrawnItem,
-  items: readonly Item[],
-  drawing: ChartDrawing,
-): readonly Item[] {
-  const names =
-    drawn.key === null
-      ? undefined
-      : referenceOf("item", drawn.key, drawing.options.marks)?.item.map(String).reverse();
-  return items.filter(({ groups }) =>
-    groups.every((group, level) => "value" in group && String(group.value) === names?.[level]),
-  );
-}
 
 /**
  * The bins of a histogram Herceg binned itself, read from the intervals

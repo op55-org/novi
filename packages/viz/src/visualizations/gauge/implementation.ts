@@ -139,7 +139,6 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
           table: one,
           dimensions: source.length > 0 ? groupings : [],
           measures: [column.name],
-          rowOf: () => (one.length > 0 ? 0 : undefined),
         },
       },
       truncated: result.truncated,

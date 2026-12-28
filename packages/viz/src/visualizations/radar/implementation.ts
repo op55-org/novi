@@ -1,5 +1,5 @@
 import { NoviError, SERIES_SETTINGS_KEY } from "@novi/core";
-import { type ChartConfig, radar, referenceOf } from "herceg";
+import { type ChartConfig, radar } from "herceg";
 import { partsOf, summedRows } from "../../charts/amounts.ts";
 import {
   baseOptions,
@@ -152,7 +152,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
     const summed = isAdditive(value);
     if (!summed) leaveOutRepeated(input.table, place, kept, issues, spokes.name);
     const rows = keptRows(input.table, kept, [...place, value.name]);
-    // Herceg has no row to report for a vertex it reduces itself.
+    // A vertex of several rows says their sum by its digits, which Herceg would add as doubles.
     const parts = summed ? partsOf(input, rows, place, value.name) : undefined;
     const reduced =
       parts && parts.length < rows.length
@@ -189,15 +189,6 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
           members: reduced?.members,
           dimensions: place,
           measures: [value.name],
-          // A vertex' key names its shape, then its spoke, and each is one row of the table.
-          rowOf: ({ item = "" }) => {
-            const [shape, spoke] = referenceOf("item", item, options.marks)?.item ?? [];
-            return Array.from({ length: data.length }, (_, row) => row).find(
-              (row) =>
-                data.value(spokes.name, row) === spoke &&
-                (series === undefined || data.value(series.name, row) === shape),
-            );
-          },
         },
       },
       truncated: result.truncated,

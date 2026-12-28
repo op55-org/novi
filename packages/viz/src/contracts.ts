@@ -345,11 +345,6 @@ export interface MarkInfo {
    */
   click?: ((target: ItemTarget) => ClickedValue[] | undefined) | undefined;
   /**
-   * For marks whose items Herceg names by a key alone, with no row and no
-   * groups: the row of `table` an item shows, undefined where it shows none.
-   */
-  rowOf?: ((target: ItemTarget) => number | undefined) | undefined;
-  /**
    * The rows of `table` the chart filled in where the result has none (a
    * series' place in a stack, a missing period drawn as zero), flagged 1:
    * no row of the result, never counted as shown, and a click on one

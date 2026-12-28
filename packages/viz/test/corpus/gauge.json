@@ -13,7 +13,6 @@
             "gauge": {
               "dimensions": [],
               "measures": ["on_time_share"],
-              "rowOf": "(a function)",
               "table": {
                 "rows": 1,
                 "fields": { "on_time_share": { "kind": "number", "values": [0.874] } }
@@ -98,7 +97,6 @@
             "gauge": {
               "dimensions": [],
               "measures": ["on_time_share"],
-              "rowOf": "(a function)",
               "table": {
                 "rows": 1,
                 "fields": { "on_time_share": { "kind": "number", "values": [0.874] } }
