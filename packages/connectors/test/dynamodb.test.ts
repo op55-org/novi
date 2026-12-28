@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FormValue } from "@novi/core";
+import { type FormValue, isNoviError } from "@novi/core";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   amazonDynamoDb,
@@ -431,6 +431,21 @@ describe("Amazon DynamoDB", () => {
       expect([...standIn.signers]).toEqual([STAND_IN_KEY.accessKeyId]);
     } finally {
       process.env = saved;
+    }
+  });
+
+  it("does not blame the service for a part of the AWS SDK that cannot be loaded", async () => {
+    vi.doMock("@aws-sdk/credential-provider-env", () => {
+      throw new Error("Cannot find module");
+    });
+    try {
+      const failure = await testFails(
+        { region: "eu-west-1", signIn: "server", tables: "all" },
+        true,
+      );
+      expect(isNoviError(failure)).toBe(false);
+    } finally {
+      vi.doUnmock("@aws-sdk/credential-provider-env");
     }
   });
 

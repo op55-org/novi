@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { NoviError, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
-import mysql from "mysql2";
+import type mysql from "mysql2";
 import { ByteMeter } from "../../batch-bytes.ts";
 import {
   errorField,
@@ -354,7 +354,9 @@ export function mysqlFamilyDriver(server: MysqlFamilyServer): Driver {
       resumesListing: true,
     },
     async connect(config, context) {
-      return new MysqlFamilyConnection(server, readServerSettings(config, FORM_OPTIONS), context);
+      const settings = readServerSettings(config, FORM_OPTIONS);
+      const { default: client } = await import("mysql2");
+      return new MysqlFamilyConnection(server, settings, context, client);
     },
   };
 }
@@ -364,6 +366,7 @@ type PoolConnection = mysql.PoolConnection;
 const ignore = () => undefined;
 
 class MysqlFamilyConnection implements Connection {
+  readonly #client: typeof mysql;
   readonly #server: MysqlFamilyServer;
   readonly #settings: ServerSettings;
   readonly #context: ConnectContext;
@@ -378,7 +381,12 @@ class MysqlFamilyConnection implements Connection {
   /** The runs in flight, which closing stops. */
   readonly #runs = new Set<RunControl>();
 
-  constructor(server: MysqlFamilyServer, settings: ServerSettings, context: ConnectContext) {
+  constructor(
+    server: MysqlFamilyServer,
+    settings: ServerSettings,
+    context: ConnectContext,
+    client: typeof mysql,
+  ) {
     // `mysql2` names no server to TLS for an address, and so checks the
     // certificate against "localhost" rather than the address.
     if (settings.tls === "verify" && isIP(settings.host) !== 0) {
@@ -386,11 +394,12 @@ class MysqlFamilyConnection implements Connection {
         "To verify the server's certificate, give its host name as the certificate names it, not an IP address. Or choose encryption without checking the certificate.",
       );
     }
+    this.#client = client;
     this.#server = server;
     this.#settings = settings;
     this.#context = context;
     this.#where = `${settings.host}:${settings.port}`;
-    this.#pool = mysql.createPool({
+    this.#pool = client.createPool({
       ...this.#options(),
       connectionLimit: settings.size,
       maxIdle: settings.size,
@@ -604,7 +613,7 @@ class MysqlFamilyConnection implements Connection {
         "Novi did not know which connection ran the statement, so it could not ask the database to stop it. Novi waited out the statement's own time limit.",
       );
     }
-    this.#killers ??= mysql.createPool({
+    this.#killers ??= this.#client.createPool({
       ...this.#options(),
       connectionLimit: KILL_CONNECTIONS,
       maxIdle: KILL_CONNECTIONS,

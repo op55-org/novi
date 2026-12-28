@@ -1,15 +1,6 @@
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { AssumeRoleCommand, type AssumeRoleCommandOutput, STSClient } from "@aws-sdk/client-sts";
-import { fromEnv } from "@aws-sdk/credential-provider-env";
-import { fromHttp } from "@aws-sdk/credential-provider-http";
-import { fromTokenFile } from "@aws-sdk/credential-provider-web-identity";
+import type { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import type { AssumeRoleCommandOutput } from "@aws-sdk/client-sts";
 import { isNoviError, NoviError } from "@novi/core";
-import {
-  ENV_CMDS_FULL_URI,
-  ENV_CMDS_RELATIVE_URI,
-  fromContainerMetadata,
-  fromInstanceMetadata,
-} from "@smithy/credential-provider-imds";
 import { signingProblem } from "../../../aws/errors.ts";
 import { domainOf } from "../../../aws/regions.ts";
 import { awsEncoded } from "../../../aws/sigv4.ts";
@@ -304,44 +295,60 @@ const REFRESH_EARLY_MS = 5 * 60_000;
  * by the SDK's own client, the container's address, the metadata service
  * at its address (which `AWS_EC2_METADATA_SERVICE_ENDPOINT`, or the
  * profile's `ec2_metadata_service_endpoint`, may move).
+ *
+ * The providers are loaded before the source is given: the SDK asks it
+ * while it sends, where an error of loading would pass for the service's.
  */
-async function serverCredentials(): Promise<Credentials> {
-  const container =
-    process.env[ENV_CMDS_RELATIVE_URI] !== undefined ||
-    process.env[ENV_CMDS_FULL_URI] !== undefined;
-  const imdsDisabled =
-    process.env.AWS_EC2_METADATA_DISABLED !== undefined &&
-    process.env.AWS_EC2_METADATA_DISABLED !== "false";
-  const providers: { from: string; get: () => Promise<Credentials> }[] = [
-    { from: "its environment", get: () => fromEnv()() },
-    { from: "its web identity token", get: () => fromTokenFile()() },
-    ...(container
-      ? [
-          { from: "its container's credentials address", get: () => fromHttp()() },
-          { from: "its container's credentials address", get: () => fromContainerMetadata()() },
-        ]
-      : imdsDisabled
-        ? []
-        : [{ from: "the instance metadata service", get: () => fromInstanceMetadata()() }]),
-  ];
-  for (const provider of providers) {
-    try {
-      return await provider.get();
-    } catch (error) {
-      // As the SDK's chain: a provider that found nothing of its kind says the next may try;
-      // one that found its kind and failed ends the search, in its own words.
-      if ((error as { tryNextLink?: unknown } | null)?.tryNextLink !== true) {
-        throw new NoviError(
-          "datasource-unavailable",
-          `Novi's server could not get its AWS credentials from ${provider.from} (${firstLine(error)}). Check the server's role, or sign in with an access key.`,
-        );
+async function serverCredentials(): Promise<CredentialSource> {
+  const [
+    { fromEnv },
+    { fromHttp },
+    { fromTokenFile },
+    { ENV_CMDS_FULL_URI, ENV_CMDS_RELATIVE_URI, fromContainerMetadata, fromInstanceMetadata },
+  ] = await Promise.all([
+    import("@aws-sdk/credential-provider-env"),
+    import("@aws-sdk/credential-provider-http"),
+    import("@aws-sdk/credential-provider-web-identity"),
+    import("@smithy/credential-provider-imds"),
+  ]);
+  return async () => {
+    const container =
+      process.env[ENV_CMDS_RELATIVE_URI] !== undefined ||
+      process.env[ENV_CMDS_FULL_URI] !== undefined;
+    const imdsDisabled =
+      process.env.AWS_EC2_METADATA_DISABLED !== undefined &&
+      process.env.AWS_EC2_METADATA_DISABLED !== "false";
+    const providers: { from: string; get: () => Promise<Credentials> }[] = [
+      { from: "its environment", get: () => fromEnv()() },
+      { from: "its web identity token", get: () => fromTokenFile()() },
+      ...(container
+        ? [
+            { from: "its container's credentials address", get: () => fromHttp()() },
+            { from: "its container's credentials address", get: () => fromContainerMetadata()() },
+          ]
+        : imdsDisabled
+          ? []
+          : [{ from: "the instance metadata service", get: () => fromInstanceMetadata()() }]),
+    ];
+    for (const provider of providers) {
+      try {
+        return await provider.get();
+      } catch (error) {
+        // As the SDK's chain: a provider that found nothing of its kind says the next may try;
+        // one that found its kind and failed ends the search, in its own words.
+        if ((error as { tryNextLink?: unknown } | null)?.tryNextLink !== true) {
+          throw new NoviError(
+            "datasource-unavailable",
+            `Novi's server could not get its AWS credentials from ${provider.from} (${firstLine(error)}). Check the server's role, or sign in with an access key.`,
+          );
+        }
       }
     }
-  }
-  throw new NoviError(
-    "datasource-unavailable",
-    "Novi's server found no AWS credentials of its own: no instance or task role, web identity, or credentials in its environment. Sign in with an access key, or give the server a role.",
-  );
+    throw new NoviError(
+      "datasource-unavailable",
+      "Novi's server found no AWS credentials of its own: no instance or task role, web identity, or credentials in its environment. Sign in with an access key, or give the server a role.",
+    );
+  };
 }
 
 /** An error's first line, on one line and at most 200 characters: words for an administrator. */
@@ -378,12 +385,12 @@ function held(context: SyncedContext, credentials: Credentials): Credentials {
  * server's own (the SDK's default chain), and then a role assumed with
  * them through STS, kept until shortly before they expire.
  */
-export function credentialsFor(
+export async function credentialsFor(
   place: AwsPlace,
   context: SyncedContext,
   signal: AbortSignal,
   options: { now: () => number; stsEndpoint?: string | undefined },
-): CredentialSource {
+): Promise<CredentialSource> {
   const now = options.now;
   const signIn = place.signIn;
   if (signIn.kind === "keys") {
@@ -394,9 +401,11 @@ export function credentialsFor(
     return async () => credentials;
   }
   if (context.serverCredentials !== true) throw serverRoleRefused();
-  const own: CredentialSource = async () => held(context, await serverCredentials());
+  const found = await serverCredentials();
+  const own: CredentialSource = async () => held(context, await found());
   const roleArn = signIn.roleArn;
   if (roleArn === null) return own;
+  const { AssumeRoleCommand, STSClient } = await import("@aws-sdk/client-sts");
   const sts = steady(
     new STSClient({
       ...FIXED,
@@ -451,13 +460,14 @@ export function credentialsFor(
 }
 
 /** DynamoDB's client for a source: its region, its endpoint, its credentials, the shared fetch. */
-export function dynamoClient(
+export async function dynamoClient(
   place: AwsPlace,
   context: SyncedContext,
   signal: AbortSignal,
   credentials: CredentialSource,
   maxBytes: number,
-): DynamoDBClient {
+): Promise<DynamoDBClient> {
+  const { DynamoDBClient } = await import("@aws-sdk/client-dynamodb");
   return steady(
     new DynamoDBClient({
       ...FIXED,

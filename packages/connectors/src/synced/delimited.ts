@@ -8,7 +8,6 @@ import {
   isNoviError,
   NoviError,
 } from "@novi/core/engine";
-import { jsonRows } from "../drivers/duckdb/text.ts";
 import { allowedName, NAME_MAX } from "./names.ts";
 import type { SyncedColumn } from "./types.ts";
 
@@ -273,6 +272,7 @@ export async function sampleFile({
   maxRows,
   maxBytes,
 }: SampleOptions): Promise<FileSample> {
+  const { jsonRows } = await import("../drivers/duckdb/text.ts");
   return read(file, async (db) => {
     const [sniff] = await jsonRows(
       db,

@@ -44,9 +44,10 @@ import type {
   StopOutcome,
 } from "../../types.ts";
 import { columnCollations } from "../column-collations.ts";
+import { duckdbColumnType } from "./column-type.ts";
 import { type DuckdbOpenFailure, readSettings } from "./driver.ts";
 import { jsonRows } from "./text.ts";
-import { chunkRows, duckdbColumnType } from "./types.ts";
+import { chunkRows } from "./types.ts";
 
 /** Tables per page of `introspect`. */
 const PAGE_SIZE = 100;

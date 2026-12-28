@@ -1,9 +1,7 @@
-import {
-  DescribeTableCommand,
-  type DynamoDBClient,
-  ListTablesCommand,
-  type ListTablesCommandOutput,
-  type TableDescription,
+import type {
+  DynamoDBClient,
+  ListTablesCommandOutput,
+  TableDescription,
 } from "@aws-sdk/client-dynamodb";
 import { type FormSpec, type FormValue, listedRow, listedRows, NoviError } from "@novi/core";
 import { domainOf, REGION } from "../../../aws/regions.ts";
@@ -403,6 +401,7 @@ async function tablePage(
   after: string | undefined,
   signal: AbortSignal,
 ): Promise<ListTablesCommandOutput> {
+  const { ListTablesCommand } = await import("@aws-sdk/client-dynamodb");
   let page: ListTablesCommandOutput;
   try {
     page = await client.send(
@@ -485,6 +484,7 @@ class DynamoDbConnection implements SyncedConnection {
         throw invalid(`${table} is split, but it is not one of the tables Novi reads.`, "splits");
       }
     }
+    const { DescribeTableCommand } = await import("@aws-sdk/client-dynamodb");
     const out = new Map<string, Described>();
     for (let at = 0; at < names.length; at += 8) {
       const some = await Promise.all(
@@ -622,8 +622,8 @@ export function amazonDynamoDb(options: DynamoDbOptions = {}): SyncedKind {
       serverAllowed: context.serverCredentials === true,
     });
 
-  const clientFor = (read: Settings, context: SyncedContext, signal: AbortSignal) => {
-    const credentials = credentialsFor(read, context, signal, {
+  const clientFor = async (read: Settings, context: SyncedContext, signal: AbortSignal) => {
+    const credentials = await credentialsFor(read, context, signal, {
       now: options.now ?? Date.now,
       stsEndpoint: options.stsEndpoint,
     });
@@ -655,7 +655,7 @@ export function amazonDynamoDb(options: DynamoDbOptions = {}): SyncedKind {
     async listChoices(config, context, { search, signal, limit }) {
       // Only where and how to sign in must be complete. A split may still lack its attribute.
       const read = readSettings({ ...config, tables: "all", splits: "" }, context);
-      const client = clientFor(read, context, signal);
+      const client = await clientFor(read, context, signal);
       try {
         const names = new Set<string>();
         const needle = search.toLowerCase();
@@ -685,7 +685,7 @@ export function amazonDynamoDb(options: DynamoDbOptions = {}): SyncedKind {
       const read = readSettings(config, context);
       // The connection's own signal: a call that gives none is stopped when the connection closes.
       const closing = new AbortController();
-      const client = clientFor(read, context, closing.signal);
+      const client = await clientFor(read, context, closing.signal);
       return new DynamoDbConnection(read, client, closing, options);
     },
   };

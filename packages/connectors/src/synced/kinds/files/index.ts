@@ -1,5 +1,5 @@
 import { type FileReading, NoviError } from "@novi/core";
-import { duckdbColumnType } from "../../../drivers/duckdb/types.ts";
+import { duckdbColumnType } from "../../../drivers/duckdb/column-type.ts";
 import { storedType } from "../../store.ts";
 import type { SyncedColumn, SyncedKind, SyncedTable } from "../../types.ts";
 

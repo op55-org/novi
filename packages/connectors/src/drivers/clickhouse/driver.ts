@@ -1,12 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type http from "node:http";
 import type { Readable } from "node:stream";
-import {
-  type ClickHouseClient,
-  ClickHouseLogLevel,
-  createClient,
-  parseError,
-} from "@clickhouse/client";
+import type { ClickHouseClient } from "@clickhouse/client";
 import {
   type FormSpec,
   type FormValue,
@@ -288,7 +283,8 @@ export function clickhouseDriver(): Driver {
       resumesListing: true,
     },
     async connect(config, context) {
-      return new ClickHouseConnection(readSettings(config), context);
+      const settings = readSettings(config);
+      return new ClickHouseConnection(settings, context, await import("@clickhouse/client"));
     },
   };
 }
@@ -316,7 +312,10 @@ interface Lease {
 
 const ignore = () => undefined;
 
+type Library = typeof import("@clickhouse/client");
+
 class ClickHouseConnection implements Connection {
+  readonly #library: Library;
   readonly #settings: Settings;
   readonly #context: ConnectContext;
   readonly #client: ClickHouseClient;
@@ -334,15 +333,16 @@ class ClickHouseConnection implements Connection {
   #checked: Promise<void> | null = null;
   #closed = false;
 
-  constructor(settings: Settings, context: ConnectContext) {
+  constructor(settings: Settings, context: ConnectContext, library: Library) {
+    this.#library = library;
     this.#settings = settings;
     this.#context = context;
     this.#where = `${settings.host}:${settings.port}`;
     this.#agent = makeAgent(settings, context, settings.size);
-    this.#client = makeClient(settings, this.#agent);
+    this.#client = makeClient(library, settings, this.#agent);
     this.#slots = requestPool(settings.size);
     this.#killAgent = makeAgent(settings, context, KILL_CONNECTIONS);
-    this.#killer = makeClient(settings, this.#killAgent);
+    this.#killer = makeClient(library, settings, this.#killAgent);
   }
 
   /** Maps a failure to a `NoviError` a person can act on, with secrets removed. */
@@ -493,8 +493,13 @@ class ClickHouseConnection implements Connection {
     const refused = result.response_headers[EXCEPTION_CODE];
     const status = result.http_status_code ?? 200;
     if (status < 200 || status >= 300 || refused !== undefined) {
+      // As the client reads it where it is whole, by its head where it was cut.
       const head = await readMessage(result.stream as Readable);
-      throw refusal(head.text(), head.bytes, typeof refused === "string" ? refused : undefined);
+      const whole = head.bytes <= MESSAGE_BYTES;
+      throw withCode(
+        whole ? this.#library.parseError(head.text()) : cutError(head.text(), head.bytes),
+        typeof refused === "string" ? refused : undefined,
+      );
     }
     const tag = result.response_headers[EXCEPTION_TAG];
     const lines = new LineReader(
@@ -1155,7 +1160,11 @@ function sortColumns(sorting: string, names: ReadonlySet<string>): string[] {
 const NOTHING_TO_KILL = "785";
 
 /** A client of the server that sends its requests through `agent`. */
-function makeClient(settings: Settings, agent: http.Agent): ClickHouseClient {
+function makeClient(
+  { createClient, ClickHouseLogLevel }: Library,
+  settings: Settings,
+  agent: http.Agent,
+): ClickHouseClient {
   const scheme = settings.tls === "disable" ? "http" : "https";
   return createClient({
     url: `${scheme}://${settings.host}:${settings.port}`,
@@ -1340,13 +1349,8 @@ function cutError(head: string, bytes: number): Error {
   return serverError(text, bytes - Buffer.byteLength(wrapped[0]) - 2);
 }
 
-/**
- * The error of a response the server refused, read to a bound: as the
- * client reads it where it is whole, by its head where it was cut. `code`
- * is the response header's, for a message that does not carry one.
- */
-function refusal(text: string, bytes: number, code: string | undefined): Error {
-  const error = bytes <= MESSAGE_BYTES ? parseError(text) : cutError(text, bytes);
+/** `error` with `code`, the response header's, where its message does not carry one. */
+function withCode(error: Error, code: string | undefined): Error {
   if (code !== undefined && errorField(error, "code") === undefined) Object.assign(error, { code });
   return error;
 }

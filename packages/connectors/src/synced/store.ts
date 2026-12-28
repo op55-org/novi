@@ -11,8 +11,7 @@ import {
   keyMatch,
   NoviError,
 } from "@novi/core/engine";
-import { jsonRows } from "../drivers/duckdb/text.ts";
-import { duckdbColumnType } from "../drivers/duckdb/types.ts";
+import { duckdbColumnType } from "../drivers/duckdb/column-type.ts";
 import { messageOf } from "../errors.ts";
 import { loadFile } from "./delimited.ts";
 import { copyNames, RESERVED_PREFIX } from "./names.ts";
@@ -823,6 +822,7 @@ export class WorkingCopy {
     }
     const memoryMb = options.memoryLimitMb ?? WRITER_MEMORY_MB;
     const { DuckDBInstance } = await import("@duckdb/node-api");
+    const { jsonRows } = await import("../drivers/duckdb/text.ts");
     const instance = await DuckDBInstance.create(":memory:", {
       autoinstall_known_extensions: "false",
       autoload_known_extensions: "false",
@@ -947,7 +947,8 @@ export class WorkingCopy {
   }
 
   /** The rows a statement answers with. */
-  #read(sql: string, values?: DuckDBValue[]) {
+  async #read(sql: string, values?: DuckDBValue[]) {
+    const { jsonRows } = await import("../drivers/duckdb/text.ts");
     return jsonRows(this.#connection, sql, values);
   }
 

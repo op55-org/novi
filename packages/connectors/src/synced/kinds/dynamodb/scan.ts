@@ -1,8 +1,7 @@
-import {
-  type DynamoDBClient,
-  ScanCommand,
-  type ScanCommandOutput,
-  type AttributeValue as SdkValue,
+import type {
+  DynamoDBClient,
+  ScanCommandOutput,
+  AttributeValue as SdkValue,
 } from "@aws-sdk/client-dynamodb";
 import { type Json, NoviError } from "@novi/core";
 import { sleepFor } from "../../fetch.ts";
@@ -178,6 +177,7 @@ interface Page {
 
 /** The batches of a whole table's scan, then its end (no mark: every pull reads in full). */
 export async function* scanTable(options: ScanOptions): AsyncGenerator<PullBatch, PullEnd> {
+  const { ScanCommand } = await import("@aws-sdk/client-dynamodb");
   const { client, table, plan, columns } = options;
   const now = options.now ?? Date.now;
   const place: ScanPlace = readPlace(options.resume) ?? {
