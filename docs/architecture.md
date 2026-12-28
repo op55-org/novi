@@ -9729,7 +9729,10 @@ startup.
   those whose signal was lost. Kinds may declare their own
   concurrency beside the default worker, so that slow work of one kind
   holds up no other: on each server two workers sync data sources (never
-  one source twice at once, nor two that write a synced copy: `maySync`),
+  one source twice at once, nor two that write a synced copy: a sync takes
+  its turn in the server's memory before it opens one, gives it back when
+  it ends or the server stops waiting for it, and `maySync` leaves a job
+  that could only wait to another server or a later look),
   one profiles them, two send reports, and one does the rest. A profile
   asked for while the source's last one runs follows it. A server that
   has seen a newer release's schema claims nothing more, however busy. A

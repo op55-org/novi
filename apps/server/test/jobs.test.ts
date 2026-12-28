@@ -534,7 +534,15 @@ describe("deadlines", () => {
     const name = kind();
     const runner = queue({ stopGraceMs: 50 });
     const stuck = blocking();
-    runner.register(name, stuck.handler, { timeoutMs: 50 });
+    let abandoned = new AbortController().signal;
+    runner.register(
+      name,
+      (payload, run) => {
+        abandoned = run.abandoned;
+        return stuck.handler(payload, run);
+      },
+      { timeoutMs: 50 },
+    );
     const id = await server.services.jobs.enqueue(server.services.db, {
       kind: name,
       maxAttempts: 1,
@@ -550,11 +558,13 @@ describe("deadlines", () => {
       expect(signal.aborted).toBe(true);
       await vi.advanceTimersByTimeAsync(49);
       expect(await settled(running)).toBe(false);
+      expect(abandoned.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
     } finally {
       vi.useRealTimers();
     }
     expect(await running).toBe(true);
+    expect(abandoned.aborted).toBe(true);
     expect(await row(id)).toMatchObject({
       status: "failed",
       lastError: "It ran past its time limit of 1 second.",

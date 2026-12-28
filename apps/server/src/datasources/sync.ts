@@ -97,7 +97,7 @@ export const SYNC_JOB_TIMEOUT_MS = 15 * 60_000;
 /**
  * How many syncs of different sources one server runs at a time, so that a
  * slow source does not hold up the others; a source's own are one after
- * another (`syncKey`), and so are those that write a copy (`maySync`).
+ * another (`syncKey`), and so are those that write a copy (`registerJobs`).
  */
 export const SYNCS_AT_ONCE = 2;
 

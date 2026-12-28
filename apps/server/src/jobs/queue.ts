@@ -96,6 +96,12 @@ export interface JobRun {
   /** Aborts at the handler's deadline, when the lease is lost, or when the server stops. */
   signal: AbortSignal;
   /**
+   * Aborts when the queue ends the run without its handler, which did not
+   * stop in the grace after `signal` aborted: what the handler holds that
+   * the server's other runs need is given back then.
+   */
+  abandoned: AbortSignal;
+  /**
    * Whether the job is still this run's, held so until the transaction
    * `tx` ends: until then it is given to no other run. For a write only the
    * run that has the job may make: `signal` says that the job was lost only
@@ -412,19 +418,21 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
 
   /**
    * Runs a handler until it settles, or until its signal has been aborted
-   * for `stopGraceMs` without it settling.
+   * for `stopGraceMs` without it settling, which `abandoned` tells it.
    */
   async function runHandler(
     handler: JobHandler,
     payload: Record<string, Json>,
-    run: JobRun,
+    run: Omit<JobRun, "abandoned">,
   ): Promise<void> {
-    const work = handler(payload, run);
+    const left = new AbortController();
+    const work = handler(payload, { ...run, abandoned: left.signal });
     let giveUp: NodeJS.Timeout | undefined;
     const abandoned = new Promise<never>((_, reject) => {
       const start = () => {
         giveUp = setTimeout(() => {
           const reason = run.signal.reason;
+          left.abort(reason);
           reject(reason instanceof RunEnded ? reason : new RunEnded("stopping", "It was stopped."));
         }, stopGraceMs);
         giveUp.unref();

@@ -20,6 +20,7 @@ import { pruneLinks } from "../identity/links.ts";
 import { pruneRateLimits } from "../identity/rate-limit.ts";
 import { pruneSessions } from "../identity/sessions.ts";
 import { tidyStoredResults } from "../pipeline/store.ts";
+import { createTurn } from "../platform/turn.ts";
 import type { Services } from "../services.ts";
 import { registerReports } from "../subscriptions/worker.ts";
 import { tidyUploads } from "../uploads/files.ts";
@@ -44,8 +45,11 @@ import { emptyTrash } from "./trash.ts";
  */
 export function registerJobs(services: Services): void {
   registerReports(services);
-  /** The syncs of this server that write a copy, by job, for as long as they do. */
-  const writing = new Set<string>();
+  /**
+   * Writing a synced copy, which this server does one at a time: the process
+   * that writes one may use 1.5 GiB ("Engine hosts" in `docs/running.md`).
+   */
+  const copying = createTurn();
   services.jobs.register(
     "sync",
     async (payload, run) => {
@@ -56,9 +60,17 @@ export function registerJobs(services: Services): void {
         .from(dataSources)
         .where(eq(dataSources.id, id));
       if (source && services.syncedKinds.get(source.engine)) {
+        const giveBack = await copying.take(run.signal);
+        const abandoned = () => {
+          services.logger.warn(
+            "A synced source's sync did not stop when told to; the server's next copy no longer waits for it.",
+            { datasourceId: id, jobId: run.id },
+          );
+          giveBack();
+        };
+        run.abandoned.addEventListener("abort", abandoned, { once: true });
         // The tables are read again only from a copy just published, by the sync that still holds
         // its claim: one whose job was taken from it, or that was stopped, reads and writes none.
-        writing.add(run.id);
         try {
           await syncCopy(services, id, {
             jobId: run.id,
@@ -67,7 +79,8 @@ export function registerJobs(services: Services): void {
             afterPublish: (hold) => syncDatasource(services, id, { signal: run.signal, hold }),
           });
         } finally {
-          writing.delete(run.id);
+          run.abandoned.removeEventListener("abort", abandoned);
+          giveBack();
         }
         return;
       }
@@ -76,7 +89,7 @@ export function registerJobs(services: Services): void {
     {
       concurrency: SYNCS_AT_ONCE,
       timeoutMs: SYNC_JOB_TIMEOUT_MS,
-      mayTake: (running) => maySync(services, { running, writing: writing.size > 0 }),
+      mayTake: (running) => maySync(services, running),
     },
   );
   services.membership?.onBeat(() => showWorkingCopies(services));

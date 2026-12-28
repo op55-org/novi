@@ -5,14 +5,15 @@ import type { SyncedKind } from "@novi/connectors";
 import { datasourceRoutes, type FormValue } from "@novi/core";
 import { postgres } from "@novi/sql";
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { PgUpdateBase } from "drizzle-orm/pg-core";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { jobs } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
-import type { JobHandler, JobQueue } from "../src/jobs/queue.ts";
+import type { JobHandler, JobQueue, JobRun } from "../src/jobs/queue.ts";
 import { registerJobs } from "../src/jobs/schedule.ts";
 import { createFakeDriver, fakeState } from "./support/fake-driver.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
-import { opening, settled, waitFor } from "./support/waiting.ts";
+import { opening, waitFor } from "./support/waiting.ts";
 
 /**
  * The `sync` job of a synced source reads the published copy's tables only
@@ -97,76 +98,82 @@ beforeAll(async () => {
   if (!sync) throw new Error("No sync job.");
   handler = sync;
 });
+beforeEach(() => {
+  calls.copies = [];
+  calls.publish = Promise.resolve();
+  calls.tables = 0;
+});
 afterAll(async () => {
   await server.stop();
   rmSync(syncDir, { recursive: true, force: true });
 });
 
+/** A run of the job `job` as the queue gives it, whose signals the test aborts. */
+function runOf(job: string) {
+  const [stop, leave] = [new AbortController(), new AbortController()];
+  const run: JobRun = {
+    id: job,
+    attempt: 1,
+    signal: stop.signal,
+    abandoned: leave.signal,
+    holds: async () => true,
+  };
+  return { run, stop, leave };
+}
+
+async function add(name: string, engine: string, settings: FormValue): Promise<string> {
+  const { id } = await admin.ok(datasourceRoutes.create, {
+    body: { name, engine, settings, access: "none" },
+  });
+  return id;
+}
+
+/** The status of the one job of a source. */
+async function status(of: string) {
+  const { db } = server.services;
+  const [job] = await db.select().from(jobs).where(sql`${jobs.payload} ->> 'datasourceId' = ${of}`);
+  return job?.status;
+}
+
+/** Answers of the database, more than a handler asks for before it writes its copy. */
+async function answers(): Promise<void> {
+  for (let n = 0; n < 5; n++) await server.services.db.execute(sql`select 1`);
+}
+
 describe("a synced source's sync job", () => {
   it("reads the tables of a copy its own sync published", async () => {
-    calls.tables = 0;
-    await handler(
-      { datasourceId: id },
-      {
-        id: "job",
-        attempt: 1,
-        signal: new AbortController().signal,
-        holds: async () => true,
-      },
-    );
+    await handler({ datasourceId: id }, runOf("job").run);
     expect(calls.tables).toBe(1);
     // Under the claim of the sync that published it.
     expect(calls.held).toEqual([calls.given]);
   });
 
   it("reads nothing at all when its job ended as it published", async () => {
-    calls.tables = 0;
-    const ended = new AbortController();
-    ended.abort(new Error("Its lease ran out."));
-    await handler(
-      { datasourceId: id },
-      { id: "job", attempt: 1, signal: ended.signal, holds: async () => true },
-    );
+    const { run, stop } = runOf("job");
+    const publish = opening();
+    calls.publish = publish.promise;
+    const ran = handler({ datasourceId: id }, run);
+    await waitFor(() => calls.copies.length === 1, "the copy");
+    stop.abort(new Error("Its lease ran out."));
+    publish.open();
+    await ran;
     expect(calls.tables).toBe(0);
   });
 });
 
 describe("the syncs of one server", () => {
-  it("write one copy at a time, the next taking no worker, while a database's goes on beside it", async () => {
-    const { db } = server.services;
-    const add = async (name: string, engine: string, settings: FormValue) =>
-      (
-        await admin.ok(datasourceRoutes.create, {
-          body: { name, engine, settings, access: "none" },
-        })
-      ).id;
-    await db.delete(jobs);
+  it("leave a copy that could only wait in the queue, while a database's goes on beside it", async () => {
+    await server.services.db.delete(jobs);
     const first = await add("One", "ledger", { book: "one" });
     server.clock.advance(1);
     const second = await add("Two", "ledger", { book: "two" });
     server.clock.advance(1);
     const database = await add("Shop", "fake", { host: "h", database: "d", password: "pw" });
-    calls.copies = [];
-    calls.tables = 0;
     const publish = opening();
     calls.publish = publish.promise;
     const working = server.services.jobs.runDue();
-    const others: Promise<unknown>[] = [];
     try {
-      const status = async (of: string) =>
-        (await db.select().from(jobs).where(sql`${jobs.payload} ->> 'datasourceId' = ${of}`))[0]
-          ?.status;
       await waitFor(async () => (await status(database)) === "done", "the database's sync");
-      expect(calls.copies).toEqual([first]);
-      expect(await status(second)).toBe("queued");
-      // Its source deleted, the copy is still being written.
-      await admin.ok(datasourceRoutes.delete, { params: { id: first } });
-      const looking = server.services.jobs.runDue();
-      others.push(looking);
-      await waitFor(
-        async () => (await settled(looking)) || calls.copies.length > 1,
-        "the end of another look",
-      );
       expect(calls.copies).toEqual([first]);
       expect(await status(second)).toBe("queued");
       publish.open();
@@ -175,7 +182,79 @@ describe("the syncs of one server", () => {
       expect(calls.copies.slice(0, 2)).toEqual([first, second]);
     } finally {
       publish.open();
-      await Promise.all([working, ...others]);
+      await working;
+    }
+  });
+
+  it("write one copy at a time, whatever is deleted as the next is claimed", async () => {
+    await server.services.db.delete(jobs);
+    const first = await add("Three", "ledger", { book: "three" });
+    const publish = opening();
+    calls.publish = publish.promise;
+    // The claim beside the first copy's, held between being written and being sent.
+    const [claiming, claim] = [opening(), opening()];
+    const send = PgUpdateBase.prototype.then;
+    let held = false;
+    const sending = vi.spyOn(PgUpdateBase.prototype, "then").mockImplementation(function (
+      this: PgUpdateBase<never, never>,
+      ...args
+    ) {
+      const { sql: text, params } = this.toSQL();
+      if (held || !text.includes("skip locked") || !JSON.stringify(params).includes(first))
+        return send.apply(this, args);
+      held = true;
+      claiming.open();
+      return claim.promise.then(() => send.apply(this, args));
+    });
+    const working = server.services.jobs.runDue();
+    try {
+      await claiming.promise;
+      await waitFor(() => calls.copies.length === 1, "the first copy");
+      const second = await add("Four", "ledger", { book: "four" });
+      await admin.ok(datasourceRoutes.delete, { params: { id: first } });
+      claim.open();
+      await waitFor(async () => (await status(second)) === "running", "the second's claim");
+      await answers();
+      expect(calls.copies).toEqual([first]);
+      publish.open();
+      await working;
+      expect(calls.copies.slice(0, 2)).toEqual([first, second]);
+    } finally {
+      claim.open();
+      publish.open();
+      await working;
+      sending.mockRestore();
+    }
+  });
+
+  it("wait for a copy only until they are stopped, and for none its queue gave up on", async () => {
+    const publish = opening();
+    calls.publish = publish.promise;
+    const [stuck, stopped, next] = [runOf("stuck"), runOf("stopped"), runOf("next")];
+    const running = [handler({ datasourceId: id }, stuck.run)];
+    try {
+      await waitFor(() => calls.copies.length === 1, "the first copy");
+      const stopping = handler({ datasourceId: id }, stopped.run);
+      await answers();
+      const waiting = handler({ datasourceId: id }, next.run);
+      running.push(waiting);
+      await answers();
+      const reason = new Error("The server stopped.");
+      stopped.stop.abort(reason);
+      await expect(stopping).rejects.toBe(reason);
+      // Told to stop, the first may still be writing.
+      stuck.stop.abort(new Error("It ran past its time limit."));
+      await answers();
+      expect(calls.copies).toHaveLength(1);
+      stuck.leave.abort();
+      await waitFor(() => calls.copies.length === 2, "the next copy");
+      expect(server.logs.lines.map(({ msg }) => msg)).toContain(
+        "A synced source's sync did not stop when told to; the server's next copy no longer waits for it.",
+      );
+    } finally {
+      stuck.leave.abort();
+      publish.open();
+      await Promise.all(running);
     }
   });
 });

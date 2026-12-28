@@ -289,10 +289,10 @@ const serverOf = (services: Services, work: WorkPlace): string | undefined =>
  * `jobs`, given the payloads of the syncs it is running; undefined where it
  * may take any.
  *
- * A server writes one copy at a time: the process that writes one may use
- * 1.5 GiB ("Engine hosts" in `docs/running.md`). While it does, it leaves
- * the other synced sources' jobs alone, so a copy that waits takes no
- * worker, and syncs of databases go on beside it.
+ * A server writes one copy at a time, for which a sync waits its turn
+ * (`registerJobs`). While it runs one of a synced source, it leaves the
+ * other synced sources' jobs alone, so that a copy that could only wait
+ * takes no worker, and syncs of databases go on beside it.
  *
  * With working copies on each server's own disk, a round's next pass is its working copy's server's: another server
  * leaves the job alone, from when the pass before let the working copy go
@@ -303,35 +303,29 @@ const serverOf = (services: Services, work: WorkPlace): string | undefined =>
  * long as a stalled server keeps a job it runs, from when that server was
  * last seen (`showWorkingCopies`). All of it on the database's clock.
  */
-export function maySync(services: Services, here: SyncsHere = NONE_HERE): SQL | undefined {
-  return and(oneCopy(services, here), ownWorkingCopy(services));
+export function maySync(
+  services: Services,
+  running: readonly Record<string, Json>[] = [],
+): SQL | undefined {
+  return and(oneCopy(services, running), ownWorkingCopy(services));
 }
-
-/** The syncs a server is running: their payloads, and whether one is known to write a copy. */
-export interface SyncsHere {
-  running: readonly Record<string, Json>[];
-  /** Said by the sync itself while it writes, so that it holds when its source is deleted meanwhile. */
-  writing: boolean;
-}
-const NONE_HERE: SyncsHere = { running: [], writing: false };
 
 /**
- * That the job's source is not a synced one while a sync here writes a
- * copy, or is of a synced source and has only just been claimed.
+ * That the job's source is not a synced one while a sync here is. It spares
+ * a worker the wait and keeps no two copies apart: a source deleted while
+ * its sync ends counts no more.
  */
-function oneCopy(services: Services, { running, writing }: SyncsHere): SQL | undefined {
+function oneCopy(services: Services, running: readonly Record<string, Json>[]): SQL | undefined {
   const kinds = services.syncedKinds.list().map((kind) => kind.id);
   const ids = running.flatMap(({ datasourceId }) =>
     typeof datasourceId === "string" ? [datasourceId] : [],
   );
-  if (!writing && (kinds.length === 0 || ids.length === 0)) return undefined;
+  if (kinds.length === 0 || ids.length === 0) return undefined;
   const synced = (id: SQL) => sql`exists (
     select 1 from ${dataSources} where ${id} and ${inTexts(dataSources.engine, kinds)}
   )`;
   const wanted = synced(sql`${dataSources.id} = (${jobs.payload} ->> 'datasourceId')::uuid`);
-  return writing
-    ? sql`not ${wanted}`
-    : sql`not (${synced(inIds(dataSources.id, ids))} and ${wanted})`;
+  return sql`not (${synced(inIds(dataSources.id, ids))} and ${wanted})`;
 }
 
 /** That the job's working copy is not on another server's own disk, or has waited for it long enough. */
