@@ -15,7 +15,7 @@ import { readAddress, SqlServerAdmin } from "./support/sqlserver-admin.ts";
 
 const address = process.env.NOVI_TEST_SQLSERVER_URL ?? "";
 
-describe.skipIf(address === "")("a statement on the server", () => {
+describe.skipIf(address === "")("a statement on SQL Server", () => {
   const nextRun = runIds();
   let engine: Engine;
   let connection: Connection;

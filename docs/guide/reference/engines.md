@@ -20,7 +20,7 @@ for each, and the account to give it, is under
 | Databricks (experimental) | SQL | As each question runs |
 | Google BigQuery (experimental) | SQL | As each question runs |
 | InfluxDB | SQL and InfluxQL | As each question runs |
-| SQL Server (experimental) | SQL | As each question runs |
+| SQL Server | SQL | As each question runs |
 | Snowflake (experimental) | SQL | As each question runs |
 | Trino (experimental) | SQL | As each question runs |
 | Amazon Athena (experimental) | SQL | As each question runs |

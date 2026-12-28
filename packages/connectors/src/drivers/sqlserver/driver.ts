@@ -56,9 +56,8 @@ import {
 
 /**
  * SQL Server 2017 and later, Azure SQL Database, and Azure SQL Managed
- * Instance, over TDS (`tedious`, on Novi's own sockets). Experimental: it
- * is written against Microsoft's documentation, and has not run against a
- * server.
+ * Instance, over TDS (`tedious`, on Novi's own sockets). Its suites run
+ * against SQL Server on Linux; Azure's have not been tried.
  *
  * A run describes its statement first (`sp_describe_first_result_set`),
  * which says each column's type in the server's own words, then runs it, and
@@ -111,7 +110,7 @@ export function sqlserverDriver(options: SqlServerDriverOptions = {}): Driver {
     id: "sqlserver",
     displayName: "SQL Server",
     // Its suites have run on a stand-in that speaks TDS, never on a server.
-    experimental: true,
+    experimental: false,
     form: sqlserverForm(FORM_OPTIONS),
     // A server, which every server of an installation shares.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,

@@ -2533,7 +2533,7 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 
 An engine that cannot run here is checked as SQL text, through the code
 it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
-(Redshift's functions, Databricks' API, Snowflake's, BigQuery's, Trino, Athena, SQL Server), and declares
+(Redshift's functions, Databricks' API, Snowflake's, BigQuery's, Trino, Athena), and declares
 `experimental: true` until its suites have run against a server: the form that offers it then says **Experimental** beside
 its name. A synced kind declares the same until it has read its service.
 

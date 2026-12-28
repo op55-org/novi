@@ -83,7 +83,7 @@ describe("SQL Server's form", () => {
     const { capabilities, displayName, experimental } = sqlserverDriver();
     expect({ displayName, experimental }).toEqual({
       displayName: "SQL Server",
-      experimental: true,
+      experimental: false,
     });
     expect(capabilities).toMatchObject({
       readOnly: "none",

@@ -2502,7 +2502,7 @@ says how to add one.
 | `trino` | Trino 418 and later, one catalog a data source, over its HTTP client protocol | Written, not yet run against a Trino server |
 | `athena` | Amazon Athena with engine version 3, one data catalog a data source (AWS Glue's, with its Iceberg tables, a bucket of S3 Tables, or one registered in Athena), over its API with an access key | Written, not yet run against Athena |
 | `snowflake` | Snowflake, over its SQL API with key-pair sign-in | Written, not yet run against the service |
-| `sqlserver` | SQL Server 2017 and later, Azure SQL Database, and Azure SQL Managed Instance, over TDS (`tedious`, on a socket Novi opens and checks) | Written, not yet run against the service |
+| `sqlserver` | SQL Server 2017 and later, Azure SQL Database, and Azure SQL Managed Instance, over TDS (`tedious`, on a socket Novi opens and checks) | Tested on SQL Server on Linux; Azure's two and Windows not yet |
 | `bigquery` | Google BigQuery over its REST API, with a service account's key | Written, not yet run against the service |
 
 #### Engine hosts

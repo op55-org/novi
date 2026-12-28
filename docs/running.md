@@ -942,12 +942,13 @@ each was written from its documentation.
 
 ### SQL Server and Azure SQL Database
 
-Experimental: this connection has not yet been tested against a server.
 SQL Server 2017, 2019, 2022, and 2025, Azure SQL Database, and Azure SQL
 Managed Instance connect the same way, over TDS, SQL Server's own
-protocol. The database must run at compatibility level 110 or higher.
-Azure Synapse Analytics and Microsoft Fabric's warehouses speak the
-protocol with another SQL, and testing the connection refuses them.
+protocol. Novi is tested on SQL Server on Linux; Azure's two and SQL
+Server on Windows have not been tried yet. The database must run at
+compatibility level 110 or higher. Azure Synapse Analytics and Microsoft
+Fabric's warehouses speak the protocol with another SQL, and testing the
+connection refuses them.
 
 | Setting | Default | Means |
 | --- | --- | --- |
