@@ -10,7 +10,7 @@ import {
   type Table,
   table,
 } from "herceg";
-import world from "../maps/world.json" with { type: "json" };
+import countries from "../maps/world.json" with { type: "json" };
 import { type Appearance, chromeColors } from "../theme.ts";
 
 /**
@@ -19,24 +19,22 @@ import { type Appearance, chromeColors } from "../theme.ts";
  */
 
 /** The countries' outlines, each with its `name`. */
-export const WORLD = world as FeatureCollection;
+export const WORLD = countries as FeatureCollection;
 
-const worlds = new Map<string, Table<Schema>>();
+/** The outlines as Herceg reads them, once, and the last table made of them: under one name, nearly always. */
+let read: ReturnType<typeof fromGeoJSON> | undefined;
+let world: Table<Schema> | undefined;
 
-/** The world's countries, each one's name and its shape, under `own` names; read once for each. */
+/** The world's countries, each one's name and its shape, under `own` names. */
 function worldTable(own: (name: string) => string): Table<Schema> {
-  const [name, shape] = [own("name"), own("geometry")];
-  let world = worlds.get(name);
-  if (world === undefined) {
-    const read = fromGeoJSON(WORLD);
-    const [names, shapes] = [read.categories("name"), read.geometries("geometry")];
-    const columns: Record<string, ColumnInput> = {
-      [name]: encodedCategory(Int32Array.from(names.codes), [...names.dictionary]),
-      [shape]: geometry(shapes.set, Int32Array.from(shapes.codes)),
-    };
-    world = table(columns);
-    worlds.set(name, world);
-  }
+  if (world?.has(own("name"))) return world;
+  read ??= fromGeoJSON(WORLD);
+  const [names, shapes] = [read.categories("name"), read.geometries("geometry")];
+  const columns: Record<string, ColumnInput> = {
+    [own("name")]: encodedCategory(Int32Array.from(names.codes), [...names.dictionary]),
+    [own("geometry")]: geometry(shapes.set, Int32Array.from(shapes.codes)),
+  };
+  world = table(columns);
   return world;
 }
 

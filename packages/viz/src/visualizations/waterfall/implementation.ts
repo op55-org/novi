@@ -43,7 +43,7 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { isAdditiveMeasure, NEEDS_ADDITIVE } from "../../suitability.ts";
-import { EMPTY, ownFields } from "../../table.ts";
+import { EMPTY, MARK, ownFields } from "../../table.ts";
 import { chromeColors, paletteColor } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
 import { ONE_ROW_A_STEP } from "./definition.ts";
@@ -77,10 +77,10 @@ export interface WaterfallSettings extends CommonSettings {
 }
 
 /**
- * The key of the closing total Novi adds: no value a database returns is
- * it, so a step named "Total" stays a step. Its fields write it "Total".
+ * The key of the closing total Novi adds, one of its own (`MARK` first), so
+ * a step named "Total" stays a step. Its fields write it "Total".
  */
-const ADDED_TOTAL = "(total)";
+const ADDED_TOTAL = `${MARK}(total)`;
 
 /** Herceg's roles of a step, as its `measure` field holds them. */
 const ROLES = ["relative", "absolute", "total"] as const;

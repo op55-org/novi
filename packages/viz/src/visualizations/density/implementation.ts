@@ -367,8 +367,6 @@ function helpOf(
 const amountLabel = (input: BuildInput<DensitySettings>, value: VizColumn | undefined): string =>
   value === undefined ? wordsOf(input.context)("Rows") : labelOf(input.fields, value);
 
-// The fields of the cells' table beside the result's: no column is named so.
-
 /** Two edges in a column's format; as they are where its places write both alike. */
 function written({ from, to }: Span, write: (digits: string) => string): [string, string] {
   const [low, high] = [write(from), write(to)];

@@ -75,6 +75,27 @@ describe("a waterfall", () => {
     ]);
   });
 
+  it("keeps a step of any name apart from the closing total it adds", async () => {
+    const names = ["Total", "(total)", "\uE000(total)"];
+    const result = steps(names.map((name, at) => [name, at + 1]));
+    const { drawn, read } = await bodies({ labels: "total" }, result);
+    expect(read.boxes).toHaveLength(4);
+    expect(stepNames(read)).toEqual([...names, "Total"]);
+    if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
+    const info = drawn.drawing.marks.waterfall;
+    if (info === undefined) throw new Error("no waterfall mark");
+    const context = { drawing: drawn.drawing, result };
+    expect(
+      [0, 1, 2, 3].map(
+        (row) =>
+          clickedValues(
+            itemClick(info.table, { markId: "waterfall", row, groups: [] }),
+            context,
+          )[0],
+      ),
+    ).toEqual([...names.map((value) => ({ column: "line", value })), undefined]);
+  });
+
   it("draws the last step as the result's own balance, and says where the steps do not reach it", async () => {
     const implementation = await waterfall.load();
     const settings = { opening: true, closing: "last", labels: "both" };

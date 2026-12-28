@@ -446,8 +446,8 @@ function linksOf(
     ),
     from: typed ? own("from") : source.name,
     to: typed ? own("to") : target.name,
-    things: [...things.values()].map(({ pairs: own, alone, ...thing }) => {
-      const links = [...own].flatMap((pair) => pairs.get(pair) ?? []);
+    things: [...things.values()].map(({ pairs: linked, alone, ...thing }) => {
+      const links = [...linked].flatMap((pair) => pairs.get(pair) ?? []);
       const rows = links.length > 0 ? links.flatMap((link) => link.rows) : alone;
       const sum = (some: typeof links) => sumDigits(some.map(({ total }) => total));
       const at = (end: typeof from) => rows.every((row) => end.at(row)?.key === thing.key);
