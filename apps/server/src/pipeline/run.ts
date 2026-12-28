@@ -2972,6 +2972,14 @@ async function normalize(context: RunContext): Promise<void> {
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
   const collected = executed.collected;
+  // Its first row alone is larger than an answer may be. Said here, of one
+  // kept or another server's too: without a row it reads as nothing found.
+  if (collected.truncated && collected.rowCount === 0) {
+    throw new NoviError(
+      "query-too-large",
+      "The first row of this answer is larger than a whole answer may be. Show fewer columns, or only part of the long values.",
+    );
+  }
   let columns: ResultColumn[];
   let data = collected.columns.map((column) => column.data);
   if (statement.columns) {

@@ -80,4 +80,23 @@ describe("an answer larger than a server has memory for", () => {
     }
     expect(on.source.received.length).toBe(2);
   });
+
+  it("is refused in words, not shown as nothing found, where its first row is larger", async () => {
+    const on = await startCluster({
+      servers: 1,
+      database: CLUSTER_DATABASE,
+      statementLimit: 16,
+      heapBytes: [36 * MB],
+      cacheTtlSeconds: 600,
+    });
+    cluster = on;
+    answerLarge(on, { huge: { batches: 1, bytes: 19 * MB } });
+    const huge = on.native("select 'huge' as n");
+    // Run, then kept.
+    for (const _ of [1, 2]) {
+      const answer = await run(on, 0, "analyst", huge);
+      expect(answer).toMatchObject({ error: { code: "query-too-large" } });
+    }
+    expect(on.source.received.length).toBe(1);
+  });
 });

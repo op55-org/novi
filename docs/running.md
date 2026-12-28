@@ -360,7 +360,7 @@ driver keeps the first 16 kB, however long the engine made it.
 
 Not set, `NOVI_QUERY_MAX_RESULT_MB`, `NOVI_QUERY_HELD_RESULTS_MB` and
 `NOVI_QUERY_CACHE_MB` follow the memory the server has. The log says at the
-start which of them are less than the defaults, and what they are
+start (`info`) which of them are less than the defaults, and what they are
 (`largestAnswerMb`, `heldResultsMb`, `cacheMb`).
 
 | Memory of the container | Results held at once | Cached | The largest answer |
