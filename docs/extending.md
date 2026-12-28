@@ -240,7 +240,7 @@ and one line in the list:
 
 | File | Holds |
 | --- | --- |
-| `visualizations/<id>/definition.ts` | What the picker needs at once: id, name, icon, group, skeleton, fit, `load`, and `example`. |
+| `visualizations/<id>/definition.ts` | What the picker needs at once: id, name, icon, group, skeleton, fit, `load`, and `example`. Every screen loads it, so it imports nothing that draws: a fit several share is in `suitability.ts`, not in `charts/`. |
 | `visualizations/<id>/implementation.ts` | What is loaded when it is used: the settings panel, `resolve`, and `build`. |
 | `test/visualizations/<id>.test.ts` | Its case for the conformance tests (see [Tests](#tests)). |
 | `src/definitions.ts` | One import and one entry in `BUILTIN`, in the picker's order within its group. |

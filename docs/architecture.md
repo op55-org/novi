@@ -9222,6 +9222,17 @@ Every response carries one (`apps/server/src/http/security.ts`).
   beside their own: what the app holds of it, or is still reading, is
   dropped, and its page shows the answer to its own request alone, which
   decides that the person may see it and records it as opened.
+- A screen opened in a browser that has none of the code asks for few
+  files: over HTTP/1.1 a browser fetches six at a time, so far from the
+  server their number is most of the wait. The build groups the code by
+  where it is needed, never by name (`apps/web/chunks.ts`): what the app
+  needs at once is two files, what five or more charts and pages share is
+  in files of a least size, and the rest is the bundler's to divide. The
+  visitor's page and the app never load each other's own code, or loading
+  one would start the other; a build where they would, or whose files
+  import each other in a circle, fails. What each kind of screen may load,
+  in files and KB, is held by a walkthrough
+  (`scripts/walkthroughs/first-opening.mjs`).
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, are the person's own: each draft (the
   query, its visualization, and the revision of the saved question it was

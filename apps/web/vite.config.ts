@@ -1,6 +1,7 @@
 /// <reference types="vitest/config" />
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
+import { chunks } from "./chunks.ts";
 import { precompress } from "./precompress.ts";
 
 // The web app. In development the API is reached through this server, so the
@@ -13,12 +14,14 @@ import { precompress } from "./precompress.ts";
 //                 call (`/mcp`, `/oauth`, `/.well-known`) go (default
 //                 http://localhost:$NOVI_PORT, the server's own port setting,
 //                 or 3000)
+const PAGES = { app: "index.html", visitor: "public.html" };
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "NOVI_");
   const port = Number(env.NOVI_WEB_PORT ?? 5173);
   const api = env.NOVI_API_URL ?? `http://localhost:${env.NOVI_PORT ?? 3000}`;
   return {
-    plugins: [react(), precompress()],
+    plugins: [react(), chunks(PAGES), precompress()],
     server: {
       port,
       strictPort: true,
@@ -35,7 +38,7 @@ export default defineConfig(({ mode }) => {
       sourcemap: "hidden",
       // The licences of what is bundled, for the image's list (scripts/build-server.mjs).
       license: { fileName: ".vite/license.json" },
-      rolldownOptions: { input: ["index.html", "public.html"] },
+      rolldownOptions: { input: Object.values(PAGES) },
     },
     test: {
       environment: "happy-dom",

@@ -282,6 +282,7 @@ const WALKTHROUGHS = [
   { name: "changed-person", script: "changed-person.mjs" },
   { name: "public-links", long: true, script: "public-links.mjs" },
   { name: "distribution-relations", script: "distribution-relations.mjs" },
+  { name: "first-opening", script: "first-opening.mjs", themes: ["light"] },
   {
     name: "subscriptions",
     script: "subscriptions.mjs",
