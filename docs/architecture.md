@@ -3397,6 +3397,10 @@ extension loading and a locked configuration. File and delimiter are
 bound values. Columns in the reader have generated ordinals. The copy
 uses the store's quoted identifiers. Each correction makes a fresh
 reading of the whole file under the query timeout (at most five minutes).
+Types are found in one pass over every value, 64 columns at a time. A
+value is tried only as the types its characters allow: a word is never
+tried as a date, nor a number as a time. A second pass counts the values
+that do not fit a corrected type, unless the first found that all do.
 The sample contains at most 12 rows, 2,400 cells and 1 MiB of JSON row
 arrays, further limited by the query row and byte limits. Column names,
 types, examples of problems and affected uses are outside this byte count.

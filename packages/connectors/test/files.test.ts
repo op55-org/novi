@@ -14,6 +14,17 @@ vi.mock("node:child_process", async (original) =>
   (await import("./support/hosts-within.ts")).withHostsWithin(await original()),
 );
 
+/** The statements that read a whole file to count or to compare what is in it. */
+const passes = vi.hoisted(() => ({ made: 0 }));
+vi.mock("../src/drivers/duckdb/text.ts", async (original) => {
+  const text = await original<typeof import("../src/drivers/duckdb/text.ts")>();
+  const jsonRows: typeof text.jsonRows = (db, sql, ...rest) => {
+    if (/count\(\*\)/.test(sql)) passes.made++;
+    return text.jsonRows(db, sql, ...rest);
+  };
+  return { ...text, jsonRows };
+});
+
 afterAll(closeNetwork());
 const folder = await mkdtemp(join(tmpdir(), "novi-csv-"));
 afterAll(() => rm(folder, { recursive: true, force: true }));
@@ -104,6 +115,38 @@ describe("an immutable delimited input", () => {
     const p = await preview(data, { columns: [{ type: "integer", emptyInvalid: true }] });
     expect(p.problems[0]).toMatchObject({ count: 1, examples: ["bad"] });
     expect((await p.rows()).at(-1)).toEqual([null]);
+  });
+  it("finds every column's type in one pass, and counts misfits only where there are some", async () => {
+    const read = async (columns: FileChoices["columns"]) => {
+      passes.made = 0;
+      const { problems } = await preview("a,b,c\n1,x,1.5\n2,,2.25", { header: true, columns });
+      return { passes: passes.made, misfits: problems.map((p) => p.count) };
+    };
+    expect(await read([])).toEqual({ passes: 1, misfits: [0, 0, 0] });
+    expect(await read([{ type: "decimal" }, { type: "text" }, { type: "decimal" }])).toEqual({
+      passes: 1,
+      misfits: [0, 0, 0],
+    });
+    expect(await read([{ type: "decimal" }, { type: "date" }, { type: "integer" }])).toEqual({
+      passes: 2,
+      misfits: [0, 1, 2],
+    });
+  });
+  it.each([
+    ["-0.123456789012345", "decimal", 15],
+    ["+1.12345678901234", "decimal", 14],
+    ["+1.123456789012345", "text", 0],
+    ["-12345678901234.5", "decimal", 1],
+    ["123456789012345.6", "text", 0],
+    ["+0", "integer", 0],
+    ["-00.5", "text", 0],
+    ["1234567890", "integer", 0],
+    ["FALSE", "boolean", 0],
+  ])("reads %s as %s", async (value, type, scale) => {
+    expect((await preview(`n\n${value}`, { header: true })).reading.columns[0]).toMatchObject({
+      type,
+      scale,
+    });
   });
   it("a header only, a single row and a file with no header", async () => {
     expect(await (await preview("x,y")).rows()).toEqual([]);

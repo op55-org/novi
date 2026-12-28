@@ -242,17 +242,33 @@ const kinds = [
   "local",
   "instant",
 ] as const;
-function profile(c: string) {
-  const votes = kinds.map((type, i) => {
-    const test =
-      type === "decimal"
-        ? `regexp_full_match(${c},${numberPattern})`
-        : `(${convert(c, type, 0)}) is not null`;
-    return `if(${test},${2 ** i},0)`;
-  });
-  return `bit_and(if(${c} is null,null,if(regexp_matches(${c},'^[+-]?0[0-9]+([.][0-9]+)?$'),0,${votes.join("+")}))),
-    max(if(regexp_full_match(${c},${numberPattern}),length(split_part(${c},'.',2)),0)),
-    max(if(regexp_full_match(${c},${numberPattern}),length(ltrim(split_part(${c},'.',1),'+-0')),0))`;
+// A column's type is found in one pass over every value, and no value is tried against a
+// kind its characters rule out: only words begin at ":" or after it, only times hold a
+// ":", only slash dates a "/", and the other dates are ten characters. Each test must let
+// through all that `convert` takes for its kinds, or a value loses a vote it had.
+const NUMBER = 2 ** kinds.length;
+function votes(c: string) {
+  const vote = (type: (typeof kinds)[number]) =>
+    `if((${convert(c, type, 0)}) is not null,${2 ** kinds.indexOf(type)},0)`;
+  return `case when ${c} is null then null
+    when ${c}>=':' then if(strlen(${c})<=5,${vote("boolean")},0)
+    when contains(${c},':') then ${vote("local")}+${vote("instant")}
+    when contains(${c},'/') then ${vote("day-first")}+${vote("month-first")}
+    when strlen(${c})=10 and (${convert(c, "date", 0)}) is not null then ${2 ** kinds.indexOf("date")}
+    when regexp_full_match(${c},${numberPattern}) then ${NUMBER}+if(regexp_matches(${c},'^[+-]?0[0-9]'),0,
+      ${2 ** kinds.indexOf("decimal")}+${vote("integer")}+if(${c} in ('0','1'),${2 ** kinds.indexOf("boolean")},0))
+    else 0 end`;
+}
+/**
+ * The kinds every value of a column fits, and the most digits its numbers have after the
+ * point and before it, from the column and its `votes`. The digits before it are counted
+ * only for numbers without zeros in front: with one that has them, no kind fits.
+ */
+function profile(c: string, vote: string) {
+  const whole = `split_part(${c},'.',1)`;
+  return `bit_and(${vote}),
+    max(if(${vote}>=${NUMBER} and contains(${c},'.'),strlen(${c})-instr(${c},'.'),0)),
+    max(if(${vote}>${NUMBER},if(${whole} in ('0','+0','-0'),0,strlen(${whole})-if(${c}<'0',1,0)),0))`;
 }
 
 /** Bounds on an unconfirmed file, before it is in any data source. */
@@ -301,6 +317,8 @@ export async function sampleFile({
     const from = source(width, header);
     const columns: Column[] = [];
     const problems: FileSample["problems"] = [];
+    // Whether the first pass found that every value fits the column's type.
+    const fitting: boolean[] = [];
     let rows = 0;
     // Keep the plan and aggregate state bounded even on a very wide file.
     for (let at = 0; at < width; at += 64) {
@@ -308,7 +326,7 @@ export async function sampleFile({
       const stats =
         (
           await query(
-            `select count(*),${group.map((_, i) => profile(`c${i + at}`)).join(",")} from ${from}`,
+            `select count(*),${group.map((_, i) => profile(`c${i + at}`, `v${i + at}`)).join(",")} from (select ${group.map((_, i) => `c${i + at},${votes(`c${i + at}`)} v${i + at}`).join(",")} from ${from})`,
           )
         )[0] ?? [];
       rows = Number(stats[0]);
@@ -331,10 +349,11 @@ export async function sampleFile({
           emptyInvalid: edit?.emptyInvalid ?? false,
         });
         problems.push({ count: 0, examples: [], ambiguous });
+        fitting.push(type === "text" || fits.includes(type));
       });
     }
     const corrections = columns.flatMap(({ type, scale, omit }, i) => {
-      if (omit || type === "text" || !choices.columns?.[i]?.type) return [];
+      if (omit || fitting[i]) return [];
       const bad = `c${i} is not null and (${convert(`c${i}`, type, scale)}) is null`;
       return [
         {
