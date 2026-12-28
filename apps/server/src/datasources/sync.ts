@@ -18,6 +18,7 @@ import {
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { inIds, inTexts, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
+import { insertRows } from "../db/insert.ts";
 import { dataSources, fields, jobs, syncedCopies, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { queueProfile } from "../pipeline/profile.ts";
@@ -146,7 +147,7 @@ const UNREAD_CHARACTERS = 200;
 type TableRow = typeof tables.$inferSelect;
 type FieldRow = typeof fields.$inferSelect;
 
-/** Rows one statement inserts, which keeps it under the limit on a statement's parameters. */
+/** Rows one statement inserts, which keeps it under the limits on a statement's parameters and its size. */
 const INSERT_ROWS = 1000;
 
 const edited = <T extends string>(list: readonly string[], property: T) => list.includes(property);
@@ -301,7 +302,7 @@ async function applyPage(
     list.push(row);
     byTable.set(row.tableId, list);
   }
-  const inserts: (typeof fields.$inferInsert)[] = [];
+  const inserts: FieldRow[] = [];
   const kept: string[] = [];
   const updates: (() => Promise<unknown>)[] = [];
   for (const { tableId, ...held } of toRead) {
@@ -329,7 +330,7 @@ async function applyPage(
   if (gone.length > 0) changed = true;
   if (uploaded) for (const field of inserts) field.displayName = field.name;
   for (let i = 0; i < inserts.length; i += INSERT_ROWS)
-    await tx.insert(fields).values(inserts.slice(i, i + INSERT_ROWS));
+    await insertRows(tx, fields, inserts.slice(i, i + INSERT_ROWS));
   return { read: toRead.length, marked, unread, changed };
 }
 
@@ -385,7 +386,7 @@ function applyColumns(
   { table, whole, untold }: HeldTable,
   existing: readonly FieldRow[],
   uploaded: boolean,
-  inserts: (typeof fields.$inferInsert)[],
+  inserts: FieldRow[],
   kept: string[],
   pending: (() => Promise<unknown>)[],
 ): boolean {
@@ -511,7 +512,7 @@ function newField(
   semanticType: string | null,
   foreignKey: FieldRow["foreignKey"],
   found: FieldRow["found"],
-): typeof fields.$inferInsert {
+): FieldRow {
   return {
     id: newId(now.getTime()),
     tableId,
