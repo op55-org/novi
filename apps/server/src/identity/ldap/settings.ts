@@ -9,7 +9,6 @@ import {
   type Json,
   NoviError,
 } from "@novi/core";
-import { FilterParser } from "ldapts";
 
 /**
  * What a directory is configured with: its form, and the form's value
@@ -328,9 +327,10 @@ function certificates(value: Json | undefined): string | null {
   return `${found.join("\n")}\n`;
 }
 
-function filterOf(value: Json | undefined): string | null {
+async function filterOf(value: Json | undefined): Promise<string | null> {
   const filter = text(value);
   if (filter === "") return null;
+  const { FilterParser } = await import("ldapts");
   try {
     if (filter.length > MAX_TEXT || !filter.startsWith("(")) throw new Error("Not a filter.");
     FilterParser.parseString(filter);
@@ -368,7 +368,7 @@ function groupsOf(value: FormValue): LdapSettings["groups"] {
 }
 
 /** Reads the form's value; throws the `invalid-request` that names what is wrong. */
-export function readSettings(value: FormValue): LdapSettings {
+export async function readSettings(value: FormValue): Promise<LdapSettings> {
   const security = oneOf(value.security, SECURITIES, "tls");
   const anonymous = value.bindAs === "anonymous";
   const loginAttributes = [
@@ -402,7 +402,7 @@ export function readSettings(value: FormValue): LdapSettings {
     base: dn(value, "base", "where people are"),
     loginAttributes,
     idAttribute,
-    personFilter: filterOf(value.personFilter),
+    personFilter: await filterOf(value.personFilter),
     nameAttribute: attribute(value, "nameAttribute", "cn"),
     emailAttribute: attribute(value, "emailAttribute", "mail"),
     wrongPasswords:

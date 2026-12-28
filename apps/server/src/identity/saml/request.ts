@@ -1,6 +1,6 @@
 import { deflateRawSync } from "node:zlib";
 import type { ProviderAddresses } from "../providers.ts";
-import { escapeXml, SAML, SAML_METADATA, SAMLP } from "./xml.ts";
+import { escapeXml, SAML, SAML_METADATA, SAMLP } from "./names.ts";
 
 /**
  * What Novi says: the request that sends someone to the provider, and

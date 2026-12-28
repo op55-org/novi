@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.ts";
-import { openEmbeddedDatabase } from "../src/db/database.ts";
+import { openEmbeddedDatabase } from "../src/db/embedded.ts";
 import { ensureDatabase } from "../src/db/new-database.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { openRuntime } from "../src/runtime.ts";

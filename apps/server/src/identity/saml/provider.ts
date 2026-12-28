@@ -13,16 +13,9 @@ import { mayReach, namesLoopback, outboundCause, outboundFor } from "../outbound
 import type { RedirectProvider } from "../providers.ts";
 import { type Certificate, CertificateError, readCertificates } from "./certificates.ts";
 import { type AttributeNames, identityOf } from "./identity.ts";
-import {
-  MAX_METADATA,
-  type Metadata,
-  MetadataError,
-  type Published,
-  readMetadata,
-} from "./metadata.ts";
+import type { Metadata, Published } from "./metadata.ts";
 import { SAML_PROBLEMS, untrusted } from "./problems.ts";
 import { entityIdOf, noviMetadata, signOnAddress } from "./request.ts";
-import { readResponse } from "./response.ts";
 
 /**
  * SAML 2.0's web browser sign-on, with Novi as the service provider: an
@@ -36,6 +29,9 @@ import { readResponse } from "./response.ts";
  * another library, a private key to keep, and block ciphers (CBC) whose
  * padding can be guessed at by asking.
  */
+
+/** The most characters of metadata read. A tenant's own is a tenth of it; a federation's list is far over. */
+const MAX_METADATA = 1024 * 1024;
 
 /** This kind's `type`. */
 export const SAML_TYPE = "saml";
@@ -245,9 +241,10 @@ export function createSamlProvider(options: SamlOptions = {}): RedirectProvider 
       return { ...readKept(services, value), wantsSignedRequests: false };
     }
     const pasted = value.source === "document";
+    const { MetadataError, readMetadata } = await import("./metadata.ts");
     const text = pasted ? textIn(value.metadata) : await fetchMetadata(services, value.metadataUrl);
     try {
-      const published = readMetadata(text);
+      const published = readMetadata(text, MAX_METADATA);
       const signOnUrl = readAddress(services, "", "sign-on address", published.signOnUrl);
       return { ...published, issuer: readIssuer(published.issuer), signOnUrl };
     } catch (error) {
@@ -327,6 +324,7 @@ export function createSamlProvider(options: SamlOptions = {}): RedirectProvider 
       const { issuer, certificates } = readKept(services, provider.settings);
       const encoded = answer.form.get("SAMLResponse");
       if (encoded === undefined) throw untrusted("malformed");
+      const { readResponse } = await import("./response.ts");
       const assertion = readResponse(encoded, {
         issuer,
         certificates,

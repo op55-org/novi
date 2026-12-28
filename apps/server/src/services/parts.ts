@@ -30,15 +30,20 @@ export interface PartCall {
  * throws: a `NoviError` with its code and its words, `secrets` taken out in
  * each form an honest echo of them takes, or a `SignInError`, without them
  * too. Anything else becomes `failed`, and the log keeps the name of its
- * class alone.
+ * class, with Node's code for it where it has one: a part's package that
+ * cannot be loaded is told by that (`ERR_MODULE_NOT_FOUND`).
  */
 export function callPart<T>(services: Pick<Services, "logger">, call: PartCall, run: () => T): T {
   const told = (error: unknown): Error => {
     if (error instanceof SignInError) return keptFailure(error, call);
     if (isNoviError(error)) return keptWords(error, call);
+    const code = codeOf(error);
+    const nodes =
+      code !== undefined && /^ERR_[A-Z0-9_]+$/.test(code) && !holdsSecret(code, call.secrets);
     services.logger.warn("A part of this installation failed without saying why.", {
       ...call.about,
       thrown: error instanceof Error ? error.constructor.name : typeof error,
+      ...(nodes ? { code } : {}),
     });
     return new NoviError("internal", call.failed);
   };

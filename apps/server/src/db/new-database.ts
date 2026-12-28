@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises
 import { basename, dirname, join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { DataDirectoryError } from "../platform/data-dir.ts";
-import { embeddedDatabase } from "./database.ts";
+import { embeddedDatabase } from "./embedded.ts";
 
 /**
  * A new embedded database: the files PGlite's `initdb` makes, brought to

@@ -1,4 +1,3 @@
-import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import {
   AGENT_SCOPES,
   type AgentSettings,
@@ -34,6 +33,7 @@ import {
 } from "./apps.ts";
 import { countRefusal } from "./limits.ts";
 import { readClaim } from "./metadata.ts";
+import { OAuthRefusal } from "./refusal.ts";
 import { encodedQuery } from "./requests.ts";
 import { type Form, notValid, revoke, trade } from "./token.ts";
 
@@ -139,9 +139,9 @@ export function mountAuthorization(app: Hono<AppEnv>, services: Services): void 
       checkBodyLength(c.req.raw, FORM_LIMIT_BYTES);
       return await answer({ c, settings });
     } catch (error) {
-      if (error instanceof OAuthError) {
-        const status = error.code === OAuthErrorCode.InvalidClient ? 401 : 400;
-        return c.json(error.toResponseObject(), status, {
+      if (error instanceof OAuthRefusal) {
+        const status = error.code === "invalid_client" ? 401 : 400;
+        return c.json({ error: error.code, error_description: error.message }, status, {
           ...NOT_KEPT,
           // Asked for where the app used it (OAuth 2.1, 3.2.4).
           ...(status === 401 && usedBasic(c) ? { "WWW-Authenticate": 'Basic realm="Novi"' } : {}),
@@ -191,21 +191,21 @@ export function mountAuthorization(app: Hono<AppEnv>, services: Services): void 
   post(AUTHORIZATION_PATHS.register, async ({ c, settings }) => {
     if (!settings.apps.registration) return notFound(c);
     if (!/^application\/json\b/i.test(c.req.header("content-type") ?? "")) {
-      throw new OAuthError(
-        OAuthErrorCode.InvalidClientMetadata,
+      throw new OAuthRefusal(
+        "invalid_client_metadata",
         "Send the registration as JSON, with Content-Type: application/json.",
       );
     }
     const claim = readClaim(jsonOf(await textOf(c)));
     if (claim === null) {
-      throw new OAuthError(OAuthErrorCode.InvalidClientMetadata, "This is no app's registration.");
+      throw new OAuthRefusal("invalid_client_metadata", "This is no app's registration.");
     }
     if (
       (claim.grant_types && !claim.grant_types.includes("authorization_code")) ||
       (claim.response_types && !claim.response_types.includes("code"))
     ) {
-      throw new OAuthError(
-        OAuthErrorCode.InvalidClientMetadata,
+      throw new OAuthRefusal(
+        "invalid_client_metadata",
         "An app here uses the authorization_code grant and the code response type.",
       );
     }
@@ -222,7 +222,7 @@ export function mountAuthorization(app: Hono<AppEnv>, services: Services): void 
           "Retry-After": "3600",
         });
       }
-      throw new OAuthError(made.error, made.description);
+      throw new OAuthRefusal(made.error, made.description);
     }
     services.logger.info("An app registered itself.", {
       requestId: c.get("request").requestId,
@@ -274,7 +274,7 @@ async function pastLimit(
 const tooManyRequests = (c: Context<AppEnv>, retryAfterSeconds: number) =>
   c.json(
     {
-      error: OAuthErrorCode.TooManyRequests,
+      error: "too_many_requests",
       error_description: "Too many requests. Wait, then try again.",
     },
     429,
@@ -284,7 +284,7 @@ const tooManyRequests = (c: Context<AppEnv>, retryAfterSeconds: number) =>
 /** The body as text; one cut short is refused as the protocol refuses. */
 async function textOf(c: Context<AppEnv>): Promise<string> {
   const text = await bodyText(c, FORM_LIMIT_BYTES);
-  if (text === null) throw new OAuthError(OAuthErrorCode.InvalidRequest, BODY_CUT_SHORT);
+  if (text === null) throw new OAuthRefusal("invalid_request", BODY_CUT_SHORT);
   return text;
 }
 
@@ -319,8 +319,8 @@ const ENDED = [...PROOF, "token"];
  */
 async function readForm(c: Context<AppEnv>, names: readonly string[]): Promise<Form> {
   if (!/^application\/x-www-form-urlencoded\b/i.test(c.req.header("content-type") ?? "")) {
-    throw new OAuthError(
-      OAuthErrorCode.InvalidRequest,
+    throw new OAuthRefusal(
+      "invalid_request",
       "Send a form, with Content-Type: application/x-www-form-urlencoded.",
     );
   }
@@ -328,7 +328,7 @@ async function readForm(c: Context<AppEnv>, names: readonly string[]): Promise<F
   for (const [name, value] of new URLSearchParams(await textOf(c))) {
     if (value === "" || !names.includes(name)) continue;
     if (form.has(name)) {
-      throw new OAuthError(OAuthErrorCode.InvalidRequest, "A parameter is given more than once.");
+      throw new OAuthRefusal("invalid_request", "A parameter is given more than once.");
     }
     form.set(name, value);
   }
@@ -351,20 +351,20 @@ async function proven(
   c: Context<AppEnv>,
   form: Form,
 ): Promise<KnownApp> {
-  const refused = () => new OAuthError(OAuthErrorCode.InvalidClient, "The app is not known here.");
+  const refused = () => new OAuthRefusal("invalid_client", "The app is not known here.");
   let clientId = form.get("client_id") ?? null;
   let secret = form.get("client_secret") ?? null;
   if (c.req.header("authorization") !== undefined) {
     const basic = basicOf(c.req.header("authorization") ?? "");
     if (basic === null) throw refused();
     if (secret !== null || (clientId !== null && clientId !== basic.id)) {
-      throw new OAuthError(OAuthErrorCode.InvalidRequest, "Prove the app in one way, not two.");
+      throw new OAuthRefusal("invalid_request", "Prove the app in one way, not two.");
     }
     clientId = basic.id;
     secret = basic.secret === "" ? null : basic.secret;
   }
   if (clientId === null) {
-    throw new OAuthError(OAuthErrorCode.InvalidRequest, "client_id is missing.");
+    throw new OAuthRefusal("invalid_request", "client_id is missing.");
   }
   const app = await findKnownApp(services, settings.apps, clientId);
   if (app === null) {

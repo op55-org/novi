@@ -111,7 +111,9 @@ Keep this list in step with `package.json`.
 - **Names**: say what a thing is in the product's words (data source,
   table, field, question, dashboard, collection, group, grant, row policy).
 - **Dependencies**: add one only when it clearly earns its place, to the
-  package that uses it. Versions shared by packages go in the catalog in
+  package that uses it. One that only some installations need (a driver's, a
+  sign-in protocol's) is imported where it is first used, never at a start.
+  Versions shared by packages go in the catalog in
   `pnpm-workspace.yaml`. Read a library's current documentation before
   writing code against it (Context7 if you have it; otherwise the README
   and types in `node_modules`); do not code from memory.

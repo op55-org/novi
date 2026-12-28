@@ -1,11 +1,7 @@
-import {
-  type AuthInfo,
-  bearerAuthChallengeResponse,
-  createMcpHandler,
-  McpServer,
-  OAuthError,
-  OAuthErrorCode,
-  type StandardSchemaWithJSON,
+import type {
+  AuthInfo,
+  McpHttpHandler,
+  StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server";
 import {
   AGENT_SCOPES,
@@ -282,6 +278,9 @@ function isToolList(body: unknown): boolean {
   return z.object({ method: z.literal("tools/list") }).safeParse(body).success;
 }
 
+/** The protocol's SDK, loaded with the first request that gets as far as it. */
+const protocol = () => import("@modelcontextprotocol/server");
+
 /** Mounts `/mcp` and its metadata on the app; returns what stops it. */
 export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Promise<void> } {
   const { site } = services.config;
@@ -307,78 +306,90 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     return made;
   };
 
-  const handler = createMcpHandler(
-    ({ authInfo }) => {
-      const server = new McpServer(
-        { name: "Novi", version: RELEASE },
-        {
-          capabilities: { tools: {} },
-          instructions: INSTRUCTIONS,
-          supportedProtocolVersions: [...MCP_PROTOCOL_REVISIONS],
-        },
-      );
-      const key = authInfo?.extra?.caller;
-      const caller = typeof key === "object" && key !== null ? callers.get(key) : undefined;
-      // Every request is authenticated before the SDK sees it; one that was not gets no tools.
-      if (!caller) return server;
-      const { subject, settings, shown } = caller;
-      for (const tool of services.tools.available({ scopes: shown }, settings.results)) {
-        const { input, output } = schemasOf(tool);
-        server.registerTool(
-          tool.name,
+  const makeHandler = async () => {
+    const { createMcpHandler, McpServer } = await protocol();
+    return createMcpHandler(
+      ({ authInfo }) => {
+        const server = new McpServer(
+          { name: "Novi", version: RELEASE },
           {
-            title: tool.title,
-            description: tool.description,
-            inputSchema: input,
-            outputSchema: output,
-            annotations: {
-              title: tool.title,
-              readOnlyHint: tool.effects.readOnly,
-              destructiveHint: false,
-              idempotentHint: tool.effects.idempotent,
-              openWorldHint: false,
-            },
-          },
-          async (input: unknown, context) => {
-            const stop = new AbortController();
-            const key = callKey(subject.invocation.tokenId, context.mcpReq.id);
-            const stops = running.get(key) ?? new Set<AbortController>();
-            running.set(key, stops.add(stop));
-            let outcome: Awaited<ReturnType<typeof callTool>>;
-            try {
-              // The SDK closes the server built for a request, and with it the request's own
-              // signal, when the client goes away: for a 2025 client that is no cancellation.
-              const signal = AbortSignal.any([
-                ...(caller.closingCancels ? [context.mcpReq.signal, caller.signal] : []),
-                stop.signal,
-                services.pipeline.lifetime,
-              ]);
-              outcome = await callTool(services, subject, tool.name, input, {
-                settings,
-                signal,
-                request: caller.request,
-              });
-            } finally {
-              stops.delete(stop);
-              if (stops.size === 0) running.delete(key);
-            }
-            const content = [{ type: "text" as const, text: outcome.text }];
-            return outcome.ok
-              ? { content, structuredContent: outcome.output as Record<string, Json> }
-              : { content, structuredContent: outcome.refusal, isError: true };
+            capabilities: { tools: {} },
+            instructions: INSTRUCTIONS,
+            supportedProtocolVersions: [...MCP_PROTOCOL_REVISIONS],
           },
         );
-      }
-      return server;
-    },
-    {
-      legacy: "stateless",
-      logger: sdkLogger(services),
-      maxRequestBodySize: MCP_BODY_LIMIT_BYTES,
-      onerror: (error) =>
-        services.logger.debug("An MCP request was refused or failed.", { kind: error.name }),
-    },
-  );
+        const key = authInfo?.extra?.caller;
+        const caller = typeof key === "object" && key !== null ? callers.get(key) : undefined;
+        // Every request is authenticated before the SDK sees it; one that was not gets no tools.
+        if (!caller) return server;
+        const { subject, settings, shown } = caller;
+        for (const tool of services.tools.available({ scopes: shown }, settings.results)) {
+          const { input, output } = schemasOf(tool);
+          server.registerTool(
+            tool.name,
+            {
+              title: tool.title,
+              description: tool.description,
+              inputSchema: input,
+              outputSchema: output,
+              annotations: {
+                title: tool.title,
+                readOnlyHint: tool.effects.readOnly,
+                destructiveHint: false,
+                idempotentHint: tool.effects.idempotent,
+                openWorldHint: false,
+              },
+            },
+            async (input: unknown, context) => {
+              const stop = new AbortController();
+              const key = callKey(subject.invocation.tokenId, context.mcpReq.id);
+              const stops = running.get(key) ?? new Set<AbortController>();
+              running.set(key, stops.add(stop));
+              let outcome: Awaited<ReturnType<typeof callTool>>;
+              try {
+                // The SDK closes the server built for a request, and with it the request's own
+                // signal, when the client goes away: for a 2025 client that is no cancellation.
+                const signal = AbortSignal.any([
+                  ...(caller.closingCancels ? [context.mcpReq.signal, caller.signal] : []),
+                  stop.signal,
+                  services.pipeline.lifetime,
+                ]);
+                outcome = await callTool(services, subject, tool.name, input, {
+                  settings,
+                  signal,
+                  request: caller.request,
+                });
+              } finally {
+                stops.delete(stop);
+                if (stops.size === 0) running.delete(key);
+              }
+              const content = [{ type: "text" as const, text: outcome.text }];
+              return outcome.ok
+                ? { content, structuredContent: outcome.output as Record<string, Json> }
+                : { content, structuredContent: outcome.refusal, isError: true };
+            },
+          );
+        }
+        return server;
+      },
+      {
+        legacy: "stateless",
+        logger: sdkLogger(services),
+        maxRequestBodySize: MCP_BODY_LIMIT_BYTES,
+        onerror: (error) =>
+          services.logger.debug("An MCP request was refused or failed.", { kind: error.name }),
+      },
+    );
+  };
+  /** The SDK's handler, made once it is needed; a load that failed is tried again by the next request. */
+  let handler: Promise<McpHttpHandler> | undefined;
+  const handling = () => {
+    handler ??= makeHandler().catch((error: unknown) => {
+      handler = undefined;
+      throw error;
+    });
+    return handler;
+  };
 
   /** Whether agents may connect now; read for every request, so turning them off is at once. */
   const settingsNow = () => readAgentSettings(services.db);
@@ -409,6 +420,7 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
         throw error;
       }
     }
+    const { bearerAuthChallengeResponse, OAuthError, OAuthErrorCode } = await protocol();
     return bearerAuthChallengeResponse(new OAuthError(OAuthErrorCode.InvalidToken, invalid), {
       resourceMetadataUrl: addresses.metadata,
       requiredScopes: [...FIRST_SCOPES],
@@ -592,6 +604,7 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
         signal: services.pipeline.lifetime,
         request: c.get("request"),
       });
+      const { bearerAuthChallengeResponse, OAuthError, OAuthErrorCode } = await protocol();
       return bearerAuthChallengeResponse(
         new OAuthError(OAuthErrorCode.InsufficientScope, "The person did not allow this yet."),
         { resourceMetadataUrl: addresses.metadata, requiredScopes: lacked.needed },
@@ -618,7 +631,7 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
       resource: new URL(addresses.resource),
       extra: { caller: key },
     };
-    return handler.fetch(c.req.raw, {
+    return (await handling()).fetch(c.req.raw, {
       authInfo,
       ...(body === undefined ? {} : { parsedBody: body }),
     });
@@ -640,5 +653,5 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     });
   });
 
-  return { close: () => handler.close() };
+  return { close: async () => (await handler?.catch(() => undefined))?.close() };
 }

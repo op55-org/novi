@@ -8,8 +8,7 @@ import {
   outboundSocket,
 } from "@novi/connectors";
 import { type FormValue, NoviError, newId } from "@novi/core";
-import MailComposer from "nodemailer/lib/mail-composer";
-import SMTPConnection from "nodemailer/lib/smtp-connection";
+import type SMTPConnection from "nodemailer/lib/smtp-connection";
 import { z } from "zod";
 import { messageText } from "../subscriptions/text.ts";
 import { emailBudget, emailMessage, type Message } from "./email-message.ts";
@@ -183,7 +182,22 @@ export function email(options: RelayOptions) {
 
 type Settings = z.infer<typeof settings>;
 
-async function compose(s: Settings, address: string, message: Message) {
+/** Nodemailer, loaded with the first message. */
+async function nodemailer() {
+  const [composer, connection] = await Promise.all([
+    import("nodemailer/lib/mail-composer"),
+    import("nodemailer/lib/smtp-connection"),
+  ]);
+  return { MailComposer: composer.default, SMTPConnection: connection.default };
+}
+type Nodemailer = Awaited<ReturnType<typeof nodemailer>>;
+
+async function compose(
+  { MailComposer }: Nodemailer,
+  s: Settings,
+  address: string,
+  message: Message,
+) {
   const domain = s.from.slice(s.from.lastIndexOf("@") + 1);
   return new MailComposer({
     from: { address: s.from, name: messageText(s.name ?? "") },
@@ -223,7 +237,7 @@ export function openRelay(s: Settings, options: RelayOptions, signal: AbortSigna
 
   // The socket keeps its creation signal. Disarm the lookup timer once
   // connected so it cannot close a later message on this connection.
-  async function connect(deadline: AbortSignal, limit: number) {
+  async function connect({ SMTPConnection }: Nodemailer, deadline: AbortSignal, limit: number) {
     const lookup = new AbortController();
     const timer = setTimeout(() => lookup.abort(), silence);
     const socket = await outboundSocket(
@@ -281,12 +295,13 @@ export function openRelay(s: Settings, options: RelayOptions, signal: AbortSigna
       if (!z.email().safeParse(address).success)
         throw new NoviError("invalid-request", "Check the recipient’s email address.");
       signal.throwIfAborted();
-      const bytes = await compose(s, address, message);
+      const library = await nodemailer();
+      const bytes = await compose(library, s, address, message);
       const limit = 120_000 + Math.ceil(bytes.length / 32768) * 1000;
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(limit)]);
       let submitted = false;
       try {
-        const client = connection ?? (await connect(deadline, limit));
+        const client = connection ?? (await connect(library, deadline, limit));
         const data = Readable.from([bytes]);
         // Nodemailer only reads the stream after permission to send DATA.
         data.once("end", () => {

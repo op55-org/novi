@@ -18,12 +18,8 @@ import pg from "pg";
 import { inject } from "vitest";
 import { createApp, type NoviApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
-import {
-  type Database,
-  type DatabaseHandle,
-  embeddedDatabase,
-  openPostgresDatabase,
-} from "../../src/db/database.ts";
+import { type Database, type DatabaseHandle, openPostgresDatabase } from "../../src/db/database.ts";
+import { embeddedDatabase } from "../../src/db/embedded.ts";
 import * as schema from "../../src/db/schema.ts";
 import { noSignals, type SignalChannel, type Signals } from "../../src/db/signals.ts";
 import type { EngineDefinition } from "../../src/engines.ts";

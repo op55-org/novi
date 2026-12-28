@@ -17,11 +17,6 @@ import { DOMParser, type XmlElement } from "./library.ts";
  * - No ID given to two elements, and no character XML does not allow.
  */
 
-export const SAML = "urn:oasis:names:tc:SAML:2.0:assertion";
-export const SAMLP = "urn:oasis:names:tc:SAML:2.0:protocol";
-export const SAML_METADATA = "urn:oasis:names:tc:SAML:2.0:metadata";
-export const DSIG = "http://www.w3.org/2000/09/xmldsig#";
-
 /** SAML's deepest path, a signature's transform in an assertion, is 8 deep; attribute values may nest some. */
 const MAX_DEPTH = 40;
 /** Those that end an element, and comments, too: thousands of attribute values fit. */
@@ -211,7 +206,3 @@ export function holdsComment(element: XmlElement): boolean {
   }
   return false;
 }
-
-/** Text as it stands in an element or a quoted attribute. */
-export const escapeXml = (text: string): string =>
-  text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);

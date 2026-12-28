@@ -1,10 +1,10 @@
 import type { Certificate } from "./certificates.ts";
 import { SignedXml, type Verifier, type XmlElement } from "./library.ts";
+import { DSIG } from "./names.ts";
 import { type SamlProblem, untrusted } from "./problems.ts";
 import {
   attributeOf,
   childrenOf,
-  DSIG,
   elementsIn,
   everyElement,
   holdsComment,

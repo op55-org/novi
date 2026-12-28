@@ -9843,7 +9843,7 @@ that may be read-only.
 
 | In the folder | Holds |
 | --- | --- |
-| `server/` | The bundled code: `main.js`, an entry for each module a process or a thread runs, and what they share. Not minified and with the names of functions and classes kept, so a stack trace can be read: each file says above a module's code where it is in the source. |
+| `server/` | The bundled code: `main.js`, an entry for each module a process or a thread runs, and what they share. Its lines and the names of functions and classes are kept, so a stack trace can be read: each file says above a module's code where it is in the source. |
 | `files/` | The files the code reads, each at its path in the repository: migrations, fonts, common passwords, the web app, a new embedded database. |
 | `node_modules/` | The packages that cannot be bundled, found by the native code or WebAssembly they hold, with what those need. |
 | `THIRD-PARTY-LICENSES.txt` | The licences and notices of what is bundled, the server's and the web app's, and of what the source took from others. |
@@ -9902,6 +9902,19 @@ proxy in front, new versions, backups, and AWS.
 | An API area | A server module: routes over services | The server's module list |
 | A tool for agents | A name, schemas, a scope, what its results hold, and a handler ([Adding a tool for agents](extending.md#adding-a-tool-for-agents)) | The tool registry: one entry in `builtinTools()` |
 | A model provider for the assistant (planned) | How it is connected and how its model is called | The model provider registry |
+
+**A part's package loads at its first use.** What a registry's member
+declares (its form, its capabilities, its rules) is there from the start; the
+package it works with (a database's client, a mail library, a sign-in
+protocol's, MCP's SDK, PGlite) is brought by an `import()` where a connection
+is opened, a message is sent, or a sign-in begins, and so is a module of
+Novi's that needs one throughout. Uses at the same time share one load. One
+that fails is an error of the server's, logged as itself: it is loaded outside
+what turns the library's errors into words about the service. Node remembers
+some of these failures, so an installation whose missing files were put back
+is started again. A server holds
+in memory only what it uses, and `apps/server/test/build-server.test.ts`
+names every package a start may load.
 
 Registries are objects passed to what needs them; built-in parts use the
 same calls. A build with engines, functions, visualizations, sign-in

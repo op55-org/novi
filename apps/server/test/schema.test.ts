@@ -12,14 +12,13 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   type Database,
   type DatabaseHandle,
-  embeddedDatabase,
   OLDER_SERVER_MESSAGE,
-  openEmbeddedDatabase,
   RELEASE,
   type Readiness,
   rowsOf,
   SchemaError,
 } from "../src/db/database.ts";
+import { embeddedDatabase, openEmbeddedDatabase } from "../src/db/embedded.ts";
 import { jobs } from "../src/db/schema.ts";
 import { createSchemaWatch } from "../src/db/schema-watch.ts";
 import { openDataDirectory } from "../src/platform/data-dir.ts";

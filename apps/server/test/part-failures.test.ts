@@ -145,6 +145,15 @@ describe("a channel that throws what it was given", () => {
     holdsNoKey([body, world.server.logs.lines]);
   });
 
+  it("logs Node's code for a package that cannot be loaded, and no code of another's", async () => {
+    for (const code of ["ERR_MODULE_NOT_FOUND", `refused ${KEY}`]) {
+      thrown = () => Object.assign(new RangeError("Cannot find it."), { code });
+      expect((await retest()).status).toBe(500);
+    }
+    const logged = world.server.logs.lines.filter(({ thrown: name }) => name === "RangeError");
+    expect(logged.map(({ code }) => code)).toEqual(["ERR_MODULE_NOT_FOUND", undefined]);
+  });
+
   it.each([
     ["a refusal of Novi's kind", quoting, false, "The gateway did not take [hidden] [hidden]"],
     ["one as it is closed", quoting, true, "The gateway did not take [hidden] [hidden]"],

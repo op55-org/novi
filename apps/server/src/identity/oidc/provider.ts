@@ -8,7 +8,7 @@ import {
   NoviError,
   type ProviderCheck,
 } from "@novi/core";
-import * as client from "openid-client";
+import type * as client from "openid-client";
 import type { Services } from "../../services.ts";
 import { mayReach, namesLoopback, type Outbound, outboundCause, outboundFor } from "../outbound.ts";
 import {
@@ -17,7 +17,6 @@ import {
   type RedirectProvider,
   SignInError,
 } from "../providers.ts";
-import { classifyCompletion } from "./classify.ts";
 import { exactJsonFrom, exactPayload } from "./exact.ts";
 import { libraryFetch } from "./fetch.ts";
 import { OIDC_PROBLEMS } from "./problems.ts";
@@ -152,16 +151,17 @@ function readSettings(services: Pick<Services, "config">, value: FormValue): Oid
 
 /** How the client proves itself at the token endpoint, as the provider says it accepts. */
 function clientAuthentication(
+  library: typeof client,
   metadata: client.ServerMetadata,
   secret: string | undefined,
 ): client.ClientAuth {
-  if (secret === undefined || secret === "") return client.None();
+  if (secret === undefined || secret === "") return library.None();
   const methods = metadata.token_endpoint_auth_methods_supported;
   // The specifications' default is client_secret_basic.
   if (methods === undefined || methods.includes("client_secret_basic")) {
-    return client.ClientSecretBasic(secret);
+    return library.ClientSecretBasic(secret);
   }
-  return client.ClientSecretPost(secret);
+  return library.ClientSecretPost(secret);
 }
 
 interface Discovered {
@@ -193,42 +193,44 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
 
   /** Discovery for one issuer and client, with the checks Novi always makes. */
   async function discover(
+    library: typeof client,
     services: Services,
     settings: OidcSettings,
     secret: string | undefined,
   ): Promise<client.Configuration> {
     const fetcher = outbound(services).fetch;
     const insecure = new URL(settings.issuer).protocol === "http:";
-    const execute = [client.enableNonRepudiationChecks];
+    const execute = [library.enableNonRepudiationChecks];
     // Reached at all only where the outbound fetch allowed http: a loopback address the operator allows.
-    if (insecure) execute.push(client.allowInsecureRequests);
+    if (insecure) execute.push(library.allowInsecureRequests);
     // Discovered without the client's authentication first, to choose it from what the issuer accepts.
-    const probe = await client.discovery(
+    const probe = await library.discovery(
       new URL(settings.issuer),
       settings.clientId,
       undefined,
       undefined,
       {
-        [client.customFetch]: libraryFetch(fetcher),
+        [library.customFetch]: libraryFetch(fetcher),
         timeout: Math.ceil(timeoutMs / 1000),
         execute,
       },
     );
     const metadata = probe.serverMetadata();
-    const config = new client.Configuration(
+    const config = new library.Configuration(
       metadata,
       settings.clientId,
       secret === undefined || secret === "" ? undefined : { client_secret: secret },
-      clientAuthentication(metadata, secret),
+      clientAuthentication(library, metadata, secret),
     );
     // User information's numbers kept as the provider wrote them, as the ID token's are.
-    config[client.customFetch] = libraryFetch(exactJsonFrom(metadata.userinfo_endpoint, fetcher));
+    config[library.customFetch] = libraryFetch(exactJsonFrom(metadata.userinfo_endpoint, fetcher));
     config.timeout = Math.ceil(timeoutMs / 1000);
     for (const extension of execute) extension(config);
     return config;
   }
 
   async function configurationOf(
+    library: typeof client,
     services: Services,
     provider: ProviderConfig,
   ): Promise<client.Configuration> {
@@ -245,7 +247,7 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
     ) {
       return cached.config;
     }
-    const config = await discover(services, settings, provider.secrets.clientSecret);
+    const config = await discover(library, services, settings, provider.secrets.clientSecret);
     known.set(provider.id, {
       revision: provider.revision,
       issuer: settings.issuer,
@@ -290,9 +292,10 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
         throw error;
       }
       const host = new URL(settings.issuer).host;
+      const library = await import("openid-client");
       let config: client.Configuration;
       try {
-        config = await discover(services, settings, undefined);
+        config = await discover(library, services, settings, undefined);
       } catch (error) {
         return { ok: false, problem: discoveryProblem(error, settings.issuer, host) };
       }
@@ -300,19 +303,20 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
     },
 
     async begin(services, provider, attempt) {
+      const library = await import("openid-client");
       let config: client.Configuration;
       try {
-        config = await configurationOf(services, provider);
+        config = await configurationOf(library, services, provider);
       } catch (error) {
         throw outboundCause(error)
           ? new SignInError("unreachable")
           : new SignInError("invalid-response", "malformed");
       }
       const settings = readSettings(services, provider.settings);
-      const url = client.buildAuthorizationUrl(config, {
+      const url = library.buildAuthorizationUrl(config, {
         redirect_uri: provider.addresses.callback,
         scope: settings.scopes,
-        code_challenge: await client.calculatePKCECodeChallenge(attempt.verifier),
+        code_challenge: await library.calculatePKCECodeChallenge(attempt.verifier),
         code_challenge_method: "S256",
         state: attempt.state,
         nonce: attempt.nonce,
@@ -323,9 +327,11 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
     async complete(services, provider, answer, attempt) {
       // Every answer here carries a code the provider gives for a request of Novi's.
       if (attempt === null) throw new SignInError("expired");
+      const library = await import("openid-client");
+      const { classifyCompletion } = await import("./classify.ts");
       try {
-        const config = await configurationOf(services, provider);
-        const tokens = await client.authorizationCodeGrant(config, answer.url, {
+        const config = await configurationOf(library, services, provider);
+        const tokens = await library.authorizationCodeGrant(config, answer.url, {
           pkceCodeVerifier: attempt.verifier,
           expectedState: attempt.state,
           expectedNonce: attempt.nonce,
@@ -341,7 +347,7 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
         };
         const metadata = config.serverMetadata();
         if (metadata.userinfo_endpoint && typeof tokens.access_token === "string") {
-          const info = await client.fetchUserInfo(config, tokens.access_token, idToken.sub);
+          const info = await library.fetchUserInfo(config, tokens.access_token, idToken.sub);
           for (const [name, value] of Object.entries(info)) {
             if (!(name in claims) && value !== undefined) claims[name] = value as Json;
           }

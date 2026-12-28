@@ -22,7 +22,8 @@ import {
 import { sql } from "drizzle-orm";
 import { expect } from "vitest";
 import type { NoviApp } from "../../src/app.ts";
-import { openEmbeddedDatabase, rowsOf } from "../../src/db/database.ts";
+import { rowsOf } from "../../src/db/database.ts";
+import { openEmbeddedDatabase } from "../../src/db/embedded.ts";
 import { POSTGRES_PROGRAMS } from "./cluster.ts";
 import { handedOn, serverVolume } from "./compose.ts";
 import { guideCommands } from "./guide.ts";

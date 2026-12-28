@@ -1133,6 +1133,11 @@ preamble, reset, types, errors, how it stops a statement, and how large a
 row can be) given to `WirePool`, plus its own catalog. A dialect shares
 pieces the same way (`dialects/common.ts`, `dialects/case.ts`).
 
+Import the engine's client in `connect`, not at the top of the module
+(`const { default: client } = await import("mysql2")`): every server
+registers every engine, and [loads a package at its first
+use](architecture.md#extension-points). Its types come from `import type`.
+
 What a driver is built from is exported from `@novi/connectors` and
 supported (`packages/connectors/src/driver-kit.ts`), so an engine written
 outside the repository needs no import by source path:
@@ -3009,6 +3014,11 @@ own folder names it. Read [Sign-in](architecture.md#sign-in) first.
 | `apps/server/test/<kind>-*.test.ts` | Its tests, against a provider of its own in `test/support/` (see [Tests](#tests-3)). |
 | `apps/server/src/identity/builtin.ts` | One entry in `builtinSignInProviders()`. |
 
+`provider.ts` imports what needs the protocol's package with `import()`,
+in the operation that uses it and outside what turns the library's errors into
+a `SignInError`: a server [loads a package at its first
+use](architecture.md#extension-points).
+
 Then `pnpm fixtures` writes its form into the web app's test fixture
 (`apps/web/test/admin/sign-in-kinds.json`), and the admin screens offer it.
 The sign-in page draws a redirect or a per-request kind as "Continue with",
@@ -3159,6 +3169,10 @@ Write a module under `apps/server/src/channels/` implementing `Channel`
 from `registry.ts`. Add one entry to `builtinChannels`. Use a stable id
 and a name people will recognize. Shared forms, settings, subscriptions
 and workers read the registry.
+
+Import what the channel sends with where it sends, not at the top of the
+module: a server [loads a package at its first
+use](architecture.md#extension-points).
 
 [A build of one's own](#a-build-of-ones-own) passes a channel written
 anywhere, made with the operator's rules for what channels may reach:

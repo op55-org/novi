@@ -1,19 +1,17 @@
 import { SignInError } from "../providers.ts";
 import type { Certificate } from "./certificates.ts";
 import type { XmlElement } from "./library.ts";
+import { DSIG, SAML, SAMLP } from "./names.ts";
 import { untrusted } from "./problems.ts";
 import { signaturesOf, type VerifiedText, verifiedText } from "./signature.ts";
 import {
   attributeOf,
   childrenOf,
-  DSIG,
   elementsIn,
   everyElement,
   isNamed,
   onlyChild,
   parseXml,
-  SAML,
-  SAMLP,
   textOf,
   XmlError,
 } from "./xml.ts";

@@ -1,12 +1,10 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
 import { NoviError } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { drizzle as drizzleNodePg } from "drizzle-orm/node-postgres";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
-import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
 import type { StopStep } from "../platform/stopping.ts";
@@ -20,7 +18,7 @@ import {
 import { DATABASE_LIMITS } from "./limits.ts";
 import { fillQuestionDepths, fillQuestionReads } from "./question-reads.ts";
 import * as schema from "./schema.ts";
-import { embeddedSignals, postgresSignals, type Signals } from "./signals.ts";
+import { postgresSignals, type Signals } from "./signals.ts";
 import { fillSortKeys } from "./sort-keys.ts";
 
 /**
@@ -228,7 +226,7 @@ function newerSchemaMessage(upgradedBy: { release: string; migration: string } |
 export const OLDER_SERVER_MESSAGE =
   "This Novi server is waiting to be replaced and serves nothing until then. Try again in a few minutes. If it still says this, tell whoever runs Novi: the server's log says what it needs.";
 
-async function schemaState(db: Database): Promise<Readiness> {
+export async function schemaState(db: Database): Promise<Readiness> {
   let found: SchemaState;
   try {
     found = await inspectSchema(db);
@@ -334,7 +332,7 @@ export function databaseFailure(error: unknown): string {
  * database as it was (`MigrationError` names it). `db` is where it runs:
  * the connection holding the migration lock, in PostgreSQL mode.
  */
-async function migrateChecked(db: Database): Promise<void> {
+export async function migrateChecked(db: Database): Promise<void> {
   const journal = JSON.parse(readFileSync(`${MIGRATIONS_FOLDER}/meta/_journal.json`, "utf8")) as {
     entries: { tag: string }[];
   };
@@ -440,53 +438,6 @@ function fenced(db: Database): Database {
     }
   };
   return Object.assign(db, { transaction });
-}
-
-/**
- * Opens PGlite: in `dataDir`, or in memory when it is null (tests). With
- * `held`, every statement and transaction waits for it first and fails
- * when it rejects: the data directory's lock (`DataDirectory.held`), so a
- * process that lost the directory writes nothing more to it.
- */
-export async function openEmbeddedDatabase(
-  dataDir: string | null,
-  options: { held?: () => Promise<void> } = {},
-): Promise<DatabaseHandle> {
-  const client = dataDir === null ? new PGlite() : new PGlite(dataDir);
-  await client.waitReady;
-  return embeddedDatabase(options.held ? guarded(client, options.held) : client);
-}
-
-/** `client`, whose statements and transactions each wait for `held` first. */
-function guarded(client: PGlite, held: () => Promise<void>): PGlite {
-  return new Proxy(client, {
-    get(target, property) {
-      const value = Reflect.get(target, property, target) as unknown;
-      if (typeof value !== "function") return value;
-      if (property === "query" || property === "exec" || property === "transaction") {
-        return async (...args: unknown[]) => {
-          await held();
-          return (value as (...a: unknown[]) => unknown).apply(target, args);
-        };
-      }
-      return value.bind(target);
-    },
-  });
-}
-
-/** The application database over a PGlite instance that is ready; closing the handle closes it. */
-export function embeddedDatabase(client: PGlite): DatabaseHandle {
-  const db = drizzlePglite({ client, schema }) as unknown as Database;
-  return {
-    db,
-    heartbeat: db,
-    mode: "embedded",
-    // PGlite serves one process, which holds the data directory's lock: no advisory lock needed.
-    migrate: () => migrateChecked(db),
-    ready: () => schemaState(db),
-    signals: (logger) => embeddedSignals(client, db, logger),
-    close: () => client.close(),
-  };
 }
 
 /** What opening a pool needs beyond its URL. */

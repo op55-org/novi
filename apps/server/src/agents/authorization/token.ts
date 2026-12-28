@@ -1,4 +1,3 @@
-import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import type { AgentSettings } from "@novi/core";
 import { transaction } from "../../db/transactions.ts";
 import {
@@ -20,6 +19,7 @@ import type { RequestInfo, Services } from "../../services.ts";
 import { takeRequest } from "../requests.ts";
 import type { KnownApp } from "./apps.ts";
 import { tradeCode } from "./codes.ts";
+import { OAuthRefusal } from "./refusal.ts";
 import { isThisEndpoint } from "./requests.ts";
 
 /**
@@ -33,7 +33,7 @@ export type Form = ReadonlyMap<string, string>;
 
 /** The one refusal of a code or a refresh token, whatever is wrong with it. */
 export const notValid = () =>
-  new OAuthError(OAuthErrorCode.InvalidGrant, "It is not valid: it may have run out or been used.");
+  new OAuthRefusal("invalid_grant", "It is not valid: it may have run out or been used.");
 
 /** A token as an app is sent it (OAuth 2.1, 3.2.3). */
 export type TokenAnswer = {
@@ -54,7 +54,7 @@ interface Wait {
 function needed(form: Form, name: string): string {
   const value = form.get(name);
   if (value === undefined) {
-    throw new OAuthError(OAuthErrorCode.InvalidRequest, `${name} is missing.`);
+    throw new OAuthRefusal("invalid_request", `${name} is missing.`);
   }
   return value;
 }
@@ -69,7 +69,7 @@ export async function trade(
   // One that names no resource means the one it was allowed: there is no other here.
   const resource = form.get("resource");
   if (resource !== undefined && !isThisEndpoint(resource, at.resource)) {
-    throw new OAuthError(OAuthErrorCode.InvalidTarget, `The one resource is ${at.resource}.`);
+    throw new OAuthRefusal("invalid_target", `The one resource is ${at.resource}.`);
   }
   switch (needed(form, "grant_type")) {
     case "authorization_code": {
@@ -90,8 +90,8 @@ export async function trade(
     case "refresh_token":
       return refresh(services, settings, app, form, at);
     default:
-      throw new OAuthError(
-        OAuthErrorCode.UnsupportedGrantType,
+      throw new OAuthRefusal(
+        "unsupported_grant_type",
         "The grants are authorization_code and refresh_token.",
       );
   }
@@ -129,7 +129,7 @@ async function refresh(
   const held = storedScopes(row);
   const asked = (form.get("scope") ?? "").split(" ").filter((scope) => scope !== "");
   if (asked.some((scope) => !held.some((each) => each === scope))) {
-    throw new OAuthError(OAuthErrorCode.InvalidScope, "The person did not allow that.");
+    throw new OAuthRefusal("invalid_scope", "The person did not allow that.");
   }
   const wait = await takeRequest(services, settings, { tokenId: row.id, userId: row.userId });
   if (wait) return { retryAfterSeconds: wait.retryAfterSeconds };

@@ -17,7 +17,8 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
-import { type DatabaseHandle, openEmbeddedDatabase } from "../src/db/database.ts";
+import type { DatabaseHandle } from "../src/db/database.ts";
+import { openEmbeddedDatabase } from "../src/db/embedded.ts";
 import { collections, dashboards, subscriptions } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { scopeFor } from "../src/pipeline/scope.ts";

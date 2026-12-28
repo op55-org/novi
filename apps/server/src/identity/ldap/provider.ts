@@ -1,26 +1,7 @@
 import type { HostLookup } from "@novi/connectors";
-import { emailSchema, type Json } from "@novi/core";
-import { type CredentialsProvider, type ExternalIdentity, SignInError } from "../providers.ts";
-import { type ConnectionLimits, withDirectory } from "./connection.ts";
-import {
-  accountOf,
-  asksForGroups,
-  authenticate,
-  bindAccount,
-  claimOf,
-  groupsOf,
-  type Person,
-  peopleProblem,
-  textsOf,
-} from "./directory.ts";
-import {
-  assertAccountPassword,
-  FORM,
-  isAttributeName,
-  type LdapSettings,
-  readSettings,
-  writeSettings,
-} from "./settings.ts";
+import { type CredentialsProvider, SignInError } from "../providers.ts";
+import type { ConnectionLimits } from "./connection.ts";
+import { assertAccountPassword, FORM, readSettings, writeSettings } from "./settings.ts";
 
 /**
  * A directory (LDAP), through `ldapts`: people sign in on Novi's own page
@@ -30,7 +11,9 @@ import {
  * and then binds as that entry with the password typed: the directory says
  * whether it is right, and Novi never reads or keeps one. Each sign-in is
  * one connection, closed when it ends (`connection.ts`); what is asked on
- * it is in `directory.ts`.
+ * it is in `directory.ts`, and an exchange whole in `exchange.ts`, which
+ * loads with the first one: a server without a directory never loads
+ * `ldapts`.
  *
  * What it tells the rules of who gets in: the entry's id as the subject;
  * its name and address; and as claims, `dn`, `groups` (each group's
@@ -52,62 +35,6 @@ export interface LdapOptions {
   refusalTakesMs?: number;
   /** Name resolution, for tests; the system's when absent. */
   lookup?: HostLookup;
-}
-
-/** Claims Novi makes itself, whatever attributes the directory has by those names. */
-const OWN_CLAIMS = ["dn", "groups"];
-
-/** The claims that are attributes: those that say who someone is, and those the rules name. */
-const claimed = (settings: LdapSettings, wanted: readonly string[]): string[] => [
-  ...settings.loginAttributes,
-  settings.nameAttribute,
-  settings.emailAttribute,
-  ...wanted.filter((name) => isAttributeName(name) && !OWN_CLAIMS.includes(name.toLowerCase())),
-];
-
-/** The attributes asked for of a person's entry, each once: a directory's names have no letter case. */
-function attributesOf(settings: LdapSettings, wanted: readonly string[]): string[] {
-  const { groups } = settings;
-  const names = new Map<string, string>();
-  for (const name of [
-    settings.idAttribute,
-    ...claimed(settings, wanted),
-    ...(groups.from === "attribute" ? [groups.attribute] : []),
-    // How groups of the older kind list their members.
-    ...(groups.from === "search" ? ["uid"] : []),
-  ]) {
-    if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
-  }
-  return [...names.values()];
-}
-
-/** What the directory said of a person, for the rules of who gets in. */
-function identityOf(
-  settings: LdapSettings,
-  person: Person,
-  groups: readonly string[] | null,
-  wanted: readonly string[],
-): ExternalIdentity {
-  const { entry, id, dn } = person;
-  const claims: Record<string, Json> = {};
-  // By the names the settings and the rules spell, whatever the directory's letter case.
-  for (const name of claimed(settings, wanted)) {
-    const value = claimOf(entry, name);
-    if (value !== undefined) claims[name] = value;
-  }
-  claims[settings.idAttribute] = id;
-  claims.dn = dn;
-  if (groups !== null) claims.groups = [...groups];
-  let email: string | null = null;
-  for (const address of textsOf(entry, settings.emailAttribute)) {
-    const parsed = emailSchema.safeParse(address);
-    if (parsed.success) {
-      email = parsed.data;
-      break;
-    }
-  }
-  const [name] = textsOf(entry, settings.nameAttribute);
-  return { subject: id, email, emailVerified: null, name: name ?? null, claims };
 }
 
 /** A directory, with its limits. */
@@ -134,7 +61,7 @@ export function createLdapProvider(options: LdapOptions = {}): CredentialsProvid
     verifiesAddresses: false,
 
     async normalize(_services, value, secrets) {
-      const settings = readSettings(value);
+      const settings = await readSettings(value);
       if (settings.bindDn === null) delete secrets.bindPassword;
       else assertAccountPassword(secrets.bindPassword);
       return { settings: writeSettings(settings) };
@@ -142,16 +69,13 @@ export function createLdapProvider(options: LdapOptions = {}): CredentialsProvid
 
     async check(services, value, secrets) {
       try {
-        const settings = readSettings(value);
-        const account = accountOf(settings, secrets.bindPassword);
-        const problem = await withDirectory(
+        const settings = await readSettings(value);
+        const { check } = await import("./exchange.ts");
+        const problem = await check(
           services.config.allowedHosts,
           settings,
+          secrets.bindPassword,
           limits,
-          async (client) => {
-            await bindAccount(client, account);
-            return peopleProblem(client, settings);
-          },
         );
         return problem === null ? { ok: true } : { ok: false, problem };
       } catch (error) {
@@ -164,22 +88,9 @@ export function createLdapProvider(options: LdapOptions = {}): CredentialsProvid
     },
 
     async authenticate(services, provider, typed, guess) {
-      const settings = readSettings(provider.settings);
-      const account = accountOf(settings, provider.secrets.bindPassword);
-      return withDirectory(services.config.allowedHosts, settings, limits, async (client) => {
-        await bindAccount(client, account);
-        const person = await authenticate(
-          client,
-          settings,
-          typed,
-          attributesOf(settings, provider.claims),
-          (id) => guess.at(id, settings.wrongPasswords),
-        );
-        // The connection is the person's now; what is read of the groups is read as Novi's account.
-        if (asksForGroups(settings)) await bindAccount(client, account);
-        const groups = await groupsOf(client, settings, person);
-        return identityOf(settings, person, groups, provider.claims);
-      });
+      const settings = await readSettings(provider.settings);
+      const { signIn } = await import("./exchange.ts");
+      return signIn(services.config.allowedHosts, settings, provider, limits, typed, guess);
     },
   };
 }

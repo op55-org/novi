@@ -1,15 +1,13 @@
 import { type Certificate, CertificateError, certificatesOf } from "./certificates.ts";
 import type { XmlElement } from "./library.ts";
+import { DSIG, SAML_METADATA, SAMLP } from "./names.ts";
 import { HTTP_REDIRECT } from "./request.ts";
 import {
   attributeOf,
   childrenOf,
-  DSIG,
   everyElement,
   isNamed,
   parseXml,
-  SAML_METADATA,
-  SAMLP,
   textOf,
   XmlError,
 } from "./xml.ts";
@@ -38,14 +36,11 @@ export interface Metadata extends Published {
 /** Why a document is not metadata Novi can use, in words for an administrator. */
 export class MetadataError extends Error {}
 
-/** The most characters of metadata read. A tenant's own is a tenth of it; a federation's list is far over. */
-export const MAX_METADATA = 1024 * 1024;
-
-/** Reads what `text` says of the one provider in it. Throws a `MetadataError`. */
-export function readMetadata(text: string): Metadata {
+/** Reads what `text`, of `maxLength` characters at most, says of the one provider in it. Throws a `MetadataError`. */
+export function readMetadata(text: string, maxLength: number): Metadata {
   let root: XmlElement;
   try {
-    root = parseXml(text.trim(), MAX_METADATA);
+    root = parseXml(text.trim(), maxLength);
   } catch (error) {
     if (!(error instanceof XmlError)) throw error;
     throw new MetadataError(

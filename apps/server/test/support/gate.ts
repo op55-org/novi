@@ -1,4 +1,5 @@
-import { type DatabaseHandle, embeddedDatabase } from "../../src/db/database.ts";
+import type { DatabaseHandle } from "../../src/db/database.ts";
+import { embeddedDatabase } from "../../src/db/embedded.ts";
 import { migratedPglite } from "./embedded.ts";
 
 /**

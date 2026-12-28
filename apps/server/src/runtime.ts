@@ -1,7 +1,6 @@
 import { memoryLimit } from "@novi/connectors";
 import { type Config, mayHoldSecret } from "./config.ts";
-import { type DatabaseHandle, openEmbeddedDatabase, openPostgresDatabase } from "./db/database.ts";
-import { ensureDatabase } from "./db/new-database.ts";
+import { type DatabaseHandle, openPostgresDatabase } from "./db/database.ts";
 import { openDataDirectory } from "./platform/data-dir.ts";
 import type { Logger } from "./platform/logger.ts";
 import type { StopStep } from "./platform/stopping.ts";
@@ -84,6 +83,8 @@ export async function openRuntime(config: Config, logger: Logger): Promise<Runti
       },
       async () => {
         const { databasePath, held } = directory;
+        const { ensureDatabase } = await import("./db/new-database.ts");
+        const { openEmbeddedDatabase } = await import("./db/embedded.ts");
         await ensureDatabase(databasePath, held);
         return openEmbeddedDatabase(databasePath, { held });
       },
