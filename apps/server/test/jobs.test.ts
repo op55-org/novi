@@ -292,6 +292,54 @@ describe("job leases", () => {
     expect(later?.lease?.getTime()).toBe(after?.lease?.getTime());
   });
 
+  it("stops it though the database gave no answer since, and an older one says all is well", async () => {
+    const name = kind();
+    const [asking, answer, stopped] = [opening(), opening(), opening()];
+    const upgraded: Readiness = { ok: false, reason: "Upgraded.", needs: { release: "9.9.9" } };
+    /** What is answered in turn: as it looks, at the renewal, at two more looks, and from then on. */
+    const answered: (() => Promise<Readiness>)[] = [
+      async () => ({ ok: true }),
+      async () => {
+        asking.open();
+        await answer.promise;
+        return { ok: true };
+      },
+      async () => upgraded,
+      async () => ({ ok: false, reason: "No answer.", unreachable: true }),
+    ];
+    let renewedAgain = false;
+    const runner = queue({
+      renewMs: 20,
+      ready: async () => {
+        const next = answered.shift();
+        if (next) return next();
+        renewedAgain = true;
+        stopped.open();
+        return upgraded;
+      },
+    });
+    runner.register(name, async (_payload, run) => {
+      run.signal.addEventListener("abort", stopped.open);
+      await stopped.promise;
+    });
+    await runner.enqueue(server.services.db, { kind: name });
+    const working = runner.runDue();
+    try {
+      await asking.promise;
+      await runner.runDue();
+      await runner.runDue();
+      answer.open();
+      await working;
+      // At that renewal, not one that asked again.
+      expect(renewedAgain).toBe(false);
+    } finally {
+      answer.open();
+      stopped.open();
+      await working;
+      await runner.stop();
+    }
+  });
+
   it("counts an attempt at each claim, so a job whose server died runs out of them", async () => {
     const name = kind();
     const dying = queue({ leaseMs: SHORT_LEASE_MS });

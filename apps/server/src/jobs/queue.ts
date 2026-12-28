@@ -629,8 +629,10 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
    * Whether the database answers with this release's schema: while it does
    * not, no work begins (`paused`). Says when that changes. Several may ask
    * at once and be answered in any order: a refusal always stands, and only
-   * the answer to the last question asked ends it. An older one that comes
-   * late says what stands now.
+   * a yes to the last question asked ends it. An older one that comes late
+   * says what stands now, and so does a refusal that names no newer release
+   * (the database gave no answer) after one that did: it says nothing of
+   * the schema.
    */
   async function readiness(): Promise<Readiness> {
     const question = ++asked;
@@ -642,6 +644,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       paused = null;
       return schema;
     }
+    if (paused?.needs !== undefined && schema.needs === undefined) return paused;
     if (paused === null || paused.unreachable !== schema.unreachable) {
       const { reason } = schema;
       if (schema.unreachable) logger.warn("Background work is paused.", { reason });
