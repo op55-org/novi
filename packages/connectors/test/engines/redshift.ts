@@ -2,7 +2,6 @@ import pg from "pg";
 import { redshiftDriver } from "../../src/index.ts";
 import type { ConformanceDescriptor, Engine } from "../support/conformance.ts";
 import { contextFor } from "../support/languages.ts";
-import { closedPort } from "../support/loopback.ts";
 
 /**
  * Redshift's part in the drivers' tests: the conformance suite on a cluster
@@ -93,7 +92,6 @@ INSERT INTO types_demo VALUES
   (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 `;
   await admin.query(fixture);
-  const unused = await closedPort();
   const config = {
     host: target.hostname,
     port: Number(target.port || 5439),
@@ -153,10 +151,10 @@ INSERT INTO types_demo VALUES
     failures: [
       {
         name: "a port nothing listens on",
-        config: { ...config, host: "127.0.0.1", port: unused, tls: "disable" },
+        config: { ...config, host: "127.0.0.1", port: 1, tls: "disable" },
         context: contextFor("redshift", { session: { settings: DIALECT_SETTINGS } }),
         code: "datasource-unavailable",
-        message: new RegExp(`127.0.0.1:${unused}`),
+        message: /127\.0\.0\.1:1\b/,
       },
       {
         name: "a cloud metadata address",

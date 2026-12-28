@@ -25,7 +25,6 @@ import { type DriverValue, mariadbDriver, mysqlDriver, type StopOutcome } from "
 import { type RunRoom, unboundedRoom } from "../src/room.ts";
 import { RunControl } from "../src/run-control.ts";
 import { contextFor } from "./support/languages.ts";
-import { closedPort } from "./support/loopback.ts";
 import { splits } from "./support/random.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
@@ -104,7 +103,7 @@ describe.each([
   });
 
   it("refuses statements that do not only read, before connecting", async () => {
-    const source = await makeDriver().connect(config(await closedPort()), contextFor(id));
+    const source = await makeDriver().connect(config(1), contextFor(id));
     try {
       for (const text of [
         "SELECT 1; SELECT 2",
@@ -128,14 +127,13 @@ describe.each([
   });
 
   it("explains a port nothing listens on", async () => {
-    const port = await closedPort();
-    const source = await makeDriver().connect(config(port), contextFor(id));
+    const source = await makeDriver().connect(config(1), contextFor(id));
     try {
       const error = await source
         .test()
         .catch((caught: unknown) => caught as { code: string; message: string });
       expect(error).toMatchObject({ code: "datasource-unavailable" });
-      expect((error as { message: string }).message).toContain(`127.0.0.1:${port}`);
+      expect((error as { message: string }).message).toMatch(/127\.0\.0\.1:1\b/);
       expect((error as { message: string }).message).not.toContain("secret-password");
     } finally {
       await source.close();

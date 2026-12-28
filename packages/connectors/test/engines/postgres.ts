@@ -5,7 +5,7 @@ import { inject } from "vitest";
 import { postgresDriver, runLabel } from "../../src/index.ts";
 import type { ConformanceDescriptor, Engine, Lacking } from "../support/conformance.ts";
 import { contextFor } from "../support/languages.ts";
-import { closedPort, localhostLookup } from "../support/loopback.ts";
+import { localhostLookup } from "../support/loopback.ts";
 import { startPglite } from "../support/pglite.ts";
 
 /**
@@ -174,7 +174,6 @@ export async function conformanceOn(
   server: boolean,
   ca: string | null = null,
 ): Promise<Engine> {
-  const unused = await closedPort();
   return {
     driver: postgresDriver(),
     // The certificate names the server localhost.
@@ -236,9 +235,9 @@ export async function conformanceOn(
     failures: [
       {
         name: "a port nothing listens on",
-        config: fixture.settings({ host: "127.0.0.1", port: unused }),
+        config: fixture.settings({ host: "127.0.0.1", port: 1 }),
         code: "datasource-unavailable",
-        message: new RegExp(`127.0.0.1:${unused}`),
+        message: /127\.0\.0\.1:1\b/,
       },
       {
         name: "a cloud metadata address",
