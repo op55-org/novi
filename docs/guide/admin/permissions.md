@@ -115,6 +115,11 @@ the trash. A collection follows the one it is in until it is given access
 of its own. **My items** takes no access: each person's is open to them and
 to administrators.
 
+A group with access of its own to more than 50 collections shows the first
+50, then **Show more**, with a search as under [Data](#data). It looks through
+all of them: by name, by the collections one is in, and by the rest of what a
+line says, such as "cannot see".
+
 ## How it adds up
 
 - **The most permissive wins.** A person in two groups has what either

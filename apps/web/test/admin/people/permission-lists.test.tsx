@@ -1,22 +1,27 @@
 import {
   attr,
+  type ContentGrant,
+  type ContentLevel,
   call,
   col,
   type DataGrant,
   EVERYONE_GROUP_ID,
   lit,
   permissionRoutes,
+  ROOT_COLLECTION_ID,
 } from "@novi/core";
+import type { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { apiKey } from "../../../src/api/index.ts";
+import { pickCollection } from "../../pick.ts";
 import { openApp } from "../harness.tsx";
-import { FakePeopleNovi } from "./fake.ts";
+import { collection, FakePeopleNovi } from "./fake.ts";
 import { choose, grantsSent } from "./helpers.ts";
 
 /**
- * A group with different access to more tables than are drawn at once: its
+ * A group with different access to more places than are drawn at once: its
  * list is drawn a part at a time, every row of it is reached by a search,
  * and what is not drawn is kept and saved as what is.
  */
@@ -364,5 +369,142 @@ describe("a group with different access to many tables", () => {
     await user.click(await screen.findByRole("option", { name: "T119" }));
     await user.click(within(panel).getByRole("button", { name: "Add" }));
     expect(rows(await listOf("Everyone"))).toEqual(["T119"]);
+  });
+});
+
+/** Collections c000 on, and Zagreb after them by name; Everyone sees all, and edits each by a grant of its own. */
+function longCollections(count: number) {
+  const api = new FakePeopleNovi();
+  const names = [
+    "Zagreb",
+    ...Array.from({ length: count - 1 }, (_, at) => `c${String(at).padStart(3, "0")}`),
+  ];
+  const id = (name: string) =>
+    `01a24000-0000-7000-8000-${String(names.indexOf(name)).padStart(12, "0")}`;
+  api.collections.push(...names.map((name) => collection(id(name), name)));
+  const grant = (name: string, level: ContentLevel): ContentGrant => ({
+    groupId: EVERYONE_GROUP_ID,
+    collectionId: id(name),
+    level,
+  });
+  api.content.grants = [
+    { groupId: EVERYONE_GROUP_ID, collectionId: ROOT_COLLECTION_ID, level: "view" },
+    ...names.map((name) => grant(name, "edit")),
+  ];
+  /** Another administrator saves these grants in place of the ones held, and the page reads that. */
+  const theirs = async (queryClient: QueryClient, grants: ContentGrant[]) => {
+    api.content = { revision: api.content.revision + 1, grants };
+    await act(() => queryClient.invalidateQueries({ queryKey: apiKey(permissionRoutes.content) }));
+  };
+  return { api, id, grant, theirs };
+}
+
+const collectionLevel = (name: string) => `What Everyone may do in ${name}`;
+
+describe("a group with different access to many collections", () => {
+  /** Opens the panel that gives Everyone different access, with Zagreb chosen. */
+  async function choosesZagreb(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(
+      screen.getByRole("button", { name: "Different access to a collection for Everyone" }),
+    );
+    const panel = await screen.findByRole("dialog", { name: "Different access for Everyone" });
+    await user.click(within(panel).getByRole("button", { name: "Collection" }));
+    await pickCollection(user, ["Our analytics", "Zagreb"]);
+    return within(panel).getByRole("button", { name: "Add" });
+  }
+
+  it("shows the access someone else has just given a collection instead of replacing it", async () => {
+    const user = userEvent.setup();
+    const { api, id, grant, theirs } = longCollections(120);
+    const all = api.content.grants;
+    api.content.grants = all.filter((each) => each.collectionId !== id("Zagreb"));
+    const { queryClient } = openApp("/admin/permissions/collections", api);
+    await listOf("Everyone");
+    const add = await choosesZagreb(user);
+    await theirs(queryClient, [...api.content.grants, grant("Zagreb", "none")]);
+    await user.click(add);
+    const level = await screen.findByRole("combobox", { name: collectionLevel("Zagreb") });
+    expect(level.textContent).toBe("cannot see");
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(level));
+  });
+
+  it("draws a part at a time, and starts no list again for a change or a removal", async () => {
+    const user = userEvent.setup();
+    const { api, id, grant } = longCollections(120);
+    openApp("/admin/permissions/collections", api);
+    const list = await listOf("Everyone");
+    expect(rows(list)).toHaveLength(50);
+    expect(screen.getByText("120 collections")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    expect(rows(list)).toHaveLength(100);
+
+    await choose(user, collectionLevel("c080"), "cannot see");
+    await user.click(
+      screen.getByRole("button", { name: "Remove Everyone's different access to c081" }),
+    );
+    expect(rows(list)).toHaveLength(100);
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Remove Everyone's different access to c082" }),
+    );
+    expect(await save(user, api)).toEqual([
+      "Everyone cannot see c080.",
+      "Everyone follows the wider grant on c081.",
+    ]);
+    // What was not drawn is saved as it was.
+    expect(api.content.grants).toHaveLength(120);
+    expect(api.content.grants).toContainEqual(grant("c080", "none"));
+    expect(api.content.grants).toContainEqual(grant("Zagreb", "edit"));
+    expect(api.content.grants.some((each) => each.collectionId === id("c081"))).toBe(false);
+  });
+
+  it("finds a collection by its path and by what its row says, and keeps the one in use", async () => {
+    const user = userEvent.setup();
+    const { api, id, grant, theirs } = longCollections(120);
+    const inside = api.collections.find((each) => each.id === id("c110"));
+    if (!inside) throw new Error("No collection");
+    inside.parentId = id("Zagreb");
+    const all = api.content.grants;
+    const closed = [grant("c115", "none"), grant("c116", "none"), grant("c117", "view")];
+    const others = all.filter(
+      (each) => !closed.some((one) => one.collectionId === each.collectionId),
+    );
+    api.content.grants = [...others, ...closed];
+    const { queryClient } = openApp("/admin/permissions/collections", api);
+    await listOf("Everyone");
+    const found = async (words: string) => {
+      await user.clear(search());
+      await user.type(search(), words);
+      return rows(await listOf("Everyone"));
+    };
+    expect(await found("zagreb")).toEqual(["Zagreb", "Zagreb / c110"]);
+    expect(screen.getByText("2 of 120 collections")).toBeTruthy();
+    // As the top collection gives it, and as the one it is in does.
+    expect(await found("changes nothing")).toEqual(["c117", "Zagreb / c110"]);
+    expect(await found("cannot see")).toEqual(["c115", "c116"]);
+
+    // Someone else opens both: the one the keyboard is in stays until it leaves.
+    act(() => screen.getByRole("combobox", { name: collectionLevel("c116") }).focus());
+    await theirs(queryClient, all);
+    await waitFor(async () => expect(rows(await listOf("Everyone"))).toEqual(["c116"]));
+    await user.click(search());
+    expect(screen.getByText("No collection matches “cannot see”")).toBeTruthy();
+
+    // One changed here stays after the keyboard has left it, until it is saved.
+    await user.clear(search());
+    await user.type(search(), "changes nothing");
+    await choose(user, collectionLevel("Zagreb / c110"), "cannot see");
+    await user.click(search());
+    expect(rows(await listOf("Everyone"))).toEqual(["Zagreb / c110"]);
+  });
+
+  it("shows an exception just added where the list would not draw it", async () => {
+    const user = userEvent.setup();
+    const { api, id } = longCollections(120);
+    api.content.grants = api.content.grants.filter((each) => each.collectionId !== id("Zagreb"));
+    openApp("/admin/permissions/collections", api);
+    await listOf("Everyone");
+    await user.click(await choosesZagreb(user));
+    expect(rows(await listOf("Everyone"))).toEqual(["Zagreb"]);
   });
 });

@@ -8106,8 +8106,9 @@ and by the admin screens to explain):
   source holds in how many schemas, never every table; the schemas and
   tables to add an exception on are listed a part at a time with a search
   (`GET /api/v1/permissions/data/:id/schemas` and `table-list`). A group's
-  exceptions are drawn 50 at a time, only by pressing **Show more**, so the
-  next group stays within reach; the fields are read of the tables drawn.
+  exceptions, on collections as on data, are drawn 50 at a time, only by
+  pressing **Show more**, so the next group stays within reach; fields are
+  read of the tables drawn alone.
   A list longer than that has a search over every exception by what its
   row says now, worded by what writes the row (`policyWords` for a
   policy: where its table's fields are not held, its columns are said by

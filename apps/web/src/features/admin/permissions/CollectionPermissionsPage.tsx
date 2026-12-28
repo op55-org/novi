@@ -10,7 +10,7 @@ import {
 } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useContext, useMemo, useState } from "react";
 import { apiQuery, call, isForbidden, keptRead, useMe } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
@@ -27,6 +27,8 @@ import {
 import { CollectionPicker } from "../../collections/CollectionPicker.tsx";
 import { ListSkeleton } from "../people/PeoplePage.tsx";
 import { contentKey, type GrantChange, type GrantMap, withContentLevel } from "./draft.ts";
+import { ExceptionList, useAfterRemoval } from "./ExceptionList.tsx";
+import { GoToContext, type WantedGrant } from "./effects.tsx";
 import { GrantsEditor, groupNames } from "./GrantsEditor.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { useGrantDraft } from "./useGrantDraft.ts";
@@ -101,10 +103,18 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
   const root = placeById.get(ROOT_COLLECTION_ID);
   const rootName = root?.name ?? t("The top collection");
   const groupName = groupNames(initial.groups);
-  const placeName = (id: string) =>
-    id === ROOT_COLLECTION_ID ? rootName : (placeById.get(id)?.label ?? t("a removed collection"));
+  // The same until what names the collections changes: each group's list is kept with it.
+  const placeName = useCallback(
+    (id: string) =>
+      id === ROOT_COLLECTION_ID
+        ? rootName
+        : (placeById.get(id)?.label ?? t("a removed collection")),
+    [placeById, rootName],
+  );
 
-  const changeWords = draft.changes.map((change) => describeChange(change, groupName, placeName));
+  const changes = draft.changes;
+  const changed = useMemo(() => new Set(changes.map((change) => change.key)), [changes]);
+  const changeWords = changes.map((change) => describeChange(change, groupName, placeName));
   const update = (next: Map<string, ContentGrant>, said: string) => {
     draft.change(next);
     setAnnouncement(said);
@@ -119,11 +129,13 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
       changes={changeWords}
       said={announcement}
     >
-      {(group) => (
+      {(group, wanted) => (
         <GroupContent
           key={group.id}
+          wanted={wanted}
           group={group}
           grants={draft.held}
+          changed={changed}
           placeById={placeById}
           rootName={rootName}
           placeName={placeName}
@@ -163,16 +175,22 @@ function describeChange(
  * administrator's to remove.
  */
 function GroupContent({
+  wanted,
   group,
   grants,
+  changed,
   placeById,
   rootName,
   placeName,
   onChange,
   onPicked,
 }: {
+  /** A grant of the group's to draw, wherever it is in its list. */
+  wanted: WantedGrant | null;
   group: GroupSummary;
   grants: GrantMap<ContentGrant>;
+  /** The keys of the grants with a change not saved yet. */
+  changed: ReadonlySet<string>;
   placeById: ReadonlyMap<string, Place>;
   rootName: string;
   placeName: (id: string) => string;
@@ -183,18 +201,31 @@ function GroupContent({
   const level =
     grants.get(contentKey({ groupId: group.id, collectionId: ROOT_COLLECTION_ID }))?.level ??
     "none";
-  const own = [...grants.values()].filter((grant) => grant.groupId === group.id);
-  const index = new ContentGrantIndex(own);
+  const own = useMemo(
+    () => new ContentGrantIndex([...grants.values()].filter((grant) => grant.groupId === group.id)),
+    [grants, group.id],
+  );
   // What the group has from the collections above, as the server resolves it.
   const inherited = (id: string) =>
     resolveContentLevel(
-      index,
+      own,
       new Set([group.id]),
       placeById.get(id)?.ancestors ?? [ROOT_COLLECTION_ID],
     );
-  const exceptions = own
-    .filter((grant) => grant.collectionId !== ROOT_COLLECTION_ID)
-    .sort((a, b) => placeName(a.collectionId).localeCompare(placeName(b.collectionId)));
+  const changesNothing = (grant: ContentGrant) => grant.level === inherited(grant.collectionId);
+  const exceptions = useMemo(
+    () =>
+      own.grants
+        .filter((grant) => grant.collectionId !== ROOT_COLLECTION_ID)
+        .sort((a, b) => placeName(a.collectionId).localeCompare(placeName(b.collectionId))),
+    [own, placeName],
+  );
+  const goTo = useContext(GoToContext);
+  const target = (collectionId: string): WantedGrant => ({
+    groupId: group.id,
+    target: contentKey({ groupId: group.id, collectionId }),
+  });
+  const { item, removed } = useAfterRemoval(exceptions);
   const said = (next: ContentLevel, place: string) =>
     t("{group} {level} {place}. Not saved yet.", {
       group: group.name,
@@ -202,7 +233,7 @@ function GroupContent({
       place,
     });
   return (
-    <li className="perm-group">
+    <li className="perm-group" ref={item}>
       <div className="perm-group__head">
         <p className="perm-sentence">
           {tRich("{group} {level} {place}", {
@@ -243,20 +274,46 @@ function GroupContent({
                 withContentLevel(grants, group.id, collectionId, next),
                 said(next, placeName(collectionId)),
               );
+              // Shown where the list would not draw it; the keyboard stays with the picker's button.
+              goTo(target(collectionId), { focus: false });
             }}
+            onHeld={(collectionId) => goTo(target(collectionId))}
           />
         </span>
       </div>
       {exceptions.length > 0 ? (
-        <ul
-          className="perm-exceptions"
-          aria-label={t("Where {group}'s access differs", { group: group.name })}
+        <ExceptionList
+          group={group}
+          exceptions={exceptions}
+          keyOf={contentKey}
+          wordsOf={(grant) => {
+            const place = placeName(grant.collectionId);
+            const level = contentLevelWords(grant.level);
+            const said = t("{level} {place}", { level, place });
+            return {
+              place,
+              all: changesNothing(grant) ? `${said} ${t("Changes nothing")}` : said,
+            };
+          }}
+          counted={(total, found) =>
+            found === undefined
+              ? t("{count} collections", { count: total })
+              : t("{count} of {total} collections", { count: found, total })
+          }
+          unmatched={(search) => t("No collection matches “{search}”", { search })}
+          changed={changed}
+          wanted={wanted}
         >
-          {exceptions.map((grant) => {
+          {(grant, index, onVisit) => {
             const place = placeName(grant.collectionId);
             return (
-              <li key={contentKey(grant)} className="perm-exception">
-                <div className="perm-exception__head">
+              <li
+                key={contentKey(grant)}
+                className="perm-exception"
+                onFocus={onVisit}
+                onPointerDown={onVisit}
+              >
+                <div className="perm-exception__head" data-grant={contentKey(grant)}>
                   <p className="perm-sentence">
                     {tRich("{level} {place}", {
                       level: (
@@ -284,7 +341,7 @@ function GroupContent({
                       ),
                       place: <span className="perm-place">{place}</span>,
                     })}
-                    {grant.level === inherited(grant.collectionId) ? (
+                    {changesNothing(grant) ? (
                       <span className="perm-exception__same">{t("Changes nothing")}</span>
                     ) : null}
                   </p>
@@ -295,21 +352,22 @@ function GroupContent({
                       place,
                     })}
                     icon={<X />}
-                    onClick={() =>
+                    onClick={() => {
+                      removed(index);
                       onChange(
                         withContentLevel(grants, group.id, grant.collectionId, null),
                         t("{group} follows the wider grant on {place}. Not saved yet.", {
                           group: group.name,
                           place,
                         }),
-                      )
-                    }
+                      );
+                    }}
                   />
                 </div>
               </li>
             );
-          })}
-        </ul>
+          }}
+        </ExceptionList>
       ) : null}
     </li>
   );
@@ -320,16 +378,21 @@ function AddCollectionException({
   grants,
   onPicked,
   onAdd,
+  onHeld,
 }: {
   group: GroupSummary;
   grants: GrantMap<ContentGrant>;
   onPicked: (place: Place) => void;
   onAdd: (collectionId: string, level: ContentLevel) => void;
+  /** The collection chosen has a grant of the group's by now, someone else's: it is not replaced. */
+  onHeld: (collectionId: string) => void;
 }) {
   const me = useMe();
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<string | null>(null);
   const [level, setLevel] = useState<ContentLevel>("view");
+  const taken = (collectionId: string) =>
+    grants.has(contentKey({ groupId: group.id, collectionId }));
   // Personal collections take no grants: they are not offered, nor opened.
   const personal = useMemo(() => new Set([me.user.personalCollectionId]), [me]);
   return (
@@ -356,7 +419,8 @@ function AddCollectionException({
           onSubmit={(event) => {
             event.preventDefault();
             if (place === null) return;
-            onAdd(place, level);
+            if (taken(place)) onHeld(place);
+            else onAdd(place, level);
             setOpen(false);
             setPlace(null);
           }}
@@ -366,9 +430,7 @@ function AddCollectionException({
             value={place}
             exclude={personal}
             choosable={(node) =>
-              node.id !== ROOT_COLLECTION_ID &&
-              node.personalOwnerId === null &&
-              !grants.has(contentKey({ groupId: group.id, collectionId: node.id }))
+              node.id !== ROOT_COLLECTION_ID && node.personalOwnerId === null && !taken(node.id)
             }
             onValueChange={(id, picked) => {
               const chosen = placeOf(picked);
