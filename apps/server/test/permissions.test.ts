@@ -110,3 +110,20 @@ describe("reading grants", () => {
     expect(read.grants).toEqual(moment.grants);
   });
 });
+
+describe("replacing grants", () => {
+  it("saves as many data grants as a request may hold, more than one statement takes", async () => {
+    const { revision } = await admin.ok(permissionRoutes.data, { params: { id: sourceId } });
+    const grants = Array.from({ length: 10_000 }, (_, n) => ({
+      groupId: EVERYONE_GROUP_ID,
+      datasourceId: sourceId,
+      scope: { kind: "schema" as const, schema: `s${n}` },
+      level: "view" as const,
+    }));
+    const saved = await admin.ok(permissionRoutes.replaceData, {
+      params: { id: sourceId },
+      body: { revision, grants },
+    });
+    expect(saved.grants).toHaveLength(grants.length);
+  });
+});

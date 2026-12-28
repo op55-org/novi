@@ -402,6 +402,9 @@ async function groupOverlaps(executor: Executor): Promise<DataPermissions["overl
   }));
 }
 
+/** Data grants written by one statement, which takes at most 65,535 parameters: nine a grant. */
+const GRANT_BATCH = 1000;
+
 /**
  * Replaces the data grants on one data source. Each grant names the source,
  * an existing group (not Administrators), and for a table grant one of the
@@ -470,9 +473,9 @@ export async function replaceDataGrants(
             .select({ tableId: fields.tableId, name: fields.name })
             .from(fields)
             .where(and(inIds(fields.tableId, policyTables), eq(fields.active, true)));
-    checkGrantTables(datasourceId, input.grants, tableById, (id) =>
-      columnRows.filter((row) => row.tableId === id).map((row) => row.name),
-    );
+    const columns = new Map<string, string[]>(policyTables.map((id) => [id, []]));
+    for (const row of columnRows) columns.get(row.tableId)?.push(row.name);
+    checkGrantTables(datasourceId, input.grants, tableById, (id) => columns.get(id) ?? []);
     // Applied, a policy the engine cannot compute would refuse every run of the people it limits.
     const relations = await loadRelations(tx, datasourceId, policyTables);
     const options = policyOptions(services, source.engine);
@@ -500,9 +503,9 @@ export async function replaceDataGrants(
       );
     }
     await tx.delete(dataGrants).where(eq(dataGrants.datasourceId, datasourceId));
-    if (input.grants.length > 0) {
+    for (let from = 0; from < input.grants.length; from += GRANT_BATCH) {
       await tx.insert(dataGrants).values(
-        input.grants.map((grant) => ({
+        input.grants.slice(from, from + GRANT_BATCH).map((grant) => ({
           id: newId(services.clock.now().getTime()),
           groupId: grant.groupId,
           datasourceId,
