@@ -108,30 +108,86 @@ describe("a column with a name every object answers to", () => {
   }
 });
 
-describe("a column with the name of one a drawing adds to its table", () => {
-  for (const definition of registry.list()) {
-    it(`${definition.id} is drawn as it is under any other name`, async () => {
-      const implementation = await registry.load(definition.id);
+/** The columns of every table a drawing hands Herceg, a network's of its things among them. */
+const columnsHanded = (drawing: ChartDrawing) =>
+  drawing.options.marks.flatMap((mark) => {
+    const own = handed(mark);
+    const nodes = own?.spec.nodes as { fields?: () => readonly string[] } | undefined;
+    return [...(own?.table.fields() ?? []), ...(nodes?.fields?.() ?? [])];
+  });
+
+/** What a chart is tried on to have it add columns: its own example, and these for what no example needs. */
+const ADDING = [
+  ...(await Promise.all(
+    registry.list().map(async (definition) => {
       const example = await definition.example?.();
-      if (example === undefined) throw new Error("It brings no example.");
-      const drawnAs = (index: number, name: string) => {
-        const { result, settings } = withColumn(example, index, name);
-        return drawWith(implementation, definition.id, result, settings, staticContext());
-      };
-      for (const index of example.result.columns.keys()) {
-        const plain = drawnAs(index, "plain");
-        if (plain.drawing.kind !== "chart") return;
-        const { result } = withColumn(example, index, "plain");
-        const held = new Set(result.columns.map((column) => column.name));
-        const added = plain.drawing.options.marks
-          .flatMap((mark) => handed(mark)?.table.fields() ?? [])
-          .filter((name) => !held.has(name));
-        const wanted = shown(render(plain.drawing, result));
-        for (const name of new Set(added)) {
-          const { drawing } = drawnAs(index, name);
-          const got = shown(render(drawing, withColumn(example, index, name).result));
-          expect(got, `${JSON.stringify(name)} for column ${index + 1}`).toBe(wanted);
-        }
+      if (example === undefined) throw new Error(`${definition.id} brings no example.`);
+      return { id: definition.id, of: "its example", ...example };
+    }),
+  )),
+  {
+    id: "network",
+    of: "links with no amount",
+    result: fixtures.makeResult(
+      [
+        { name: "from", baseType: "string", kind: "breakout" },
+        { name: "to", baseType: "string", kind: "breakout" },
+      ],
+      [
+        ["North", "South"],
+        ["South", "West"],
+      ],
+    ),
+  },
+  {
+    id: "pie",
+    of: "amounts no double holds",
+    result: fixtures.makeResult(
+      [
+        { name: "region", baseType: "string", kind: "breakout" },
+        {
+          name: "sales",
+          baseType: "decimal",
+          encoding: "string",
+          kind: "aggregation",
+          additive: true,
+        },
+      ],
+      [
+        ["North", "9007199254740993"],
+        ["South", "9007199254740995"],
+      ],
+    ),
+  },
+];
+
+describe("a column with the name of one a drawing adds to its table", async () => {
+  for (const { id, of, ...example } of ADDING) {
+    const implementation = await registry.load(id);
+    const drawnAs = (index: number, name: string) => {
+      const { result, settings } = withColumn(example, index, name);
+      const { drawing } = drawWith(implementation, id, result, settings, staticContext());
+      return { result, drawing };
+    };
+    /** The columns a drawing adds, one of the result's being called "plain". */
+    const addedTo = (index: number): string[] => {
+      const { result, drawing } = drawnAs(index, "plain");
+      if (drawing.kind !== "chart") return [];
+      const held = new Set(result.columns.map((column) => column.name));
+      return [...new Set(columnsHanded(drawing))].filter((name) => !held.has(name));
+    };
+    const tried = [...example.result.columns.keys()].flatMap((index) =>
+      addedTo(index).map((name) => ({ index, name })),
+    );
+    // Most charts add none, and have nothing to try.
+    if (tried.length === 0) continue;
+    it(`${id}, of ${of}, is drawn as it is under any other name`, () => {
+      for (const { index, name } of tried) {
+        const [plain, got] = [drawnAs(index, "plain"), drawnAs(index, name)];
+        expect(
+          shown(render(got.drawing, got.result)),
+          `${JSON.stringify(name)} for column ${index + 1}`,
+        ).toBe(shown(render(plain.drawing, plain.result)));
       }
     });
   }

@@ -545,7 +545,8 @@ the input:
   written) takes its name from `ownFields(result)`, since SQL gives a
   result's column any name: a plain `"start"` may be one of them, and would
   be overwritten. `test/given-names.test.ts` gives each chart's example a
-  column of every name it adds.
+  column of every name it adds; a chart that adds some only for another kind
+  of result brings that result there.
 - What a mark must place (a time, a number on a number axis, coordinates,
   a size, a part's amount) a row can lack. Count what is left out with an
   `IssueList` and `rowsMeeting(table, needs, issues)` (`needs` say what
