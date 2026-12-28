@@ -1219,6 +1219,13 @@ function keyedBy(digits: string, values: WindowColumn, row: number): boolean {
 }
 
 /**
+ * The windows a table asks for at once, however fast it is scrolled. Each is
+ * a statement: one of the few a person may have running, which the other
+ * cards of the page wait for too, and one of those its source runs.
+ */
+const WINDOWS_AT_ONCE = 2;
+
+/**
  * The options of a Herceg remote grid model for a table drawing over a
  * source of its answer, as `gridModelOptions` gives a local grid's: its
  * columns, fields, zone, locale, totals label, and the words it writes
@@ -1280,6 +1287,7 @@ export function remoteGridModelOptions(
         .map((description) => description.column),
     },
     blockSize: options.blockSize,
+    maxRequests: WINDOWS_AT_ONCE,
     sortMode: "manual",
     selection: QUIET_GROUPS,
     ...(options.messages === undefined ? {} : { messages: options.messages }),

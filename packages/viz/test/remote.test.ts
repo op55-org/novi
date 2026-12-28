@@ -8,7 +8,7 @@ import {
   type RowsWindow,
   type WindowColumn,
 } from "herceg/grid/remote";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { clickedValues } from "../src/click.ts";
 import type { Drawing } from "../src/contracts.ts";
 import { canonicalDigits } from "../src/exact.ts";
@@ -911,6 +911,57 @@ describe("a table drawn from an answer, grouped by a whole number past 2^53", ()
     });
     expect(keys).toEqual([1n, 2n, 3n].map((step) => (PAST + step).toString()));
     model.dispose();
+  });
+});
+
+describe("a table scrolled fast", () => {
+  it("has two windows asked for at once and no more", async () => {
+    const columns = [column("id", "integer", "f64")];
+    const rows = Array.from({ length: 5000 }, (_, index) => ({ id: index + 1 }));
+    const answer = {
+      ...makeResult(
+        columns,
+        rows.slice(0, 50).map((row) => [row.id]),
+        { truncated: true },
+      ),
+      readsOn: true as const,
+    };
+    const drawn = await draw("table", answer, {}, interactiveContext());
+    if (drawn.drawing.kind !== "grid") throw new Error("A table is a grid.");
+    const server = new WindowsFixture({ columns, rows });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      const flying = new Set<AbortSignal>();
+      let [asked, most] = [0, 0];
+      const source = tableSource({
+        columns,
+        read: async (ask, signal) => {
+          asked += 1;
+          most = Math.max(most, flying.add(signal).size);
+          // The server stops the statement of one nobody waits for any more.
+          signal.addEventListener("abort", () => flying.delete(signal));
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          flying.delete(signal);
+          return server.read(ask, signal);
+        },
+      });
+      const model = createRemoteGridModel(
+        remoteGridModelOptions(drawn.drawing, source, { blockSize: 20 }),
+      );
+      model.setViewport(800, 400);
+      await vi.advanceTimersByTimeAsync(1000);
+      const opened = asked;
+      // Faster than two windows at a time bring rows.
+      for (let frame = 1; frame <= 120; frame++) {
+        model.scrollTo({ top: frame * 400 });
+        await vi.advanceTimersByTimeAsync(16);
+      }
+      expect(asked).toBeGreaterThan(opened + 10);
+      expect(most).toBe(2);
+      model.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

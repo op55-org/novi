@@ -5176,7 +5176,9 @@ view; the database does the work.
   table gone): the rows go, and nothing is run again until it is asked
   for. Retry is offered only where asking
   again may mend it: the database, the network, or the
-  server failed, timed out, or was busy. A request the server cannot
+  server failed, timed out, or was busy. Such rows are also asked for
+  again without it, once each time they come back into view, and all of
+  them when the browser is online again. A request the server cannot
   answer, however often asked, is said with no button.
 - Find the table as they left it: its sort, the order of its groups, and
   the groups open are its view, which the page keeps for that table
@@ -5489,7 +5491,11 @@ other, the median of five runs on this machine:
 | 10,000 | 157 / 137 ms | 239 / 342 ms |
 
 So 512 costs within a few milliseconds of 128, and a screen scrolled fast
-is one statement where 128 would be four. Sorted by the one column alone,
+is one statement where 128 would be four. The table reads one window
+ahead, and as many more as a fast scroll passes before an answer comes,
+but never more than two at a time (`WINDOWS_AT_ONCE`): each takes one of
+the places a person has for running queries, which the page's other cards
+wait for too. Sorted by the one column alone,
 the same windows took 29 / 24 to 129 / 114 ms on DuckDB and 35 / 35 to
 209 / 197 ms on ClickHouse: the columns breaking ties add little on
 DuckDB, and on ClickHouse cost most deep in, where every column of every
