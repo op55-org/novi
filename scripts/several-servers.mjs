@@ -26,7 +26,7 @@
 // | suspension      | A server stopped (SIGSTOP) for 15 s with statements running survives, joins again, and answers; the limit is passed only by the stopped server's own statements, which the others no longer count (the stated exception). |
 // | lifetime        | Changing a source's cache lifetime again and again while two servers replace its cached results: every change and every run is answered. |
 // | combined        | A question over two data sources on two servers. Server 0 is stopped (SIGTERM) 20 s into an input of 30 s that server 1's same question waits on: server 1 takes the input over, never two at once, and answers. Then server 0 is stopped (SIGTERM), and later killed (SIGKILL), a few seconds into combining a step that takes several times that alone: it ends at once, and server 1 answers the question after it. |
-// | wide            | One server with a 1 GB heap runs sixteen statements of 64 rows of 1 MiB at once over four PostgreSQL sources, four people asking four each: at least the four it has room for are answered at once, one it refuses has waited its 15 s for room and is answered when asked again, as its refusal says, in as many rounds as four at a time take; it is alive after, and its heap after collection rises by no more than the results it may hold and one result's limit (main rises by about as much as it may hold). |
+// | wide            | One server with a 1 GB heap runs sixteen statements of 64 rows of 1 MiB at once over four PostgreSQL sources, four people asking four each: at least the four it has room for are answered at once, one it refuses is refused for memory, has waited its 15 s for room, and is answered when asked again, as its refusal says, in as many rounds as four at a time take; it is alive after, and its heap after collection rises by no more than the results it may hold and one result's limit (main rises by about as much as it may hold). |
 // | rerun           | A statement asked three times by a person whose share is held by two results read slowly, then once by another person: it runs at most twice at the source, the person's three are refused together for their share, and the other is answered. |
 // | learned         | A statement that cannot grow on server 0, whose memory other people's results hold: its run is refused and the claim it gives up keeps what it learned. Asked again there, it holds the claim while it waits for its whole limit, and server 1's same statement waits on it. Server 0 is killed (SIGKILL): server 1 takes the lapsed claim over, which still says what was learned, starts with its whole limit, and answers; the statement ran twice at the source in all. |
 // | synced          | A synced source on two servers sharing a folder of copies: the server syncing it is suspended (SIGSTOP) just before publishing, the other takes the sync over when its lease runs out, and the first, resumed, publishes nothing and leaves the published copy as it was; questions on both servers are answered. Then the server syncing it is suspended after publishing, before reading the copy's tables: resumed after the other took the sync over, it writes nothing of the source's state. About six minutes: a job's lease is two. |
@@ -775,6 +775,9 @@ async function engineAdmission(url, keep) {
 const WAIT_FOR_ROOM_MS = 15_000;
 /** How many results at their limit (64 MB) a server holds at once (256 MB on a 1 GB heap). */
 const WIDE_AT_ONCE = 4;
+/** The words of a refusal for want of memory: the server's, or the person's share of it (`pipeline/memory.ts`). */
+const NO_MEMORY =
+  /busy holding other large results|as much of this server's memory as one person may/;
 
 const CHECKS = {
   async subscriptions(url, keep) {
@@ -1260,8 +1263,9 @@ const CHECKS = {
       const before = measured().now;
       // Each statement its own text, so none shares another's execution; all sleep a second,
       // then send their rows together. How many of them fit in a run's wait for room is the
-      // machine's to say, so those refused after that wait are asked again, together; the
-      // server's own is that it refuses none sooner, and answers those it has room for.
+      // machine's to say, so those refused for memory after that wait are asked again, together;
+      // the server's own is that it refuses none sooner or for anything else, and answers those
+      // it has room for.
       const rounds = [];
       let asking = Array.from({ length: 16 }, (_, n) => n);
       while (asking.length > 0 && rounds.length < 16 / WIDE_AT_ONCE) {
@@ -1277,7 +1281,9 @@ const CHECKS = {
           })),
         );
         rounds.push(answers);
-        asking = answers.filter((answer) => answer.error !== null).map(({ n }) => n);
+        asking = answers
+          .filter((answer) => answer.error !== null && NO_MEMORY.test(answer.error.message))
+          .map(({ n }) => n);
       }
       await sleep(1_000);
       const { peak } = measured();
@@ -1286,7 +1292,7 @@ const CHECKS = {
       const answered = rounds.flat().filter((answer) => answer.error === null);
       const refused = rounds.flat().filter((answer) => answer.error !== null);
       const wrong = refused.filter(
-        (answer) => answer.error.code !== "rate-limited" || answer.ms < WAIT_FOR_ROOM_MS,
+        (answer) => !NO_MEMORY.test(answer.error.message) || answer.ms < WAIT_FOR_ROOM_MS,
       );
       const few = rounds.some(
         (answers) =>
