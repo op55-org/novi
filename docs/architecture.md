@@ -6475,14 +6475,14 @@ says how.
   the choice of slices to gather use the amounts. A normalized stack
   shows the raw value and flags its native share as approximate when
   the value travels as digits. A slice, single-level
-  tree, stage, spoke or heatmap cell can carry its exact sum as a field
+  treemap or sunburst, stage, spoke or heatmap cell can carry its exact sum as a field
   of one row, with the positions of the rows it stands for.
   Every amount a chart says is written by one function (`amountWriter`):
   titles, labels, the description, the keyboard's words, notices and
   pictures say one sum one way. Where Herceg writes an amount itself it
   has only the double: a layout's native labels and description, tooltips
-  for trees of several levels and flows, whose nodes can span several
-  rows, a histogram's bins (its description gives the exact total alone),
+  for treemaps and sunbursts of several levels and for flows, whose nodes
+  can span several rows, a histogram's bins (its description gives the exact total alone),
   a waterfall's opening and closing and the ends
   of arrows in its description, and the place the keyboard says an arrow
   starts at. There the amount bears “≈” in the default format, and the original
@@ -6780,30 +6780,29 @@ thing.
   back, and never drawn automatically.
 
 **A tree** draws two to four groupings of names as branches, outermost at
-the left: a point for each group of each level, as large as a measure of
-its rows adds up to or as it has rows, joined to the group around it, and
-one point of all ("Total") where the outermost level has several. Novi
-lays it out (`tree/branches.ts`), a row for each innermost group and
-every other amid its own, and draws it with Herceg's points, segments, and
-text, since Herceg's networks add up a group's links both ways and name
-fifty things at most.
+the left, with Herceg's `tree`: a point for each group of each level, as
+large as a measure of its rows adds up to or as it has rows, joined to the
+group around it, and one of all rows ("Total") where the outermost level
+has several.
 
-- Groups are in the result's order or the largest first, and take the
-  colors of the outermost grouping, as a treemap's do.
+- Groups are in the result's order, the empty one last, or the largest
+  first, and take the colors of the outermost grouping, as a treemap's do.
 - It draws the largest groups, of whichever level, that take 40 rows, at
   every size: outermost ones first for half the rows, since one left out is
-  found in no other group. The groups around the others still add up all
-  their rows, and a notice says how many rows are drawn there alone.
-- Names stand beside their points in room kept at both sides, cut short
-  where it is too narrow, and left out where two would meet or under four
-  letters would be left; the tooltip writes each whole, with the names that
-  lead to it. In a small card the outermost groups' names come first, and
-  the point of all has none.
+  found in no other group (`tree/branches.ts`). The path of the others' rows
+  ends at the group around them, which still adds them up, and a notice says
+  how many rows are drawn there alone.
+- Each group's exact amount is a column of its level, which its tooltip
+  writes (a part's `level`): Herceg adds doubles.
+- A group of nothing is drawn and named as the others are, and says 0.
+- Names are cut short where they are too wide, and left out where two would
+  meet; the tooltip writes each whole, with the names that lead to it. In a
+  small card the group of all goes without, which leaves its room to the
+  others.
 - Its description, for someone who cannot see it, says the ten largest
-  outermost groups with their amounts, before Herceg's words on points and
-  segments.
+  outermost groups with their amounts.
 - A click on a group stands for the values that lead to it and for the
-  rows its amount adds up; on the point of all, for every one of those.
+  rows its amount adds up to; on the one of all, for every one of those.
 - It is offered under a treemap for groupings one inside the other, and
   never drawn automatically.
 

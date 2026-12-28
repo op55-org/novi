@@ -305,6 +305,8 @@ export function readDrawing(svg: string): DrawingRead {
     const group = stack.at(-1);
     const plot = group?.plot;
     if (tag === "text") {
+      // The halo of a label of parts, under the words themselves.
+      if (attribute(own, "fill") === "transparent") continue;
       const end = svg.indexOf("<", (match.index ?? 0) + match[0].length);
       const text = decoded(svg.slice((match.index ?? 0) + match[0].length, end));
       const x = number(own, "x");

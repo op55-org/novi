@@ -14,7 +14,6 @@ import {
 } from "../src/index.ts";
 import { aggregatedField, fieldOf, fieldsOf, type Spec, specOf } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
-import { isBranching } from "./branches.ts";
 import { comparedOf } from "./compared.ts";
 import { handed } from "./handed.ts";
 import { columnOf } from "./placed.ts";
@@ -163,11 +162,9 @@ export function columnsRead(drawing: Drawing, result: ResultSet): Map<string, st
             return false;
           }
         });
-        // A hierarchy's points read the groupings it declares, by no channel
-        // of theirs: the suite holds each to the rows that lie in it (`branches.ts`).
         const info = drawing.marks[id];
         const read = held.map((field) => (table ? columnOf(table, field, info) : field));
-        out.set(id, own(isBranching(spec, info) ? [...read, ...info.dimensions] : read));
+        out.set(id, own(read));
       }
       break;
     case "grid":

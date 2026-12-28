@@ -196,6 +196,9 @@ async function clicks(
       const positions = Uint32Array.from(item.rows);
       const [first = -1] = positions;
       const thing = item.rowTable === "nodes";
+      const names: unknown[] = JSON.parse(item.key ?? "[]").slice(1);
+      // A tree's group is told by the levels that lead to it.
+      const told = type === "tree" ? info.dimensions.slice(0, names.length) : info.dimensions;
       const target = {
         kind: "item",
         markId: id,
@@ -206,14 +209,14 @@ async function clicks(
           groups:
             thing || positions.length === 1
               ? []
-              : info.dimensions.map((field) => ({ field, value: info.table.value(field, first) })),
+              : told.map((field) => ({ field, value: info.table.value(field, first) })),
         },
         rows: () => ({ table: thing ? mark?.nodes : info.table, positions }),
       } as unknown as ItemTarget;
       const values = clickedValues({ target } as never, { drawing, result });
       const size = mark?.spec.size;
       return {
-        names: JSON.parse(item.key ?? "[]").slice(1),
+        names,
         selected: selectedBy(query, values),
         number: thing && size !== undefined ? mark?.nodes?.numbers(size)[first] : undefined,
       };

@@ -8,7 +8,7 @@ import {
   resultStats,
   type StoredSettings,
 } from "../../src/index.ts";
-import { branchesOf, placeBranches, walk } from "../../src/visualizations/tree/branches.ts";
+import { EMPTY } from "../../src/table.ts";
 import { tree } from "../../src/visualizations/tree/definition.ts";
 import { MOST_LEAVES } from "../../src/visualizations/tree/implementation.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
@@ -63,30 +63,29 @@ async function chart(result: ResultSet, settings: StoredSettings = {}) {
   return { drawn, drawing: drawn.drawing };
 }
 
-/** Each group drawn, by what its tooltip says of it. */
-function said(drawing: ChartDrawing): string[] {
-  return (reported(drawing, { width: 640, height: 360 }).titles ?? []).map((title) =>
-    title.replaceAll("\n", " | "),
-  );
-}
+const drawnAt = (drawing: ChartDrawing) => reported(drawing, { width: 640, height: 360 });
 
-function clicked(drawing: ChartDrawing, result: ResultSet, row: number) {
-  const info = drawing.marks.groups;
-  if (info === undefined) throw new Error("no groups");
+/** Each group drawn, by what its tooltip says of it. */
+const said = (drawing: ChartDrawing): string[] =>
+  (drawnAt(drawing).titles ?? []).map((title) => title.replaceAll("\n", " | "));
+
+/** What a click on the group of these names, outermost first, stands for. */
+function clicked(drawing: ChartDrawing, result: ResultSet, names: readonly string[]) {
+  const { table, dimensions } = drawing.marks.tree ?? {};
+  const item = drawnAt(drawing).listed?.items.find(
+    ({ key }) => key === JSON.stringify(["tree", ...names]),
+  );
+  if (table === undefined || item === undefined) throw new Error("no such group");
   return clickedValues(
-    itemClick(info.table, { markId: "groups", groups: [], row, positions: [row] }),
+    itemClick(table, {
+      markId: "tree",
+      groups: names.map((value, level) => ({ field: dimensions?.[level] ?? "", value })),
+      ...(item.row === undefined ? {} : { row: item.row }),
+      positions: [...item.rows],
+    }),
     { result, drawing },
   );
 }
-
-/** The table row of the group whose tooltip begins so. */
-const at = (drawing: ChartDrawing, name: string) => {
-  const path = drawing.marks.groups?.table;
-  const texts = said(drawing);
-  if (path === undefined || texts.length !== path.length)
-    throw new Error("not every group is said");
-  return texts.findIndex((text) => text.startsWith(`${name} |`));
-};
 
 describe("a tree's groups", () => {
   it("are every level's, each with what the rows under it add up to, in one of all", async () => {
@@ -117,7 +116,7 @@ describe("a tree's groups", () => {
       { column: "city", value: city },
       { column: "shop", value: name },
     ];
-    expect(clicked(drawing, SHOPS, at(drawing, "North / Oslo"))).toEqual([
+    expect(clicked(drawing, SHOPS, ["North", "Oslo"])).toEqual([
       { column: "region", value: "North" },
       { column: "city", value: "Oslo" },
       {
@@ -127,18 +126,18 @@ describe("a tree's groups", () => {
       },
     ]);
     // Around one group alone, a group is of the same rows as that one.
-    expect(clicked(drawing, SHOPS, at(drawing, "South / Rome"))).toEqual([
+    expect(clicked(drawing, SHOPS, ["South", "Rome"])).toEqual([
       ...shop("South", "Rome", "Center"),
       { column: "sales", value: 4 },
     ]);
-    expect(clicked(drawing, SHOPS, at(drawing, "(empty) / Rome / (empty)"))).toEqual([
+    expect(clicked(drawing, SHOPS, [EMPTY, "Rome", EMPTY])).toEqual([
       { column: "region", value: null },
       { column: "city", value: "Rome" },
       { column: "shop", value: null },
       { column: "sales", value: 1 },
     ]);
     // All of them: no value is the same in every row, and no row is left out.
-    const [total, ...others] = clicked(drawing, SHOPS, at(drawing, "Total"));
+    const [total, ...others] = clicked(drawing, SHOPS, []);
     expect(others).toEqual([]);
     expect(total).toMatchObject({ column: "sales", whole: true });
     expect(total && "of" in total ? total.of : []).toHaveLength(SHOPS.rowCount);
@@ -153,17 +152,12 @@ describe("a tree's groups", () => {
       sales(Array.from({ length: 12 }, (_, row) => [`Region ${row}`, "Oslo", "Harbor", row + 1])),
       { path: ["region", "city"] },
     );
-    expect(many.drawing.options.description).toBe(
+    expect(readDrawing(render(many.drawing, SHOPS)).description).toBe(
       `Sales by Region, the 10 largest: ${Array.from(
         { length: 10 },
         (_, at) => `Region ${11 - at} ${12 - at}`,
       ).join(", ")}.`,
     );
-  });
-
-  it("are read with no line across the plot, whose levels are no values", async () => {
-    const { drawing } = await chart(SHOPS);
-    expect(drawing.options.theme).toMatchObject({ style: { crosshair: { stroke: "none" } } });
   });
 
   it("have no group of all around a single outermost one", async () => {
@@ -253,55 +247,76 @@ describe("a tree's groups", () => {
   });
 });
 
-describe("where a tree's groups stand", () => {
-  const rows = [
-    ["a", "x"],
-    ["b", "x"],
-    ["a", "y"],
-    ["a", "z"],
-    ["b", "w"],
-  ];
-  const branches = (order: "input" | "value") => {
-    const root = branchesOf(
-      rows.map((_, row) => row),
-      (row) => rows[row] ?? [],
-      (own) => String(own.reduce((sum, row) => sum + row, 0)),
-      order,
-    );
-    const size = placeBranches(root);
-    return {
-      size,
-      placed: walk(root).map(({ keys, depth, place }) => [keys.join("/"), depth, place]),
-    };
-  };
-
-  it("is a column a level, a row for each innermost one, and amid its own for every other", () => {
-    expect(branches("input")).toEqual({
-      size: { leaves: 5, columns: 3 },
-      placed: [
-        ["", 0, 2.25],
-        ["a", 1, 1],
-        ["a/x", 2, 0],
-        ["a/y", 2, 1],
-        ["a/z", 2, 2],
-        ["b", 1, 3.5],
-        ["b/x", 2, 3],
-        ["b/w", 2, 4],
-      ],
-    });
+describe("a tree's group of nothing", () => {
+  it("is drawn and named, says 0, and is clicked for its rows", async () => {
+    const result = sales([
+      ["North", "Oslo", "Harbor", 5_000_000],
+      ["South", "Rome", "Center", 0],
+      ["South", "Rome", "Quay", 0],
+    ]);
+    const { drawing } = await chart(result);
+    expect(said(drawing)).toEqual([
+      "Total | Sales: 5,000,000",
+      "North | Sales: 5,000,000",
+      "North / Oslo | Sales: 5,000,000",
+      "North / Oslo / Harbor | Sales: 5,000,000",
+      "South | Sales: 0",
+      "South / Rome | Sales: 0",
+      "South / Rome / Center | Sales: 0",
+      "South / Rome / Quay | Sales: 0",
+    ]);
+    expect(readDrawing(render(drawing, result)).texts).toContain("Quay");
+    expect(clicked(drawing, result, ["South", "Rome", "Quay"])).toEqual([
+      { column: "region", value: "South" },
+      { column: "city", value: "Rome" },
+      { column: "shop", value: "Quay" },
+      { column: "sales", value: 0 },
+    ]);
   });
 
-  it("has the largest first where asked, at every level", () => {
-    // Rows weigh their own number: a is 0, 2, and 3; b is 1 and 4.
-    expect(branches("value").placed.map(([keys]) => keys)).toEqual([
-      "",
-      "a",
-      "a/z",
-      "a/y",
-      "a/x",
-      "b",
-      "b/w",
-      "b/x",
+  it("is drawn where there is nothing else", async () => {
+    const { drawing } = await chart(
+      sales([
+        ["North", "Oslo", "Harbor", 0],
+        ["South", "Rome", "Center", 0],
+      ]),
+    );
+    expect(said(drawing)).toHaveLength(7);
+    expect(said(drawing)[0]).toBe("Total | Sales: 0");
+  });
+});
+
+describe("the order of a tree's groups", () => {
+  const rows = sales([
+    [null, "Rome", "Center", 1],
+    ["North", null, "Harbor", 2],
+    ["North", "Oslo", "Center", 3],
+    ["West", "Lyon", "Center", 9],
+  ]);
+  const regions = async (sort: string) =>
+    said((await chart(rows, { sort, path: ["region", "city"] })).drawing).map(
+      (text) => text.split(" | ")[0],
+    );
+
+  it("is the results', the empty one last", async () => {
+    expect(await regions("input")).toEqual([
+      "Total",
+      "North",
+      "North / Oslo",
+      "North / (empty)",
+      "West",
+      "West / Lyon",
+      "(empty)",
+      "(empty) / Rome",
+    ]);
+  });
+
+  it("is the largest first where asked, at every level", async () => {
+    expect((await regions("value")).filter((name) => !name?.includes("/"))).toEqual([
+      "Total",
+      "West",
+      "North",
+      "(empty)",
     ]);
   });
 });

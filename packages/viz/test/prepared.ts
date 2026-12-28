@@ -130,7 +130,7 @@ export function preparedFaults(drawing: ChartDrawing, result: ResultSet): string
       continue;
     }
     if (own.table !== info.table) faults.push(`${id} declares one table and hands Herceg another`);
-    if (isBranching(spec, info)) {
+    if (isBranching(spec)) {
       const folded = (drawing.issues ?? [])
         .filter((issue) => issue.reason === "folded")
         .reduce((sum, issue) => sum + issue.rows, 0);

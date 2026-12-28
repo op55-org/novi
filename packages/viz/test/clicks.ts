@@ -994,11 +994,20 @@ function itemsOf({ spec, table, info }: DataMark, timeZone: string): Item[] | un
         value === undefined ? true : finite(table, value, row),
       );
     }
+    case "tree":
     case "treemap":
     case "sunburst": {
       // A node at each level: each level's field at its name, from the top.
       const path = fieldsOf(spec, "path").filter(own);
-      return path.flatMap((_, depth) => sized(groupedItems(table, path.slice(0, depth + 1))));
+      const nodes = path.flatMap((field, depth) =>
+        groupedItems(
+          table,
+          path.slice(0, depth + 1),
+          {},
+          (row) => (table.categories(field).codes[row] ?? -1) >= 0,
+        ),
+      );
+      return spec.type === "tree" ? [...groupedItems(table, []), ...nodes] : sized(nodes);
     }
     default: {
       // A row of a mark with `itemKey`: every row sharing its value, named
@@ -1135,9 +1144,9 @@ function heldRows(
   const rows = (position: number) =>
     info.filled?.[position] === 1
       ? []
-      : isEdged(spec) || isBranching(spec, info)
-        ? // The rows a cell's edges or a group hold, which `preparedFaults` holds these to.
-          [...(info.members?.[position] ?? [])]
+      : isEdged(spec) || isBranching(spec)
+        ? // The rows a cell's edges hold, or the one a path cut short is of, which `preparedFaults` holds these to.
+          [...(info.members?.[position] ?? [originalRow(table, position)])]
         : (index.get(
             JSON.stringify(shared.map((field) => placeOf(field, tableKey(table, field, position)))),
           ) ?? []);
@@ -1473,6 +1482,7 @@ function valueFieldsOf(spec: Spec): string[] {
       return [];
     case "pie":
     case "funnel":
+    case "tree":
     case "treemap":
     case "sunburst":
     case "sankey":

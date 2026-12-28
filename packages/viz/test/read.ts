@@ -26,7 +26,7 @@ import {
   unseen,
 } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
-import { branchDrawingFaults, isBranching } from "./branches.ts";
+import { branchDrawingFaults } from "./branches.ts";
 import { cellFaults } from "./cells.ts";
 import { chartClickFaults, gridClickFaults, pivotClickFaults, tileClickFaults } from "./clicks.ts";
 import {
@@ -155,6 +155,7 @@ export const MARK_KINDS: Readonly<Record<string, true | string>> = {
   point: true,
   pie: true,
   funnel: true,
+  tree: true,
   treemap: true,
   sunburst: true,
   gauge: true,
@@ -573,9 +574,8 @@ function chartFaults(
   if (areas.length > 0) {
     faults.push(...areaFaults(read, areas, options, result, cutOff, bars.length === 0));
   }
-  const branching = of("point").filter(({ spec, info }) => isBranching(spec, info));
-  for (const mark of branching) faults.push(...branchDrawingFaults(read, mark));
-  const points = of("point").filter(({ spec, info }) => !isBranching(spec, info));
+  for (const mark of of("tree")) faults.push(...branchDrawingFaults(read, mark));
+  const points = of("point");
   if (points.length > 0) {
     // Shapes of other marks (bars, areas) may be small enough to be taken for points.
     const others = marks.length - points.length;

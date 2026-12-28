@@ -318,6 +318,7 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       if (value !== undefined) each((row) => amount(table, value, row));
       break;
     }
+    case "tree":
     case "treemap":
     case "sunburst": {
       // A row ends at its first missing level and counts at the node there;

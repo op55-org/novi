@@ -1,20 +1,13 @@
 import { SERIES_SETTINGS_KEY } from "@novi/core";
-import {
-  type ChartConfig,
-  type ColumnInput,
-  category,
-  encodedCategory,
-  estimateText,
-  point,
-  segment,
-  table,
-  text,
-} from "herceg";
+import { type ChartConfig, category, tree } from "herceg";
 import { amountWriter } from "../../charts/amounts.ts";
 import {
   baseOptions,
+  categoryValues,
+  chosenFor,
   isSmall,
   requireColumn,
+  seriesInfo,
   valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
@@ -25,13 +18,12 @@ import {
   nameGroupings,
   requireAdditive,
 } from "../../charts/parts.ts";
-import { colorScale, emptyColor } from "../../colors.ts";
 import { columnNamed } from "../../columns.ts";
-import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
-import { amountsOf, compareDigits, exactColumn, sumDigits, writeDigits } from "../../exact.ts";
+import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { amountsOf, sumDigits, writeDigits } from "../../exact.ts";
 import { labelOf } from "../../fields.ts";
-import { IssueList, rowsMeeting } from "../../issues.ts";
-import { ownValue, recordByName } from "../../records.ts";
+import { IssueList, rowsMeeting, rowsOf } from "../../issues.ts";
+import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -43,10 +35,9 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { nestedNames } from "../../suitability.ts";
-import { MARK } from "../../table.ts";
-import { themeFor } from "../../theme.ts";
+import { EMPTY, MARK } from "../../table.ts";
 import { wordsOf } from "../../words.ts";
-import { type Branch, branchesOf, foldSmallest, placeBranches, walk } from "./branches.ts";
+import { branchesOf, foldSmallest, larger, walk } from "./branches.ts";
 
 export interface TreeSettings extends CommonSettings {
   /** The groupings, outermost first. */
@@ -155,246 +146,115 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
     }
     const value = columnNamed(result.columns, settings.value);
     if (value) requireAdditive(value);
+    const names = levels.map(({ name }) => name);
     const issues = new IssueList(input);
     const kept = rowsMeeting(
       input.table,
       value ? [{ column: value.name, need: "zero-or-more" }] : [],
       issues,
     );
-
+    const groups = names.map((name) => {
+      const { codes, dictionary } = input.table.categories(name);
+      return (row: number) => dictionary[codes[row] ?? -1] ?? EMPTY;
+    });
     const amount = value ? amountsOf(result, value.name) : undefined;
     const each = value ? input.table.numbers(value.name) : undefined;
-    const groups = levels.map(({ name }) => input.table.categories(name));
-    const root = branchesOf(
+    const all = branchesOf(
       Array.from(kept.keys()).filter((row) => kept[row]),
-      (row) => groups.map(({ codes, dictionary }) => dictionary[codes[row] ?? -1] ?? ""),
-      (rows) =>
-        amount && each ? sumDigits(rows.map((row) => amount(each[row] ?? 0))) : String(rows.length),
-      settings.sort,
+      (row) => groups.map((key) => key(row)),
+      (own) =>
+        amount && each ? sumDigits(own.map((row) => amount(each[row] ?? 0))) : String(own.length),
     );
-    const outermostCount = root.keys.length === 0 ? root.children.length : 1;
-    issues.add("folded", levels.at(-1)?.name ?? "", foldSmallest(root, MOST_LEAVES));
-    const { leaves, columns } = placeBranches(root);
-    // No group at all, where no row is drawn.
-    const branches = root.rows.length === 0 ? [] : walk(root);
+    // Herceg takes groups in the order rows first hold them.
+    const rows = walk(all).flatMap((branch) => (branch.children.size === 0 ? branch.rows : []));
+    const outermost = [...all.children.values()];
+    const [only = all] = outermost;
+    const root = outermost.length > 1 ? all : only;
+    issues.add("folded", names.at(-1) ?? "", foldSmallest(root, MOST_LEAVES));
 
-    // Colored and named by the outermost grouping's values, as a treemap is.
-    const keys = [
-      ...new Set(branches.flatMap(({ keys: [top] }) => (top === undefined ? [] : [top]))),
-    ];
-    const overrides = recordByName<string>();
-    const titles = recordByName<string>();
-    for (const key of keys) {
-      const own = ownValue(settings.seriesSettings, key);
-      if (own?.color) overrides[key] = own.color;
-      if (own?.title) titles[key] = own.title;
-    }
-    const scale = colorScale(keys, context.theme, overrides);
-    scale.map[ALL] = emptyColor(context.theme);
-    const say = wordsOf(context);
-    const [outermost] = levels;
-    const fields = withSeriesTitles(input.fields, outermost?.name ?? "", titles);
-    const writers = levels.map(({ name }) => valueNames(fields, name));
-    const nameOf = (branch: Branch, level = branch.keys.length - 1) => {
-      const key = branch.keys[level];
-      return key === undefined ? say("Total") : (writers[level]?.(key) ?? key);
-    };
-    const series: SeriesInfo[] = keys.map((key) => ({
-      key,
-      label: writers[0]?.(key) ?? key,
-      color: scale.map[key] ?? "",
-    }));
-
-    // Names stand past the last column's points and before the others', in
-    // room of their own at both sides, each cut to the room it has. In a
-    // small card the outermost groups' come first: the point of all goes
-    // without its name, and the innermost groups' take less.
-    const small = isSmall(context);
-    const named = settings.labels;
-    const isLeaf = (branch: Branch) => branch.children.length === 0;
-    const isAll = (branch: Branch) => branch.keys.length === 0;
-    const widest = (some: readonly Branch[], most: number) =>
-      named
-        ? Math.min(
-            Math.round(most),
-            Math.ceil(Math.max(0, ...some.map((one) => measured(nameOf(one)))) + NAME_GAP),
-          )
-        : NAME_GAP;
-    const before = widest(
-      branches.filter((one) => one.depth === 0 && !isLeaf(one) && !(small && isAll(one))),
-      context.width * (small ? 0.18 : 0.25),
-    );
-    const after = widest(branches.filter(isLeaf), context.width * (small ? 0.3 : 0.35));
-    const steps = Math.max(1, columns - 1);
-    const column = Math.max(1, (context.width - before - after) / steps);
-    // As large as there is room for between two leaves. The plot reaches a
-    // point's radius past its first and last columns, which draws theirs whole.
-    const between = context.height / Math.max(1, leaves);
-    const largest = Math.max(3, Math.min(small ? 8 : 12, between * 0.7));
-    const edge = largest / column;
-    const roomOf = (branch: Branch) =>
-      (isLeaf(branch) ? after : branch.depth === 0 ? before : column * 0.8) - NAME_GAP;
-
-    const amounts = exactColumn(
-      branches.map((branch) => branch.total),
-      branches.length,
-    ).values;
-    const amountName = value ? labelOf(fields, value) : say("Rows");
+    // A row's path ends at the last group drawn around it, whose amount and
+    // that of every one around that it holds, each in its level's column.
     const write =
       value === undefined
         ? (count: string) => writeDigits(count, undefined, context.locale)
-        : amountWriter(fields, value, context);
-    const written = (branch: Branch) => write(branch.total);
-    const size = value?.name ?? ROWS;
-    const data = recordByName<ColumnInput>([
-      [DEPTH, Float64Array.from(branches, (branch) => branch.depth)],
-      [PLACE, Float64Array.from(branches, (branch) => -branch.place)],
-      [FROM_DEPTH, Float64Array.from(branches, (branch) => branch.parent?.depth ?? Number.NaN)],
-      [
-        FROM_PLACE,
-        Float64Array.from(branches, (branch) =>
-          branch.parent === undefined ? Number.NaN : -branch.parent.place,
-        ),
-      ],
-      [size, amounts],
-      [TOP, category(branches.map((branch) => branch.keys[0] ?? ALL))],
-      [
-        PATH,
-        category(
-          branches.map((branch) =>
-            branch.keys.length === 0
-              ? nameOf(branch)
-              : branch.keys.map((_, level) => nameOf(branch, level)).join(" / "),
-          ),
-        ),
-      ],
-      [AMOUNT_TEXT, category(branches.map((branch) => `${amountName}: ${written(branch)}`))],
-      ...levels.map(
-        ({ name }, level) =>
-          [name, keyColumn(branches.map((branch) => branch.keys[level]))] as const,
-      ),
-    ]);
-    const drawn = table(data, { origin: input.table });
-    const labels = branches.map((branch) =>
-      small && isAll(branch) ? "" : cut(nameOf(branch), roomOf(branch)),
-    );
-    const some = (keep: (branch: Branch, row: number) => boolean) => {
-      const rows = branches.flatMap((branch, row) => (keep(branch, row) ? [row] : []));
-      const columns: Record<string, ColumnInput> = {
-        [TOP]: category(rows.map((row) => branches[row]?.keys[0] ?? ALL)),
-        [NAME]: category(rows.map((row) => labels[row] ?? "")),
-      };
-      for (const field of [DEPTH, PLACE, FROM_DEPTH, FROM_PLACE]) {
-        const all = drawn.numbers(field);
-        columns[field] = Float64Array.from(rows, (row) => all[row] ?? Number.NaN);
+        : amountWriter(input.fields, value, context);
+    const paths = names.map((): string[] => []);
+    const amounts = ["", ...names].map((): string[] => []);
+    for (const { key, depth, rows: own, total } of walk(all)) {
+      const written = write(total);
+      for (const row of own) {
+        (amounts[depth] ?? [])[row] = written;
+        (paths[depth - 1] ?? [])[row] = key;
       }
-      return table(columns, { origin: drawn });
-    };
-    const names = (leaf: boolean) =>
-      text(
-        some((branch, row) => isLeaf(branch) === leaf && labels[row] !== ""),
-        {
-          id: leaf ? "names" : "group-names",
-          x: { field: DEPTH, offset: leaf ? largest + 4 : -largest - 4 },
-          y: PLACE,
-          label: {
-            field: NAME,
-            overlap: "hide",
-            // The outer groups' names before the many inside them.
-            priority: leaf ? 0 : 1,
-            style: { align: leaf ? "start" : "end", verticalAlign: "middle", fontSize: NAME_SIZE },
-          },
-          clip: false,
-          pick: false,
-          inspect: false,
-          description: false,
-        },
-      );
-    // Points and segments at places say nothing to someone who cannot see
-    // them: the groups and amounts do.
-    const outer = branches.filter((branch) => branch.keys.length === 1);
-    const largestOuter = [...outer]
-      .sort((a, b) => compareDigits(b.total, a.total))
-      .slice(0, MOST_DESCRIBED);
-    const groupsSaid = say(
-      outermostCount > largestOuter.length
-        ? "{measure} by {grouping}, the {limit} largest: {groups}."
-        : "{measure} by {grouping}: {groups}.",
-      {
-        measure: amountName,
-        grouping: outermost === undefined ? "" : labelOf(fields, outermost),
-        limit: largestOuter.length,
-        groups: largestOuter.map((branch) => `${nameOf(branch)} ${written(branch)}`).join(", "),
-      },
-    );
-    const base = baseOptions(input, settings);
-    const theme = themeFor(context.theme);
-    const options: ChartConfig = {
-      ...base,
-      ...(outer.length > 0
-        ? { description: [base.description, groupsSaid].filter(Boolean).join(" ") }
+    }
+    const column = (texts: readonly string[]) => category(rows.map((row) => texts[row]));
+    const data = rowsOf(input.table, rows, value ? [value.name] : [], {
+      // Herceg draws no group of nothing: a zero is the least there is, which adds to no sum.
+      ...(value && each
+        ? { [value.name]: Float64Array.from(rows, (row) => each[row] || Number.MIN_VALUE) }
         : {}),
-      // The pointer draws no line across the plot: a level is no value on an axis.
-      theme: { ...theme, style: { ...theme.style, crosshair: { stroke: "none" } } },
-      fields: [
-        ...fields,
-        {
-          match: TOP,
-          label: outermost === undefined ? "" : labelOf(fields, outermost),
-          mappings: [
-            ...series.map(({ key, label }) => ({ value: key, text: label })),
-            { value: ALL, text: say("Total") },
-          ],
-        },
-        { match: DEPTH, label: say("Level") },
-        { match: PLACE, label: say("Place") },
-        { match: ROWS, label: say("Rows"), format: { maximumFractionDigits: 0 } },
-      ],
+      ...recordByName(names.map((name, level) => [name, column(paths[level] ?? [])] as const)),
+      ...recordByName(amounts.map((texts, level) => [AMOUNT + level, column(texts)] as const)),
+    });
+
+    // Colored and named by the outermost grouping's values, as a treemap is.
+    const top = names[0] ?? "";
+    const keys = categoryValues(data, top);
+    const { titles, scale } = chosenFor(keys, settings, context.theme);
+    const fields = withSeriesTitles(input.fields, top, titles);
+    const nameOf = valueNames(fields, top);
+    const say = wordsOf(context);
+    const measure = value ? labelOf(fields, value) : say("Rows");
+    const largest = outermost.sort(larger).slice(0, MOST_DESCRIBED);
+    const options: ChartConfig = {
+      ...baseOptions(input, settings),
+      fields,
+      messages: { all: say("Total") },
       scales: { color: scale },
       legend: false,
-      padding: { left: before - largest, right: after - largest, top: 8, bottom: 8 },
-      x: { show: false, grid: false, domain: [-edge, steps + edge] },
-      y: { show: false, grid: false, domain: [-Math.max(1, leaves) + 0.5, 0.5] },
       marks: [
-        segment(
-          some((branch) => branch.parent !== undefined),
-          {
-            id: "branches",
-            x: [FROM_DEPTH, DEPTH],
-            y: [FROM_PLACE, PLACE],
-            series: TOP,
-            width: 1,
-            pick: false,
-            inspect: false,
-            description: false,
+        tree(data, {
+          id: "tree",
+          path: names,
+          ...(value ? { value: value.name } : {}),
+          // In a small card the name of all rows makes room for the others: its part writes nothing.
+          labels:
+            settings.labels && isSmall(context)
+              ? {
+                  content: [
+                    { field: top, level: 0 },
+                    ...names.map((field, at) => ({ field, level: at + 1 })),
+                  ],
+                }
+              : settings.labels,
+          sort: settings.sort,
+          tooltip: {
+            heading: [{ path: true }],
+            content: [
+              `${measure}: `,
+              ...amounts.map((_, level) => ({ field: AMOUNT + level, level })),
+            ],
           },
-        ),
-        point(drawn, {
-          id: "groups",
-          x: DEPTH,
-          y: PLACE,
-          size,
-          radiusRange: [2, largest],
-          series: TOP,
-          legend: false,
-          description: false,
-          tooltip: { heading: [{ field: PATH }], content: [{ field: AMOUNT_TEXT }] },
+          description: say(
+            outermost.length > largest.length
+              ? "{measure} by {grouping}, the {limit} largest: {groups}."
+              : "{measure} by {grouping}: {groups}.",
+            {
+              measure,
+              grouping: levels[0] === undefined ? "" : labelOf(fields, levels[0]),
+              limit: largest.length,
+              groups: largest.map(({ key, total }) => `${nameOf(key)} ${write(total)}`).join(", "),
+            },
+          ),
         }),
-        ...(named ? [names(true), names(false)] : []),
       ],
     };
     return {
       kind: "chart",
       options,
-      series,
-      annotations: ["branches", ...(named ? ["names", "group-names"] : [])],
+      series: seriesInfo(keys, nameOf, scale),
       marks: {
-        groups: {
-          table: drawn,
-          members: branches.map((branch) => branch.rows),
-          dimensions: levels.map(({ name }) => name),
-          measures: value ? [value.name] : [],
-        },
+        tree: { table: data, dimensions: names, measures: value ? [value.name] : [] },
       },
       truncated: result.truncated,
       issues: issues.issues,
@@ -402,54 +262,8 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
   },
 };
 
-// The fields of the drawing's table beside the result's: no column is named so.
-const DEPTH = `${MARK}depth`;
-const PLACE = `${MARK}place`;
-const FROM_DEPTH = `${MARK}parent depth`;
-const FROM_PLACE = `${MARK}parent place`;
-const TOP = `${MARK}top`;
-const ROWS = `${MARK}rows`;
-const NAME = `${MARK}name`;
-const PATH = `${MARK}path`;
-const AMOUNT_TEXT = `${MARK}amount text`;
-
-/** The key of the group that holds every outermost one, among their colors. */
-const ALL = `${MARK}all`;
+/** The columns of each level's amounts beside the result's, from that of all rows: none is named so. */
+const AMOUNT = `${MARK}amount `;
 
 /** The most outermost groups the description says, with their amounts: a sentence's worth. */
 const MOST_DESCRIBED = 10;
-
-const NAME_SIZE = 11;
-/** Pixels between a name and the edge of its room, a point's radius among them. */
-const NAME_GAP = 18;
-
-const measured = (name: string): number => estimateText(name, `${NAME_SIZE}px sans-serif`);
-
-/** The fewest letters of a name cut short that still say which it is. */
-const FEWEST_LETTERS = 4;
-
-/**
- * A name on one line, cut short with "…" where it is wider than its room;
- * nothing where too few of its letters would be left.
- */
-function cut(name: string, room: number): string {
-  const line = name.replace(/\s+/g, " ");
-  if (measured(line) <= room) return line;
-  const letters = [...line];
-  while (letters.length > 0 && measured(`${letters.join("")}…`) > room) letters.pop();
-  return letters.length < FEWEST_LETTERS ? "" : `${letters.join("").trimEnd()}…`;
-}
-
-/** Keys as a category column, none where a group lies above the level. */
-function keyColumn(keys: readonly (string | undefined)[]): ColumnInput {
-  const codes = new Map<string, number>();
-  return encodedCategory(
-    Int32Array.from(keys, (key) => {
-      if (key === undefined) return -1;
-      const code = codes.get(key) ?? codes.size;
-      codes.set(key, code);
-      return code;
-    }),
-    [...codes.keys()],
-  );
-}

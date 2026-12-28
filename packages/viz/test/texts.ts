@@ -395,9 +395,7 @@ export function markTextFaults(
   };
   for (const { spec, table, info } of marks) {
     const type = String(spec.type);
-    // Points of groups are named by the groupings they are of; all of them, "Total".
-    const grouped = isBranching(spec, info) ? info.dimensions : [];
-    if (grouped.length > 0) allowedNames.add("Total");
+    if (isBranching(spec)) allowedNames.add("Total");
     // The numbers it draws: along the value axis of marks along an axis, else its value channels.
     const fields = [
       ...(["bar", "line", "area", "point"].includes(type) ? valueFields(spec) : []),
@@ -423,7 +421,7 @@ export function markTextFaults(
           .reduce((sum, value) => sum + value, 0),
       );
     }
-    for (const own of [...namedFields(spec), ...grouped]) {
+    for (const own of namedFields(spec)) {
       const field = columnOf(table, own, info);
       if (columnNamed(result.columns, field) === undefined) continue;
       for (const key of keysInOrder(result, field)) {
@@ -561,7 +559,17 @@ function stackShares(spec: Spec, result: ResultSet): number[] {
  * areas, heatmap cells, pie and donut sectors, funnel stages, and
  * waterfall steps.
  */
-const TITLED = new Set(["bar", "line", "point", "area", "heatmap", "pie", "funnel", "waterfall"]);
+const TITLED = new Set([
+  "bar",
+  "line",
+  "point",
+  "area",
+  "heatmap",
+  "pie",
+  "funnel",
+  "tree",
+  "waterfall",
+]);
 
 /** Herceg's most titles in one SVG: past it, it writes none, and they cannot be read. */
 const MOST_TITLES = /at most \d+ items/;
@@ -636,7 +644,7 @@ export function tooltipFaults(
   const rows: { label: string; value: string; place: string | undefined }[] = [];
   for (const { spec, table, info } of titled) {
     const type = String(spec.type);
-    if (isBranching(spec, info)) {
+    if (isBranching(spec)) {
       rows.push(...branchRows({ spec, table, info }, result, naming));
       continue;
     }

@@ -1,5 +1,6 @@
 import type { ResultSet } from "@novi/core";
 import type { MarkInfo } from "../src/index.ts";
+import { originalRow } from "../src/issues.ts";
 import type { HercegTable } from "../src/table.ts";
 import { fieldOf, type Spec } from "./accounting.ts";
 import type { DrawingRead } from "./drawn.ts";
@@ -9,18 +10,15 @@ import { NONE, resultKey, tableKey } from "./prepared.ts";
 
 /**
  * Groups of a hierarchy drawn as points: each point stands for the rows of
- * the result (`MarkInfo.members`) that share its values of the first of
- * the groupings it declares, outermost first (`MarkInfo.dimensions`), and
- * is as large as their number or their measure adds up to. The suite works
- * out the groups of every level from the result, and holds the points to
- * them: every group there once, but for those whose rows the drawing says
- * it folds into the group around them; each on the column of its level, no two in one place, and each
- * group amid those inside it.
+ * the result that share its values of the first of the groupings the mark
+ * declares, outermost first (`MarkInfo.dimensions`). The suite works out
+ * the groups of every level from the result, and holds the rows handed to
+ * Herceg to them: every row there once, with its own amount, its path whole
+ * but for the groups the drawing says it folds into the one around them.
  */
 
 /** Whether a mark draws groups of rows as points. */
-export const isBranching = (spec: Spec, info: MarkInfo): boolean =>
-  spec.type === "point" && info.members !== undefined;
+export const isBranching = (spec: Spec): boolean => spec.type === "tree";
 
 interface Marked {
   spec: Spec;
@@ -55,7 +53,7 @@ function groupsOf(result: ResultSet, { info }: Marked): Map<string, number[]> {
   return groups;
 }
 
-/** The values that lead to each point's group: its levels' down to where the table holds none. */
+/** The values that lead to the group each row of the table ends in: its levels' down to where it holds none. */
 function pathsOf({ table, info }: Marked): string[][] {
   return Array.from({ length: table.length }, (_, row) => {
     const keys: string[] = [];
@@ -67,102 +65,69 @@ function pathsOf({ table, info }: Marked): string[][] {
   });
 }
 
-/** Faults of the groups a drawing of them hands Herceg, against the result's. */
+/** The groups drawn: those the rows' paths lead through, and the one of all where no other holds every row. */
+function drawnOf(mark: Marked): string[][] {
+  const paths = pathsOf(mark);
+  const drawn = new Map<string, string[]>();
+  for (const keys of paths)
+    for (let depth = 1; depth <= keys.length; depth++)
+      drawn.set(pathKey(keys.slice(0, depth)), keys.slice(0, depth));
+  const outermost = new Set(paths.map((keys) => pathKey(keys.slice(0, 1))));
+  return [...(outermost.size > 1 ? [[]] : []), ...drawn.values()];
+}
+
+/** Faults of the rows a drawing of groups hands Herceg, against the result's. */
 export function branchFaults(mark: Marked, result: ResultSet, folded: number): string[] {
   const { spec, table, info } = mark;
   const id = String(spec.id);
-  const size = fieldOf(spec, "size");
-  const x = fieldOf(spec, "x");
-  const y = fieldOf(spec, "y");
-  if (size === undefined || x === undefined || y === undefined) {
-    return [`${id} draws groups with no place or size`];
-  }
-  const groups = groupsOf(result, mark);
-  const paths = pathsOf(mark);
   const [measure] = info.measures;
   const faults: string[] = [];
-  const seen = new Set<string>();
+  const paths = pathsOf(mark);
+  const drawn = new Set(drawnOf(mark).map(pathKey));
+  const size = fieldOf(spec, "value");
+  const seen = new Set<number>();
   let wrong = 0;
   let first: string | undefined;
-  paths.forEach((keys, row) => {
-    const key = pathKey(keys);
-    const rows = groups.get(key);
-    const amount =
-      rows === undefined
-        ? Number.NaN
-        : measure === undefined
-          ? rows.length
-          : Number(amountIn(result, measure, rows));
-    const drawn = table.numbers(size)[row] ?? Number.NaN;
+  let short = 0;
+  let apart = 0;
+  paths.forEach((keys, at) => {
+    const row = originalRow(table, at);
+    const full = info.dimensions.map((name) => resultKey(rowValue(result, name, row)));
+    const amount = measure === undefined ? undefined : rowValue(result, measure, row);
+    const own = size === undefined ? undefined : table.numbers(size)[at];
     if (
-      rows === undefined ||
-      seen.has(key) ||
-      JSON.stringify(info.members?.[row]) !== JSON.stringify(rows) ||
-      !(Math.abs(drawn - amount) <= Math.abs(amount) * Number.EPSILON * Math.max(1, rows.length))
+      seen.has(row) ||
+      !counts(result, measure, row) ||
+      pathKey(full.slice(0, keys.length)) !== pathKey(keys) ||
+      // A zero may be the least there is: it adds to no sum.
+      (own !== amount && !(amount === 0 && own === Number.MIN_VALUE))
     ) {
       wrong++;
-      first ??= `${keys.join(" / ") || "all"} drawn as ${drawn}, of rows that are ${amount}`;
+      first ??= `${keys.join(" / ") || "all"}, of ${own} for ${amount}`;
     }
-    seen.add(key);
+    seen.add(row);
+    if (keys.length === full.length) return;
+    short++;
+    // A group is drawn with every row of it, or not at all.
+    if (drawn.has(pathKey(full.slice(0, keys.length + 1)))) apart++;
   });
   if (wrong > 0)
     faults.push(`${id} hands Herceg ${wrong} rows the result does not hold (${first})`);
-  // Every group is drawn; one group outermost is the whole, and needs none
-  // around it. One may be folded into the drawn group around it, with all
-  // inside it, where the drawing says so of as many rows.
-  const outermost = [...groups.keys()].filter((key) => (JSON.parse(key) as string[]).length === 1);
-  let hidden = 0;
-  const missing = [...groups].filter(([key, rows]) => {
-    const keys = JSON.parse(key) as string[];
-    const around = pathKey(keys.slice(0, -1));
-    const within = keys.length === 0 || seen.has(around);
-    // Drawn, inside one that is or outermost of all.
-    if (seen.has(key)) return !within && keys.length > 1;
-    if (rows.length === 0) return false;
-    if (keys.length === 0) return outermost.length > 1;
-    if (within || keys.length === 1) hidden += rows.length;
-    return false;
-  });
-  if (missing.length > 0)
-    faults.push(`${id} leaves out the group around ${missing.length} (${missing[0]?.[0]})`);
-  if (hidden !== folded) {
-    faults.push(`${id} draws ${hidden} rows in no group of their own; its issues say ${folded}`);
-  }
-  // Placed: a column a level, no two in one place, each amid those inside it.
-  const at = new Map(paths.map((keys, row) => [pathKey(keys), row]));
-  const xs = table.numbers(x);
-  const ys = table.numbers(y);
-  const places = new Set<string>();
-  const inside = new Map<number, number[]>();
-  let astray = 0;
-  paths.forEach((keys, row) => {
-    const place = `${xs[row]} ${ys[row]}`;
-    if (places.has(place)) astray++;
-    places.add(place);
-    if (keys.length === 0) return;
-    const around = at.get(pathKey(keys.slice(0, -1)));
-    if (around === undefined) return;
-    if ((xs[row] ?? 0) - (xs[around] ?? 0) !== 1) astray++;
-    inside.set(around, [...(inside.get(around) ?? []), ys[row] ?? 0]);
-  });
-  for (const [around, own] of inside) {
-    const place = ys[around] ?? Number.NaN;
-    if (!(place >= Math.min(...own) && place <= Math.max(...own))) astray++;
-  }
-  if (astray > 0) faults.push(`${id} draws ${astray} groups out of their places`);
+  const lost = (groupsOf(result, mark).get(pathKey([])) ?? []).filter((row) => !seen.has(row));
+  if (lost.length > 0) faults.push(`${id} leaves out ${lost.length} rows and says nothing of them`);
+  if (apart > 0) faults.push(`${id} draws a group without ${apart} of its rows`);
+  if (short !== folded)
+    faults.push(`${id} draws ${short} rows in no group of their own; its issues say ${folded}`);
   return faults;
 }
 
-/** Faults of the points drawn: one for each group with a size, in the places its table gives them. */
+/** Faults of the points drawn: one for each group, one of nothing too. */
 export function branchDrawingFaults(read: DrawingRead, mark: DataMark): string[] {
-  const drawn = read.glyphs.filter((glyph) => glyph.symbol !== undefined).length + unread(read);
-  return drawn === mark.table.length
+  const groups = drawnOf(mark).length;
+  return read.glyphs.length === groups
     ? []
-    : [`${drawn} points are drawn for ${mark.table.length} groups`];
+    : [`${read.glyphs.length} points are drawn for ${groups} groups`];
 }
-
-const unread = (read: DrawingRead) =>
-  read.glyphs.filter((glyph) => glyph.symbol === undefined).length;
 
 /**
  * What the points say in their tooltips: their amount, under the measure's
@@ -176,7 +141,7 @@ export function branchRows(
 ): { label: string; value: string; place: string }[] {
   const [measure] = mark.info.measures;
   const groups = groupsOf(result, mark);
-  return pathsOf(mark).map((keys) => {
+  return drawnOf(mark).map((keys) => {
     const rows = groups.get(pathKey(keys)) ?? [];
     return {
       label: measure === undefined ? "Rows" : naming.measure(measure, false),
