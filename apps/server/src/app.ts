@@ -210,7 +210,13 @@ export function createApp(deps: AppDependencies): NoviApp {
           SYNC_JOB_TIMEOUT_MS,
         ) + 60_000,
     }),
-    jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger, ready: deps.ready, signals }),
+    jobs: createJobQueue({
+      db: deps.db,
+      clock: deps.clock,
+      logger: deps.logger,
+      ready: deps.ready,
+      signals,
+    }),
     signIn,
     channels:
       deps.channels ??

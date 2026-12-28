@@ -9717,18 +9717,22 @@ startup.
   limit, run each statement once, and keep results for each other
   ([Several servers](#several-servers)).
 - **Scheduled work** is rows in a jobs table claimed by one server at a
-  time, so replicas do not repeat a sync. A job is taken as it is queued:
+  time, so replicas do not repeat a sync. A job is taken as it is queued,
+  by the database's clock:
   the statement that queues it sends a `NOTIFY` (`novi_jobs`), which
   PostgreSQL and PGlite tell every listening server when its transaction
-  commits, and never when it rolls back. Each server with a free worker
-  looks once, and `SKIP LOCKED` gives the job to one; a busy server looks
-  once more as its worker ends, however many it was told of. Servers also
+  commits, and never when it rolls back. On each server with a free worker
+  one looks, and `SKIP LOCKED` gives the job to one server; a look that
+  finds a job lets the next free worker look too, and a busy worker looks
+  again as its job ends. Servers also
   look every 5 seconds: for jobs due later, those whose server died, and
   those whose signal was lost. Kinds may declare their own
   concurrency beside the default worker, so that slow work of one kind
   holds up no other: on each server two workers sync data sources (never
-  one source twice at once), one profiles them, two send reports, and one
-  does the rest. A claim counts an attempt and
+  one source twice at once),
+  one profiles them, two send reports, and one does the rest. A server that
+  has seen a newer release's schema claims nothing more, however busy. A
+  claim counts an attempt and
   holds a lease its server renews while the job runs, written and judged
   on the database's clock (`now()`), so servers whose clocks differ agree
   on it; a job whose lease runs out (its server died or stalled) is

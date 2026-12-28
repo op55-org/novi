@@ -47,7 +47,8 @@ function queue(
     leaseMs?: number;
     renewMs?: number;
     stopGraceMs?: number;
-    clock?: Clock;
+    /** Null leaves the queue the database's clock, as a server's is. */
+    clock?: Clock | null;
     db?: Database;
     ready?: () => Promise<Readiness>;
     signals?: Signals;
@@ -56,7 +57,7 @@ function queue(
   const logger = memoryLogger();
   const made = createJobQueue({
     db: options.db ?? server.services.db,
-    clock: options.clock ?? server.clock,
+    clock: options.clock === null ? undefined : (options.clock ?? server.clock),
     logger,
     ...(options.ready ? { ready: options.ready } : {}),
     ...(options.signals ? { signals: options.signals } : {}),
@@ -415,7 +416,9 @@ describe("deadlines", () => {
     });
     expect(retried?.runAt.getTime()).toBe(before + 30_000);
 
-    server.clock.advance(30_000);
+    server.clock.advance(29_999);
+    expect(await runner.runNext()).toBe(false);
+    server.clock.advance(1);
     expect(await runner.runNext()).toBe(true);
     // Its third attempt is left unused: another would meet the same failure.
     expect(await row(id)).toMatchObject({
@@ -640,17 +643,47 @@ describe("a job told of as it is queued", () => {
 
   it("is taken by a server whose clock is behind that of the one that queued it", async () => {
     const name = kind();
-    const at = (ms: number): Clock => ({ now: () => new Date(1_800_000_000_000 + ms) });
     let ran = false;
-    const runner = await idle({ clock: at(0) }, (q) =>
+    const runner = await idle({ clock: null }, (q) =>
       q.register(name, async () => {
         ran = true;
       }),
     );
     try {
-      await queue({ clock: at(400) }).enqueue(server.services.db, { kind: name });
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 600_000 });
+      await queue({ clock: null }).enqueue(server.services.db, { kind: name });
+      vi.useRealTimers();
       await waitFor(() => ran, "the run of the job");
     } finally {
+      vi.useRealTimers();
+      await runner.stop();
+    }
+  });
+
+  it("is run beside an older one that came due and was found first", async () => {
+    const { db } = server.services;
+    const name = kind();
+    const held = blocking();
+    const ran: unknown[] = [];
+    const runner = await idle({}, (q) =>
+      q.register(
+        name,
+        async (payload, run) => {
+          ran.push(payload.name);
+          await held.handler(payload, run);
+        },
+        { concurrency: 2 },
+      ),
+    );
+    try {
+      const at = server.clock.now().getTime();
+      await runner.enqueue(db, { kind: name, payload: { name: "old" }, runAt: new Date(at + 1) });
+      server.clock.advance(2);
+      await runner.enqueue(db, { kind: name, payload: { name: "new" } });
+      await waitFor(() => ran.length === 2, "the runs of both");
+      expect(ran).toEqual(["old", "new"]);
+    } finally {
+      held.release();
       await runner.stop();
     }
   });
@@ -728,6 +761,42 @@ describe("a job told of as it is queued", () => {
     await runner.stop();
     expect(ran).toBe(false);
     expect(await row(id)).toMatchObject({ status: "queued", attempts: 0 });
+  });
+
+  it("is not claimed by a busy worker once the server knows of a newer release's schema", async () => {
+    const { db } = server.services;
+    const [busy, other] = [kind(), kind()];
+    const hand = byHand();
+    const held = blocking();
+    let schema: Readiness = { ok: true };
+    let refused = false;
+    const runner = await idle(
+      {
+        signals: hand,
+        ready: async () => {
+          refused = !schema.ok;
+          return schema;
+        },
+      },
+      (q) => {
+        q.register(busy, held.handler, { concurrency: 1 });
+        q.register(other, async () => {});
+      },
+    );
+    const first = await runner.enqueue(db, { kind: busy });
+    hand.tell(busy);
+    await held.started;
+    schema = { ok: false, reason: "Upgraded.", needs: { release: "9.9.9" } };
+    // Learned as it is told of work of another kind.
+    hand.tell(other);
+    await waitFor(() => refused, "the refusal");
+    const second = await runner.enqueue(db, { kind: busy });
+    hand.tell(busy);
+    held.release();
+    await waitFor(async () => (await row(first))?.status === "done", "the end of the first");
+    // Waits for whatever the worker went on to.
+    await runner.stop();
+    expect(await row(second)).toMatchObject({ status: "queued", attempts: 0 });
   });
 
   it("costs each server one look, and a busy one no more for many told of at once", async () => {
