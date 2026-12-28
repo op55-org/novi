@@ -23,7 +23,7 @@ export interface Runtime {
 }
 
 /** What a server in embedded mode needs to start, in MB, as a container's limit counts it. */
-const EMBEDDED_NEEDS_MB = 512;
+const EMBEDDED_NEEDS_MB = 256;
 
 /**
  * Says so where a container's limit leaves embedded mode too little memory:

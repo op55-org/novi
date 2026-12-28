@@ -27,7 +27,13 @@ if [ "$memory" -le 384 ]; then
   # often. Of an option given twice, Node takes the last.
   export NODE_OPTIONS="--max-semi-space-size=2${NODE_OPTIONS:+ $NODE_OPTIONS}"
   # The embedded database's code is compiled again as it is used, each piece
-  # by a task that takes memory: one at a time, and not one a processor.
-  exec node --wasm-num-compilation-tasks=1 server/main.js "$@"
+  # by a task that takes memory: one at a time, and not one a processor. Under
+  # 320 MB there is no room for that, and it stays as it was first compiled.
+  if [ "$memory" -lt 320 ]; then
+    set -- --no-wasm-tier-up --no-wasm-dynamic-tiering server/main.js "$@"
+  else
+    set -- --wasm-num-compilation-tasks=1 server/main.js "$@"
+  fi
+  exec node "$@"
 fi
 exec node server/main.js "$@"

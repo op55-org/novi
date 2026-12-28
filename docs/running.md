@@ -37,7 +37,7 @@ docker run --name novi -p 127.0.0.1:3000:3000 -v novi:/data novi
 `-p 127.0.0.1:3000:3000` publishes Novi to this machine only. Without the
 address, Docker publishes it on every network the machine is on. To keep
 the data in a folder instead of a volume, make the folder writable by user
-1000, which is who Novi runs as in the image. Give the container 512 MB of
+1000, which is who Novi runs as in the image. Give the container 256 MB of
 memory or more: that is enough to start and look around, and
 [questions on much data need more](#statements-at-once-and-memory).
 
@@ -310,6 +310,7 @@ the machine's where that is less:
 | --- | --- |
 | Any | `MALLOC_ARENA_MAX=2`, `MALLOC_TRIM_THRESHOLD_=131072`, and `MALLOC_MMAP_THRESHOLD_=131072`: freed memory goes back to the system |
 | 384 MB or less | Also `--max-semi-space-size=2` in `NODE_OPTIONS`: Node keeps 6 MB for new objects and not 48. It holds about 30 MB less, and takes more of the processor: about a quarter on long lists, three quarters on a download of a million rows. And `--wasm-num-compilation-tasks=1`: the embedded database's code is compiled by one task at a time |
+| Less than 320 MB | `--max-semi-space-size=2` too, and in place of the other `--no-wasm-tier-up --no-wasm-dynamic-tiering`: the embedded database's code stays as it was first compiled. Everyday work takes about the same time. Long lists take about a third more, and counting a large table twice as long |
 
 A variable you give the container yourself wins: with
 `NODE_OPTIONS=--max-semi-space-size=16` a small container keeps Node's own
@@ -4656,7 +4657,7 @@ is free again). The line never holds a password or the whole
 | The database was upgraded by Novi *X* … | This server is older than its database. Start Novi *X* or later ([New versions](#new-versions)). |
 | The database was upgraded by a newer build of Novi *X* … this server is an older build of Novi *X* … | Two images of one version, made from different commits. The line names each one's newest database schema. Start the image that upgraded the database, or a later one. |
 | Another Novi process made *folder* while this one was starting. | Two servers were started on one new data directory. The database there is whole. Make sure that only one runs, then start it again. |
-| Novi may use *n* MB of memory here, and embedded mode needs 512 MB. | A warning, not a refusal: the system ends a container that needs more than its limit (exit code 137), and nothing in the log says so. Raise the container's limit. |
+| Novi may use *n* MB of memory here, and embedded mode needs 256 MB. | A warning, not a refusal: the system ends a container that needs more than its limit (exit code 137), and nothing in the log says so. Raise the container's limit. |
 | … listening on *host:port* failed: another process is listening on that port. | Stop that process, or set `NOVI_PORT` to a free port. |
 
 The same words name the other causes the line can give: no host by that

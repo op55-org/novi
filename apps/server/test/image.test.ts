@@ -96,12 +96,18 @@ describe("the start", () => {
     options: "--max-semi-space-size=2",
     command: "--wasm-num-compilation-tasks=1 server/main.js serve",
   };
+  const smallest = {
+    options: "--max-semi-space-size=2",
+    command: "--no-wasm-tier-up --no-wasm-dynamic-tiering server/main.js serve",
+  };
   const large = { options: "", command: "server/main.js serve" };
 
   it.each([
     ["a small container", 16_000, { [V2]: mb(384) }, small],
     ["a larger one", 16_000, { [V2]: mb(385) }, large],
-    ["a small container of version 1", 16_000, { [V1]: mb(256) }, small],
+    ["one that is small, but not the smallest", 16_000, { [V2]: mb(320) }, small],
+    ["the smallest", 16_000, { [V2]: mb(319) }, smallest],
+    ["the smallest, on version 1", 16_000, { [V1]: mb(256) }, smallest],
     ["one with no limit, on version 2", 16_000, { [V2]: "max" }, large],
     ["one with no limit, on version 1", 16_000, { [V1]: "9223372036854771712" }, large],
     ["a small machine that limits nothing", 380, { [V2]: "max" }, small],
@@ -116,7 +122,8 @@ describe("the start", () => {
     expect(await started(16_000, { [V2]: mb(256) }, { env, args })).toEqual({
       options: `${small.options} --max-semi-space-size=8`,
       arenas: "4",
-      command: "--wasm-num-compilation-tasks=1 server/main.js recovery-link ada@example.com",
+      command:
+        "--no-wasm-tier-up --no-wasm-dynamic-tiering server/main.js recovery-link ada@example.com",
     });
   });
 });

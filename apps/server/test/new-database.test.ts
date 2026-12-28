@@ -122,8 +122,8 @@ describe("a new database", () => {
 
 describe("a container's memory", () => {
   it.each([
-    { limitMb: 384, says: 1 },
-    { limitMb: 512, says: 0 },
+    { limitMb: 255, says: 1 },
+    { limitMb: 256, says: 0 },
     // Nothing limits it.
     { limitMb: 0, says: 0 },
   ])("of $limitMb MB is said to be too little $says times", async ({ limitMb, says }) => {
@@ -136,7 +136,7 @@ describe("a container's memory", () => {
       NOVI_SECRET_KEY: Buffer.alloc(32, 3).toString("base64"),
     });
     await expect(openRuntime(config, logger)).rejects.toThrow("could not start");
-    const warned = logger.lines.filter(({ msg }) => /embedded mode needs 512 MB/.test(String(msg)));
+    const warned = logger.lines.filter(({ msg }) => /embedded mode needs 256 MB/.test(String(msg)));
     expect(warned).toHaveLength(says);
   });
 });
