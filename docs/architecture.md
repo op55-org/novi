@@ -9467,7 +9467,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - An edit made in place (a question's name) is sent from the revision
   shown when typing began, whatever the page reads in the background
   since (`useEditBase`); only the page's own saves and the person's
-  choice move it. A reading in the background that fails leaves the page
+  choice move it. Changes to permissions that were discarded and put back
+  with **Undo** are saved from the revision they were made on
+  (`useGrantDraft`). A reading in the background that fails leaves the page
   and the edit as they are, and a refusal closes both (`keptRead`).
   Once submitted and until it is saved or given up, it is
   kept in the tab with that revision (`question-rename.…`), and a reload

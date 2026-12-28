@@ -49,7 +49,7 @@ export interface GrantDraft<G> {
    * made while it was on its way stay changes.
    */
   save: () => Promise<void>;
-  /** Forgets the changes; returns what puts them back. */
+  /** Forgets the changes; returns what puts them back, on the revision they were started from. */
   discard: () => () => void;
   /** Reads what someone else saved and forgets the changes. */
   takeTheirs: () => Promise<void>;
@@ -61,8 +61,9 @@ export interface GrantDraft<G> {
  * The grants of a permissions screen as a draft. Without changes it follows
  * what the page reads again in the background; with changes it keeps the
  * revision it was started from, so saving over someone else's save meets
- * the server's conflict instead of undoing it. Its reads end when the
- * screen goes away; a save sent does not.
+ * the server's conflict instead of undoing it; changes discarded and put
+ * back do too. Its reads end when the screen goes away; a save sent does
+ * not.
  */
 export function useGrantDraft<G, R extends GrantsRead<G>>({
   initial,
@@ -90,6 +91,14 @@ export function useGrantDraft<G, R extends GrantsRead<G>>({
     return answer;
   };
 
+  /**
+   * The revision of the draft once the answer to a request it `asked` is
+   * taken: the answer's, unless changes made on an older one were put back
+   * meanwhile, which the answer knows nothing of.
+   */
+  const revisionAfter = (asked: Held<G>, current: Held<G>, answer: Held<G>) =>
+    current.revision < asked.revision ? current.revision : answer.revision;
+
   return {
     held: state.held,
     changes,
@@ -100,22 +109,35 @@ export function useGrantDraft<G, R extends GrantsRead<G>>({
       queryClient.setQueryData(queryKey, saved);
       setState((current) => {
         const next = fromRead(saved);
-        return { ...next, held: keepChangesSince(sent.held, current.held, next.read, sameGrant) };
+        return {
+          ...next,
+          revision: revisionAfter(sent, current, next),
+          held: keepChangesSince(sent.held, current.held, next.read, sameGrant),
+        };
       });
     },
     discard: () => {
-      const dropped = changesBetween(latest.current.read, latest.current.held);
+      const { revision, read, held } = latest.current;
+      const dropped = changesBetween(read, held);
       setState((current) => ({ ...current, held: current.read }));
-      // Putting them back puts the changes on what is held then, which may be newer.
-      return () => setState((current) => ({ ...current, held: rebase(current.held, dropped) }));
+      // They go on what is held then, but a save still names the revision they were made on:
+      // where someone else saved since, it meets the conflict instead of replacing theirs.
+      return () =>
+        setState((current) => ({
+          revision: Math.min(revision, current.revision),
+          read: current.read,
+          held: rebase(current.held, dropped),
+        }));
     },
     takeTheirs: async () => {
       setState(fromRead(await readLatest()));
     },
     keepMine: async () => {
+      const asked = latest.current;
       const theirs = fromRead(await readLatest());
       setState((current) => ({
         ...theirs,
+        revision: revisionAfter(asked, current, theirs),
         held: rebase(theirs.read, changesBetween(current.read, current.held)),
       }));
     },

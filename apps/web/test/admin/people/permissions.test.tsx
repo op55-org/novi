@@ -1,8 +1,18 @@
-import { attr, call, col, EVERYONE_GROUP_ID, lit, ROOT_COLLECTION_ID } from "@novi/core";
+import {
+  attr,
+  call,
+  col,
+  type DataGrant,
+  EVERYONE_GROUP_ID,
+  lit,
+  permissionRoutes,
+  ROOT_COLLECTION_ID,
+} from "@novi/core";
 import { builtinFunctions } from "@novi/query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../../../src/api/index.ts";
 import { pickCollection } from "../../pick.ts";
 import { ok, openApp, refuse } from "../harness.tsx";
 import { collection, FakePeopleNovi } from "./fake.ts";
@@ -764,6 +774,80 @@ describe("data permissions", () => {
     expect(sent).toContainEqual(
       expect.objectContaining({ groupId: analysts.id, scope: { kind: "source" }, level: "query" }),
     );
+  });
+
+  /** Analysts build on the warehouse; then someone else lets them see it, the page reads that, and the change is discarded. */
+  async function discardedBehindTheirs(user: ReturnType<typeof userEvent.setup>) {
+    const { api, analysts, source } = warehouse();
+    const { queryClient } = openApp("/admin/permissions", api);
+    await screen.findByRole("list", { name: "Groups on Warehouse" });
+    await choose(user, "What Analysts may do on Warehouse", "can build questions");
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    const theirs: DataGrant = {
+      groupId: analysts.id,
+      datasourceId: source.id,
+      scope: { kind: "source" },
+      level: "view",
+    };
+    held.grants = [...held.grants, theirs];
+    held.revision += 1;
+    await act(() => queryClient.invalidateQueries({ queryKey: apiKey(permissionRoutes.data) }));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    const analystsMay = () =>
+      screen.getByRole("combobox", { name: "What Analysts may do on Warehouse", hidden: true })
+        .textContent;
+    await waitFor(() => expect(analystsMay()).toBe("can see saved questions"));
+    const save = async () => {
+      await user.click(await screen.findByRole("button", { name: "Save changes" }));
+      const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
+      await user.click(within(review).getByRole("button", { name: "Save changes" }));
+    };
+    const conflict = () =>
+      screen.findByRole("dialog", { name: "Someone else saved these permissions" });
+    return {
+      api,
+      theirs,
+      saved: () => api.dataGrants.get(source.id)?.grants,
+      analystsMay,
+      save,
+      conflict,
+    };
+  }
+
+  it("asks about someone else's save when changes discarded are put back over it", async () => {
+    const user = userEvent.setup();
+    const { theirs, saved, analystsMay, save, conflict } = await discardedBehindTheirs(user);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(analystsMay()).toBe("can build questions");
+    await save();
+    const keep = within(await conflict()).getByRole("button", {
+      name: "Keep my changes on top of theirs",
+    });
+    expect(saved()).toContainEqual(theirs);
+
+    // The change is still the person's to make, now that they were asked.
+    await user.click(keep);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await save();
+    await screen.findByText("Saved");
+    expect(saved()).toContainEqual({ ...theirs, level: "query" });
+  });
+
+  it("asks so too when they are put back while a save of others is on its way", async () => {
+    const user = userEvent.setup();
+    const { api, theirs, saved, analystsMay, save, conflict } = await discardedBehindTheirs(user);
+    await choose(user, "What Support may do on Warehouse", "can see saved questions");
+    const answer = api.hold("PUT", /permissions\/data/);
+    await save();
+    await waitFor(() => expect(answer.count()).toBe(1));
+    await user.click(screen.getByText("Undo"));
+    await act(async () => answer.end());
+    await screen.findByText("Saved");
+    expect(analystsMay()).toBe("can build questions");
+    await save();
+    await conflict();
+    expect(saved()).toContainEqual(theirs);
   });
 
   it("asks before leaving with changes not saved", async () => {
