@@ -77,7 +77,10 @@ export function ExceptionList<G>({
     exceptions,
     ...NOTHING_FOUND,
   }));
-  const [editing, held] = useRowInUse(exceptions.length > PART);
+  // Once here the search stays, so clearing it in a list grown short leaves the keyboard in it.
+  const [long, setLong] = useState(false);
+  if (exceptions.length > PART && !long) setLong(true);
+  const [editing, held] = useRowInUse(long);
   const find = (search: string, before?: Found<G>): Found<G> => {
     const named = new Set<string>();
     const other = new Set<string>();
@@ -123,9 +126,6 @@ export function ExceptionList<G>({
       part.reach(at(rowsOf(next)), next.search);
     }
   }
-  // Once here the search stays, so clearing it in a list grown short leaves the keyboard in it.
-  const [long, setLong] = useState(false);
-  if (exceptions.length > PART && !long) setLong(true);
   const total = exceptions.length;
   return (
     <div className="perm-differs" ref={box}>
@@ -181,19 +181,27 @@ export function ExceptionList<G>({
  * The key of the row the keyboard is in, or in something the row opened,
  * and what each row is given to say so. It is kept while the window itself
  * has no focus, so what is being typed there is not lost, and until the
- * keyboard or a press is elsewhere on the page. Told only of a list that is
- * `long`: every row of a short one is drawn whatever is done.
+ * keyboard or a press is elsewhere on the page. Only a list that is `long`
+ * is drawn again for it: every row of a short one is drawn whatever is
+ * done, but the one in use is known when the list grows long.
  */
 function useRowInUse(
   long: boolean,
 ): [string | null, (key: string) => (event: SyntheticEvent) => void] {
+  const used = useRef<string | null>(null);
   const [key, setKey] = useState<string | null>(null);
+  const [wasLong, setWasLong] = useState(long);
+  if (long !== wasLong) {
+    setWasLong(long);
+    setKey(used.current);
+  }
   const inRow = useRef<Event | null>(null);
   useEffect(() => {
-    if (key === null) return;
     // Rows hear it first: what a row opened is outside it in the page, not in React.
     const moved = (event: Event) => {
-      if (inRow.current !== event) setKey(null);
+      if (inRow.current === event) return;
+      used.current = null;
+      setKey(null);
     };
     document.addEventListener("focusin", moved);
     document.addEventListener("pointerdown", moved);
@@ -201,13 +209,13 @@ function useRowInUse(
       document.removeEventListener("focusin", moved);
       document.removeEventListener("pointerdown", moved);
     };
-  }, [key]);
+  }, []);
   return [
     key,
     (row) => (event) => {
-      if (!long) return;
       inRow.current = event.nativeEvent;
-      setKey(row);
+      used.current = row;
+      if (long) setKey(row);
     },
   ];
 }

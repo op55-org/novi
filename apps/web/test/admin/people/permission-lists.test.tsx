@@ -498,6 +498,35 @@ describe("a group with different access to many collections", () => {
     expect(rows(await listOf("Everyone"))).toEqual(["Zagreb / c110"]);
   });
 
+  it("keeps the row in use as the list grows past one part, and shrinks to one, under it", async () => {
+    const user = userEvent.setup();
+    const { api, id, grant, theirs } = longCollections(51);
+    const all = api.content.grants;
+    const c000 = (level: ContentLevel) =>
+      all.map((each) => (each.collectionId === id("c000") ? grant("c000", level) : each));
+    const last = () => screen.getByRole("combobox", { name: collectionLevel("Zagreb") });
+    api.content.grants = all.filter((each) => each.collectionId !== id("c000"));
+    const { queryClient } = openApp("/admin/permissions/collections", api);
+    await listOf("Everyone");
+    act(() => last().focus());
+    const used = document.activeElement;
+    expect(used).toBe(last());
+    await theirs(queryClient, all);
+    await screen.findByText("51 collections");
+    expect(document.activeElement).toBe(used);
+
+    // One part is all of it again, and its search stays: a row found is kept there too.
+    const fifty = (level: ContentLevel) =>
+      c000(level).filter((each) => each.collectionId !== id("Zagreb"));
+    await theirs(queryClient, fifty("none"));
+    await user.type(search(), "cannot see");
+    act(() => screen.getByRole("combobox", { name: collectionLevel("c000") }).focus());
+    await theirs(queryClient, fifty("edit"));
+    const row = screen.getByRole("combobox", { name: collectionLevel("c000") });
+    await waitFor(() => expect(row.textContent).toBe("can edit"));
+    expect(document.activeElement).toBe(row);
+  });
+
   it("shows an exception just added where the list would not draw it", async () => {
     const user = userEvent.setup();
     const { api, id } = longCollections(120);
