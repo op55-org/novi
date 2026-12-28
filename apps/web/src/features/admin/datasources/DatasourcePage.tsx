@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, RefreshCw, Square } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { allUnread, apiQuery, call, keptRead } from "../../../api/index.ts";
+import { allUnread, call, keptRead } from "../../../api/index.ts";
 import { useSaveMutation } from "../../../app/saving.tsx";
 import { dataAsOf, formatAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -48,7 +48,9 @@ import { SyncSummary, syncWords } from "./SyncStatus.tsx";
 export function DatasourcePage() {
   const { id = "" }: { id?: string } = useParams({ strict: false });
   const toast = useToast();
-  const source = useQuery(datasourceQuery(id));
+  /** The source whose removal is under way, which is not read again: it may be gone. */
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const source = useQuery({ ...datasourceQuery(id), enabled: leaving !== id });
   const engines = useQuery(enginesQuery());
   useSyncEnd(id, source.data?.sync);
   const kept = keptRead(source);
@@ -110,7 +112,11 @@ export function DatasourcePage() {
       crumbs={crumbs}
       unread={allUnread(kept.unread, keptEngines.unread)}
     >
-      <DatasourceHeader managed={!!engine?.synced?.managedFiles} detail={detail} />
+      <DatasourceHeader
+        managed={!!engine?.synced?.managedFiles}
+        detail={detail}
+        onLeaving={setLeaving}
+      />
       <div className="ds-page">
         {syncWords(detail.sync).tone === "danger" ? (
           <Notice tone="danger" role="status" title={syncWords(detail.sync).title}>
@@ -157,7 +163,15 @@ export function DatasourcePage() {
  * changes), and its actions: once its tables are read, a question about it
  * first, then describing its tables, a sync, and removing it.
  */
-function DatasourceHeader({ detail, managed }: { managed: boolean; detail: DatasourceDetail }) {
+function DatasourceHeader({
+  detail,
+  managed,
+  onLeaving,
+}: {
+  managed: boolean;
+  detail: DatasourceDetail;
+  onLeaving: (id: string | null) => void;
+}) {
   const [removing, setRemoving] = useState(false);
   const [startingOver, setStartingOver] = useState(false);
   const words = syncWords(detail.sync, detail.tableCount, undefined, detail.schemas);
@@ -217,7 +231,12 @@ function DatasourceHeader({ detail, managed }: { managed: boolean; detail: Datas
         }
       />
       {detail.copy === null ? null : <CopyRun copy={detail.copy} sync={detail.sync} />}
-      <RemoveDialog detail={detail} open={removing} onOpenChange={setRemoving} />
+      <RemoveDialog
+        detail={detail}
+        open={removing}
+        onOpenChange={setRemoving}
+        onLeaving={onLeaving}
+      />
       {detail.copy === null ? null : (
         <StartOverDialog detail={detail} open={startingOver} onOpenChange={setStartingOver} />
       )}
@@ -372,15 +391,21 @@ function SyncNowButton({ detail }: { detail: DatasourceDetail }) {
   );
 }
 
-/** Asks for the source's name to be typed before removing it, and says what stops working. */
+/**
+ * Asks for the source's name to be typed before removing it, and says what
+ * stops working. `onLeaving` is told the source's id while it is being
+ * removed, and null where that failed.
+ */
 function RemoveDialog({
   detail,
   open,
   onOpenChange,
+  onLeaving,
 }: {
   detail: DatasourceDetail;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onLeaving: (id: string | null) => void;
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -388,13 +413,18 @@ function RemoveDialog({
   const [typed, setTyped] = useState("");
   const remove = useSaveMutation({
     target: detail.id,
-    mutationFn: () => call(datasourceRoutes.delete, { params: { id: detail.id } }),
+    mutationFn: async () => {
+      onLeaving(detail.id);
+      await queryClient.cancelQueries({ queryKey: datasourceQuery(detail.id).queryKey });
+      return call(datasourceRoutes.delete, { params: { id: detail.id } });
+    },
+    onError: () => onLeaving(null),
     onSuccess: async () => {
       onOpenChange(false);
       toast({ tone: "success", title: t("Removed “{name}”", { name: detail.name }) });
       await navigate({ to: "/admin/datasources" });
       queryClient.removeQueries({
-        queryKey: apiQuery(datasourceRoutes.get, { params: { id: detail.id } }).queryKey,
+        queryKey: datasourceQuery(detail.id).queryKey,
       });
       await invalidateDatasources(queryClient);
     },

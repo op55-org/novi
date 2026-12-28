@@ -462,6 +462,37 @@ describe("one data source", () => {
     expect(await screen.findByRole("heading", { name: "Data sources", level: 1 })).toBeTruthy();
   });
 
+  it("is not read while it is being removed, and followed again where that fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const api = new FakeNovi();
+    const { sync, ...rest } = savedSource(engine("sqlite"), { name: "Shop" });
+    const source = {
+      ...rest,
+      sync: { ...sync, status: "running" as const, job: "running" as const },
+    };
+    api.seed(source);
+    api.syncSteps = Array.from({ length: 50 }, () => "running" as const);
+    openApp(`/admin/datasources/${source.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove data source" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove “Shop”?" });
+    await user.type(within(dialog).getByRole("textbox"), "Shop");
+    const removal = api.wire.hold("DELETE", /datasources\//);
+    api.wire.interrupt("DELETE", /datasources\//, () => refuse(503, "unavailable", "Restarting."));
+    await user.click(within(dialog).getByRole("button", { name: "Remove data source" }));
+    await waitFor(() => expect(removal.count()).toBe(1));
+    const reads = () => api.callsTo("GET", new RegExp(`datasources/${source.id}$`)).length;
+    const before = reads();
+    await act(() => vi.advanceTimersByTimeAsync(5 * SYNC_POLL_MS));
+    expect(reads()).toBe(before);
+    removal.end();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+
   it("refuses someone who is not an administrator, and says who can help", async () => {
     const api = new FakeNovi();
     api.isAdmin = false;
