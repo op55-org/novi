@@ -1530,8 +1530,10 @@ stored others first, it locks the row and joins its answer to them.
 Which of the two read last cannot be known, so what they do not agree
 on is not settled. The layout of a SQL question is then the later
 write's, every name that only one of the answers gave is given up, and
-kinds add up even where the answer is whole. A run whose question has
-another revision by then writes nothing.
+kinds add up even where the answer is whole. SQL with variables goes on
+to another generation then, so a key chosen from either answer is given
+up too. A run whose question has another revision by then writes
+nothing.
 
 A saved layout that contains a reserved key is withheld as a whole,
 since removing one column could shift another column's position.
