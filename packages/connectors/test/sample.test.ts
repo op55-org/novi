@@ -1,6 +1,14 @@
 import { createHash } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -80,6 +88,7 @@ describe("createSampleDatabase", () => {
   it("is, from one made ahead, what is made on the day itself, while that one lasts", async () => {
     const ahead = join(base, "ahead.db");
     await makeSampleAhead(ahead, NOW);
+    chmodSync(ahead, 0o444);
     const opened = NOW - 1095 * DAY;
     for (const { days, same } of [
       { days: 0, same: { opened } },
@@ -98,6 +107,17 @@ describe("createSampleDatabase", () => {
       expect(fromAhead.rows, `${days} days on`).toEqual(whole.rows);
       expect(Object.values(missing(cut, made)), `${days} days on`).toEqual(TABLES.map(() => 0));
     }
+  });
+
+  it("is made whole where the one made ahead cannot be used", async () => {
+    const ahead = join(base, "damaged.db");
+    writeFileSync(ahead, "cut short");
+    const [cut, made] = [join(base, "instead.db"), join(base, "whole.db")];
+    const [instead, whole] = await Promise.all([
+      createSampleDatabase(cut, { now: NOW, ahead }),
+      createSampleDatabase(made, { now: NOW }),
+    ]);
+    expect(instead.rows).toEqual(whole.rows);
   });
 
   it("keeps its foreign keys", () => {

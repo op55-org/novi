@@ -106,7 +106,7 @@ export async function ensureSampleDatasource(services: Services): Promise<void> 
       {
         name: SAMPLE_NAME,
         description:
-          "Three years of a small online shop: customers, products, orders, reviews, and page views. Made up, and safe to explore.",
+          "About three years of a small online shop: customers, products, orders, reviews, and page views. Made up, and safe to explore.",
         engine: "sqlite",
         settings: { path },
         access: "query",

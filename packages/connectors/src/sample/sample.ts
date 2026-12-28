@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, rmSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -365,14 +365,20 @@ function writeSample(
 ): Record<string, number> {
   const end = dayOf(now);
   if (seed === SEED && opened === undefined && existsSync(ahead)) {
-    copyFileSync(ahead, path);
-    const rows = working(path, (db) => {
-      const start = Number(db.prepare("PRAGMA user_version").get()?.user_version) * DAY;
-      const past = (end - start) / DAY - HISTORY_DAYS;
-      return past >= 0 && past <= AHEAD_DAYS ? endAt(db, start, end) : null;
-    });
-    if (rows !== null) return rows;
-    rmSync(path);
+    try {
+      copyFileSync(ahead, path);
+      // A copy has the rights of the file it is made of, which may be for reading alone.
+      chmodSync(path, 0o600);
+      const rows = working(path, (db) => {
+        const start = Number(db.prepare("PRAGMA user_version").get()?.user_version) * DAY;
+        const past = (end - start) / DAY - HISTORY_DAYS;
+        return past >= 0 && past <= AHEAD_DAYS ? endAt(db, start, end) : null;
+      });
+      if (rows !== null) return rows;
+    } catch {
+      // One that cannot be used is not needed: the sample is written whole.
+    }
+    rmSync(path, { force: true });
   }
   const start = opened === undefined ? end - HISTORY_DAYS * DAY : dayOf(opened);
   return working(path, (db) => {
