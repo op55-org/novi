@@ -52,7 +52,7 @@ import { waitFor } from "./support/waiting.ts";
  * and one person scrolling costs nobody else their turn.
  */
 
-/** Orders of the first 300 customers: 1,746 rows, fewer than a run shows, with up to 31 of one customer. */
+/** Orders of the first 300 customers: 1,730 rows, fewer than a run shows, with up to 34 of one customer. */
 const CUSTOMERS = 300;
 
 /** Customers, the last first; a customer's orders by their key. */
@@ -316,10 +316,10 @@ describe("a table read in windows", () => {
       const whole = outcome(await table.whole(world.clients.admin));
       if (!("result" in whole)) throw new Error(JSON.stringify(whole));
       expect(whole.result.truncated).toBe(false);
-      // 1,746 rows in windows of 97: most windows end inside one customer's orders.
+      // 1,730 rows in windows of 97: most windows end inside one customer's orders.
       const read = await readAll(table, world.clients.admin, BY_CUSTOMER, 97);
       if ("error" in read) throw new Error(JSON.stringify(read.error));
-      expect(read.answers).toHaveLength(Math.ceil(1746 / 97));
+      expect(read.answers).toHaveLength(Math.ceil(1730 / 97));
       expect(read.columns).toEqual(whole.result.columns.map((column) => column.name));
       expect(read.rows).toEqual(byCustomer(resultRows(whole.result)));
       expect(read.rows.map((row) => row.id)).toEqual(
@@ -579,7 +579,7 @@ describe("a table read in windows", () => {
       "SELECT max(customer_id) AS last FROM orders WHERE customer_id <= ?",
       CUSTOMERS,
     );
-    expect(resultRows(totals.result)).toEqual([{ __rows: 1746, customers: last?.last }]);
+    expect(resultRows(totals.result)).toEqual([{ __rows: 1730, customers: last?.last }]);
     expect(totals.end).toMatchObject({ more: false, next: null });
   });
 
@@ -748,7 +748,7 @@ describe("access, as a table", () => {
           token,
         ),
       );
-      const expectedCount = allowed === "all" ? 1746 : theirs().length;
+      const expectedCount = allowed === "all" ? 1730 : theirs().length;
       expect(resultRows(totals.result)[0]?.[pivotColumns.records]).toBe(expectedCount);
       expect(resultRows(totals.result)[0]?.[pivotColumns.total(0)]).toBe(expectedCount);
       expect(
@@ -789,7 +789,7 @@ describe("access, as a table", () => {
       expect(read.rows).toEqual(byCustomer(resultRows(whole.result)));
       const ids = read.rows.map((row) => row.id);
       if (answer === "theirs") expect(ids).toEqual(theirs());
-      else expect(ids).toHaveLength(1746);
+      else expect(ids).toHaveLength(1730);
     });
   }
 

@@ -12,12 +12,14 @@ import {
   type IntrospectedTable,
   sqliteDriver,
 } from "../src/index.ts";
+import makeSampleAhead from "../src/sample/ahead.ts";
 import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 const base = mkdtempSync(join(tmpdir(), "novi-sample-"));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
+const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 5, 15, 30);
 const TABLES = ["customers", "products", "orders", "order_items", "reviews", "page_views"];
 
@@ -31,6 +33,22 @@ function digest(path: string): string {
   }
   db.close();
   return hash.digest("hex");
+}
+
+/** How many rows of each table one database has and another has not. */
+function missing(path: string, other: string): Record<string, unknown> {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    db.prepare("ATTACH ? AS other").run(other);
+    return Object.fromEntries(
+      TABLES.map((table) => {
+        const rows = `SELECT * FROM main.${table} EXCEPT SELECT * FROM other.${table}`;
+        return [table, db.prepare(`SELECT count(*) AS n FROM (${rows})`).get()?.n];
+      }),
+    );
+  } finally {
+    db.close();
+  }
 }
 
 describe("createSampleDatabase", () => {
@@ -57,6 +75,29 @@ describe("createSampleDatabase", () => {
     ]);
     expect(digest(again)).toBe(digest(path));
     expect(digest(other)).not.toBe(digest(path));
+  });
+
+  it("is, from one made ahead, what is made on the day itself, while that one lasts", async () => {
+    const ahead = join(base, "ahead.db");
+    await makeSampleAhead(ahead, NOW);
+    const opened = NOW - 1095 * DAY;
+    for (const { days, same } of [
+      { days: 0, same: { opened } },
+      { days: 40, same: { opened } },
+      { days: 183, same: { opened } },
+      // It does not hold these: a shop that opened three years before is made.
+      { days: 184, same: {} },
+      { days: -1, same: {} },
+    ]) {
+      const now = NOW + days * DAY;
+      const [cut, made] = [join(base, `cut${days}.db`), join(base, `made${days}.db`)];
+      const [fromAhead, whole] = await Promise.all([
+        createSampleDatabase(cut, { now, ahead }),
+        createSampleDatabase(made, { now, ...same }),
+      ]);
+      expect(fromAhead.rows, `${days} days on`).toEqual(whole.rows);
+      expect(Object.values(missing(cut, made)), `${days} days on`).toEqual(TABLES.map(() => 0));
+    }
   });
 
   it("keeps its foreign keys", () => {

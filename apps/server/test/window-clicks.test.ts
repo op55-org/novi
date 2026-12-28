@@ -362,7 +362,7 @@ describe("a table grouped by its setting, read through the window route", () => 
       return { status: row.key[0], n: row.rows, total: model.textAt(index, total) };
     });
     const written = (value: unknown) =>
-      Number(value).toLocaleString("en-US", { maximumFractionDigits: 2 });
+      Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     expect(got.sort((a, b) => String(a.status).localeCompare(String(b.status)))).toEqual(
       want
         .map((row) => ({ status: row.status, n: row.n, total: written(row.total) }))

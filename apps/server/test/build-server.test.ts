@@ -85,7 +85,7 @@ describe("the folder", () => {
   const drawn = async (database: string) =>
     (await readFile(join(database, "global/pg_control"))).readBigUInt64LE(0);
 
-  it("starts with nothing beside it, on the database made ahead, and runs an engine's process", async () => {
+  it("starts with nothing beside it, on the database and the sample made ahead, and runs an engine's process", async () => {
     const server = spawn(process.execPath, ["server/main.js"], {
       cwd: out,
       env: { NOVI_PORT: String(await freePort()), NOVI_DATA_DIR: join(folder, "data") },
@@ -106,6 +106,11 @@ describe("the folder", () => {
     expect(said.at(-1)).toContain('"tables":6');
     expect(await drawn(join(folder, "data/db"))).toBe(
       await drawn(join(out, "files/apps/server/src/db/new-database")),
+    );
+    // It keeps the size of the file it was cut from; one made at the start is much smaller.
+    const size = async (path: string) => (await stat(path)).size;
+    expect(await size(join(folder, "data/files/sample.sqlite"))).toBe(
+      await size(join(out, "files/packages/connectors/src/sample/ahead")),
     );
     // Everyone's to read in the folder, and the installation's alone as its database.
     expect((await stat(join(folder, "data/db"))).mode & 0o777).toBe(0o700);

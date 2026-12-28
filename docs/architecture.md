@@ -2594,6 +2594,16 @@ the signal and clock, and counts the stop until it is confirmed.
   host has 30 seconds to load, as every host has, and then five minutes
   to write, so that a server given a twentieth of a processor gets its
   sample; one that takes longer is ended as hanging.
+- **The sample is made ahead with the image** (`sample/ahead.ts`), since
+  writing it is most of what a first start computes. The file (25 MB, 6.5 MB
+  compressed) is of a shop that opened three years before the build, and
+  goes on for 183 days after it. A first start copies it and takes off the
+  days that have not come (`endAt`), so each day has its own weekday and
+  season, and the rows are those the shop would be given if it were made
+  that day: a day's rows depend on the days before it alone. The copy stays
+  as large as the file. Later than those days, on a clock before the build,
+  and from the source, where nothing is made ahead, the sample is written
+  whole, of a shop that opened three years before.
 - Combining opens a private process for the step's in-memory database.
   Each input is loaded before the next. Closing drops the process and
   its entire database.
@@ -9912,7 +9922,7 @@ that may be read-only.
 | In the folder | Holds |
 | --- | --- |
 | `server/` | The bundled code: `main.js`, an entry for each module a process or a thread runs, and what they share. Its lines and the names of functions and classes are kept, so a stack trace can be read: each file says above a module's code where it is in the source. |
-| `files/` | The files the code reads, each at its path in the repository: migrations, fonts, common passwords, the web app, a new embedded database. |
+| `files/` | The files the code reads, each at its path in the repository: migrations, fonts, common passwords, the web app, a new embedded database, the sample. |
 | `node_modules/` | The packages that cannot be bundled, found by the native code or WebAssembly they hold, with what those need. |
 | `THIRD-PARTY-LICENSES.txt` | The licences and notices of what is bundled, the server's and the web app's, and of what the source took from others. |
 
@@ -9922,7 +9932,8 @@ that may be read-only.
   is named with `createRequire(import.meta.url)("a-package")`. No list is
   kept, so a new engine's process needs no change to the build. Where nothing
   has the name and a module does with `.ts` after it, the build has that
-  module's default export make it (`db/new-database.ts`).
+  module's default export make it (`db/new-database.ts`,
+  `sample/ahead.ts`).
 - **The code is ASCII and without comments.** V8 keeps the text of every file
   it has loaded, and one letter beyond Latin-1 makes it keep the whole file in
   two bytes a letter: other letters are written as escapes. The build cannot
