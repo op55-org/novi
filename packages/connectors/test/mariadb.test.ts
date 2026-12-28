@@ -613,7 +613,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
         await admin.query(`KILL ${own[0]}`);
         await until(async () => !(await open()).includes(own[0] ?? 0), "the connection is closed");
         // The driver hears of it when the close arrives, a moment after the server lists it no more:
-        // a run in between says the connection was lost, and to try again.
+        // a run in between says the connection was lost, as the system tells it: ended, or reset.
         await until(async () => {
           try {
             expect((await rowsOf(source, "SELECT 2 AS two")).column("two").values).toEqual([2]);
@@ -621,7 +621,9 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
           } catch (error) {
             expect(error).toMatchObject({
               code: "datasource-unavailable",
-              message: expect.stringContaining("closed unexpectedly. Try again"),
+              message: expect.stringMatching(
+                / closed (unexpectedly\. Try again|by the other side)/,
+              ),
             });
             return false;
           }
