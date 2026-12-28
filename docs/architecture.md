@@ -6786,7 +6786,8 @@ group around it, and one of all rows ("Total") where the outermost level
 has several.
 
 - Groups are in the result's order, the empty one last, or the largest
-  first, and take the colors of the outermost grouping, as a treemap's do.
+  first by their exact amounts, at every level, and take the colors of the
+  outermost grouping, as a treemap's do.
 - It draws the largest groups, of whichever level, that take 40 rows, at
   every size: outermost ones first for half the rows, since one left out is
   found in no other group (`tree/branches.ts`). The path of the others' rows

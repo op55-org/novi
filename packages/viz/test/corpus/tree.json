@@ -62,7 +62,9 @@
                 "label": "Sum of Total",
                 "match": "sum_total"
               },
-              { "expectMissing": true, "match": "sum_total" }
+              { "expectMissing": true, "match": "sum_total" },
+              { "includeMissingCategory": false, "match": "product__category" },
+              { "includeMissingCategory": false, "match": "product__title" }
             ],
             "legend": false,
             "locale": "en-US",
@@ -225,7 +227,9 @@
                 "label": "Sum of Total",
                 "match": "sum_total"
               },
-              { "expectMissing": true, "match": "sum_total" }
+              { "expectMissing": true, "match": "sum_total" },
+              { "includeMissingCategory": false, "match": "product__category" },
+              { "includeMissingCategory": false, "match": "product__title" }
             ],
             "legend": false,
             "locale": "en-US",
@@ -388,7 +392,9 @@
                 "label": "Sum of Total",
                 "match": "sum_total"
               },
-              { "expectMissing": true, "match": "sum_total" }
+              { "expectMissing": true, "match": "sum_total" },
+              { "includeMissingCategory": false, "match": "product__category" },
+              { "includeMissingCategory": false, "match": "product__title" }
             ],
             "legend": false,
             "locale": "en-US",
@@ -551,7 +557,9 @@
                 "label": "Sum of Total",
                 "match": "sum_total"
               },
-              { "expectMissing": true, "match": "sum_total" }
+              { "expectMissing": true, "match": "sum_total" },
+              { "includeMissingCategory": false, "match": "product__category" },
+              { "includeMissingCategory": false, "match": "product__title" }
             ],
             "legend": false,
             "locale": "en-US",
@@ -670,15 +678,15 @@
                 "fields": {
                   "product__category": {
                     "kind": "category",
-                    "values": "63e079eaf4725b83e49ad76cf7ebceeefc79900a5408ea33da3a32c616c970a5"
+                    "values": "8e369d79664b24daa4c01e5df07eac935c80887649e6271980180a0e1007f61a"
                   },
                   "product__title": {
                     "kind": "category",
-                    "values": "514a944fcb4ceaed752ee997a00b164850188368013b59eed2c8384bbc3e44e7"
+                    "values": "a75c664441556506fcdf42476a6aab19f5b7ca2475b51ace899b136c549c26d6"
                   },
                   "sum_total": {
                     "kind": "number",
-                    "values": "daa7bcf49a8267fd17a85f778235dce888be051c250ce426cc01357c5bdfa049"
+                    "values": "acff9cf4fa87be1ba355e16df38b0aa0bebbb8b5d63a188bbb7ffe7451d7f281"
                   },
                   "amount 0": {
                     "kind": "category",
@@ -686,11 +694,11 @@
                   },
                   "amount 1": {
                     "kind": "category",
-                    "values": "e4d89d8a45a32153321cc514dc41a0c07e20b29f9a555ac16fc76b23d6ae5932"
+                    "values": "f33dd5857dcae20aff59b3fa51e2bf145bcab6c204a9776cd34825eb0880ebf8"
                   },
                   "amount 2": {
                     "kind": "category",
-                    "values": "1a8d2677dbecacc70e5f852d6d767dceb7a617a91b14e0a8dbefcb030a5c9288"
+                    "values": "8580f012c9f5eef48ba22122ae55c6b5fe1822662edc8adb61aa1a335ebfc5cf"
                   }
                 }
               }
@@ -714,7 +722,9 @@
                 "label": "Sum of Total",
                 "match": "sum_total"
               },
-              { "expectMissing": true, "match": "sum_total" }
+              { "expectMissing": true, "match": "sum_total" },
+              { "includeMissingCategory": false, "match": "product__category" },
+              { "includeMissingCategory": false, "match": "product__title" }
             ],
             "legend": false,
             "locale": "en-US",
@@ -725,7 +735,7 @@
                   "id": "tree",
                   "labels": true,
                   "path": ["product__category", "product__title"],
-                  "sort": "value",
+                  "sort": "input",
                   "tooltip": {
                     "content": [
                       "Sum of Total: ",
@@ -743,15 +753,15 @@
                   "fields": {
                     "product__category": {
                       "kind": "category",
-                      "values": "63e079eaf4725b83e49ad76cf7ebceeefc79900a5408ea33da3a32c616c970a5"
+                      "values": "8e369d79664b24daa4c01e5df07eac935c80887649e6271980180a0e1007f61a"
                     },
                     "product__title": {
                       "kind": "category",
-                      "values": "514a944fcb4ceaed752ee997a00b164850188368013b59eed2c8384bbc3e44e7"
+                      "values": "a75c664441556506fcdf42476a6aab19f5b7ca2475b51ace899b136c549c26d6"
                     },
                     "sum_total": {
                       "kind": "number",
-                      "values": "daa7bcf49a8267fd17a85f778235dce888be051c250ce426cc01357c5bdfa049"
+                      "values": "acff9cf4fa87be1ba355e16df38b0aa0bebbb8b5d63a188bbb7ffe7451d7f281"
                     },
                     "amount 0": {
                       "kind": "category",
@@ -759,11 +769,11 @@
                     },
                     "amount 1": {
                       "kind": "category",
-                      "values": "e4d89d8a45a32153321cc514dc41a0c07e20b29f9a555ac16fc76b23d6ae5932"
+                      "values": "f33dd5857dcae20aff59b3fa51e2bf145bcab6c204a9776cd34825eb0880ebf8"
                     },
                     "amount 2": {
                       "kind": "category",
-                      "values": "1a8d2677dbecacc70e5f852d6d767dceb7a617a91b14e0a8dbefcb030a5c9288"
+                      "values": "8580f012c9f5eef48ba22122ae55c6b5fe1822662edc8adb61aa1a335ebfc5cf"
                     }
                   }
                 }
@@ -772,7 +782,7 @@
             "messages": { "all": "Total" },
             "scales": {
               "color": {
-                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "domain": ["Outdoor", "Toys", "Garden", "Kitchen", "Books"],
                 "map": {
                   "Books": "#ec6a2c",
                   "Garden": "#e0464f",
@@ -804,11 +814,11 @@
             "timeZone": "UTC"
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
             { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
             { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" },
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" }
           ],
           "truncated": false
         },

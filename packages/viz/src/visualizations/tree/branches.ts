@@ -27,12 +27,13 @@ export const larger = (a: Branch, b: Branch): number =>
  * The hierarchy of rows as the group of all of them, `keysOf` giving each
  * row's group at every level, and `sum` what the rows of an innermost one
  * add up to. Groups are in the order rows first hold them, the empty
- * one last.
+ * one last, or the largest first.
  */
 export function branchesOf(
   rows: readonly number[],
   keysOf: (row: number) => readonly string[],
   sum: (rows: readonly number[]) => string,
+  order: "input" | "value",
 ): Branch {
   const make = (key: string, parent?: Branch): Branch => ({
     key,
@@ -54,11 +55,13 @@ export function branchesOf(
       branch = inside;
     }
   }
-  // Each comes after the group around it, and the empty one after the others there.
+  // Each comes after the group around it.
   for (const branch of walk(all).reverse()) {
-    const empty = branch.children.get(EMPTY);
-    if (empty !== undefined && branch.children.delete(EMPTY)) branch.children.set(EMPTY, empty);
-    const inside = [...branch.children.values()];
+    const inside = [...branch.children.values()].sort(
+      (a, b) =>
+        (order === "value" ? larger(a, b) : 0) || Number(a.key === EMPTY) - Number(b.key === EMPTY),
+    );
+    branch.children = new Map(inside.map((child) => [child.key, child]));
     branch.total = inside.length === 0 ? sum(branch.rows) : sumDigits(inside.map((b) => b.total));
     branch.near = Number(branch.total);
   }

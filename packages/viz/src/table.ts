@@ -49,6 +49,17 @@ export const MARK = "\uE000";
 export const EMPTY = `${MARK}(empty)`;
 
 /**
+ * Names the columns a drawing adds to a table beside the result's (where a
+ * bar ends, a sum written): each begins with as many `MARK`s as no column of
+ * the result does, since SQL gives a column any name.
+ */
+export function ownFields({ columns }: Pick<ResultSet, "columns">): (name: string) => string {
+  let mark = MARK;
+  while (columns.some(({ name }) => name.startsWith(mark))) mark += MARK;
+  return (name) => mark + name;
+}
+
+/**
  * A text as a chart's table holds it: one that begins with `MARK` takes
  * one more, so it reads as no key of Novi's own (which begin with one) and
  * as no other text. Only drawing tables and their displays use this key.

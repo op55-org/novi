@@ -1,5 +1,6 @@
 import { SERIES_SETTINGS_KEY } from "@novi/core";
 import { type ChartConfig, category, tree } from "herceg";
+import type { FieldRule } from "herceg/fields";
 import { amountWriter } from "../../charts/amounts.ts";
 import {
   baseOptions,
@@ -35,7 +36,7 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { nestedNames } from "../../suitability.ts";
-import { EMPTY, MARK } from "../../table.ts";
+import { EMPTY, ownFields } from "../../table.ts";
 import { wordsOf } from "../../words.ts";
 import { branchesOf, foldSmallest, larger, walk } from "./branches.ts";
 
@@ -164,6 +165,7 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
       (row) => groups.map((key) => key(row)),
       (own) =>
         amount && each ? sumDigits(own.map((row) => amount(each[row] ?? 0))) : String(own.length),
+      settings.sort,
     );
     // Herceg takes groups in the order rows first hold them.
     const rows = walk(all).flatMap((branch) => (branch.children.size === 0 ? branch.rows : []));
@@ -178,11 +180,12 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
       value === undefined
         ? (count: string) => writeDigits(count, undefined, context.locale)
         : amountWriter(input.fields, value, context);
+    const own = ownFields(result);
     const paths = names.map((): string[] => []);
     const amounts = ["", ...names].map((): string[] => []);
-    for (const { key, depth, rows: own, total } of walk(all)) {
+    for (const { key, depth, rows: held, total } of walk(all)) {
       const written = write(total);
-      for (const row of own) {
+      for (const row of held) {
         (amounts[depth] ?? [])[row] = written;
         (paths[depth - 1] ?? [])[row] = key;
       }
@@ -194,14 +197,20 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
         ? { [value.name]: Float64Array.from(rows, (row) => each[row] || Number.MIN_VALUE) }
         : {}),
       ...recordByName(names.map((name, level) => [name, column(paths[level] ?? [])] as const)),
-      ...recordByName(amounts.map((texts, level) => [AMOUNT + level, column(texts)] as const)),
+      ...recordByName(
+        amounts.map((texts, level) => [own(`amount ${level}`), column(texts)] as const),
+      ),
     });
 
     // Colored and named by the outermost grouping's values, as a treemap is.
     const top = names[0] ?? "";
     const keys = categoryValues(data, top);
     const { titles, scale } = chosenFor(keys, settings, context.theme);
-    const fields = withSeriesTitles(input.fields, top, titles);
+    const fields: FieldRule[] = [
+      ...withSeriesTitles(input.fields, top, titles),
+      // A path cut short is of no group there: a missing name of the data has its own key.
+      ...names.map((match) => ({ match, includeMissingCategory: false })),
+    ];
     const nameOf = valueNames(fields, top);
     const say = wordsOf(context);
     const measure = value ? labelOf(fields, value) : say("Rows");
@@ -227,25 +236,29 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
                   ],
                 }
               : settings.labels,
-          sort: settings.sort,
+          sort: "input",
           tooltip: {
             heading: [{ path: true }],
             content: [
               `${measure}: `,
-              ...amounts.map((_, level) => ({ field: AMOUNT + level, level })),
+              ...amounts.map((_, level) => ({ field: own(`amount ${level}`), level })),
             ],
           },
-          description: say(
-            outermost.length > largest.length
-              ? "{measure} by {grouping}, the {limit} largest: {groups}."
-              : "{measure} by {grouping}: {groups}.",
-            {
-              measure,
-              grouping: levels[0] === undefined ? "" : labelOf(fields, levels[0]),
-              limit: largest.length,
-              groups: largest.map(({ key, total }) => `${nameOf(key)} ${write(total)}`).join(", "),
-            },
-          ),
+          description:
+            largest.length > 0 &&
+            say(
+              outermost.length > largest.length
+                ? "{measure} by {grouping}, the {limit} largest: {groups}."
+                : "{measure} by {grouping}: {groups}.",
+              {
+                measure,
+                grouping: levels[0] === undefined ? "" : labelOf(fields, levels[0]),
+                limit: largest.length,
+                groups: largest
+                  .map(({ key, total }) => `${nameOf(key)} ${write(total)}`)
+                  .join(", "),
+              },
+            ),
         }),
       ],
     };
@@ -261,9 +274,6 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
     };
   },
 };
-
-/** The columns of each level's amounts beside the result's, from that of all rows: none is named so. */
-const AMOUNT = `${MARK}amount `;
 
 /** The most outermost groups the description says, with their amounts: a sentence's worth. */
 const MOST_DESCRIBED = 10;

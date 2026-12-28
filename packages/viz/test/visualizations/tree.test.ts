@@ -232,6 +232,26 @@ describe("a tree's groups", () => {
     expect(texts.some((text) => text.startsWith("North / City 0 / Shop 2 |"))).toBe(true);
   });
 
+  it("past the most drawn are no group of their own where a missing name is one", async () => {
+    const missing = { display: { includeMissingCategory: true, missing: "Unknown" } };
+    const result = sales([
+      ["South", null, "Quay", 100],
+      ...Array.from({ length: MOST_LEAVES + 2 }, (_, at): [string, string, string, number] => [
+        "North",
+        `City ${at}`,
+        "S",
+        at + 1,
+      ]),
+    ]);
+    const { drawing } = await chart(result, {
+      path: ["region", "city"],
+      columns: { region: missing, city: missing },
+    });
+    expect(said(drawing).filter((text) => text.includes("Unknown"))).toEqual([
+      "South / Unknown | Sales: 100",
+    ]);
+  });
+
   it("are left out with no amount or one below zero, and counted", async () => {
     const { drawn } = await chart(
       sales([
@@ -286,6 +306,15 @@ describe("a tree's group of nothing", () => {
   });
 });
 
+describe("a tree of no group", () => {
+  it("says no amounts", async () => {
+    const none = sales([["North", "Oslo", "Harbor", null]]);
+    expect(readDrawing(render((await chart(none)).drawing, none)).description).toBe(
+      "1 row has no Sales and is not shown.",
+    );
+  });
+});
+
 describe("the order of a tree's groups", () => {
   const rows = sales([
     [null, "Rome", "Center", 1],
@@ -311,13 +340,45 @@ describe("the order of a tree's groups", () => {
     ]);
   });
 
-  it("is the largest first where asked, at every level", async () => {
-    expect((await regions("value")).filter((name) => !name?.includes("/"))).toEqual([
+  it("is the largest first by exact amounts where asked, at every level", async () => {
+    const near = fixtures.makeResult(
+      [
+        { name: "region", displayName: "Region", baseType: "string" },
+        { name: "city", displayName: "City", baseType: "string" },
+        {
+          name: "sales",
+          displayName: "Sales",
+          baseType: "decimal",
+          encoding: "string",
+          kind: "aggregation",
+          additive: true,
+        },
+      ],
+      [
+        [null, "Rome", "1"],
+        ["North", "Oslo", "9007199254740992"],
+        ["South", "Bari", "1"],
+        ["South", "Rome", "9007199254740992"],
+        ["North", null, "0"],
+        ["North", "Bergen", "0"],
+      ],
+    );
+    const { drawing } = await chart(near, { sort: "value", path: ["region", "city"] });
+    expect(said(drawing).map((text) => text.split(" | ")[0])).toEqual([
       "Total",
-      "West",
+      "South",
+      "South / Rome",
+      "South / Bari",
       "North",
+      "North / Oslo",
+      "North / Bergen",
+      "North / (empty)",
       "(empty)",
+      "(empty) / Rome",
     ]);
+    expect(readDrawing(render(drawing, near)).description).toMatch(
+      /: South .*, North .*, \(empty\) 1\.$/,
+    );
   });
 });
 
