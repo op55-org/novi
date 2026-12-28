@@ -177,9 +177,10 @@ export function clickedValues(click: VisualizationClick, context: DrawingContext
 
 /**
  * What an item names by its groups alone, its rows unread: the groupings a
- * click on it says too, and its number as of groups not known. A page that
- * takes these takes the click, which only says more of the number; one that
- * does not may take the click still. Empty where its rows alone say what it
+ * click on it says too, and its number as of groups not known. The click
+ * only adds to these (the groupings all its rows share, the groups of the
+ * number), so a page that takes these takes it; one that does not may take
+ * it still. Empty where its rows alone say what it
  * stands for: no grouping of the mark's names it, or the mark reads its own
  * clicks.
  */

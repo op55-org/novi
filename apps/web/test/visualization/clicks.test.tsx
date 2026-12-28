@@ -412,7 +412,8 @@ describe("which clicks are taken", () => {
     expect(await said(false)).not.toContain("Press Enter to activate.");
   });
 
-  // The page takes a group's number and no one city's, so only a group can show it acts.
+  // The page takes a group's number and no one city's, so only a group can show it acts:
+  // each region has two cities, so a click on one never names a city beside it.
   it.each([
     { type: "tree", group: "Total" },
     { type: "tree", group: "North" },

@@ -66,6 +66,11 @@ export interface VisualizationClickEvent {
  * visualization is shown: the page asks what it offers for a kind of
  * target (`canDrill`), and what a filter wired to it takes. A click it
  * says no to is not reported, and its target shows no pointer.
+ *
+ * What it says yes to it says yes to with more beside: another grouping's
+ * value, or the groups of a number that came without them (`of: []`). The
+ * pointer is answered from an item's groups before its rows are read
+ * (`takenItems`), and the rows can only add to them.
  */
 export type TakesClick = (values: readonly ClickedValue[]) => boolean;
 
