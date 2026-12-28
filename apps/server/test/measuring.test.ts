@@ -42,6 +42,7 @@ interface ServedApp {
     args: string[],
     options: Record<string, unknown>,
   ): Promise<{ code: number; printed: string }>;
+  freePort(): Promise<number>;
 }
 
 describe("the servers a script starts", () => {
@@ -83,6 +84,19 @@ describe("the servers a script starts", () => {
     const env = JSON.parse(told.printed) as Record<string, string>;
     expect(env.NOVI_DATA_DIR).toBe(folder);
     expect(Object.keys(env).filter((name) => /^(NOVI|AWS)_/.test(name))).toEqual(["NOVI_DATA_DIR"]);
+  });
+
+  it("serve with their work counted", async () => {
+    const { startServer, freePort } = await script<ServedApp>("served-app.mjs");
+    // Resolves once it listens; a start that is refused fails here.
+    const server = await startServer({
+      dataDir: join(folder, "data"),
+      log: join(folder, "log"),
+      port: await freePort(),
+      program: "scripts/measured-server.ts",
+      ipc: true,
+    });
+    await server.stop();
   });
 });
 

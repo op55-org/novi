@@ -20,7 +20,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { type IncomingMessage, Server } from "node:http";
-import type { Connection, Driver, DriverValue, RunEnd, RunHandle } from "@novi/connectors";
+import type { Connection, DriverValue, RunEnd, RunHandle } from "@novi/connectors";
 import { NodePgPreparedQuery } from "drizzle-orm/node-postgres/session";
 import { PglitePreparedQuery } from "drizzle-orm/pglite/session";
 import { builtinEngines, type EngineDefinition } from "../src/engines.ts";
@@ -197,10 +197,14 @@ function countedConnection(connection: Connection): Connection {
   });
 }
 
-function countedEngine(engine: EngineDefinition): EngineDefinition {
-  const connect: Driver["connect"] = async (config, context) =>
-    countedConnection(await engine.driver.connect(config, context));
-  return { ...engine, driver: over(engine.driver, { connect }) };
+/**
+ * Counts what is asked of an engine's data sources, in the driver itself: a
+ * copy of an engine would be another part with a name of Novi's own, which
+ * a start refuses (`offered`).
+ */
+function countEngine({ driver }: EngineDefinition) {
+  const connect = driver.connect.bind(driver);
+  driver.connect = async (config, context) => countedConnection(await connect(config, context));
 }
 
 // ---------------------------------------------------------------------------------
@@ -225,4 +229,6 @@ process.channel?.unref();
 setInterval(sampleHeap, HEAP_SAMPLE_MS).unref();
 reset();
 
-await startNovi({ engines: builtinEngines().map(countedEngine) });
+const engines = builtinEngines();
+for (const engine of engines) countEngine(engine);
+await startNovi({ engines });
