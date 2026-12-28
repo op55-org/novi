@@ -484,8 +484,8 @@ export interface Differences {
   roundsShown?: { significant: number; why: string } | undefined;
   /**
    * Why a double nearer zero than the smallest normal one (2^-1022) is zero
-   * where it is sent, and as a quotient or a product computed once for each
-   * group, where it is (`heldDouble`). One the engine computes for a row is
+   * where it is sent, and may come to zero in a quotient or a product computed
+   * once for each group (`heldDouble`). One the engine computes for a row is
    * itself, stored or not.
    */
   normalDoubles?: string | undefined;

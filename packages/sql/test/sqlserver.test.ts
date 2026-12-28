@@ -82,11 +82,11 @@ const relationOf = (
 });
 
 /** One step over a table of a test's own, compiled. */
-const compiledOn = (table: RelationInfo, stage: Stage) => {
+const compiledOn = (table: RelationInfo, stage: Stage, reportTimeZone = "UTC") => {
   const query = { ...tableQuery("sqlserver", table.name, stage), stages: [stage] };
   const resolved = resolve(query, metadataFrom([table]));
   expect(resolved.diagnostics).toEqual([]);
-  return compile(resolved, sqlserver, { reportTimeZone: "UTC", weekStart: 1 }).request;
+  return compile(resolved, sqlserver, { reportTimeZone, weekStart: 1 }).request;
 };
 
 const whereOf = (table: string, filter: Expr) => {
@@ -1026,6 +1026,43 @@ forEachEngine(
         }
       });
     }
+
+    it("gives no time for a move by more than any time is from another, and fails no question", async () => {
+      const columns: [string, string][] = [
+        ["id", "int"],
+        ["x", "bigint"],
+      ];
+      const amounts = [col("x"), call("coalesce", [col("x"), lit(1)])];
+      const units = ["minute", "week", "year"] as const;
+      const years = amounts.flatMap((amount) =>
+        units.map((unit) => {
+          const from = lit("2024-04-05T12:00:00Z", "datetime");
+          return call("time-part", [call("time-add", [from, amount], { unit })], { part: "year" });
+        }),
+      );
+      const { text, params, kinds } = compiledOn(
+        relationOf("moves", columns),
+        {
+          aggregations: years.flatMap((year, index) => [
+            {
+              name: `n${index}`,
+              expr: call("sum", [call("case", [call("is-null", [year]), lit(1), lit(0)])]),
+            },
+            { name: `y${index}`, expr: call("max", [year]) },
+          ]),
+        },
+        NY,
+      );
+      for (const engine of engines) {
+        await engine.create("moves", columns, [
+          [1, "9223372036854775807"],
+          [2, "-9223372036854775808"],
+          [3, 1],
+        ]);
+        const [row = []] = await engine.raw(text, params, kinds);
+        expect(row.map(Number)).toEqual([2, 2024, 2, 2024, 2, 2025, 2, 2024, 2, 2024, 2, 2025]);
+      }
+    });
 
     it("computes nothing apart for custom columns that are another's value, however many", async () => {
       const names = Array.from({ length: 100 }, (_, index) => `c${index}`);

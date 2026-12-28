@@ -1094,7 +1094,8 @@ Where the operator limits hosts, add the host to `NOVI_ALLOWED_HOSTS`
 - Text is compared, grouped, and sorted by its characters, with case and
   accents, whatever the column's collation. Trailing blanks do not count:
   `a` and `a ` are one group, shown without them, and a filter for either
-  finds both.
+  finds both. A join tells them apart: one on the name of such a group
+  finds the rows without blanks at the end.
 - The letters of a few scripts past U+FFFF (Deseret, Osage, Adlam) keep
   their case in `lower` and `upper`, and a search that ignores case tells
   their capitals apart.
@@ -1213,7 +1214,7 @@ server itself does. On SQL Server 2017 and 2025, on Linux:
 | Is a result sent as it was described? | Yes, for every statement of the compiler's suites: the same names, order, and types |
 | Has each text compared one collation? | Yes: no statement of the suites is refused for its collations |
 | Are totals and products right at the ends of the decimal types? | Yes, or refused, for `decimal(38,10)`, `money`, and the whole numbers |
-| How are doubles rounded and written? | As this section says, halves away from zero, over 2,000 doubles. Text of a whole number of 17 digits and more may be read as the double beside its own. A double nearer zero than 2.23E-308 is 0 where it is sent, and as a quotient or a product of a group's summaries (`MAX(x) / MAX(y)`). One the server computes for a row (`1 / 1e308`) is itself, and so is one it stored (`SELECT … INTO`) |
+| How are doubles rounded and written? | As this section says, halves away from zero, over 2,000 doubles. Text of a whole number of 17 digits and more may be read as the double beside its own. A double nearer zero than 2.23E-308 is 0 where it is sent, and may come to 0 where a group's summaries are divided or multiplied (`MAX(id) / MAX(x)`, where `x` is 1e308). One the server computes for a row (`1 / 1e308`) is itself, and so is one it stored (`SELECT … INTO`) |
 | How long a text does it read as a number? | `TRY_CAST` fails for one of over 8,000 bytes, where it gives none for any other that is no number. `to-number` gives none for both |
 | How does it read characters past U+FFFF? | `LIKE` under the binary collation finds them. `TRANSLATE` replaces their halves, which others share, so Novi's tables of letters leave them out |
 | Does a stop end the statement? | Yes, and the server confirms it, while it computes, sorts, waits for a lock, and sends rows. The statement of a Novi that was killed ends by itself, within seconds (`sqlserver.live.test.ts` of `@novi/connectors`) |

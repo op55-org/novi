@@ -592,6 +592,29 @@ const NARROW = /^(?:tiny|small)?int$/i;
 /** The most places a decimal may have to be binned exactly beside a whole number of 19 digits. */
 const BINNED_PLACES = 18;
 
+/** The whole minutes from the first time a `datetime2` holds to the last: no move is of more, in any unit. */
+const MINUTES_HELD = (LAST_DAY + 1) * 24 * 60 - 1;
+
+/**
+ * A time moved, its amount left out where it is past every time a
+ * `datetime2` holds from any other: multiplied to months or minutes, or
+ * added to a time's place, it could pass a `bigint`, which fails the
+ * statement. So a move fails for no amount, and gives none for such a one.
+ */
+const timeAdd: FunctionWriter = (context) => {
+  const [time, amount] = context.args as [Compiled, Compiled];
+  const constant = amount.literal?.value;
+  const small =
+    typeof constant === "number"
+      ? Math.abs(constant) <= 2 ** 31
+      : NARROW.test(amount.databaseType ?? "");
+  if (small) return standard("time-add")(context);
+  const count = once(amount.sql);
+  const most = raw(String(MINUTES_HELD));
+  const held = once(sql`(CASE WHEN ${count} BETWEEN -${most} AND ${most} THEN ${count} END)`);
+  return standard("time-add")({ ...context, args: [time, { ...amount, sql: held }] });
+};
+
 const own: Record<string, FunctionWriter> = {
   // VAR and STDEV make no promise of a numerically stable computation. A
   // percentile is a window function here, which no aggregate is, and
@@ -716,6 +739,7 @@ const own: Record<string, FunctionWriter> = {
 
 const functions: Record<string, FunctionWriter> = {
   ...own,
+  "time-add": timeAdd,
   ...exactDecimals({
     "*": arithmetic["*"],
     "+": arithmetic["+"],
@@ -734,23 +758,12 @@ const functions: Record<string, FunctionWriter> = {
 
 /** Calls a time may be made of that fail for no values: conditions, choices, and what is made of a time. */
 const NEVER_FAIL: ReadonlySet<string> = new Set([
-  ...["and", "or", "not", "is-null", "not-null", "time-range", "now", "time-bucket"],
+  ...["and", "or", "not", "is-null", "not-null", "time-range", "now", "time-bucket", "time-add"],
   ...["=", "!=", "<", "<=", ">", ">=", "in", "case", "coalesce"],
 ]);
 
-/**
- * `Dialect.neverFails`: such a call, but not of decimals, whose digits a
- * common type may not hold; and a time moved by an amount of 32 bits, which
- * no unit takes past a `bigint`.
- */
+/** `Dialect.neverFails`: such a call, but not of decimals, whose digits a common type may not hold. */
 function neverFails({ call, args }: CallContext): boolean {
-  if (call.fn.name === "time-add") {
-    const [, amount] = args;
-    const constant = amount?.literal?.value;
-    return typeof constant === "number"
-      ? Math.abs(constant) <= 2 ** 31
-      : NARROW.test(amount?.databaseType ?? "");
-  }
   return (
     call.fn === AS_INSTANT ||
     (NEVER_FAIL.has(call.fn.name) &&
@@ -804,7 +817,6 @@ function moved(time: Sql, amount: Sql, unit: "day" | "month"): Sql {
   return sql`(CASE WHEN ${place} BETWEEN 0 AND ${raw(String(last))} THEN DATEADD(${part}, ${amount}, ${local}) END)`;
 }
 
-const MINUTES_HELD = (LAST_DAY + 1) * 24 * 60 - 1;
 /** `instant` moved by whole minutes likewise; by days first, since `DATEADD` takes 32 bits before SQL Server 2025. */
 const movedMinutes = (time: Sql, minutes: Sql): Sql => {
   const instant = once(time);
@@ -855,6 +867,8 @@ function countHeld(value: Sql, scale: 1 | 1000): Sql {
 
 /** The types of whole numbers. */
 const WHOLE_TYPE = /^(?:tiny|small|big)?int$/i;
+/** The type of doubles of single precision, as the catalog names it. */
+const SINGLE_TYPE = /^real$/i;
 
 const DAY_TEXT = `${D(4)}-${D(2)}-${D(2)}`;
 const MINUTE_TEXT = `${DAY_TEXT}[T ]${D(2)}:${D(2)}`;
@@ -1283,19 +1297,18 @@ export const sqlserver: Dialect = {
           };
         }
         case "epoch-seconds":
-          return {
-            sql: WHOLE_TYPE.test(context.databaseType ?? "")
-              ? fromWhole(column, "second")
-              : fromMicroseconds(column, 1_000_000),
-            time: "instant",
-          };
-        case "epoch-ms":
-          return {
-            sql: WHOLE_TYPE.test(context.databaseType ?? "")
-              ? fromWhole(column, "millisecond")
-              : fromMicroseconds(column, 1_000),
-            time: "instant",
-          };
+        case "epoch-ms": {
+          const seconds = storage === "epoch-seconds";
+          if (WHOLE_TYPE.test(context.databaseType ?? "")) {
+            return {
+              sql: fromWhole(column, seconds ? "second" : "millisecond"),
+              time: "instant",
+            };
+          }
+          // Beside a REAL, a bound is rounded to one too: by hours, near the year 9999.
+          const count = SINGLE_TYPE.test(context.databaseType ?? "") ? float(column) : column;
+          return { sql: fromMicroseconds(count, seconds ? 1_000_000 : 1_000), time: "instant" };
+        }
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
