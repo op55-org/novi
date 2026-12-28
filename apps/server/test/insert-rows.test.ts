@@ -85,26 +85,24 @@ async function tableIn({ db }: DatabaseHandle): Promise<string> {
   return id;
 }
 
+/** Every column of the rows, as given, as the ordinary insert leaves them, and as this one does. */
 async function sameAsOrdinary(database: DatabaseHandle): Promise<void> {
   const { db } = database;
   const [one, other] = [await tableIn(database), await tableIn(database)];
   await db.insert(fields).values(ODD.map((text, index) => row(one, text, index)));
-  await insertRows(
-    db,
-    fields,
-    ODD.map((text, index) => row(other, text, index)),
-  );
+  const given = ODD.map((text, index) => row(other, text, index));
+  await insertRows(db, fields, given);
   const kept = async (tableId: string) =>
-    (
-      await db
-        .select()
-        .from(fields)
-        .where(eq(fields.tableId, tableId))
-        .orderBy(asc(fields.position))
-    ).map(({ id: _id, tableId: _tableId, ...rest }) => rest);
+    db.select().from(fields).where(eq(fields.tableId, tableId)).orderBy(asc(fields.position));
   const found = await kept(other);
-  expect(found).toHaveLength(ODD.length);
-  expect(found).toEqual(await kept(one));
+  expect(found).toEqual(given);
+  // Its own ids and table aside, which differ from row to row.
+  const beside = (await kept(one)).map((each, index) => ({
+    ...each,
+    id: given[index]?.id,
+    tableId: other,
+  }));
+  expect(found).toEqual(beside);
 }
 
 describe("rows inserted by column", async () => {
