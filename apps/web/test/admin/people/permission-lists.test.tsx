@@ -240,8 +240,32 @@ describe("a group with different access to many tables", () => {
     await theirs("t115", "t117");
     await waitFor(async () => expect(rows(await listOf("Everyone"))).toEqual(["T117"]));
     await user.keyboard("{Escape}");
-    await user.click(search());
+    // A press on the empty page is elsewhere too, though it gives nothing the keyboard.
+    await user.click(document.body);
     expect(screen.getByText("No table or schema matches “croatia”")).toBeTruthy();
+  });
+
+  it("keeps the row in use drawn where another comes before it in the list", async () => {
+    const user = userEvent.setup();
+    const { api, held, grant } = longList(51);
+    const [first = grant(EVERYONE_GROUP_ID, "t000", "query"), ...others] = held.grants;
+    held.grants = [{ ...first, level: "none" }, ...others];
+    const { queryClient } = openApp("/admin/permissions", api);
+    await listOf("Everyone");
+    await user.type(search(), "build");
+    expect(rows(await listOf("Everyone"))).toHaveLength(50);
+    await user.click(
+      await screen.findByRole("button", { name: "Limit the rows of Everyone on T050" }),
+    );
+    const editor = await screen.findByRole("dialog", { name: "Limit rows" });
+    held.grants = [first, ...others];
+    held.revision += 1;
+    await act(() => queryClient.invalidateQueries({ queryKey: apiKey(permissionRoutes.data) }));
+    await waitFor(async () => expect(rows(await listOf("Everyone"))).toHaveLength(51));
+    expect(editor.isConnected).toBe(true);
+    await user.keyboard("{Escape}");
+    await user.click(search());
+    expect(rows(await listOf("Everyone"))).toHaveLength(50);
   });
 
   it("asks for no fields again while its answers are searched, and keeps the search it was given", async () => {

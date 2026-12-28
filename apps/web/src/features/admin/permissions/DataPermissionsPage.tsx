@@ -27,8 +27,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
 import {
-  type FocusEvent,
   type ReactNode,
+  type SyntheticEvent,
   useContext,
   useEffect,
   useMemo,
@@ -520,7 +520,7 @@ function GroupGrants({
           policyOf={policyOf}
           wanted={wanted}
         >
-          {(grant, index, onFocus) => (
+          {(grant, index, onVisit) => (
             <ExceptionRow
               key={dataKey(grant)}
               grant={grant}
@@ -531,7 +531,7 @@ function GroupGrants({
               table={grant.scope.kind === "table" ? tableById.get(grant.scope.tableId) : undefined}
               supports={supports}
               attributes={attributes}
-              onFocus={onFocus}
+              onVisit={onVisit}
               onChange={onChange}
               onRemove={(next, said) => {
                 removed.current = index;
@@ -634,11 +634,15 @@ function ExceptionList({
   effects: EffectContext;
   policyOf: (grant: DataGrant) => string;
   wanted: WantedGrant | null;
-  children: (grant: DataGrant, index: number, onFocus: (event: FocusEvent) => void) => ReactNode;
+  children: (
+    grant: DataGrant,
+    index: number,
+    onVisit: (event: SyntheticEvent) => void,
+  ) => ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<Found>(() => ({ search: "", exceptions, ...NOTHING_FOUND }));
-  const [editing, held] = useKeyboardIn(state.search.trim() !== "");
+  const [editing, held] = useRowInUse(exceptions.length > PART);
   const find = (search: string, before?: Found): Found => {
     const named = new Set<string>();
     const other = new Set<string>();
@@ -670,6 +674,9 @@ function ExceptionList({
   }
   const rows = useMemo(() => rowsOf(found), [found, exceptions, changed, editing]);
   const part = useShownPart(rows, found.search);
+  // The row in use stays drawn where others came before it meanwhile.
+  const behind = rows.slice(part.shown.length).find((grant) => dataKey(grant) === editing);
+  const drawn = behind ? [...part.shown, behind] : part.shown;
   const [went, setWent] = useState<WantedGrant | null>(null);
   if (wanted !== went) {
     setWent(wanted);
@@ -721,7 +728,7 @@ function ExceptionList({
           className="perm-exceptions"
           aria-label={t("Where {group}'s access differs", { group: group.name })}
         >
-          {part.shown.map((grant, index) => children(grant, index, held(dataKey(grant))))}
+          {drawn.map((grant, index) => children(grant, index, held(dataKey(grant))))}
         </ul>
       )}
       {total > PART ? (
@@ -731,7 +738,7 @@ function ExceptionList({
           onlyPressed
           status={
             rows.length > PART
-              ? t("Showing {count} of {total}", { count: part.shown.length, total: rows.length })
+              ? t("Showing {count} of {total}", { count: drawn.length, total: rows.length })
               : undefined
           }
         />
@@ -743,27 +750,32 @@ function ExceptionList({
 /**
  * The key of the row the keyboard is in, or in something the row opened,
  * and what each row is given to say so. It is kept while the window itself
- * has no focus, so what is being typed there is not lost. Told only while
- * the list is `searched`: nothing else asks.
+ * has no focus, so what is being typed there is not lost, and until the
+ * keyboard or a press is elsewhere on the page. Told only of a list that is
+ * `long`: every row of a short one is drawn whatever is done.
  */
-function useKeyboardIn(
-  searched: boolean,
-): [string | null, (key: string) => (event: FocusEvent) => void] {
+function useRowInUse(
+  long: boolean,
+): [string | null, (key: string) => (event: SyntheticEvent) => void] {
   const [key, setKey] = useState<string | null>(null);
   const inRow = useRef<Event | null>(null);
   useEffect(() => {
     if (key === null) return;
     // Rows hear it first: what a row opened is outside it in the page, not in React.
-    const moved = (event: globalThis.FocusEvent) => {
+    const moved = (event: Event) => {
       if (inRow.current !== event) setKey(null);
     };
     document.addEventListener("focusin", moved);
-    return () => document.removeEventListener("focusin", moved);
+    document.addEventListener("pointerdown", moved);
+    return () => {
+      document.removeEventListener("focusin", moved);
+      document.removeEventListener("pointerdown", moved);
+    };
   }, [key]);
   return [
     key,
     (row) => (event) => {
-      if (!searched) return;
+      if (!long) return;
       inRow.current = event.nativeEvent;
       setKey(row);
     },
@@ -792,7 +804,7 @@ function ExceptionRow({
   table,
   supports,
   attributes,
-  onFocus,
+  onVisit,
   onChange,
   onRemove,
 }: {
@@ -805,7 +817,8 @@ function ExceptionRow({
   supports: FunctionSupport | undefined;
   attributes: readonly string[];
   /** The keyboard came to the row, or to something it opened. */
-  onFocus: (event: FocusEvent) => void;
+  /** Told when the keyboard or a press comes into the row, or into what it opened. */
+  onVisit: (event: SyntheticEvent) => void;
   onChange: (next: Map<string, DataGrant>, said: string) => void;
   /** A change that takes this row away. */
   onRemove: (next: Map<string, DataGrant>, said: string) => void;
@@ -823,7 +836,7 @@ function ExceptionRow({
   const same = effect.kind === "own";
   const line = effectLine(effects, effect, grant);
   return (
-    <li className="perm-exception" onFocus={onFocus}>
+    <li className="perm-exception" onFocus={onVisit} onPointerDown={onVisit}>
       <div className="perm-exception__head" data-grant={grantTarget(grant)}>
         <p className="perm-sentence">
           {tRich("{level} on {place}", {
