@@ -645,6 +645,22 @@ describe("a hosted driver", () => {
     }
   });
 
+  it("gives a host a smaller heap where the server has little memory, and its whole one elsewhere", async () => {
+    const heap = async (limit: number) => {
+      const memory = vi.spyOn(process, "constrainedMemory").mockReturnValue(limit);
+      const connection = await registration().connect({}, context);
+      try {
+        const { columns } = await connection.run({ kind: "ok" }, options());
+        return Number(columns[0]?.databaseType);
+      } finally {
+        memory.mockRestore();
+        await connection.close();
+      }
+    };
+    // The heap's limit counts its young generation, three times the size its flag gives.
+    expect((await heap(4 * 1024 ** 3)) - (await heap(1024 ** 3))).toBeGreaterThan(20 * 1024 ** 2);
+  });
+
   it("retires an idle host, rechecks files and keeps a paused stream through idle time", async () => {
     let checks = 0;
     const connection = await registration(50).connect(

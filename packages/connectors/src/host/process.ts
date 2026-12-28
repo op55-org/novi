@@ -3,7 +3,7 @@ import { channel } from "node:diagnostics_channel";
 import type { EngineEnd, EngineWork } from "../types.ts";
 import { Channel, type Methods, restarted } from "./channel.ts";
 import { type IdleHosts, idleHosts } from "./idle.ts";
-import { endedForMemory } from "./memory.ts";
+import { endedForMemory, memoryLimit } from "./memory.ts";
 
 const events = channel("novi.engine.host");
 const requests = channel("novi.engine.request");
@@ -16,6 +16,17 @@ const mostBytes = (nativeMb: number) => (HEAP_MB + 512 + nativeMb) * 1024 * 1024
  * held less than a twelfth of it.
  */
 const ROOM_SHARE = 1 / 8;
+/** Below this many bytes for the server and all it starts, each process keeps to less memory. */
+const SMALL_MACHINE = 2 * 1024 ** 3;
+/**
+ * What V8 is started with. A small young generation takes 25 to 35 MB off
+ * a process at work on 100,000 rows, for about a twentieth more of its
+ * time: worth it only where memory is what runs out.
+ */
+const heapFlags = () => [
+  `--max-old-space-size=${HEAP_MB}`,
+  ...(memoryLimit() < SMALL_MACHINE ? ["--max-semi-space-size=2"] : []),
+];
 /** Long enough to interrupt a statement, within the server's stop grace. */
 export const GRACE_MS = 2000;
 /** Idle lifetime of an open pool member in milliseconds. */
@@ -34,15 +45,15 @@ export class EngineHost<Remote extends Methods<Remote>> {
 
   /** `ended` is told of an end nobody here asked for: see `EngineEnd`. */
   constructor(entry: URL, nativeMb: number, local: object, ended?: (end: EngineEnd) => void) {
+    const before = endedForMemory();
     // No inherited inspector, loader, environment, or output (even an
     // abort's diagnostics could quote a statement or a value).
-    const before = endedForMemory();
     const child = fork(
       new URL("./child.ts", import.meta.url),
       [entry.href, String(process.pid), String(mostBytes(nativeMb))],
       {
         env: {},
-        execArgv: [`--max-old-space-size=${HEAP_MB}`],
+        execArgv: heapFlags(),
         serialization: "advanced",
         stdio: ["ignore", "ignore", "ignore", "ipc"],
       },

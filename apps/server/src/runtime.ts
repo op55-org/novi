@@ -1,3 +1,4 @@
+import { memoryLimit } from "@novi/connectors";
 import { type Config, mayHoldSecret } from "./config.ts";
 import { type DatabaseHandle, openEmbeddedDatabase, openPostgresDatabase } from "./db/database.ts";
 import { ensureDatabase } from "./db/new-database.ts";
@@ -30,9 +31,8 @@ const EMBEDDED_NEEDS_MB = 512;
  * the system ends a process over it without a word.
  */
 function warnOfLittleMemory(logger: Logger): void {
-  // 0, or more than the machine has, where nothing limits this process.
-  const limitMb = Math.floor(process.constrainedMemory() / 1024 ** 2);
-  if (limitMb === 0 || limitMb >= EMBEDDED_NEEDS_MB) return;
+  const limitMb = Math.floor(memoryLimit() / 1024 ** 2);
+  if (limitMb >= EMBEDDED_NEEDS_MB) return;
   logger.warn(
     `Novi may use ${limitMb} MB of memory here, and embedded mode needs ${EMBEDDED_NEEDS_MB} MB. If it stops without another word, the system ended it for its memory: give the container more.`,
     { limitMb, neededMb: EMBEDDED_NEEDS_MB },

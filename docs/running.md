@@ -500,7 +500,10 @@ free memory counts. Files the system only keeps cached count as free. A
 process with a statement, or with rows still to read, is never ended for
 room, and a start never waits for one: where that leaves too little, the
 system decides, as below.
-Each has a 512 MiB V8 old-space limit. DuckDB's own memory
+Each has a 512 MiB V8 old-space limit, and where the server has less than
+2 GiB of memory (its container's limit, or the machine's) a small young
+generation too: 25 to 35 MB less for each at work, for about 5 % more of
+its time on answers of 100,000 rows. DuckDB's own memory
 limit covers its managed data. The resident threshold makes room for
 both and for native allocations, buffers, and threads. A host keeps
 only the part of a batch the server has yet to take, including for a

@@ -62,18 +62,25 @@ function heldByContainer(root: string): number | null {
   return null;
 }
 
+/** Bytes of memory this process and those it starts may use: its container's limit, or the machine's all. */
+export function memoryLimit(): number {
+  // 0, or more than the machine has, where nothing limits this process.
+  const limit = process.constrainedMemory();
+  const machine = totalmem();
+  return limit > 0 && limit < machine ? limit : machine;
+}
+
 /**
  * Bytes of memory left to this process and those it starts: the machine's,
- * or its container's where Node knows of a limit and that leaves less.
+ * or its container's where that has a limit and leaves less.
  * What holds files the system can read again counts as free, as it does
  * for the machine's. `root` is where the system's files are.
  */
 export function freeMemory(root = "/"): number {
   // Elsewhere what is free leaves out what the system would take back at once.
   const machine = process.platform === "linux" ? freemem() : process.availableMemory();
-  // 0, or more than the machine has, where nothing limits this process.
-  const limit = process.constrainedMemory();
-  if (limit === 0 || limit >= totalmem()) return machine;
+  const limit = memoryLimit();
+  if (limit === totalmem()) return machine;
   const held = heldByContainer(root);
   return held === null ? machine : Math.max(0, Math.min(machine, limit - held));
 }
