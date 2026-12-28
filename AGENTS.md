@@ -230,7 +230,7 @@ These hold on every screen; each was a real defect found in review.
   directories, and runs every walkthrough in `apps/web/scripts/walkthroughs/`
   with `--strict` on those new installations, four of them at a time
   (`--lanes <n>`), from the source or, with `--shipped`, from the folder the
-  image ships, as GitHub does: in the light theme, and in the dark one too where what
+  image ships, as GitHub does, which starts the source once too: in the light theme, and in the dark one too where what
   it checks differs there (`--themes light,dark` for everything in both,
   `--together` for both at once; `--only <names>` for some). A walkthrough passes on a new
   installation with only those it `needs` before it, whichever others

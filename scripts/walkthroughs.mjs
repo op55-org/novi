@@ -10,7 +10,8 @@
 //   node scripts/walkthroughs.mjs [options]
 //
 //   --shipped         serve from the folder the image ships (pnpm build:server),
-//                     bundled, not from the source: GitHub walks this
+//                     bundled, not from the source: GitHub walks this. The
+//                     source is started once, to see that it serves the app
 //   --no-build        use apps/web/dist as it is, and with --shipped dist too
 //   --themes <list>   light, dark: walks in each what is worth walking in it.
 //                     Without it, a walkthrough is walked in light, and in
@@ -36,15 +37,17 @@
 // it is given, by apps/web/scripts/servers.mjs.
 
 import { spawn, spawnSync } from "node:child_process";
-import { createWriteStream, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { createWriteStream, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   ADMIN,
+  freePort,
   running,
   SERVER,
   START_TIMEOUT_MS,
   setUp,
+  startNovi,
   startServer,
   stopAll,
   stopWhenEnding,
@@ -735,6 +738,39 @@ function commit() {
   return `Commit ${git("rev-parse", "HEAD").trim() || "unknown"}, ${changed} files changed.`;
 }
 
+/**
+ * Whether the source, as `pnpm start` runs it, serves the page and a file the
+ * page loads, as the build left it: what a walk on the shipped folder does
+ * not see.
+ */
+async function sourceServes(options) {
+  const dataDir = join(options.out, "data-source");
+  const log = join(options.out, "server-source.log");
+  rmSync(dataDir, { recursive: true, force: true });
+  const started = Date.now();
+  const outcome = { name: "source", theme: "no theme", ok: false, log };
+  let server;
+  try {
+    server = await startNovi({ dataDir, log, port: await freePort(), program: "src/main.ts" });
+    const page = await (await fetch(`${server.base}/`)).text();
+    const [path] = /\/assets\/[^"]+\.js/.exec(page) ?? [];
+    if (path === undefined) throw new Error("The page loads no file of the build.");
+    const file = await (await fetch(`${server.base}${path}`)).text();
+    if (file !== readFileSync(join(WEB, "dist", path), "utf8"))
+      throw new Error(`${path} is not answered with the build's file.`);
+    outcome.ok = true;
+  } catch (error) {
+    outcome.why = error instanceof Error ? error.message : String(error);
+  } finally {
+    await server?.stop();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+  const seconds = Math.round((Date.now() - started) / 1000);
+  const said = outcome.ok ? "ok      " : "FAILED  ";
+  console.log(`${said}the source serves the app  ${seconds} s  ${outcome.why ?? ""}`.trimEnd());
+  return outcome;
+}
+
 async function main() {
   console.log(commit());
   const options = parseArgs(process.argv.slice(2));
@@ -744,7 +780,7 @@ async function main() {
     if (options.shipped) await buildShipped(options.out);
   }
   if (options.shipped) process.env.NOVI_WALKTHROUGH_PROGRAM = SHIPPED;
-  const outcomes = [];
+  const outcomes = options.shipped ? [await sourceServes(options)] : [];
   // Where no theme was asked for, the few walked in dark too are walked beside the rest.
   if (options.themes === null) options.together = true;
   const walks = (options.themes ?? THEMES)
