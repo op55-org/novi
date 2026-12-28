@@ -4228,6 +4228,10 @@ terminates TLS in front of it.
   [Node's header limit](https://nodejs.org/docs/latest-v22.x/api/http.html#httpmaxheadersize)
   unchanged (16 KiB by default). At Novi, headers must arrive within
   15 seconds and the entire request within 30 seconds, checked each second.
+- Let the proxy speak HTTP/2 or HTTP/3 to browsers. A dashboard opened for
+  the first time asks for about a hundred small files, which a browser
+  fetches six at a time over HTTP/1.1: far from the server, it opens in
+  about a third of the time over HTTP/2.
 - The app's scripts and styles leave Novi compressed, in the form the
   browser asks for. The API's answers do not; leave them so at the proxy:
   the length of a compressed answer that holds something secret beside

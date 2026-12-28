@@ -101,6 +101,32 @@ function written(
   return valueWriter(fieldRules([made]), made, { locale: "en-US", ...settings }).text(value);
 }
 
+describe("valueWriter", () => {
+  it("reads the rules that can apply to its column, and no other column's", () => {
+    const columns = ["total", "tax", "tip"].map((name) => column({ name, baseType: "float" }));
+    const read: string[] = [];
+    const named = fieldRules(columns).map(
+      (rule) =>
+        new Proxy(rule, {
+          ownKeys(target) {
+            read.push(String(target.match));
+            return Reflect.ownKeys(target);
+          },
+        }),
+    );
+    const every = [
+      ...named,
+      { match: { kind: "number" as const }, format: { minimumFractionDigits: 1 } },
+      { match: { regex: "^t" }, label: "Of the bill" },
+    ];
+    const [, tax] = columns;
+    if (tax === undefined) throw new Error("No tax.");
+    const writer = valueWriter(every, tax, { locale: "en-US" });
+    expect([writer.label, writer.text(2)]).toEqual(["Of the bill", "2.0"]);
+    expect(new Set(read)).toEqual(new Set(["tax"]));
+  });
+});
+
 describe("fieldRules", () => {
   it("labels every column with its display name", () => {
     const made = column({ name: "sum_total", displayName: "Sum of Total", baseType: "float" });

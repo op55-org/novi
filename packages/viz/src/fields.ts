@@ -254,14 +254,27 @@ export interface ValueWriter {
   amount(value: number): string;
 }
 
+/**
+ * How `rules` show one column. Herceg reads every rule it is given, so it is
+ * given those that can apply to the column: a result of many columns asks
+ * this of each, and has rules for all of them.
+ */
+function displayedBy(
+  rules: readonly FieldRule[],
+  column: VizColumn,
+  settings?: Parameters<typeof displayOf>[2],
+) {
+  const own = rules.filter(({ match }) => typeof match !== "string" || match === column.name);
+  return displayOf(own, { field: column.name, kind: fieldKind(column) }, settings);
+}
+
 /** A writer of `column`'s values through `rules`, in a locale and time zone. */
 export function valueWriter(
   rules: readonly FieldRule[],
   column: VizColumn,
   settings: { locale?: string | undefined; timeZone?: string | undefined },
 ): ValueWriter {
-  const kind = fieldKind(column);
-  const displayed = displayOf(rules, { field: column.name, kind }, settings);
+  const displayed = displayedBy(rules, column, settings);
   return {
     label: displayed.label,
     text: (value) => displayed.text(value),
@@ -271,7 +284,7 @@ export function valueWriter(
 
 /** The label `rules` give a column: what people call it. */
 export function labelOf(rules: readonly FieldRule[], column: VizColumn): string {
-  return displayOf(rules, { field: column.name, kind: fieldKind(column) }).label;
+  return displayedBy(rules, column).label;
 }
 
 /** The format the rules end with for a column, if any: what its axis writes ticks in. */
