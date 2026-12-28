@@ -84,7 +84,8 @@ export function registerJobs(services: Services): void {
         }
         return;
       }
-      await syncDatasource(services, id, { signal: run.signal });
+      // A run that lost its job to another writes nothing over what that one says.
+      await syncDatasource(services, id, { signal: run.signal, hold: run.holds });
     },
     {
       concurrency: SYNCS_AT_ONCE,

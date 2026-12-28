@@ -436,6 +436,34 @@ describe("a round and the connection it reads", () => {
     }
   });
 
+  it("ends a pass whose job was given to another run, whatever that one said", async () => {
+    server.fake.tables = [...SIX];
+    server.fake.pageSize = 2;
+    const id = await addSource("Taken over");
+    const { db } = server.services;
+    try {
+      await queueSync(server.services, db, id);
+      server.fake.beforePage = async (page) => {
+        if (page !== 1) return;
+        delete server.fake.beforePage;
+        // Its server was paused after the first page. Another went on in the same round, and
+        // could not reach the database.
+        await db.update(jobs).set({ claimToken: "another's", attempts: 2 });
+        await db
+          .update(dataSources)
+          .set({ syncStatus: "failed", lastSyncError: "Unreachable." })
+          .where(eq(dataSources.id, id));
+      };
+      await server.services.jobs.runNext();
+      expect(server.fake.beforePage).toBeUndefined();
+      expect(await sync(id)).toMatchObject({ status: "failed", lastError: "Unreachable." });
+      expect(await shown(id)).toEqual(["a.t1", "a.t2"]);
+    } finally {
+      delete server.fake.beforePage;
+      await db.delete(jobs);
+    }
+  });
+
   it("ends a pass under way when the schemas to read change", async () => {
     server.fake.tables = [...SIX];
     server.fake.pageSize = 2;

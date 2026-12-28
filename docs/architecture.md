@@ -2894,7 +2894,9 @@ After a source is added, and on a schedule, Novi:
      its schemas ends the sync under way: a pass that was reading records
      nothing more, the source waits for a sync, and the next one reads
      every table through the connection as it now is. A pass still running
-     after its sync finished records nothing either.
+     after its sync finished records nothing either, nor does one whose job
+     was given to another run: each transaction that writes asks first,
+     holding the job's row, whether it is still the run's.
    - A listing reads no rows. Where a column's type is told only by its
      values (`typeAssumed`: a SQLite column declared `STRING`), the sync
      reads them before it records the table, with a statement the dialect

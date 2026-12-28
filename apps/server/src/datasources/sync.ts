@@ -77,9 +77,10 @@ import { humanize, inferSemanticType } from "./naming.ts";
  *   `incomplete`, with what the round has read and why it stopped, and
  *   everything it has not read as it was.
  * - **A pass may be held to a condition besides its round** (`SyncHold`):
- *   the tables of a synced source's copy are read only while the sync that
- *   published it holds its claim, checked first in each transaction that
- *   writes, so a server whose sync was taken over records nothing.
+ *   a database's while the run still has its job (`JobRun.holds`), and the
+ *   tables of a synced source's copy while the sync that published it holds
+ *   its claim, checked first in each transaction that writes, so a server
+ *   whose sync was taken over records nothing.
  * - **A column typed by its values** (`IntrospectedColumn.typeAssumed`) is
  *   read before its table is recorded (`kinds.ts`), within the pass's time:
  *   a pass that runs out records the tables it has read, and the next goes
@@ -125,7 +126,8 @@ export const MAX_UNENDED_PASSES = 2;
  * first in each transaction that writes the source's sync state or its
  * tables, holding what it checked until that transaction ends; false, and
  * the pass records nothing more. A synced source's copy gives one, so the
- * tables of a copy are read only by the sync that still holds its claim.
+ * tables of a copy are read only by the sync that still holds its claim; a
+ * database's sync gives whether the job is still its run's.
  */
 export type SyncHold = (tx: Executor) => Promise<boolean>;
 
