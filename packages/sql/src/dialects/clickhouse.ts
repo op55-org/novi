@@ -184,7 +184,7 @@ const matches = (text: Sql, pattern: string): Sql => sql`match(${text}, ${quoted
  * `ς`; those two are mapped to their simple lowercase before it.
  */
 function lower(text: Sql): Sql {
-  return sql`lowerUTF8(translateUTF8(${text}, 'İΣ', 'iσ'))`;
+  return sql`lowerUTF8(translateUTF8(${text}, '\u0130\u03A3', 'i\u03C3'))`;
 }
 
 /**

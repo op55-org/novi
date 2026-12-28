@@ -111,27 +111,51 @@ describe("the folder", () => {
     expect((await stat(join(folder, "data/db/PG_VERSION"))).mode & 0o777).toBe(0o600);
   });
 
-  /** The files of the bundle that load with `entry`. */
-  async function loadedWith(entry: string): Promise<string[]> {
+  /** The files of the bundle that load with `entry`, and the code of them all. */
+  async function loadedWith(entry: string): Promise<{ files: string[]; code: string }> {
     const found = new Set([entry]);
+    let all = "";
     for (const file of found) {
       const code = await readFile(join(out, "server", file), "utf8");
       for (const [, next = ""] of code.matchAll(/^import [^;]*?"\.\/([^"]+)";$/gm)) found.add(next);
+      all += code;
     }
-    return [...found];
+    return { files: [...found], code: all };
   }
 
   it("loads few files for a start, and little of the server for an engine's process", async () => {
     // The source is about 1,900, read and stripped of their types at each start.
-    const main = await loadedWith("main.js");
+    const { files: main } = await loadedWith("main.js");
     expect(main.length).toBeGreaterThan(1);
     expect(main.length).toBeLessThan(150);
     const engines = entries.filter((file) => /^(duckdb|sqlite|synced|host)-/.test(file));
     expect(engines).toHaveLength(6);
     for (const engine of engines) {
-      const files = await loadedWith(engine);
+      const { files } = await loadedWith(engine);
       expect(files).not.toContain("main.js");
       expect(files.length).toBeLessThan(30);
+    }
+  });
+
+  it("loads no package for a start that only some installations use", async () => {
+    const { code } = await loadedWith("main.js");
+    // Bundled, each module's code is under its path; kept apart, it is imported by its name.
+    const bundled = code.matchAll(/^\/\/ \S*node_modules\/((?:@[^/\s]+\/)?[^/\s]+)\//gm);
+    const apart = code.matchAll(/^import [^;]*?"((?:@[^/"]+\/)?[^./"@][^/":]*)[^":]*";$/gm);
+    const names = new Set([...bundled, ...apart].map(([, name = ""]) => name));
+    // PostgreSQL's client with what it is made of. A driver, a channel, or a way to sign in that
+    // brings another package imports it where it is first used: `await import("…")`.
+    const every = [...names].filter(
+      (name) => !/^(pg|postgres)-|^(pgpass|split2|xtend)$/.test(name),
+    );
+    expect(every.sort()).toEqual(["@hono/node-server", "drizzle-orm", "hono", "pg", "zod"]);
+  });
+
+  it("is written in ASCII where a start or an engine's process loads it", async () => {
+    // One letter beyond Latin-1 and V8 keeps every letter of its file in two bytes.
+    for (const entry of ["main.js", ...entries.filter((file) => /^(?!subscriptions)/.test(file))]) {
+      const { code } = await loadedWith(entry);
+      expect(code.match(/^.*[^\0-\x7f].*$/gm) ?? [], entry).toEqual([]);
     }
   });
 });

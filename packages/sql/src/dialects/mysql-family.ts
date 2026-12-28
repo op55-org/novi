@@ -433,7 +433,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     }),
     upper: (context) => ({
       // ß has no simple uppercase in Unicode's tables; ẞ, as the shared tables make it.
-      sql: sql`(REPLACE(${cased("upper", (context.args[0] as Compiled).sql)}, 'ß', 'ẞ') COLLATE ${binary})`,
+      sql: sql`(REPLACE(${cased("upper", (context.args[0] as Compiled).sql)}, '\u00DF', '\u1E9E') COLLATE ${binary})`,
       type: "string",
     }),
     // A whole number's average is a decimal with four more places (`div_precision_increment`).

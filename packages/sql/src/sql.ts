@@ -171,7 +171,13 @@ export const mayFail = (value: Sql): Sql => (value.mayFail ? value : { ...value,
  */
 export const once = (value: Sql): Sql => make([{ kind: "once", of: value }]);
 
-/** A fragment from a template: its text is Novi's own; every interpolation is a fragment. */
+/**
+ * A fragment from a template: its text is Novi's own; every interpolation
+ * is a fragment. A letter beyond ASCII is written as an escape (`\u1E9E`):
+ * the server's build can write every other text so, and not a template's
+ * with a tag, and one such letter doubles what the file it is in takes of
+ * a server's memory.
+ */
 export function sql(strings: TemplateStringsArray, ...values: Sql[]): Sql {
   const parts: (Chunk | Sql)[] = [];
   strings.forEach((text, index) => {

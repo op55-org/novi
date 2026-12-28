@@ -265,7 +265,7 @@ const functions: Record<string, FunctionWriter> = {
   }),
   // ß has no simple uppercase in Unicode's tables; ẞ, as every other engine makes it.
   upper: (context) => ({
-    sql: sql`UPPER(REPLACE(${first(context).sql}, 'ß', 'ẞ'))`,
+    sql: sql`UPPER(REPLACE(${first(context).sql}, '\u00DF', '\u1E9E'))`,
     type: "string",
   }),
   replace: (context) => {

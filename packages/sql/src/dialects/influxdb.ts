@@ -383,7 +383,8 @@ const storedConstant = (count: bigint, type: string): Sql =>
  * for `İ` (two characters) and reads `Σ` at the end of a word as `ς`.
  * Those two are replaced first, by code point.
  */
-const lower = (text: Sql): Sql => sql`lower(replace(replace(${text}, 'İ', 'i'), 'Σ', 'σ'))`;
+const lower = (text: Sql): Sql =>
+  sql`lower(replace(replace(${text}, '\u0130', 'i'), '\u03A3', '\u03C3'))`;
 
 /**
  * The text that begins a stand-in in `upper`: a noncharacter, which has no

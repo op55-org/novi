@@ -9855,6 +9855,11 @@ that may be read-only.
   kept, so a new engine's process needs no change to the build. Where nothing
   has the name and a module does with `.ts` after it, the build has that
   module's default export make it (`db/new-database.ts`).
+- **The code is ASCII and without comments.** V8 keeps the text of every file
+  it has loaded, and one letter beyond Latin-1 makes it keep the whole file in
+  two bytes a letter: other letters are written as escapes. The build cannot
+  escape a tagged template's text, so the source writes those escaped
+  (`packages/sql/src/sql.ts`).
 - **What the build cannot follow stops it**: any other use of `import.meta`
   or `createRequire` in Novi's code, a folder with modules in it, and a file
   or a package that is not there. In a package's code, what the bundler could

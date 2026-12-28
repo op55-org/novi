@@ -112,7 +112,7 @@ const functions: Record<string, FunctionWriter> = {
   // ẞ; PostgreSQL 17's built-in C.UTF-8 and macOS's libc locales keep ß): ẞ, as the shared
   // tables and every other engine make it.
   upper: (context) => ({
-    sql: sql`REPLACE(UPPER(${(context.args[0] as Compiled).sql}), 'ß', 'ẞ')`,
+    sql: sql`REPLACE(UPPER(${(context.args[0] as Compiled).sql}), '\u00DF', '\u1E9E')`,
     type: "string",
   }),
   round: (context) => {

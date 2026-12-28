@@ -464,6 +464,10 @@ export async function buildFolder({ entry, out, webApp = true }) {
       chunkFileNames: "[name]-[hash].js",
       // Not minified, and each function and class keeps its name, so a trace in a log can be read.
       keepNames: true,
+      // V8 keeps a file's text as long as its code can run, and every letter of it in two bytes
+      // where one is beyond Latin-1: comments are left out, and such letters written as escapes.
+      comments: false,
+      charset: "ascii",
     }));
   } finally {
     await bundle.close();
