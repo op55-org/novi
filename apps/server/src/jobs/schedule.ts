@@ -6,16 +6,19 @@ import {
   SYNC_JOB_TIMEOUT_MS,
   SYNCS_AT_ONCE,
   syncDatasource,
+  syncLost,
 } from "../datasources/sync.ts";
 import { maySync, showWorkingCopies, syncCopy, tidyCopies } from "../datasources/synced.ts";
 import { DB_NOW } from "../db/now.ts";
 import {
   dataSources,
+  jobs,
   recentViews,
   sharedExecutions,
   signInAnswers,
   signInTransactions,
 } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { pruneLinks } from "../identity/links.ts";
 import { pruneRateLimits } from "../identity/rate-limit.ts";
 import { pruneSessions } from "../identity/sessions.ts";
@@ -27,6 +30,29 @@ import { tidyUploads } from "../uploads/files.ts";
 import { pruneJobs } from "./queue.ts";
 import { pruneKeptRecords } from "./retention.ts";
 import { emptyTrash } from "./trash.ts";
+
+/**
+ * Ends the leases of the jobs that ran when the process before this one
+ * ended, as a server alone on its database starts: in embedded mode it holds
+ * the data directory, so that process is gone and has written its last. The
+ * queue's first look then runs each again, or fails it once its attempts are
+ * used up, as for any lease that ran out. A sync that will not run again is
+ * told to its source in the same step. A start cut off before that look finds
+ * the jobs still running, and does all of it again.
+ */
+export async function giveUpClaims(services: Pick<Services, "db">): Promise<void> {
+  await transaction(services.db, async (tx) => {
+    const left = await tx
+      .update(jobs)
+      .set({ leaseExpiresAt: new Date(0) })
+      .where(eq(jobs.status, "running"))
+      .returning();
+    for (const { kind, payload, attempts, maxAttempts } of left) {
+      if (kind === "sync" && attempts >= maxAttempts && typeof payload.datasourceId === "string")
+        await syncLost(tx, payload.datasourceId);
+    }
+  });
+}
 
 /**
  * The kinds of background work and when they are queued:

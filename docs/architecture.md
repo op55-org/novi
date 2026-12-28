@@ -9901,6 +9901,13 @@ startup.
   pause, nor heed a stop asked of the one that waited. How each
   way a run ends is handled is stated once, in `jobs/queue.ts`; for a
   synced source's sync, in `datasources/synced.ts`.
+- **A server killed in embedded mode** waits for no lease when it starts
+  again: it holds the data directory, so the process before it is gone, and
+  the jobs that one was running are taken up at the first look
+  (`giveUpClaims`). A job that stops the server each time it runs stops it as
+  many times as it has attempts, however soon it starts again: three, two for
+  a synced source or an upload, one for the hourly jobs. Then it fails, and a
+  sync's source and the sender of a file are told.
 - `/api/v1/health/live` says the process is up; `/api/v1/health/ready`
   says it can serve. An unreachable data source does not make Novi unready.
 - **AWS.** `deploy/aws` describes ECS on Fargate behind an Application Load

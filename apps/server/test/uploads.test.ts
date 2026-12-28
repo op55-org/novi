@@ -18,7 +18,7 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { beforeAll, expect, it } from "vitest";
 import { canUpload } from "../src/access/uploads.ts";
-import { dataSources, tables, uploads } from "../src/db/schema.ts";
+import { dataSources, jobs as queue, tables, uploads } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { filePath, tidyUploads } from "../src/uploads/files.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
@@ -462,3 +462,31 @@ it("says a preview's process ended in a file's words, and in the log with its so
   const again = await admin.ok(routes.preview, { params, body: { header: true } });
   expect(again.reading.columns.map((c) => c.name)).toEqual(["secret_heading", "qty"]);
 });
+
+it.each([
+  { died: "before it marked the source", syncStatus: "pending" },
+  { died: "after an attempt that failed", syncStatus: "failed" },
+  { died: "as it read the file", syncStatus: "running" },
+] as const)(
+  "tells the sender of an upload whose server was killed at the last try, $died, and takes the next",
+  async ({ syncStatus }) => {
+    const id = await ready("name,n\nNorth,1");
+    const params = { id };
+    const { token } = await admin.ok(routes.preview, { params, body: { header: true } });
+    await admin.ok(routes.confirm, { params, body: { name: "Stopped", token } });
+    const { db } = server.services;
+    await db
+      .update(queue)
+      .set({ status: "running", attempts: 3, leaseExpiresAt: new Date("2999-01-01") })
+      .where(eq(queue.status, "queued"));
+    await db.update(dataSources).set({ syncStatus });
+    await server.start();
+    expect(await admin.ok(routes.status, { params })).toMatchObject({
+      stage: "failed",
+      error: "This upload could not finish. Ask an administrator to check the data source.",
+    });
+    await server.services.jobs.runDue();
+    const next = await save(await ready("name,n\nNorth,1"), `After ${syncStatus}`);
+    expect(next).toMatchObject({ stage: "done", error: null });
+  },
+);

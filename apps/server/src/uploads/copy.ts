@@ -173,6 +173,10 @@ export async function finishPublishedFiles(tx: Executor, source: string, failed 
     .where(and(eq(uploads.source, source), eq(uploads.stage, "published")));
 }
 
+/** What the sender of a file reads where the server stopped at each attempt to bring it in. */
+export const UPLOAD_UNFINISHED =
+  "This upload could not finish. Ask an administrator to check the data source.";
+
 /** End an unrecoverable request with its copy's claim. Never let a later sync apply it. */
 export async function failFiles(tx: Executor, source: string, message: string, error?: unknown) {
   const receipt = error instanceof ImpactChanged ? error.receipt : undefined;

@@ -42,7 +42,13 @@ import { dataSources, jobs, servers, syncedCopies } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { JOB_LEASE_MS, WouldRepeat } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
-import { copyInputs, failFiles, publishFiles, reportFileRows } from "../uploads/copy.ts";
+import {
+  copyInputs,
+  failFiles,
+  publishFiles,
+  reportFileRows,
+  UPLOAD_UNFINISHED,
+} from "../uploads/copy.ts";
 import { copyFolder, datasourceSecret } from "./connections.ts";
 import { engineWarning } from "./engine-hosts.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
@@ -1343,12 +1349,7 @@ async function stoppedServers(run: Run, taken: Taken): Promise<CopyOutcome> {
   const kept =
     taken.row.asOf === null ? "There is no copy to read yet." : "Questions read the copy before.";
   const recorded = await heldWithJob(run, async (tx) => {
-    if (run.files)
-      await failFiles(
-        tx,
-        datasourceId,
-        "This upload could not finish. Ask an administrator to check the data source.",
-      );
+    if (run.files) await failFiles(tx, datasourceId, UPLOAD_UNFINISHED);
     await tx
       .update(syncedCopies)
       .set({

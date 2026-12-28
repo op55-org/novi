@@ -34,6 +34,7 @@ import { createSignInRegistry, type SignInRegistry } from "./identity/providers.
 import { mountSignInCallback } from "./identity/redirect.ts";
 import { registerIdentityRoutes } from "./identity/routes.ts";
 import { createJobQueue } from "./jobs/queue.ts";
+import { giveUpClaims } from "./jobs/schedule.ts";
 import { type ClusterTiming, createMembership } from "./jobs/servers.ts";
 import { registerModules } from "./modules.ts";
 import type { RunLimits } from "./pipeline/limits.ts";
@@ -357,7 +358,8 @@ export function createApp(deps: AppDependencies): NoviApp {
     async start() {
       await warnClosedLinks(services);
       services.schema.start();
-      await membership?.start();
+      if (membership === null) await giveUpClaims(services);
+      else await membership.start();
       await pipeline.limitChanges.start();
     },
     unready() {
