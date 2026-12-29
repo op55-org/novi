@@ -248,6 +248,16 @@ export function sourceResult(result: ResultSet): ResultSet {
   return origins.get(result) ?? result;
 }
 
+/**
+ * Whether values from `low` to `high` are drawn as one, level and in one
+ * color: they are less than a ten-billionth of them apart, as averages of
+ * equal numbers are, and not whole numbers a double holds.
+ */
+export function drawnAsOne(low: number, high: number): boolean {
+  if (Number.isSafeInteger(low) && Number.isSafeInteger(high)) return low === high;
+  return high - low <= 1e-10 * Math.max(Math.abs(low), Math.abs(high));
+}
+
 /** Put both periods on an integer scale before subtracting, even when they are a double apart. */
 export function changeOf(now: string, before: string): number | undefined {
   const scale = Math.max(now.split(".")[1]?.length ?? 0, before.split(".")[1]?.length ?? 0);

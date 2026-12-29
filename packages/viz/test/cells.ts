@@ -4,6 +4,7 @@ import { fieldOf } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import { dayOf, monthOf, weekdayOf } from "./days.ts";
 import type { DrawingRead, Ramp, Rect } from "./drawn.ts";
+import { drawnAsOne } from "./numbers.ts";
 import { type DataMark, keyOf, type Naming, rowValue } from "./placed.ts";
 import { keysInOrder, says, ticksOf, writtenNumber } from "./texts.ts";
 
@@ -345,6 +346,7 @@ export function cellFaults(
     let astray = 0;
     let sized = 0;
     let colored = 0;
+    const one = drawnAsOne(lowest, highest) ? rgb(boxes[0]?.fill ?? "") : undefined;
     const seen = new Set<string>();
     for (const box of boxes) {
       const middle = { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 };
@@ -358,10 +360,10 @@ export function cellFaults(
       if (!near(box, width, height, width * own.uneven * 2)) sized++;
       const place = (value: number) => (log ? Math.log(value) : value);
       const share =
-        highest === lowest
+        one !== undefined
           ? undefined
           : (place(cell.value) - place(lowest)) / (place(highest) - place(lowest));
-      const expected = share === undefined ? undefined : rampAt(ramp, share);
+      const expected = share === undefined ? one : rampAt(ramp, share);
       const drawn = rgb(box.fill);
       if (expected !== undefined && (drawn === undefined || apart(drawn, expected) > COLOR_SLACK)) {
         colored++;

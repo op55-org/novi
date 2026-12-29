@@ -51,6 +51,7 @@ import { layerFaults, lineRows } from "./layers.ts";
 import {
   changeOf,
   digitsOf,
+  drawnAsOne,
   placedResult,
   rowDigits,
   rowSum,
@@ -2286,7 +2287,7 @@ function tileFaults(
         const top = Math.min(...sorted.map(([, y]) => y));
         const bottom = Math.max(...sorted.map(([, y]) => y));
         const wrong = sorted.some(([, y], index) => {
-          const expected = high === low ? 0.5 : ((order[index] ?? 0) - low) / (high - low);
+          const expected = drawnAsOne(low, high) ? 0.5 : ((order[index] ?? 0) - low) / (high - low);
           const drawn = bottom === top ? 0.5 : (bottom - y) / (bottom - top);
           return Math.abs(expected - drawn) > 0.05;
         });
