@@ -1,13 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   BATCH_BYTES,
   BatchStream,
+  COMPLETE,
+  CONFIRMED,
   type DriverValue,
   RunControl,
   type RunEnd,
   TOO_LONG,
+  waitedOut,
 } from "../src/index.ts";
 import { cursorReader, type RowCursor } from "./example/batches.ts";
+import { RecordingRoom } from "./support/room.ts";
 
 /**
  * The guide's reader of a cursor (`example/batches.ts`), through a
@@ -54,6 +58,47 @@ async function drain(
     batches.push(next.value);
   }
 }
+
+describe("a batch a run built before it had a reader", () => {
+  it.each([
+    ["ended by its reader", (stream: BatchStream) => stream.return()],
+    ["stopped", (_: BatchStream, controller: AbortController) => controller.abort()],
+  ])("leaves the run's room with a run %s before it is taken", async (_, end) => {
+    const room = new RecordingRoom(BATCH_BYTES);
+    const controller = new AbortController();
+    const control = new RunControl({
+      runId: "0193a000-0000-7000-8000-000000000001",
+      signal: controller.signal,
+      timeoutMs: 10_000,
+      room,
+    });
+    room.first();
+    room.take(700);
+    // Counted as the driver counted it, which measuring it again would not give.
+    const first = control.counted([["a row"]], 700);
+    const source = {
+      read: async () => COMPLETE,
+      release: async () => undefined,
+      translate: (error: unknown) => error,
+    };
+    await end(new BatchStream(source, control, first), controller);
+    expect(room.taken).toBe(0);
+  });
+});
+
+it("waits out a statement that has no time limit, rather than not at all", async () => {
+  vi.useFakeTimers();
+  try {
+    let over = false;
+    void waitedOut(Number.POSITIVE_INFINITY, CONFIRMED).then(() => {
+      over = true;
+    });
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+    expect(over).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe("the guide's reader of a cursor", () => {
   it("ends the rows complete only when the cursor says there are no more", async () => {

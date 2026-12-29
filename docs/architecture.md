@@ -2466,8 +2466,12 @@ written in, registered with the server as one entry
   a `StopOutcome` saying which. The request to stop goes on a connection
   of its own, apart from those statements hold, of a fixed number.
   PostgreSQL and Redshift send the protocol's cancel request and wait for
-  the statement to fail as cancelled (PostgreSQL's connection is cut if
-  that takes more than 1.5 seconds). ClickHouse sends `KILL QUERY … SYNC`,
+  the statement to fail as cancelled: PostgreSQL for 1.5 seconds, Redshift
+  until 5 seconds past the statement's own time limit, and the connection
+  is cut then. The server closes the connection a cancel came on once it
+  has dealt with it. Where that ends in any other way the cancel may still
+  arrive, and the run's connection is closed rather than used again, so it
+  cannot stop the next run's statement. ClickHouse sends `KILL QUERY … SYNC`,
   which answers once the statement has ended. MySQL and MariaDB send
   `KILL QUERY` and read the process list until the thread runs no
   statement or is gone, reading and dropping what the statement still

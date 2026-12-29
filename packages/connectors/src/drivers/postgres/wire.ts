@@ -20,6 +20,7 @@ import {
   BatchStream,
   COMPLETE,
   CONFIRMED,
+  LONGEST_WAIT_MS,
   RunControl,
   runLabel,
   unconfirmed,
@@ -62,6 +63,13 @@ const FIRST_READ = 64;
 const FETCH_BYTES = 4 * BATCH_BYTES;
 /** How long the cancel request's own connection may take. */
 const CANCEL_CONNECT_MS = 5000;
+/**
+ * How long past its own time limit for the statement an engine that is
+ * waited for (`WireEngine.cancelGraceMs`) may take to say that it ended.
+ */
+const LAST_WORD_MS = 5000;
+/** The longest time limit the engines take for a statement, in milliseconds; a run without one gets it. */
+const LONGEST_LIMIT_MS = 2_147_483_647;
 /** How long opening a connection may take, signing in included. */
 const CONNECT_TIMEOUT_MS = 15_000;
 /**
@@ -105,8 +113,9 @@ export interface WireEngine {
   /**
    * After a cancel request, how long to wait for the statement to fail as
    * cancelled before destroying its connection; null to wait for the
-   * engine, which ends the statement at its own time limit at the latest.
-   * A destroyed connection's statement may go on in the engine until then.
+   * engine, which ends the statement at its own time limit at the latest,
+   * and `LAST_WORD_MS` more. A destroyed connection's statement may go on
+   * in the engine until its limit.
    */
   cancelGraceMs: number | null;
   /**
@@ -169,8 +178,8 @@ interface Lease {
   failed: boolean;
   /** Whether the cursor was read to its end. */
   complete: boolean;
-  /** A cancel request on its way; settles once the server has it. */
-  cancelling: Promise<void> | null;
+  /** A cancel request on its way; settles with whether it can still arrive (`sendCancel`). */
+  cancelling: Promise<boolean> | null;
   /**
    * When the engine's own time limit ends the statement at the latest
    * (epoch milliseconds); null before the statement is sent.
@@ -435,8 +444,9 @@ export class WirePool {
       }
       // The server signals the backend before it closes the cancel request's
       // connection; waiting for that means the cancel cannot land on a later
-      // statement (an idle backend ignores it).
-      if (lease.cancelling !== null) await lease.cancelling;
+      // statement (an idle backend ignores it). One that may still arrive
+      // would stop the next run's: the client is not used again.
+      if (await lease.cancelling) throw new Error("A cancel request may still arrive.");
       if (lease.cursor !== null && !lease.complete && !lease.failed) {
         await withTimeout(lease.cursor.close(), 5000);
       }
@@ -479,14 +489,20 @@ export class WirePool {
     if (typeof ids.processID === "number" && typeof ids.secretKey === "number") {
       lease.cancelling = sendCancel(this.#context, this.#settings, ids.processID, ids.secretKey);
     }
-    const grace = this.#engine.cancelGraceMs;
-    if (grace === null) return;
-    const timer = setTimeout(() => {
-      if (lease.reading === null) return;
-      lease.cut = true;
-      client.connection.stream.destroy();
-    }, grace);
+    const now = Date.now();
+    const grace =
+      this.#engine.cancelGraceMs ?? Math.max(0, (lease.deadline ?? now) - now) + LAST_WORD_MS;
+    const timer = setTimeout(
+      () => {
+        lease.cut = true;
+        client.connection.stream.destroy();
+      },
+      Math.min(grace, LONGEST_WAIT_MS),
+    );
     timer.unref();
+    // It would keep the lease and its client until then.
+    const answered = () => clearTimeout(timer);
+    lease.reading.then(answered, answered);
   }
 
   /**
@@ -647,7 +663,7 @@ export class WirePool {
     };
     const firstRead = engine.rowBytes === undefined ? FIRST_READ : 1;
     try {
-      const limit = control.engineLimit();
+      const limit = Math.min(control.engineLimit(), LONGEST_LIMIT_MS);
       // In flight like a read: a stop now gives the client back only once it is answered.
       const opening = lease.client.query(engine.preamble(limit, label));
       lease.reading = opening;
@@ -810,25 +826,41 @@ function waitAtMost<T>(promise: Promise<T>, ms: number, timedOut: () => Error): 
 /**
  * Sends the protocol's cancel request for a backend: a new connection to the
  * same (checked) address carrying the backend's process id and secret key.
- * Settles when the server closes that connection (it has signalled the
- * backend by then), or after `CANCEL_CONNECT_MS`. Its errors are not the
- * run's: whether the statement ended is told by the run's own connection,
- * where it fails as cancelled (or at the engine's time limit).
+ * The server closes that connection once it has signalled the backend, and
+ * says nothing else. Settles with whether the request may still arrive: it
+ * was sent, and the connection ended in another way, by an error or after
+ * `CANCEL_CONNECT_MS`. Whether the statement ended is told by the run's own
+ * connection, where it fails as cancelled (or at the engine's time limit).
  */
 function sendCancel(
   context: ConnectContext,
   settings: ServerSettings,
   processId: number,
   secretKey: number,
-): Promise<void> {
+): Promise<boolean> {
   const message = Buffer.alloc(16);
   message.writeInt32BE(16, 0);
   message.writeInt32BE(80_877_102, 4);
   message.writeInt32BE(processId, 8);
   message.writeInt32BE(secretKey, 12);
   const socket = connectChecked(context, settings.host, settings.port);
-  socket.setTimeout(CANCEL_CONNECT_MS, () => socket.destroy());
+  let open = false;
+  const timer = setTimeout(() => socket.destroy(), CANCEL_CONNECT_MS);
+  timer.unref();
   socket.on("error", ignore);
-  socket.on("connect", () => socket.end(message));
-  return new Promise((resolve) => socket.once("close", () => resolve()));
+  socket.on("connect", () => {
+    open = true;
+    // Our side stays open: a proxy between may answer its end with one of its own.
+    socket.write(message);
+  });
+  socket.on("end", () => {
+    open = false;
+  });
+  socket.resume();
+  return new Promise((resolve) =>
+    socket.once("close", () => {
+      clearTimeout(timer);
+      resolve(open);
+    }),
+  );
 }

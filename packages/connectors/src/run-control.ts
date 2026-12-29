@@ -287,9 +287,12 @@ export const CONFIRMED: StopOutcome = Object.freeze({ confirmed: true });
 /** A stop the driver could not confirm, and why. */
 export const unconfirmed = (reason: string): StopOutcome => ({ confirmed: false, reason });
 
-/** Settles at `deadline` (epoch milliseconds) with `outcome`: a stop waited out to a bound. */
+/** The longest wait a timer of Node's takes, in milliseconds: it makes a longer one 1 ms. */
+export const LONGEST_WAIT_MS = 2_147_483_647;
+
+/** Settles at `deadline` (epoch milliseconds), or after `LONGEST_WAIT_MS`, with `outcome`: a stop waited out to a bound. */
 export function waitedOut(deadline: number, outcome: StopOutcome): Promise<StopOutcome> {
-  const left = deadline - Date.now();
+  const left = Math.min(deadline - Date.now(), LONGEST_WAIT_MS);
   if (left <= 0) return Promise.resolve(outcome);
   return new Promise((resolve) => setTimeout(() => resolve(outcome), left).unref());
 }
@@ -346,6 +349,8 @@ export class BatchStream implements AsyncIterator<DriverValue[][], RunEnd> {
   #source: BatchSource;
   #control: RunControl;
   #first: DriverValue[][] | null;
+  /** What the first batch is counted as in the room, until it is handed over or let go. */
+  #firstBytes: number;
   #reading: Promise<DriverValue[][] | RunEnd> | null = null;
   #released: Promise<void> | null = null;
   #ended = false;
@@ -359,6 +364,7 @@ export class BatchStream implements AsyncIterator<DriverValue[][], RunEnd> {
     this.#source = source;
     this.#control = control;
     this.#first = first;
+    this.#firstBytes = first === null ? 0 : control.countedBytes(first);
     control.onStop(() => {
       // With a read in flight, the driver's stop makes it fail and that path
       // releases; otherwise nothing will come back to release, so do it now.
@@ -417,7 +423,7 @@ export class BatchStream implements AsyncIterator<DriverValue[][], RunEnd> {
     if (this.#first !== null) {
       const first = this.#first;
       this.#first = null;
-      if (first.length > 0) return this.#deliver(first);
+      if (first.length > 0) return this.#deliver(first, this.#firstBytes);
     }
     let read: DriverValue[][] | RunEnd;
     try {
@@ -450,8 +456,11 @@ export class BatchStream implements AsyncIterator<DriverValue[][], RunEnd> {
    * for the reader's, which counts it as it keeps it. One that ends at a
    * value too large to hand over ends the rows after it.
    */
-  #deliver(batch: DriverValue[][]): IteratorResult<DriverValue[][], RunEnd> {
-    this.lastBytes = this.#control.countedBytes(batch);
+  #deliver(
+    batch: DriverValue[][],
+    bytes = this.#control.countedBytes(batch),
+  ): IteratorResult<DriverValue[][], RunEnd> {
+    this.lastBytes = bytes;
     this.#control.room.take(-this.lastBytes);
     if (endsOversize(batch)) {
       this.#ended = true;
@@ -464,6 +473,10 @@ export class BatchStream implements AsyncIterator<DriverValue[][], RunEnd> {
   #release(complete: boolean): Promise<void> {
     if (this.#released === null) {
       this.#control.dispose();
+      if (this.#first !== null) {
+        this.#first = null;
+        this.#control.room.take(-this.#firstBytes);
+      }
       this.#released = this.#source.release(complete).catch(() => undefined);
     }
     return this.#released;
