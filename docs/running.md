@@ -37,9 +37,10 @@ docker run --name novi -p 127.0.0.1:3000:3000 -v novi:/data novi
 `-p 127.0.0.1:3000:3000` publishes Novi to this machine only. Without the
 address, Docker publishes it on every network the machine is on. To keep
 the data in a folder instead of a volume, make the folder writable by user
-1000, which is who Novi runs as in the image. Give the container 256 MB of
+1000, which is who Novi runs as in the image. Give the container 320 MB of
 memory or more: that is [enough for a small team](#how-small-a-server-can-be),
-and [questions on much data need more](#statements-at-once-and-memory).
+and 256 MB for light use.
+[Questions on much data need more](#statements-at-once-and-memory).
 
 From a checkout, without Docker (Node 22.18 or later, pnpm 12):
 
@@ -307,6 +308,14 @@ as a file.
 
 - With less memory than this, processes are ended for want of it: at 160 MB
   with PostgreSQL, and at 224 MB embedded, not every step was done.
+- **An embedded server of 256 MB is for light use: a few people, now and
+  then.** The table is of each thing done once, one after another. Where
+  people open and refresh dashboards all day, give it 320 MB. Such use of
+  SQLite data sources, the sample's kind, ended nothing with 320 MB. With 256,
+  cards were refused for want of memory within minutes, and sending a report
+  ended the server about one time in two. Novi is then away until it is
+  started again, so have the container do that by itself (Docker's
+  `--restart unless-stopped`, as the compose file has).
 - A quarter of a processor is the least on which all of it was done, each step
   within a minute, which is as long as was waited. With 0.1 the million rows
   as a file mostly take longer, and an embedded server of 256 MB refused the
