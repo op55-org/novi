@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { NoviError } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -569,6 +570,19 @@ describe("deadlines", () => {
       status: "failed",
       lastError: "It ran past its time limit of 1 second.",
     });
+  });
+
+  // With one left, Node would keep the signal, and all the run held, until the server stops.
+  it("leaves nothing listening to a run's signal once the run has ended", async () => {
+    const name = kind();
+    const runner = queue();
+    const signals: AbortSignal[] = [];
+    runner.register(name, async (_payload, run) => {
+      signals.push(run.signal);
+    });
+    await server.services.jobs.enqueue(server.services.db, { kind: name });
+    expect(await runner.runNext()).toBe(true);
+    expect(signals.map((signal) => getEventListeners(signal, "abort"))).toEqual([[]]);
   });
 });
 

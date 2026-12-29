@@ -428,6 +428,8 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     const left = new AbortController();
     const work = handler(payload, { ...run, abandoned: left.signal });
     let giveUp: NodeJS.Timeout | undefined;
+    // Node keeps a signal made of others, and the run with it, for as long as one listens to it.
+    let unlisten = () => {};
     const abandoned = new Promise<never>((_, reject) => {
       const start = () => {
         giveUp = setTimeout(() => {
@@ -439,12 +441,14 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       };
       if (run.signal.aborted) start();
       else run.signal.addEventListener("abort", start, { once: true });
+      unlisten = () => run.signal.removeEventListener("abort", start);
     });
     abandoned.catch(() => {});
     try {
       await Promise.race([work, abandoned]);
     } finally {
       clearTimeout(giveUp);
+      unlisten();
     }
   }
 
