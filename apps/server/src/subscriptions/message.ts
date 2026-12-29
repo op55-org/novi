@@ -153,7 +153,12 @@ export async function reportMessage(
         });
         try {
           const part = held.result.rowCount
-            ? await pictures.answer({ title: name, result: held.result, choice, locale: "en" })
+            ? await pictures.answer({
+                title: name,
+                result: held.result,
+                choice,
+                locale: "en",
+              })
             : null;
           // A card and its chart may have names of their own. Both are kept, and one they share is said once.
           const own = part && "title" in part ? (part.title ?? "") : "";

@@ -34,6 +34,14 @@ export { sqliteDriver } from "./drivers/sqlite/driver.ts";
 export { type SqlServerDriverOptions, sqlserverDriver } from "./drivers/sqlserver/driver.ts";
 export { trinoDriver } from "./drivers/trino/driver.ts";
 export { executionFailure, readExecutionFailure } from "./errors.ts";
+export {
+  type HeldData,
+  type HeldPart,
+  type HeldValues,
+  packedBytes,
+  partValues,
+  plainData,
+} from "./held.ts";
 export { memoryLimit } from "./host/memory.ts";
 export {
   type HoldOptions,

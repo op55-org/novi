@@ -1,7 +1,13 @@
 import { setImmediate as nextTurn } from "node:timers/promises";
-import { valueBytes } from "@novi/connectors";
 import {
-  type ColumnData,
+  type HeldData,
+  type HeldPart,
+  type HeldValues,
+  partValues,
+  plainData,
+  valueBytes,
+} from "@novi/connectors";
+import {
   NoviError,
   type ResultSet,
   type RunEvent,
@@ -11,6 +17,14 @@ import {
 import { momentaryFailure } from "../db/errors.ts";
 import type { Logger } from "../platform/logger.ts";
 import { together, WAITING } from "./progress.ts";
+
+/** A result as the server holds it: its long columns of text packed (`HeldData`). */
+export type HeldResultSet = Omit<ResultSet, "data"> & { data: HeldData[] };
+
+/** A held result with its values as a result carries them, for whoever reads them. */
+export function plainResult(result: HeldResultSet): ResultSet {
+  return { ...result, data: result.data.map(plainData) };
+}
 
 /**
  * Runs answer with a stream of `RunEvent`s as JSON lines
@@ -27,7 +41,7 @@ import { together, WAITING } from "./progress.ts";
  * `result` without values), each its own line, with the event loop free
  * between them: no line, and no step of the server, holds the whole result.
  * A line longer than a piece (one large value) is made as it is written,
- * from the value itself (`eventLine`), and queued a piece of bytes at a
+ * from the value itself (`valuesJson`), and queued a piece of bytes at a
  * time, each once the client has read enough: what waits to be read is
  * `QUEUE_BYTES` and a piece at most, whatever a value's size, and no copy
  * of a value is made whole. A result is written once the client has
@@ -63,7 +77,7 @@ export interface RunStream {
    * Writes a result under `key`: whole when small, in pieces when large.
    * `revision` is that of the saved question that ran, if one did.
    */
-  result(result: ResultSet, key?: string, revision?: number): Promise<void>;
+  result(result: HeldResultSet, key?: string, revision?: number): Promise<void>;
   /** Says what the run of `key` is doing, for heartbeats until its result or error. */
   state(key: string, state: RunState): void;
 }
@@ -151,22 +165,29 @@ export function eventStream(
     }
   };
 
-  const emit = (event: RunEvent): Promise<void> => {
-    if (options.validate) runEventSchema.parse(event);
-    if (event.type === "started") states.set(event.key ?? "", WAITING);
-    if (event.type === "error") states.delete(event.key ?? "");
-    const next = writing.then(() => write(eventLine(event)));
+  const queue = (line: Iterable<string>): Promise<void> => {
+    if (options.validate) {
+      line = [...line];
+      runEventSchema.parse(JSON.parse([...line].join("")));
+    }
+    const next = writing.then(() => write(line));
     writing = next.catch(() => undefined);
     return next;
+  };
+
+  const emit = (event: RunEvent): Promise<void> => {
+    if (event.type === "started") states.set(event.key ?? "", WAITING);
+    if (event.type === "error") states.delete(event.key ?? "");
+    return queue([`${JSON.stringify(event)}\n`]);
   };
 
   const stream: RunStream = {
     emit,
     async result(result, key, revision) {
       states.delete(key ?? "");
-      for (const piece of pieces(result, key, revision)) {
+      for (const line of resultLines(result, key, revision)) {
         if (!open) return;
-        await emit(piece);
+        await queue(line);
         // The event loop turns between pieces, whatever the client's pace.
         await nextTurn();
       }
@@ -270,124 +291,155 @@ export function* bytePieces(text: string): Generator<Uint8Array> {
   }
 }
 
-/** A text longer than a piece: written a piece at a time. */
+/** A text longer than a piece, so one that fills a slice. */
 const isLong = (value: unknown): value is string =>
   typeof value === "string" && value.length > PIECE_BYTES;
 
 /**
- * `event`'s JSON line, as `JSON.stringify` writes it and a newline, in
- * parts made as they are written. A text longer than a piece in one of
- * its lists (a large value of a result) is written a piece at a time from
- * the value itself: the line is never made whole, so writing a value holds
- * no copy of it beyond the piece being written.
+ * `values`, a slice of a column, as they stand in a JSON list, without its
+ * brackets. A text longer than a piece, which only the last of a slice is,
+ * is written a piece at a time from the value itself: it is never made
+ * whole, so writing it holds no copy of it beyond the piece being written.
  */
-export function* eventLine(event: RunEvent): Generator<string> {
-  const long = Object.entries(event).find(
-    (entry): entry is [string, unknown[]] => Array.isArray(entry[1]) && entry[1].some(isLong),
-  );
-  if (long === undefined) {
-    yield `${JSON.stringify(event)}\n`;
+function* valuesJson(values: readonly Value[]): Generator<string> {
+  const long = values.at(-1);
+  if (!isLong(long)) {
+    yield JSON.stringify(values).slice(1, -1);
     return;
   }
-  const [name, values] = long;
-  // The event without that list, its closing brace left for after the list.
-  const rest = JSON.stringify({ ...event, [name]: undefined });
-  yield `${rest.slice(0, -1)}${rest === "{}" ? "" : ","}${JSON.stringify(name)}:`;
-  let next = "[";
-  let start = 0;
-  for (let at = 0; at <= values.length; at++) {
-    const value = values[at];
-    if (at < values.length && !isLong(value)) continue;
-    if (at > start) {
-      yield `${next}${JSON.stringify(values.slice(start, at)).slice(1, -1)}`;
-      next = ",";
-    }
-    if (isLong(value)) {
-      yield `${next}"`;
-      // Parts never split a pair of code units, so each escapes as the whole would.
-      for (let from = 0; from < value.length; ) {
-        const end = partEnd(value, from, PIECE_BYTES);
-        yield JSON.stringify(value.slice(from, end)).slice(1, -1);
-        from = end;
-      }
-      yield '"';
-      next = ",";
-      start = at + 1;
-    }
+  if (values.length > 1) yield `${JSON.stringify(values.slice(0, -1)).slice(1, -1)},`;
+  yield '"';
+  // Parts never split a pair of code units, so each escapes as the whole would.
+  for (let from = 0; from < long.length; ) {
+    const end = partEnd(long, from, PIECE_BYTES);
+    yield JSON.stringify(long.slice(from, end)).slice(1, -1);
+    from = end;
   }
-  yield "]}\n";
+  yield '"';
 }
 
+type Value = string | number | boolean | null;
+/** Consecutive values of a column: packed, or as they are. */
+type Part = HeldPart<string | number | null> | readonly Value[];
+
 /**
- * The events a result is written as: one `result` when small; else its
- * columns' values in slices of about `PIECE_BYTES`, then the `result` with
- * no values. Made one at a time, as they are written. The `result` carries
- * `revision` when given.
+ * The lines a result is written as: one `result` event when small; else its
+ * columns' values in slices of about `PIECE_BYTES` (`result-values` events),
+ * then the `result` with no values. Made one at a time, each as it is
+ * written. The `result` carries `revision` when given.
  */
-export function* pieces(result: ResultSet, key?: string, revision?: number): Generator<RunEvent> {
+export function* resultLines(
+  result: HeldResultSet,
+  key?: string,
+  revision?: number,
+): Generator<Iterable<string>> {
   const keyed = key === undefined ? {} : { key };
-  const revised = revision === undefined ? {} : { revision };
+  const last = (whole: ResultSet) => {
+    const revised = revision === undefined ? {} : { revision };
+    const event: RunEvent = { type: "result", ...keyed, result: whole, ...revised };
+    return [`${JSON.stringify(event)}\n`];
+  };
   let total = 0;
   for (const data of result.data) {
     total += dataBytes(data, PIECE_BYTES - total);
     if (total >= PIECE_BYTES) break;
   }
   if (total < PIECE_BYTES) {
-    yield { type: "result", ...keyed, result, ...revised };
+    yield last(plainResult(result));
     return;
   }
   for (const [column, data] of result.data.entries()) {
-    if (Array.isArray(data)) {
-      for (const [start, values] of slices(data)) {
-        // A slice of one column holds values of its one encoding.
-        yield { type: "result-values", ...keyed, column, start, values: values as string[] };
-      }
-    } else {
-      for (const [start, dictionary] of slices(data.dictionary)) {
-        yield {
-          type: "result-values",
-          ...keyed,
-          column,
-          start,
-          dictionary: dictionary as string[],
-        };
-      }
-      for (const [start, codes] of slices(data.codes)) {
-        yield { type: "result-values", ...keyed, column, start, codes: codes as number[] };
+    const lists = {
+      values: "dictionary" in data ? [] : partsOf(data),
+      dictionary: "dictionary" in data ? [data.dictionary] : [],
+      codes: "dictionary" in data ? partsOf(data.codes) : [],
+    };
+    for (const [name, parts] of Object.entries(lists)) {
+      for (const [start, slice] of slices(parts)) {
+        yield valuesLine({ type: "result-values", ...keyed, column, start }, name, slice);
       }
     }
   }
-  yield { type: "result", ...keyed, result: { ...result, data: [] }, ...revised };
+  yield last({ ...result, data: [] });
+}
+
+const partsOf = (
+  held: HeldValues<string | null> | HeldValues<number> | readonly Value[],
+): readonly Part[] => ("parts" in held ? held.parts : [held]);
+
+/** The line of `event` with the values of `parts` as its list `name`, in few texts. */
+function* valuesLine(event: object, name: string, parts: readonly Part[]): Generator<string> {
+  let text = "";
+  for (const more of valuesTexts(event, name, parts)) {
+    text += more;
+    if (text.length < PIECE_BYTES) continue;
+    yield text;
+    text = "";
+  }
+  yield text;
+}
+
+function* valuesTexts(event: object, name: string, parts: readonly Part[]): Generator<string> {
+  yield `${JSON.stringify(event).slice(0, -1)},"${name}":[`;
+  for (const [index, part] of parts.entries()) {
+    if (index > 0) yield ",";
+    if (!("json" in part)) yield* valuesJson(part);
+    else if (typeof part.json === "string") yield part.json.slice(1, -1);
+    else yield* valuesJson(part.json);
+  }
+  yield "]}\n";
 }
 
 /** About how many bytes a column's values take, counting no further than `limit`. */
-function dataBytes(data: ColumnData, limit: number): number {
-  const values: readonly (string | number | boolean | null)[] = Array.isArray(data)
-    ? data
-    : data.dictionary;
-  let bytes = Array.isArray(data) ? 0 : 8 * data.codes.length;
-  for (const value of values) {
+function dataBytes(data: HeldData, limit: number): number {
+  let bytes = 0;
+  if ("dictionary" in data) {
+    const { codes } = data;
+    bytes = 8 * ("parts" in codes ? codes.rows : codes.length);
+  }
+  if ("parts" in data) return data.bytes;
+  for (const value of "dictionary" in data ? data.dictionary : data) {
     if (bytes >= limit) return bytes;
     bytes += valueBytes(value);
   }
   return bytes;
 }
 
-/** Consecutive slices of `values` of about `PIECE_BYTES` each, with where each starts. */
-function* slices(
-  values: readonly (string | number | boolean | null)[],
-): Generator<[number, (string | number | boolean | null)[]]> {
+/**
+ * Consecutive slices of a column's values of about `PIECE_BYTES` each, with
+ * where each starts: each ends with the value that fills it. Of packed parts
+ * (`HeldPart.bytes`), only one a slice ends in is read by value.
+ */
+function* slices(parts: readonly Part[]): Generator<[number, Part[]]> {
+  let slice: Part[] = [];
   let start = 0;
-  while (start < values.length) {
-    let end = start;
-    let bytes = 0;
-    while (end < values.length && (end === start || bytes < PIECE_BYTES)) {
-      bytes += valueBytes(values[end] ?? null);
-      end++;
+  let row = 0;
+  let bytes = 0;
+  for (const part of parts) {
+    const packed = "json" in part ? part : null;
+    const whole = packed !== null && (packed.rows === 1 || bytes + packed.bytes < PIECE_BYTES);
+    const values = whole ? [] : "json" in part ? partValues(part) : part;
+    const rows = packed?.rows ?? values.length;
+    for (let from = 0; from < rows; ) {
+      let end = from;
+      if (whole) {
+        slice.push(packed);
+        bytes += packed.bytes;
+        end = rows;
+      } else {
+        while (end < rows && bytes < PIECE_BYTES) bytes += valueBytes(values[end++] ?? null);
+        slice.push(values.slice(from, end));
+      }
+      from = end;
+      if (bytes < PIECE_BYTES) continue;
+      yield [start, slice];
+      start = row + end;
+      slice = [];
+      bytes = 0;
     }
-    yield [start, values.slice(start, end)];
-    start = end;
+    row += rows;
   }
+  if (slice.length > 0) yield [start, slice];
 }
 
 /** An `error` event for anything thrown; only `NoviError`s keep their words. */

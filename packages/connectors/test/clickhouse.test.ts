@@ -1,6 +1,5 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type Connection,
@@ -18,6 +17,7 @@ import {
 import { admin, fixture, PASSWORD, port, server, settings } from "./engines/clickhouse.ts";
 import { contextFor } from "./support/languages.ts";
 import { runIds } from "./support/run-id.ts";
+import { valueAt } from "./support/values.ts";
 import { until } from "./support/waiting.ts";
 
 /**

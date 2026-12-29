@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { type FormValue, valueAt } from "@novi/core";
+import type { FormValue } from "@novi/core";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -29,6 +29,7 @@ import { holdingRelay, watchOverlaps } from "./support/pg-statements.ts";
 import { startPglite } from "./support/pglite.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
+import { valueAt } from "./support/values.ts";
 import { soon, until } from "./support/waiting.ts";
 
 /**

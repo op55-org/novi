@@ -1,6 +1,5 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { valueAt } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   influxdbBaseType,
@@ -19,6 +18,7 @@ import {
 } from "../src/index.ts";
 import { admin, fixture, server, settings, write } from "./engines/influxdb.ts";
 import { contextFor } from "./support/languages.ts";
+import { valueAt } from "./support/values.ts";
 
 /**
  * The InfluxDB driver against a real InfluxDB 3 Core, started for the run

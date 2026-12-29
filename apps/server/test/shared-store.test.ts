@@ -1,5 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { questionRoutes, ROOT_COLLECTION_ID, runRoutes } from "@novi/core";
+import { serialize } from "node:v8";
+import { deflateRawSync } from "node:zlib";
+import { collect, type RunHandle } from "@novi/connectors";
+import { type ColumnData, questionRoutes, ROOT_COLLECTION_ID, runRoutes } from "@novi/core";
 import { type Dialect, postgres } from "@novi/sql";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -12,7 +15,12 @@ import {
   MemoryResultStore,
 } from "../src/pipeline/cache.ts";
 import { type ClaimedWrite, ClaimLost } from "../src/pipeline/claims.ts";
-import { DatabaseResultStore, tidyStoredResults } from "../src/pipeline/store.ts";
+import {
+  DatabaseResultStore,
+  decodeResult,
+  encodeResult,
+  tidyStoredResults,
+} from "../src/pipeline/store.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { type Cluster, startCluster } from "./support/cluster.ts";
@@ -63,7 +71,8 @@ const resultOf = (text: string, computedAt = Date.now()): CachedResult =>
     computedAt,
   }) as CachedResult;
 
-type Held = Pick<CachedResult["collected"]["columns"][number], "baseType" | "encoding" | "data">;
+type Column = CachedResult["collected"]["columns"][number];
+type Held = Pick<Column, "baseType" | "encoding"> & { data: ColumnData };
 
 /** `result` with one column of the values given, whatever they are. */
 const holding = (result: CachedResult, held: Held): CachedResult => ({
@@ -92,6 +101,15 @@ const digits = (...data: (string | null)[]): Held => ({
   data,
 });
 const LARGE = "9223372036854775807";
+
+/** A result whose column is packed, in the parts given, each said to be one row. */
+const packed = (...json: (string | [string])[]): CachedResult => {
+  const result = resultOf("");
+  const parts = json.map((each) => ({ rows: 1, bytes: 1, json: each }));
+  const data = { parts, rows: parts.length, bytes: parts.length };
+  const columns = result.collected.columns.map((column) => ({ ...column, data }));
+  return { ...result, collected: { ...result.collected, columns } };
+};
 
 const noise = (bytes: number) => randomBytes(bytes).toString("base64");
 
@@ -361,6 +379,77 @@ describe("the shared result store", () => {
       const entry = await store.write("numbers", result, await metaOf(on));
       expect(entry && (await store.read(entry))).toEqual(result);
     }
+  });
+
+  it("keeps a packed column under a version of its own, and reads and writes the others as before", async () => {
+    // A server that knows no packed column reads entries of version 1 alone.
+    const plain = resultOf("a text");
+    const old = Buffer.concat([
+      Buffer.from([1]),
+      deflateRawSync(serialize(holding(plain, digits(...Array(5000).fill(LARGE))))),
+    ]);
+    expect(await decodeResult(old)).toMatchObject({ collected: { rowCount: 5000 } });
+    const as1 = await encodeResult(plain);
+    expect(as1[0]).toBe(1);
+    expect(await decodeResult(as1)).toEqual(plain);
+    const long = packed('["a \\"text\\"",null]', ["a long one"]);
+    const as2 = await encodeResult(long);
+    expect(as2[0]).toBe(2);
+    expect(await decodeResult(as2)).toEqual(long);
+    // Of a version it does not know a server reads nothing, and asks the source.
+    expect(await decodeResult(Buffer.concat([Buffer.from([3]), as2.subarray(1)]))).toBeNull();
+    // A number no result may hold is found among packed digits too.
+    const wrong = packed(`["3","${LARGE}"]`, '["-Infinity"]');
+    for (const column of wrong.collected.columns) column.baseType = "integer";
+    expect(await decodeResult(await encodeResult(wrong))).toBeNull();
+  });
+
+  it("counts a packed column in a server's memory by its characters, and lets the oldest go", () => {
+    const store = new MemoryResultStore(250_000, 250_000);
+    const meta = { id: "", datasourceId: "", expiresAt: Number.POSITIVE_INFINITY, questionId: "" };
+    const texts = JSON.stringify(["a".repeat(100_000)]);
+    for (const key of ["a", "b", "c"]) store.keep(key, packed(texts), meta);
+    expect(["a", "b", "c"].map((key) => store.peek(key, 0) !== undefined)).toEqual([
+      false,
+      true,
+      true,
+    ]);
+  });
+
+  /** What texts count each by itself: a character as two bytes, 16 beside them, 8 for a blank. */
+  const byThemselves = (texts: readonly (string | null)[]) =>
+    texts.reduce((sum, text) => sum + (text === null ? 8 : 2 * text.length + 16), 0);
+  it.each([
+    // Among blanks, with a text past Latin-1 in each part.
+    [
+      "texts held apart",
+      (row: number) => (row % 3 ? null : `${row}`.padEnd(99, "a") + (row % 12 ? "a" : "’")),
+      byThemselves,
+    ],
+    ["texts JSON escapes", (row: number) => `${row}`.padEnd(24, "\u0001"), byThemselves],
+    [
+      "a dictionary's codes",
+      (row: number) => String(row % 2200),
+      (texts: (string | null)[]) => 4 * texts.length + byThemselves([...new Set(texts)]),
+    ],
+  ])("counts %s in a server's memory as they are held", async (_, text, bytes) => {
+    const values = Array.from({ length: 10_000 }, (_, row) => text(row));
+    const handle: RunHandle = {
+      engineId: null,
+      readAhead: () => ({ rows: 0, bytes: 0 }),
+      columns: [{ name: "a", databaseType: "text", baseType: "string" }],
+      batches: (async function* () {
+        yield values.map((value) => [value]);
+        return { complete: true };
+      })(),
+    };
+    const zones = { timeZone: "UTC", sourceTimeZone: "UTC" };
+    const collected = await collect(handle, { maxRows: 10_000, maxBytes: 1e9, ...zones });
+    const store = new MemoryResultStore(1e9);
+    const meta = { id: "", datasourceId: "", expiresAt: 1, questionId: "" };
+    store.keep("", { ...resultOf(""), collected }, meta);
+    // 256 for the entry itself.
+    expect(store.memoryBytes).toBe(bytes(values) + 256);
   });
 
   it("runs a question again when what is stored for it holds a number no result may", async () => {

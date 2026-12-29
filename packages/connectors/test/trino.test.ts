@@ -4,7 +4,7 @@ import type http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inspect } from "node:util";
-import { type FormValue, NoviError, type ParamKind, valueAt } from "@novi/core";
+import { type FormValue, NoviError, type ParamKind } from "@novi/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TrinoFailure, TrinoRefusal, valueReader } from "../src/drivers/trino/answer.ts";
 import { tablesOf } from "../src/drivers/trino/catalog.ts";
@@ -43,6 +43,7 @@ import {
   TrinoStandIn,
   type TrinoStandInOptions,
 } from "./support/trino-standin.ts";
+import { valueAt } from "./support/values.ts";
 import { written } from "./support/written.ts";
 
 vi.mock("node:timers/promises", async (original) =>

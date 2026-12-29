@@ -1,7 +1,6 @@
 import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   type BaseType,
-  type ColumnData,
   type ColumnDecoding,
   type ColumnEncoding,
   clockStart,
@@ -13,6 +12,7 @@ import {
   zonedToEpoch,
 } from "@novi/core";
 import { binaryText, isOversize, valueBytes } from "./batch-bytes.ts";
+import { type HeldData, ValuePacker } from "./held.ts";
 import type { RunRoom } from "./room.ts";
 import { stoppedError } from "./run-control.ts";
 import type { DriverValue, RunColumn, RunHandle } from "./types.ts";
@@ -72,7 +72,7 @@ export interface CollectedColumn {
   /** The compiler's base type when a decoding was given, else the driver's. */
   baseType: BaseType;
   encoding: ColumnEncoding;
-  data: ColumnData;
+  data: HeldData;
   /**
    * Set when a value could not be held exactly: a number with more digits
    * than a double holds, or a value that did not fit the column's type (text
@@ -132,8 +132,9 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
     );
   }
   const zones: Zones = { report: options.timeZone, source: options.sourceTimeZone };
+  const words: Words = { count: 0 };
   const builders = columns.map((column, index) =>
-    makeBuilder(column, decodings?.[index], zones, options.maxRows),
+    makeBuilder(column, decodings?.[index], zones, options.maxRows, words),
   );
   let rowCount = 0;
   let bytes = 0;
@@ -234,10 +235,11 @@ function makeBuilder(
   decoding: ColumnDecoding | undefined,
   zones: Zones,
   maxRows: number,
+  words: Words,
 ): Builder {
   const baseType = decoding?.baseType ?? column.baseType;
   const head = { name: column.name, databaseType: column.databaseType, baseType };
-  if (column.inferFromValues && !decoding) return new InferredBuilder(head, maxRows);
+  if (column.inferFromValues && !decoding) return new InferredBuilder(head, maxRows, words);
   const time = decoding?.time;
   if (time !== undefined) return new TimeBuilder(head, time, zones);
   switch (baseType) {
@@ -253,7 +255,7 @@ function makeBuilder(
     case "datetime":
       return new TimeBuilder(head, "auto", zones);
     default:
-      return new TextBuilder(head, maxRows);
+      return new TextBuilder(head, maxRows, words);
   }
 }
 
@@ -285,15 +287,17 @@ const EXACT_LIMIT_BIG = 2n ** 53n;
 class InferredBuilder implements Builder {
   #head: Head;
   #maxRows: number;
+  #words: Words;
   #kind: BaseType | null = null;
   #numbers: (number | null)[] = [];
   #text: TextBuilder | undefined;
   #nonFinite = false;
   #present = 0;
 
-  constructor(head: Head, maxRows: number) {
+  constructor(head: Head, maxRows: number, words: Words) {
     this.#head = head;
     this.#maxRows = maxRows;
+    this.#words = words;
   }
 
   add(value: DriverValue): void {
@@ -314,7 +318,7 @@ class InferredBuilder implements Builder {
       this.#kind = numeric && !this.#text && !wide ? "float" : "unknown";
     }
     if (!this.#text && (wide || (this.#kind !== "integer" && this.#kind !== "float"))) {
-      this.#text = new TextBuilder(this.#head, wide ? 0 : this.#maxRows);
+      this.#text = new TextBuilder(this.#head, wide ? 0 : this.#maxRows, this.#words);
       for (const prior of this.#numbers) this.#text.add(prior);
       this.#numbers = [];
     }
@@ -354,7 +358,7 @@ const NON_FINITE_TEXT = /^[+-]?(nan|inf|infinity)$/i;
  */
 class IntegerBuilder implements Builder {
   #numbers: (number | null)[] | null = [];
-  #digits: (string | null)[] | null = null;
+  #digits: ValuePacker<string | null> | null = null;
   #lossy = false;
   #unread = false;
   #nonFinite = false;
@@ -403,10 +407,11 @@ class IntegerBuilder implements Builder {
 
   #push(value: number | string | null): void {
     if (typeof value === "string" && this.#digits === null) {
-      this.#digits = (this.#numbers ?? []).map(digitsOf);
+      this.#digits = new ValuePacker();
+      for (const prior of this.#numbers ?? []) this.#digits.add(digitsOf(prior));
       this.#numbers = null;
     }
-    if (this.#digits !== null) this.#digits.push(digitsOf(value));
+    if (this.#digits !== null) this.#digits.add(digitsOf(value));
     else if (typeof value !== "string") this.#numbers?.push(value);
   }
 
@@ -415,7 +420,7 @@ class IntegerBuilder implements Builder {
       return {
         ...this.#head,
         encoding: "string",
-        data: this.#digits,
+        data: this.#digits.finish(),
         ...flags(this.#lossy, this.#unread, this.#nonFinite),
       };
     }
@@ -682,68 +687,102 @@ function textOf(value: Exclude<DriverValue, null>): string {
   return String(value);
 }
 
+/** The words in the dictionaries of an answer's columns together. */
+interface Words {
+  count: number;
+}
+
+/** Past this many words together, a column with more than `FEW_WORDS` makes its dictionary at the end. */
+const MANY_WORDS = 50_000;
+const FEW_WORDS = 64;
+
 /**
  * Text, as a dictionary while the distinct values are few (each repeated four
- * times on average, or more), else as plain strings. Once the distinct
+ * times on average, or more), else as text (`ValuePacker`). Once the distinct
  * values can no longer be few enough within `maxRows`, it stops building the
- * dictionary.
+ * dictionary. Dictionaries being built take far more memory than their
+ * words, so in an answer of very many columns the larger ones are made once
+ * the rows have ended, a column at a time.
  */
 class TextBuilder implements Builder {
-  #codes: number[] | null = [];
+  #codes: ValuePacker<number> | null = new ValuePacker();
   #dictionary: string[] = [];
   #index = new Map<string, number>();
-  #strings: (string | null)[] | null = null;
+  #text: ValuePacker<string | null> | null = null;
+  /** Whether the text may turn out to have few distinct values. */
+  #undecided = false;
   #head: Head;
   #maxRows: number;
+  #words: Words;
 
-  constructor(head: Head, maxRows: number) {
+  constructor(head: Head, maxRows: number, words: Words) {
     this.#head = head;
     this.#maxRows = maxRows;
+    this.#words = words;
   }
 
   add(value: DriverValue): void {
     const text = value === null ? null : textOf(value);
-    if (this.#strings !== null) {
-      this.#strings.push(text);
+    if (this.#text !== null) {
+      this.#text.add(text);
       return;
     }
-    if (text === null) {
-      this.#codes?.push(-1);
-      return;
+    this.#codes?.add(text === null ? -1 : this.#codeOf(text));
+    if (this.#dictionary.length * 4 > this.#maxRows) this.#toText();
+    else if (this.#words.count > MANY_WORDS && this.#dictionary.length > FEW_WORDS) {
+      this.#toText();
+      this.#undecided = true;
     }
-    let code = this.#index.get(text);
-    if (code === undefined) {
-      code = this.#dictionary.length;
-      this.#dictionary.push(text);
-      this.#index.set(text, code);
-      if (this.#dictionary.length * 4 > this.#maxRows) {
-        this.#codes?.push(code);
-        this.#toStrings();
-        return;
-      }
-    }
-    this.#codes?.push(code);
   }
 
-  #toStrings(): void {
+  #codeOf(text: string): number {
+    const known = this.#index.get(text);
+    if (known !== undefined) return known;
+    const code = this.#dictionary.length;
+    this.#dictionary.push(text);
+    this.#index.set(text, code);
+    this.#words.count++;
+    return code;
+  }
+
+  #toText(): void {
     const dictionary = this.#dictionary;
-    this.#strings = (this.#codes ?? []).map((code) =>
-      code < 0 ? null : (dictionary[code] ?? null),
-    );
+    this.#text = new ValuePacker();
+    for (const codes of this.#codes?.each() ?? []) {
+      for (const code of codes) this.#text.add(code < 0 ? null : (dictionary[code] ?? null));
+    }
+    this.#words.count -= dictionary.length;
     this.#codes = null;
     this.#dictionary = [];
-    this.#index.clear();
+    this.#index = new Map();
   }
 
   finish(rowCount: number): CollectedColumn {
-    if (this.#strings === null && (rowCount === 0 || this.#dictionary.length * 4 > rowCount)) {
-      this.#toStrings();
-    }
-    if (this.#strings !== null) return { ...this.#head, encoding: "string", data: this.#strings };
-    return {
-      ...this.#head,
-      encoding: "dict",
-      data: { codes: this.#codes ?? [], dictionary: this.#dictionary },
-    };
+    const isText = rowCount === 0 || this.#dictionary.length * 4 > rowCount;
+    if (this.#text === null && isText) this.#toText();
+    const dict =
+      this.#codes !== null
+        ? { codes: this.#codes.finish(), dictionary: this.#dictionary }
+        : this.#undecided && this.#text !== null
+          ? dictionaryOf(this.#text, rowCount)
+          : null;
+    if (dict !== null) return { ...this.#head, encoding: "dict", data: dict };
+    return { ...this.#head, encoding: "string", data: this.#text?.finish() ?? [] };
   }
+}
+
+/** Text as a dictionary; null where its distinct values are not few among `rowCount`. */
+function dictionaryOf(text: ValuePacker<string | null>, rowCount: number): HeldData | null {
+  const codes = new ValuePacker<number>();
+  const index = new Map<string, number>();
+  for (const values of text.each()) {
+    for (const value of values) {
+      if (value !== null && !index.has(value)) {
+        if ((index.size + 1) * 4 > rowCount) return null;
+        index.set(value, index.size);
+      }
+      codes.add(value === null ? -1 : (index.get(value) ?? -1));
+    }
+  }
+  return { codes: codes.finish(), dictionary: [...index.keys()] };
 }

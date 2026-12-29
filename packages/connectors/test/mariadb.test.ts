@@ -1,4 +1,4 @@
-import { type FormValue, valueAt } from "@novi/core";
+import type { FormValue } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PROBES } from "../src/drivers/mysql-family/driver.ts";
 import {
@@ -20,6 +20,7 @@ import {
 import { contextFor } from "./support/languages.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { runIds } from "./support/run-id.ts";
+import { valueAt } from "./support/values.ts";
 import { soon, until } from "./support/waiting.ts";
 
 /**

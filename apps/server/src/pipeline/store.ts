@@ -1,7 +1,7 @@
 import { promisify } from "node:util";
 import { deserialize, serialize } from "node:v8";
 import { deflateRaw, inflateRaw } from "node:zlib";
-import type { CollectedColumn } from "@novi/connectors";
+import { type CollectedColumn, plainData } from "@novi/connectors";
 import { newId, typeFamily } from "@novi/core";
 import { and, asc, eq, inArray, lte, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
@@ -53,8 +53,8 @@ import { type ClaimedWrite, ClaimLost } from "./claims.ts";
  *   written a quarter of `maxBytes` since its last, and never decides
  *   whether a write succeeded. Between tidies the store may hold more than
  *   `maxBytes`: what the servers wrote since, about a quarter of it each.
- * - **Versioned.** The encoding starts with its version; an entry this
- *   release cannot read, whose seal does not open, or that holds a number
+ * - **Versioned.** The encoding starts with its version (`ENCODING`, or
+ *   `PACKED`); an entry this release cannot read, whose seal does not open, or that holds a number
  *   no result may (one that is not finite, as a double or among a column's
  *   digits, which would be shown as missing without a word), is a miss,
  *   and is removed: the question runs again.
@@ -68,6 +68,12 @@ const HANDOVER_MS = 60_000;
 export const TIDY_EVERY_MS = 10_000;
 /** The encoding's version, its first byte. */
 const ENCODING = 1;
+/**
+ * Of a result with a packed column (`HeldData`), which a server that knows
+ * none passes over. The others are kept as such a server keeps them, so both
+ * read them while an installation is upgraded.
+ */
+const PACKED = 2;
 /** An entry's last use is written at most this often. */
 const USED_EVERY_MS = 60_000;
 /** Least recently used entries read at a time when the store is over its bound. */
@@ -76,10 +82,14 @@ const EVICT_BATCH = 500;
 const deflate = promisify(deflateRaw);
 const inflate = promisify(inflateRaw);
 
+const isPacked = ({ data }: CollectedColumn): boolean =>
+  "parts" in data || ("dictionary" in data && "parts" in data.codes);
+
 /** A result as bytes: its encoding's version, then the compressed serialization. */
 export async function encodeResult(result: CachedResult): Promise<Buffer> {
-  const packed = await deflate(serialize(result), { level: 1 });
-  return Buffer.concat([Buffer.from([ENCODING]), packed]);
+  const encoding = result.collected.columns.some(isPacked) ? PACKED : ENCODING;
+  const deflated = await deflate(serialize(result), { level: 1 });
+  return Buffer.concat([Buffer.from([encoding]), deflated]);
 }
 
 /**
@@ -91,7 +101,7 @@ function numbersAreFinite(columns: readonly CollectedColumn[]): boolean {
   for (const { baseType, encoding, data } of columns) {
     const digits = encoding === "string" && typeFamily(baseType) === "number";
     if (!digits && encoding !== "f64" && encoding !== "epoch-ms") continue;
-    for (const value of data as readonly (number | string | null)[]) {
+    for (const value of plainData(data) as readonly (number | string | null)[]) {
       if (value !== null && !Number.isFinite(Number(value))) return false;
     }
   }
@@ -103,7 +113,7 @@ function numbersAreFinite(columns: readonly CollectedColumn[]): boolean {
  * not read, and for a result that holds a number no result may.
  */
 export async function decodeResult(bytes: Buffer): Promise<CachedResult | null> {
-  if (bytes[0] !== ENCODING) return null;
+  if (bytes[0] !== ENCODING && bytes[0] !== PACKED) return null;
   const raw = await inflate(bytes.subarray(1));
   const value = deserialize(raw) as Partial<CachedResult> | null;
   if (

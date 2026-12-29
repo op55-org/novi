@@ -6,7 +6,6 @@ import {
   isNoviError,
   type NoviError,
   type ParamKind,
-  valueAt,
 } from "@novi/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { READ_SLACK } from "../src/batch-bytes.ts";
@@ -42,6 +41,7 @@ import {
 import { contextFor } from "./support/languages.ts";
 import { pauses, putAway, shortMargin, waits } from "./support/quick-pauses.ts";
 import { RecordingRoom } from "./support/room.ts";
+import { valueAt } from "./support/values.ts";
 import { written } from "./support/written.ts";
 
 vi.mock("../src/drivers/databricks/pause.ts", async (original) =>

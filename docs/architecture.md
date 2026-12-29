@@ -4101,7 +4101,11 @@ changes a reading leaves the answers saved before it to expire unread.
   with raw deflate at level 1 off it, sealed, and kept in chunks of 1 MB.
   Each server encodes or decodes at most one result at the byte limit
   (64 MB, as sent) at a time, since each holds about twice its size
-  beyond the result while it does. An entry this release cannot read,
+  beyond the result while it does. An entry's first byte is the version of
+  its encoding: 1, or 2 where a column is packed
+  ([how a result is held](#what-the-server-and-the-browser-hold)), so a
+  server that reads only the first, during an upgrade, asks the source for
+  the others and shares the rest. An entry this release cannot read,
   whose seal does not open, or that holds a number that is not finite,
   which no result may, is a miss, and is removed.
 
@@ -5155,6 +5159,26 @@ before it answers (`apps/server/src/db/sort-keys.ts`).
 - From the server to the chart a result is columnar: numeric columns are
   arrays of numbers, text with few values is a dictionary, and nothing is
   one object per row.
+- The server holds a long column of text packed (`HeldData`, in the
+  connectors' `held.ts`): as its values' JSON, some hundreds of values in
+  one string, and so a dictionary's codes and whole numbers kept as digits.
+  A string ends once it has 256 values or 4,096 characters: the value that
+  ends it may take it to nearly twice that, and escapes further. A text of
+  4,096 characters or more is by itself. A short text by itself takes 32
+  bytes and more of Node's heap whatever is in it, so up to five times its
+  count (`valueBytes`); packed, text takes about its count, or up to twice
+  that in scripts beyond Latin's, which Node holds at two bytes a character.
+  Texts that take less apart than in one string (longer Latin ones with one
+  such character among them, or many escapes) stay apart. A row is let go as soon as
+  its values are taken. A column that fills no string is held as a result
+  carries it, and so are numbers: 8 bytes each, or about 22 where blanks are
+  among them, up to three times their count.
+- Packed is how an answer is held, and shared by the runs that read it at
+  once. A browser is sent the strings as they are, cut into lines where the
+  values alone would be. What reads values in the server (a window's place,
+  a filter's list, a report's picture, an agent's tool) makes them of the
+  columns it needs with `plainData`, for as long as it works with them:
+  they take what values take apart, and are not counted.
 - Herceg reduces lines and areas to the plot's pixels, moves marks to
   canvas and WebGL as they grow, draws only the charts in view, and reads
   one table per result however many charts show it.

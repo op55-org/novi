@@ -1,4 +1,4 @@
-import { type FormValue, valueAt } from "@novi/core";
+import type { FormValue } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type Connection,
@@ -10,6 +10,7 @@ import {
 } from "../src/index.ts";
 import { STATEMENTS } from "./engines/trino.ts";
 import { contextFor } from "./support/languages.ts";
+import { valueAt } from "./support/values.ts";
 
 /**
  * The Trino driver against a real server, only where one is named. It

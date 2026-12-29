@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { queryExecutions } from "../db/schema.ts";
 import { type RunSource, type RunSpec, runHeld } from "../pipeline/run.ts";
 import { scopeFor } from "../pipeline/scope.ts";
+import { plainResult } from "../pipeline/stream.ts";
 import type { Services } from "../services.ts";
 import { type Cell, ROW_BYTES_PER_CALL, rowsWithin } from "./answers.ts";
 import { refuse, type ToolContext } from "./registry.ts";
@@ -96,7 +97,7 @@ export async function runForCall<T>(
   try {
     // What is left now: another read of the call may have ended since this one began.
     const rowLimit = Math.min(asksFor, allowance.rows);
-    const { rows, bytes, cut } = rowsWithin(held.result, rowLimit, allowance.bytes);
+    const { rows, bytes, cut } = rowsWithin(plainResult(held.result), rowLimit, allowance.bytes);
     allowance.rows -= rows.length;
     allowance.bytes -= bytes;
     context.used({ rows: rows.length });

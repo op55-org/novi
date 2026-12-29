@@ -1,3 +1,4 @@
+import { type HeldData, type HeldPart, type HeldValues, valueBytes } from "@novi/connectors";
 import {
   dashboardRoutes,
   type NoviError,
@@ -13,7 +14,13 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dataSources, queryExecutions } from "../src/db/schema.ts";
 import { type MemoryHold, MemoryRefusal, ResultMemory } from "../src/pipeline/memory.ts";
-import { bytePieces, eventLine, PIECE_BYTES, QUEUE_BYTES } from "../src/pipeline/stream.ts";
+import {
+  bytePieces,
+  type HeldResultSet,
+  PIECE_BYTES,
+  QUEUE_BYTES,
+  resultLines,
+} from "../src/pipeline/stream.ts";
 import { sampleWorld } from "./support/sample-copies.ts";
 import {
   rawRequest,
@@ -31,6 +38,46 @@ import { waitFor } from "./support/waiting.ts";
  * server's bound on results held, heartbeats that say what a run waits
  * for, and runs that skip the cache.
  */
+
+/** A result of columns held as `data`, as far as writing it goes. */
+const resultOf = (data: HeldData[]): HeldResultSet => ({
+  version: 1,
+  runId: "run",
+  timeZone: "UTC",
+  columns: [],
+  data,
+  rowCount: 0,
+  truncated: false,
+  durationMs: 0,
+  computedAt: "",
+  fromCache: false,
+});
+
+/** `values` packed a hundred at a time, one longer than a piece's quarter by itself. */
+function inParts<T extends string | number | null>(values: readonly T[]): HeldValues<T> {
+  const parts: HeldPart<T>[] = [];
+  const pack = (some: T[]) => {
+    const bytes = some.reduce((sum, value) => sum + valueBytes(value), 0);
+    const [only] = some;
+    const long = some.length === 1 && String(only).length > PIECE_BYTES / 4;
+    if (some.length > 0) {
+      parts.push({ rows: some.length, bytes, json: long ? [only as T] : JSON.stringify(some) });
+    }
+  };
+  let some: T[] = [];
+  for (const value of values) {
+    const long = String(value).length > PIECE_BYTES / 4;
+    if (long || some.length === 100) {
+      pack(some);
+      some = [];
+    }
+    if (long) pack([value]);
+    else some.push(value);
+  }
+  pack(some);
+  const sum = (of: "rows" | "bytes") => parts.reduce((all, part) => all + part[of], 0);
+  return { parts, rows: sum("rows"), bytes: sum("bytes") };
+}
 
 /** Each output row costs SQLite millions of steps, so it runs for minutes unless stopped. */
 const ENDLESS =
@@ -255,22 +302,54 @@ describe("a client that does not read", () => {
   it("makes a large value's line as it writes it, from the value itself, as JSON writes it", () => {
     // Characters JSON escapes, ones of three bytes, and a pair of code units at the end.
     const large = `${'é"\n\u0001'.repeat(400_000)}😀`;
-    const event: RunEvent = {
-      type: "result-values",
-      key: "k",
-      column: 1,
-      start: 7,
-      values: ["a", large, "b"],
-    };
-    const parts = [...eventLine(event)];
-    const line = parts.join("");
-    expect(line).toBe(`${JSON.stringify(event)}\n`);
-    // No part holds the value whole: each is a part of it, escaped (six characters at most for one).
-    expect(Math.max(...parts.map((part) => part.length))).toBeLessThanOrEqual(6 * PIECE_BYTES);
-    // Its bytes, a piece at a time, are the line's, no piece past a piece's size.
-    const pieces = parts.flatMap((part) => [...bytePieces(part)]);
-    expect(Buffer.concat(pieces).equals(Buffer.from(line))).toBe(true);
-    expect(pieces.every((piece) => piece.length > 0 && piece.length <= PIECE_BYTES)).toBe(true);
+    // In a column as it is, and in a packed one beside others.
+    const held: HeldData[] = [[large, "b"], inParts(["a", large, "b"])];
+    const [first = [], , packed = []] = [...resultLines(resultOf(held))].map((line) => [...line]);
+    const event = { type: "result-values", key: undefined, column: 0, start: 0, values: [large] };
+    expect(first.join("") === `${JSON.stringify(event)}\n`).toBe(true);
+    const both = { ...event, column: 1, values: ["a", large] };
+    expect(packed.join("") === `${JSON.stringify(both)}\n`).toBe(true);
+    for (const parts of [first, packed]) {
+      // No part holds the value whole: each is a part of it, escaped (six characters at most for one).
+      expect(Math.max(...parts.map(({ length }) => length))).toBeLessThanOrEqual(7 * PIECE_BYTES);
+      // Its bytes, a piece at a time, are the line's, no piece past a piece's size.
+      const pieces = parts.flatMap((text) => [...bytePieces(text)]);
+      expect(Buffer.concat(pieces).equals(Buffer.from(parts.join("")))).toBe(true);
+      expect(pieces.every(({ length }) => length > 0 && length <= PIECE_BYTES)).toBe(true);
+    }
+  });
+
+  it("cuts a packed column's lines where it cuts those of its values, each once it is full", () => {
+    // Texts of many sizes, some as long as a piece, one longer; codes; and missing ones.
+    const texts = Array.from({ length: 9000 }, (_, row) =>
+      row % 10 === 0 ? null : row % 1777 === 0 ? "é".repeat(PIECE_BYTES / 2) : `"${row}\n имя`,
+    );
+    texts.push("x".repeat(PIECE_BYTES + 1), "last");
+    const codes = texts.map((_, row) => (row % 90) - 1);
+    const dictionary = Array.from({ length: 89 }, (_, code) => `word "${code}"`);
+    const plain: HeldData[] = [texts, { codes, dictionary }];
+    const packed: HeldData[] = [inParts(texts), { codes: inParts(codes), dictionary }];
+    const lines = (data: HeldData[]) =>
+      [...resultLines(resultOf(data), "k", 3)].map((line) => [...line].join(""));
+    expect(lines(packed)).toEqual(lines(plain));
+    const read = lines(packed).map((line) => runEventSchema.parse(JSON.parse(line)));
+    const given = read.flatMap((event): unknown[] =>
+      "values" in event ? (event.values ?? []) : [],
+    );
+    expect(given).toEqual(texts);
+    expect(read.flatMap((event) => ("codes" in event ? event.codes : []))).toEqual(codes);
+    for (const [index, event] of read.entries()) {
+      if (event.type !== "result-values" || !event.values) continue;
+      const sizes = (event.values as (string | null)[]).map(valueBytes);
+      const before = sizes.slice(0, -1).reduce((sum, size) => sum + size, 0);
+      expect(before).toBeLessThan(PIECE_BYTES);
+      // Only the last of a column is less than full.
+      const next = read[index + 1];
+      if (next?.type === "result-values" && next.column === event.column) {
+        expect(before + (sizes.at(-1) ?? 0)).toBeGreaterThanOrEqual(PIECE_BYTES);
+        expect(next.start).toBe(event.start + sizes.length);
+      }
+    }
   });
 });
 

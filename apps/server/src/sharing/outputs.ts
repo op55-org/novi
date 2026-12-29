@@ -14,7 +14,7 @@ import { reviewValuesError, sameExpr } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import type { StoredColumns } from "../db/result-columns.ts";
 import type { UserSubject } from "../identity/subject.ts";
-import { type RunSpec, runQuery } from "../pipeline/run.ts";
+import { type RunSpec, runHeld } from "../pipeline/run.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import type { Services } from "../services.ts";
 
@@ -82,7 +82,7 @@ async function observe(
   const checker = accessFor(services, subject);
   const scope = scopeFor(services, checker);
   try {
-    const result = await runQuery(
+    const held = await runHeld(
       {
         services,
         subject,
@@ -100,7 +100,8 @@ async function observe(
         fresh: true,
       },
     );
-    const columns = result.columns.map(asQueryColumn);
+    held.release();
+    const columns = held.result.columns.map(asQueryColumn);
     if (!columns.length) return { kind: "failed", reason: "The SQL returned no columns." };
     return { kind: "observed", columns };
   } catch (error) {

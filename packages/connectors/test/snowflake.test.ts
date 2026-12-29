@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { type FormValue, NoviError, valueAt } from "@novi/core";
+import { type FormValue, NoviError } from "@novi/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { READ_SLACK } from "../src/batch-bytes.ts";
 import { AnswerReader } from "../src/drivers/snowflake/answer.ts";
@@ -57,6 +57,7 @@ import {
   type Submitted,
   startStandIn,
 } from "./support/snowflake-standin.ts";
+import { valueAt } from "./support/values.ts";
 
 vi.mock("node:timers/promises", async (original) =>
   (await import("./support/quick-pauses.ts")).quickTimers(await original()),

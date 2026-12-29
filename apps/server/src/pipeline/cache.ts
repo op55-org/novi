@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Collected, Kept } from "@novi/connectors";
+import { type Collected, type Kept, packedBytes } from "@novi/connectors";
 import type { ColumnDecoding } from "@novi/core";
 import type { Executor } from "../db/database.ts";
 import type { ClaimedWrite } from "./claims.ts";
@@ -331,21 +331,31 @@ export class MemoryResultStore implements ResultStore {
   async stop(): Promise<void> {}
 }
 
-/** About how many bytes a result takes in memory. */
+/** About how many bytes values take in memory, each by itself. */
+function valuesBytes(values: readonly unknown[]): number {
+  let bytes = 0;
+  for (const value of values) bytes += typeof value === "string" ? 2 * value.length + 16 : 8;
+  return bytes;
+}
+
+/**
+ * About how many bytes a result takes in memory. A packed column never counts
+ * more than its values would by themselves (`ValuePacker` keeps them so where
+ * they take less), so packing keeps no result out of the cache.
+ */
 function resultBytes(result: CachedResult): number {
   let bytes = 0;
-  for (const column of result.kept?.columns ?? []) {
-    for (const value of column.values)
-      bytes += typeof value === "string" ? 2 * value.length + 16 : 8;
-  }
-  const collected = result.collected;
-  for (const column of collected.columns) {
-    const data = column.data;
-    if (Array.isArray(data)) {
-      for (const value of data) bytes += typeof value === "string" ? 2 * value.length + 16 : 8;
+  for (const column of result.kept?.columns ?? []) bytes += valuesBytes(column.values);
+  for (const { data } of result.collected.columns) {
+    if ("parts" in data) {
+      for (const { json } of data.parts) {
+        bytes += typeof json === "string" ? packedBytes(json) : valuesBytes(json);
+      }
+    } else if ("dictionary" in data) {
+      const { codes, dictionary } = data;
+      bytes += 4 * ("parts" in codes ? codes.rows : codes.length) + valuesBytes(dictionary);
     } else {
-      bytes += 4 * data.codes.length;
-      for (const word of data.dictionary) bytes += 2 * word.length + 16;
+      bytes += valuesBytes(data);
     }
   }
   return bytes;

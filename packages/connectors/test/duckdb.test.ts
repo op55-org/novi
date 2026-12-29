@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DuckDBBlobVector, DuckDBPreparedStatement, DuckDBResult } from "@duckdb/node-api";
-import { valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { FILE_OPEN_WORDS } from "../src/drivers/duckdb/driver.ts";
 import { openDuckdb } from "../src/drivers/duckdb/engine.ts";
@@ -17,6 +16,7 @@ import {
 import { base, context, csv, json, other, parquet, path, root } from "./engines/duckdb.ts";
 import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
+import { valueAt } from "./support/values.ts";
 
 describe("DuckDB's reading of large values", { timeout: 30_000 }, () => {
   it.each([

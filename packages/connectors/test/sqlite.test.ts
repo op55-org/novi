@@ -2,12 +2,12 @@ import { channel } from "node:diagnostics_channel";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { valueAt } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { BATCH_BYTES, collect, type StopOutcome, sqliteDriver } from "../src/index.ts";
 import { ALL_FUNCTIONS, context, path, root } from "./engines/sqlite.ts";
 import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
+import { valueAt } from "./support/values.ts";
 
 const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
 

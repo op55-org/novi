@@ -1,7 +1,7 @@
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import type { ClientRequest } from "node:http";
 import { Readable } from "node:stream";
-import { type NoviError, type ParamKind, valueAt } from "@novi/core";
+import type { NoviError, ParamKind } from "@novi/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type Answer,
@@ -51,6 +51,7 @@ import { contextFor } from "./support/languages.ts";
 import { MARGIN_MS, pauses, putAway, shortMargin, waits } from "./support/quick-pauses.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
+import { valueAt } from "./support/values.ts";
 
 vi.mock("../src/drivers/bigquery/pause.ts", async (original) =>
   (await import("./support/quick-pauses.ts")).quickPauses(await original()),

@@ -1,13 +1,6 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import {
-  type ColumnData,
-  type FormValue,
-  formSpecSchema,
-  type ParamKind,
-  type TemporalStorage,
-  valueAt,
-} from "@novi/core";
+import { type FormValue, formSpecSchema, type ParamKind, type TemporalStorage } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, type TestContext, it as vitestIt } from "vitest";
 import { BATCH_BYTES, READ_SLACK, valueBytes } from "../../src/batch-bytes.ts";
 import {
@@ -16,6 +9,7 @@ import {
   collect,
   type Driver,
   type DriverValue,
+  type HeldData,
   type IntrospectedTable,
   type RunHandle,
   type RunOptions,
@@ -25,6 +19,7 @@ import {
 import { nativeTimesOf } from "./languages.ts";
 import { RecordingRoom } from "./room.ts";
 import { runIds } from "./run-id.ts";
+import { valueAt } from "./values.ts";
 
 declare module "vitest" {
   export interface TaskMeta {
@@ -242,7 +237,7 @@ async function rowsOf(handle: RunHandle, timeZone = "UTC") {
   return result;
 }
 
-const at = (data: ColumnData | undefined, row: number) =>
+const at = (data: HeldData | undefined, row: number) =>
   data === undefined ? undefined : valueAt(data, row);
 
 /** The error a promise rejects with, or a failure if it resolves. */

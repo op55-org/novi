@@ -8,6 +8,7 @@ import {
   type Driver,
   type DriverValue,
   EngineFailure,
+  type HeldData,
   isExhausted,
   type Kept,
   keep as keepValues,
@@ -25,7 +26,6 @@ import {
   asQueryColumn,
   type BaseType,
   baseTypeSchema,
-  type ColumnData,
   type ColumnDecoding,
   type DownloadCut,
   type Expr,
@@ -217,6 +217,7 @@ import {
   resolveSources,
   type SourceGraph,
 } from "./sources.ts";
+import { type HeldResultSet, plainResult } from "./stream.ts";
 import type { Turn } from "./turns.ts";
 import { inOwnWords } from "./words.ts";
 
@@ -481,7 +482,7 @@ export interface RunContext {
   cacheHit: boolean;
   /** Whether the rows were kept from an earlier execution (the cache), not read now. */
   fromCache: boolean;
-  result: ResultSet | null;
+  result: HeldResultSet | null;
   /** What an answer of SQL says of its outputs, which its question learns its columns from. */
   outputs?: SeenOutput[];
   /** For a download: the rows written, and the limit that ended them before the answer's last. */
@@ -614,7 +615,7 @@ async function runPhases(context: RunContext, from: PhaseName, until: PhaseName)
 
 /** A run's result, and the share of the server's result memory it holds until it is written. */
 export interface HeldResult {
-  result: ResultSet;
+  result: HeldResultSet;
   /** The revision of the saved question that ran; null for a query the client composed. */
   questionRevision: number | null;
   /** For a window: its reading, and where it leaves its list. Null for a run of the whole answer. */
@@ -713,7 +714,7 @@ export async function inTurn<T>(env: RunEnvironment, work: () => Promise<T>): Pr
 export async function runQuery(env: RunEnvironment, spec: RunSpec): Promise<ResultSet> {
   const held = await runHeld(env, spec);
   held.release();
-  return held.result;
+  return plainResult(held.result);
 }
 
 /** A statement for "View the SQL"; over several data sources, with each input's (`SqlStatement`). */
@@ -3199,7 +3200,7 @@ function sqlColumns(
 function nativeColumns(
   collected: Collected,
   context: RunContext,
-): { columns: ResultColumn[]; data: ColumnData[] } {
+): { columns: ResultColumn[]; data: HeldData[] } {
   context.outputs = collected.columns.map(({ data: _, ...output }) => output);
   const before = context.question?.resultColumns ?? context.spec.namedAs?.columns ?? [];
   const { columns } = sqlColumns(context, before, !collected.truncated);

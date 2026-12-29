@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { serialize } from "node:v8";
 import { Worker } from "node:worker_threads";
 import { REPORT_LIMITS, type ResultSet, type Visualization } from "@novi/core";
+import { type HeldResultSet, plainResult } from "../pipeline/stream.ts";
 import { fontCoverage } from "./fonts.ts";
 import { BUILTIN_VISUALIZATIONS } from "./visualizations.ts";
 
@@ -12,6 +13,9 @@ export interface PictureRequest {
   choice: Visualization;
   locale: string;
 }
+
+/** One as its run holds the answer, which it does until the picture is drawn. */
+type HeldRequest = Omit<PictureRequest, "result"> & { result: HeldResultSet };
 
 /** Static content for the channel, with notices kept out of the pixels. */
 export type Answer =
@@ -81,7 +85,7 @@ export class Pictures {
     return this.#worker !== undefined;
   }
   /** Called after authorization and the run, even for a cache hit. */
-  async answer(input: PictureRequest): Promise<Answer> {
+  async answer(input: HeldRequest): Promise<Answer> {
     this.#signal.throwIfAborted();
     const { runId: _, fromCache: _cached, durationMs: _elapsed, ...result } = input.result;
     const key = createHash("sha256")
@@ -134,7 +138,9 @@ export class Pictures {
       worker.once("exit", stop);
       this.#signal.addEventListener("abort", stop, { once: true });
       try {
-        worker.postMessage(input);
+        // Its values as the thread reads them, made for the message alone.
+        const request: PictureRequest = { ...input, result: plainResult(input.result) };
+        worker.postMessage(request);
       } catch {
         stop();
       }

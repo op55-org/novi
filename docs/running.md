@@ -300,13 +300,14 @@ as a file.
   62 MB each, 3.4 million numbers) ended no server with PostgreSQL and 256 MB
   or more, nor an embedded one with 512 MB. With less, some did: 192 MB with
   PostgreSQL and 256 MB embedded are for answers of ordinary size.
-- Large answers of short texts, nearly all different, take about five times
-  their size in memory. One person's 60 MB, or four people's 15 MB each at
-  once, ended every server of 512 MB. Four people's 60 MB each ended every one
-  of 1 GB with PostgreSQL. Larger servers were not measured.
+- Large answers of short texts, nearly all different, ended none of these
+  either: one person's 60 MB, and four people's 15 MB or 60 MB each at once.
+  Below 1 GB some of the last are refused as busy. They ended an embedded
+  server of 320 MB one time in three.
 - Large answers from files and synced sources need more: DuckDB reads those in
   a process of its own, beside the server. Give 1 GB or more. Four people's
-  62 MB each at once ended every server of 1 GB too.
+  62 MB each at once ended servers of 1 GB too, about every second time, and
+  were refused as busy the others.
 - What a server holds of answers follows its memory
   ([below](#statements-at-once-and-memory)).
 
@@ -319,7 +320,7 @@ grown to, not what it might grow to.
 
 | A server holds at most | Set by |
 | --- | --- |
-| Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and a download of a question over several data sources until its file is read. In memory a value takes up to about twice its text, and a large one is held again while it is read and while it is written: up to three times the count in all (measured below). Many short texts, no two alike, take about five times theirs, and numbers with blanks among them more than three | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default, or [fewer on a small server](#what-a-server-of-each-size-holds). One person holds at most half, except that a person's only result may grow to its own limit: set below twice `NOVI_QUERY_MAX_RESULT_MB`, one large result can hold more than half, and all of it when set no higher than that limit. |
+| Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and a download of a question over several data sources until its file is read. In memory a value takes up to about twice its text, and a large one is held again while it is read and while it is written: up to three times the count in all (measured below). Long columns of short texts take about theirs; numbers with blanks among them take up to three times theirs before they are read or written | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default, or [fewer on a small server](#what-a-server-of-each-size-holds). One person holds at most half, except that a person's only result may grow to its own limit: set below twice `NOVI_QUERY_MAX_RESULT_MB`, one large result can hold more than half, and all of it when set no higher than that limit. |
 | Beyond that, for each statement running: what its driver holds uncounted (below) | The engine |
 | For each answer or file being written: what waits for its client to read, 256 kB and a piece of 64 kB, and the response's piece the socket has not taken yet | Fixed |
 | For each download of one data source's rows: the batch read for it and not yet written, which ends with the row that takes it past 4 MB (a row is 64 MB at most), and as much again where the driver reads the next batch ahead (PostgreSQL's family); from Snowflake, the rows of the partition being read; not counted with the results above | 4 MB and a row, or twice that; 128 MB from Snowflake, past which the download is refused; a data source's `statementLimit` bounds how many are open |
@@ -334,9 +335,7 @@ Measured with the defaults, on sixty statements at once over five
 engines (values of 1 to 60 MB, rows of 1 MB): a server with a 1 GB heap
 answered or refused each and lived. Its heap reached 777 MB (717 MB
 after a collection) where single values were 60 MB, about three times
-the 256 MB held; 615 MB with rows of many two-character values, which
-take more in memory than as text; and stayed under 450 MB with values
-of 1 to 32 MB. Node's memory outside the heap (buffers being read and
+the 256 MB held, and stayed under 450 MB with values of 1 to 32 MB. Node's memory outside the heap (buffers being read and
 written) stayed under 650 MB. The process at its peak used up to 1.1 GB
 more than when idle, garbage not yet collected included: give the
 machine or container the heap and about 1 GB more.

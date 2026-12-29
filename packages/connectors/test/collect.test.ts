@@ -1,21 +1,17 @@
-import {
-  type ColumnData,
-  type ColumnDecoding,
-  SQLITE_FUNCTIONS,
-  valueAt,
-  zonedToEpoch,
-} from "@novi/core";
+import { type ColumnDecoding, SQLITE_FUNCTIONS, zonedToEpoch } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   type CollectedColumn,
   type CollectOptions,
   collect,
   type DriverValue,
+  type HeldData,
   type RunColumn,
   type RunEnd,
   type RunHandle,
 } from "../src/index.ts";
 import { RecordingRoom } from "./support/room.ts";
+import { valueAt } from "./support/values.ts";
 import { processorMs } from "./support/waiting.ts";
 
 const NY = "America/New_York";
@@ -85,7 +81,7 @@ async function one(
   return first;
 }
 
-const values = (data: ColumnData, count: number) =>
+const values = (data: HeldData, count: number) =>
   Array.from({ length: count }, (_, row) => valueAt(data, row));
 
 describe("integers", () => {

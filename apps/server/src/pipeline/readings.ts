@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { plainData } from "@novi/connectors";
 import {
   BASE_TYPES,
   type BaseType,
@@ -44,6 +45,7 @@ import {
 import { z } from "zod";
 import { seesAllRows } from "../access/checker.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
+import type { HeldResultSet } from "./stream.ts";
 
 /**
  * Readings of a table and their places ("Large tables" in the
@@ -648,7 +650,7 @@ const anotherPivot = () =>
 export function keepPivotKeys(
   reading: Reading,
   run: WindowRun,
-  result: ResultSet,
+  result: HeldResultSet,
   end: Omit<ViewWindowEnd, "reading">,
 ): void {
   const {
@@ -657,9 +659,7 @@ export function keepPivotKeys(
   } = run;
   if (!pivot || window.part !== "across") return;
   const at = result.columns.findIndex(({ name }) => name === pivotColumns.key);
-  const keys = Array.from({ length: result.rowCount }, (_, row) =>
-    valueAt(result.data[at] ?? [], row),
-  );
+  const keys = columnValues(result, at);
   const held = reading.pivot;
   const blocks = [...(held?.blocks ?? [])];
   let digest = held?.open?.digest ?? blockAfter();
@@ -704,8 +704,14 @@ export interface WindowAnswerInput {
   maxSkipRows: number;
 }
 
+/** The values of the column at `at`, read from however it is held: for as long as they are worked with. */
+function columnValues(result: HeldResultSet, at: number): ReturnType<typeof valueAt>[] {
+  const data = plainData(result.data[at] ?? []);
+  return Array.from({ length: result.rowCount }, (_, row) => valueAt(data, row));
+}
+
 /** A result without the columns a window's place alone reads (`WindowQuery.hidden`). */
-function withoutHidden(result: ResultSet, hidden: readonly string[]): ResultSet {
+function withoutHidden(result: HeldResultSet, hidden: readonly string[]): HeldResultSet {
   if (hidden.length === 0) return result;
   const kept = result.columns.flatMap((column, at) =>
     hidden.includes(column.name) ? [] : [{ column, data: result.data[at] ?? [] }],
@@ -724,12 +730,14 @@ function withoutHidden(result: ResultSet, hidden: readonly string[]): ResultSet 
  * place alone reads are taken out too. A place that would count more rows
  * alike in every key than a window may skip ends the list in words of its
  * own (`INDISTINCT`), as does a window that ends where it was read from
- * (`UNTOLD`): a list always moves on, or says why it cannot.
+ * (`UNTOLD`): a list always moves on, or says why it cannot. The columns
+ * it carries are the run's own, as they are held: runs sharing a result
+ * share them, so it is in memory once however many read it.
  */
 export function windowAnswer(
   input: WindowAnswerInput,
-  read: ResultSet,
-): { result: ResultSet; end: Omit<ViewWindowEnd, "reading"> } {
+  read: HeldResultSet,
+): { result: HeldResultSet; end: Omit<ViewWindowEnd, "reading"> } {
   const { run, built } = input;
   const window = run.window;
   // Decimal projections are text only on the wire. Places need the
@@ -762,8 +770,9 @@ export function windowAnswer(
         "This table cannot read on past these rows: a number it is sorted by has more digits than Novi can compare exactly. Sort by another column, or filter the table.";
     } else {
       const types = keyAt.map((index) => read.columns[index]?.baseType ?? "unknown");
+      const placed = at.map((index) => columnValues(read, index));
       const rows = Array.from({ length: read.rowCount }, (_, row) =>
-        at.map((index) => valueAt(read.data[index] ?? [], row)),
+        placed.map((values) => values[row] ?? null),
       );
       const place = placeAfter(rows, types, input.place, window.skip, built.exact);
       // Each pivot key is unique. A jump ending in a single row has
@@ -788,11 +797,7 @@ export function windowAnswer(
   const index = (name: string) => result.columns.findIndex((column) => column.name === name);
   const rowsAt = index(GROUP_ROWS);
   const childrenAt = index(GROUP_CHILDREN);
-  const counts = (at: number) =>
-    Array.from({ length: result.rowCount }, (_, row) => {
-      const value = valueAt(result.data[at] ?? [], row);
-      return typeof value === "number" ? value : Number(value ?? 0);
-    });
+  const counts = (at: number) => columnValues(result, at).map((value) => Number(value ?? 0));
   const rows = rowsAt < 0 ? [] : counts(rowsAt);
   const children = childrenAt < 0 ? rows : counts(childrenAt);
   const grouping = run.view.groups?.by[window.parent.length]?.column;
