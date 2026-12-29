@@ -1971,7 +1971,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
     dashboard.actions.edit && isShared(dashboard.audience) ? leftBehind(dashboard.audience) : [];
 
   // -- The page --
-  const busy = useSyncExternalStore(runner.subscribeBusy, () => runner.busy);
+  const refreshing = useSyncExternalStore(runner.subscribeBusy, () => runner.refreshing);
   const shared = useSyncExternalStore(runner.subscribeShared, () => runner.sharedFailure);
   const emptyDashboard = draft.cards.length === 0;
   /** The filters with values that filter the card's answer, in words; none when nothing does. */
@@ -2133,7 +2133,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
         label={t("Refresh")}
         icon={<RotateCw />}
         onClick={() => runner.refresh()}
-        aria-busy={busy || undefined}
+        loading={refreshing}
       />
       <Menu
         align="end"

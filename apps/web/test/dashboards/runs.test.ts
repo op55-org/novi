@@ -307,6 +307,84 @@ describe("running a dashboard's cards", () => {
     expect(streams[2]?.body).toEqual({ cardIds: ["b"], parameters: {}, fresh: true });
   });
 
+  it("refreshes past the cache a card not answered yet: far away, or let go as it was asked for", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b")], {});
+    runs.setVisibility("a", "visible");
+    await settle();
+    expect(streams[0]?.body).toEqual({ cardIds: ["a"], parameters: {} });
+    runs.refresh();
+    await settle();
+    expect(streams[0]?.aborted()).toBe(true);
+    expect(streams[1]?.body).toEqual({ cardIds: ["a"], parameters: {}, fresh: true });
+    answerAll(streams[1]);
+    await settle();
+    runs.setVisibility("b", "near");
+    await settle();
+    expect(streams[2]?.body).toEqual({ cardIds: ["b"], parameters: {}, fresh: true });
+    answerAll(streams[2]);
+    await settle();
+    // Once answered since, a change is asked as any.
+    runs.plan([card("a"), card("b", [{ id: "status", value: "Paid" }])], { status: "Paid" });
+    await settle();
+    expect(streams[3]?.body).toEqual({ cardIds: ["b"], parameters: { status: "Paid" } });
+  });
+
+  it("is refreshing until the cards it asked for have come to something, and for no other run", async () => {
+    const { runs, streams } = runner();
+    const said: boolean[] = [];
+    runs.subscribeBusy(() => {
+      if (said.at(-1) !== runs.refreshing) said.push(runs.refreshing);
+    });
+    runs.plan([card("a"), card("b"), card("c"), card("d")], {});
+    for (const id of ["a", "b", "c"]) runs.setVisibility(id, "visible");
+    await settle();
+    // One card's answer is there; the others of the first load still run.
+    streams[0]?.send({ type: "result", key: "a", result: result(1) });
+    expect([runs.busy, runs.refreshing]).toEqual([true, false]);
+    runs.refresh();
+    // At once, before the runs it asks for are sent.
+    expect(runs.refreshing).toBe(true);
+    await settle();
+    expect(streams[1]?.body).toMatchObject({ cardIds: ["a", "b", "c"], fresh: true });
+    streams[1]?.send({ type: "result", key: "a", result: result(2) });
+    const error = { code: "query-failed", message: "The database refused the query." } as const;
+    streams[1]?.send({ type: "error", key: "b", error });
+    expect(runs.refreshing).toBe(true);
+    // The last of them leaves the plan, as another tab is opened.
+    runs.plan([card("a"), card("b"), card("d")], {});
+    expect(runs.refreshing).toBe(false);
+    await settle();
+    // Far away as it was pressed, this one is asked past the cache, and not waited for.
+    runs.setVisibility("d", "near");
+    await settle();
+    expect(streams[2]?.body).toMatchObject({ cardIds: ["d"], fresh: true });
+    expect([runs.busy, runs.refreshing]).toEqual([true, false]);
+    expect(said).toEqual([false, true, false]);
+  });
+
+  it("still refreshes a card whose stream another card's change ended", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b")], {});
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    answerAll(streams[0]);
+    await settle();
+    runs.refresh();
+    await settle();
+    streams[1]?.send({ type: "result", key: "b", result: result(2) });
+    runs.refreshCard("b");
+    runs.plan([card("a", [{ id: "status", value: "Paid" }]), card("b")], { status: "Paid" });
+    await settle();
+    expect(streams[1]?.aborted()).toBe(true);
+    expect(streams[2]?.body).toMatchObject({ cardIds: ["a", "b"], fresh: true });
+    // Broken off again, by a change of the first alone: the second is owed its Refresh still.
+    runs.plan([card("a", [{ id: "status", value: "Sent" }]), card("b")], { status: "Sent" });
+    await settle();
+    expect(streams[3]?.body).toMatchObject({ cardIds: ["a", "b"], fresh: true });
+  });
+
   it("refreshes one card past the cache", async () => {
     const { runs, streams } = runner();
     runs.plan([card("a"), card("b")], {});

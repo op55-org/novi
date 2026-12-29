@@ -143,7 +143,7 @@ interface Entry {
   visibility: Visibility;
   /** The key (with the refresh it belongs to) of the answer or failure shown. */
   doneKey: string | null;
-  /** The refresh the answer shown was asked at. */
+  /** The refresh the answer shown was asked at; 0, none, before the first. */
   doneAt: number;
   /** The key being asked for, while it is. */
   runningKey: string | null;
@@ -215,6 +215,8 @@ export class DashboardRunner {
   #scheduled = false;
   /** Set when the page goes; planning again starts it once more. */
   #stopped = false;
+  /** The cards the last refresh asked for, in view or near, that have not come to anything yet. */
+  #refreshed = new Set<string>();
   #busyListeners = new Set<() => void>();
   /** The cards the page planned last: those that count toward a shared failure. */
   #planned = new Set<string>();
@@ -245,6 +247,16 @@ export class DashboardRunner {
     return this.#batch !== null;
   }
 
+  /**
+   * Whether a refresh is under way: until every card it asked for has
+   * answered, failed, or is asked for no more. Cards out of view then,
+   * asked past the cache once they come near, are not waited for.
+   */
+  get refreshing(): boolean {
+    return this.#refreshed.size > 0;
+  }
+
+  /** Told when `busy` or `refreshing` may have changed. */
   subscribeBusy = (listener: () => void): (() => void) => {
     this.#busyListeners.add(listener);
     return () => this.#busyListeners.delete(listener);
@@ -308,6 +320,7 @@ export class DashboardRunner {
       }
     }
     this.#cancelStale();
+    this.#updateRefreshed();
     this.#updateShared();
     this.#schedule();
   }
@@ -317,6 +330,7 @@ export class DashboardRunner {
     const entry = this.#entry(id);
     if (entry.visibility === visibility) return;
     entry.visibility = visibility;
+    this.#updateRefreshed();
     this.#schedule();
   }
 
@@ -324,6 +338,10 @@ export class DashboardRunner {
   refresh(): void {
     this.#generation += 1;
     this.#cancelStale();
+    for (const entry of this.#entries.values()) {
+      if (this.#needs(entry)) this.#refreshed.add(entry.id);
+    }
+    this.#sayBusy();
     this.#schedule();
   }
 
@@ -402,6 +420,7 @@ export class DashboardRunner {
    */
   dispose(): void {
     this.#stopped = true;
+    this.#refreshed.clear();
     this.#drop();
   }
 
@@ -414,7 +433,7 @@ export class DashboardRunner {
     batch.controller.abort();
     for (const id of batch.pending) {
       const entry = this.#entries.get(id);
-      if (entry) entry.runningKey = null;
+      if (entry) this.#letGo(entry);
     }
     this.#finish(batch);
   }
@@ -429,7 +448,7 @@ export class DashboardRunner {
         revision: undefined,
         visibility: "far",
         doneKey: null,
-        doneAt: -1,
+        doneAt: 0,
         runningKey: null,
         forceFresh: false,
         lastFresh: false,
@@ -506,7 +525,7 @@ export class DashboardRunner {
     for (const id of batch.pending) {
       const entry = this.#entries.get(id);
       if (!entry) continue;
-      entry.runningKey = null;
+      this.#letGo(entry);
       // Busy is said only while a card is asked for: one that will not be asked again now (no
       // longer planned, or far from the window) shows what it showed before, until it is.
       if (!this.#needs(entry)) this.#set(entry, settledBefore(entry.state));
@@ -517,7 +536,21 @@ export class DashboardRunner {
   #finish(batch: Batch): void {
     if (this.#batch !== batch) return;
     this.#batch = null;
+    this.#sayBusy();
+  }
+
+  #sayBusy(): void {
     for (const listener of this.#busyListeners) listener();
+  }
+
+  /** Stops waiting for the refreshed cards that will not be asked for now: gone from the plan or from view. */
+  #updateRefreshed(): void {
+    const before = this.#refreshed.size;
+    for (const id of this.#refreshed) {
+      const entry = this.#entries.get(id);
+      if (!entry || (entry.runningKey === null && !this.#needs(entry))) this.#refreshed.delete(id);
+    }
+    if (this.#refreshed.size !== before) this.#sayBusy();
   }
 
   /**
@@ -552,9 +585,15 @@ export class DashboardRunner {
     this.#start(visible.length > 0 ? pool : pool.slice(0, this.#nearBatch), fresh);
   }
 
-  /** Whether a card's next answer must skip the cache: it had one from before a refresh. */
+  /** Whether a card's next answer must skip the cache: it has had none since the last refresh. */
   #fresh(entry: Entry): boolean {
-    return entry.forceFresh || (entry.doneKey !== null && entry.doneAt < this.#generation);
+    return entry.forceFresh || entry.doneAt < this.#generation;
+  }
+
+  /** Lets go of a card's run before it answered: one that skipped the cache is still owed. */
+  #letGo(entry: Entry): void {
+    entry.runningKey = null;
+    entry.forceFresh = entry.lastFresh;
   }
 
   #start(entries: Entry[], fresh: boolean): void {
@@ -567,7 +606,7 @@ export class DashboardRunner {
       pending: new Set(entries.map((entry) => entry.id)),
     };
     this.#batch = batch;
-    for (const listener of this.#busyListeners) listener();
+    this.#sayBusy();
     const now = Date.now();
     for (const entry of entries) {
       entry.runningKey = this.#fullKey(entry);
@@ -602,6 +641,7 @@ export class DashboardRunner {
       if (next.run?.status === "failed") this.#onFailure?.(id, next.run.error);
       entry.doneKey = batch.keys.get(id) ?? null;
       entry.doneAt = generation;
+      this.#updateRefreshed();
       this.#set(entry, {
         ...next,
         phase: null,

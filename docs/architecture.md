@@ -9786,7 +9786,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   filter, or a variable changed, or a page opened, may be answered from
   the cache, and says so. A dashboard's Refresh holds for its every card:
   one not asked for yet, out of view or on another tab, asks past the
-  cache when it is. An answer carries its request, the access keys of
+  cache when it is. Its button is busy until the cards in view and near
+  have come to something, and no longer: pressed while other runs are
+  under way, it asks again past the cache. An answer carries its request, the access keys of
   the tables it reads and the revisions of its saved inputs, including
   those read through other questions. The editor and dashboard share
   that reading. Learning of a change retires the affected answers and

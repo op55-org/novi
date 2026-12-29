@@ -1,7 +1,7 @@
 import { type Card, dashboardRoutes, type Parameter } from "@novi/core";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
@@ -302,10 +302,58 @@ describe("viewing a dashboard", () => {
     openDashboard(api);
     await screen.findByRole("region", { name: "Orders" });
     await waitFor(() => expect(api.runs).toHaveLength(1));
-    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    await waitFor(() => expect(refresh.getAttribute("aria-busy")).toBeNull());
+    api.runsGate.close();
+    await userEvent.click(refresh);
     const run = await nextRun(api, 1);
     expect(run?.fresh).toBe(true);
     expect(run?.cardIds).toEqual([ORDERS, BROKEN, BY_STATUS, CUSTOMERS].sort());
+    // Working, it shows so, and does nothing when pressed again.
+    expect(refresh.getAttribute("aria-busy")).toBe("true");
+    expect(refresh.querySelector(".ui-button__spinner")).not.toBeNull();
+    await userEvent.click(refresh);
+    api.runsGate.release();
+    await waitFor(() => expect(refresh.getAttribute("aria-busy")).toBeNull());
+    expect(api.runs).toHaveLength(2);
+  });
+
+  it("refreshes past the cache while a card of the first load still runs", async () => {
+    const api = shop();
+    api.runsGate.close();
+    openDashboard(api);
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(api.runs[0]?.fresh).toBe(false);
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    expect(refresh.getAttribute("aria-busy")).toBeNull();
+    await userEvent.click(refresh);
+    expect((await nextRun(api, 1))?.fresh).toBe(true);
+    expect(refresh.getAttribute("aria-busy")).toBe("true");
+    api.runsGate.release();
+    await waitFor(() => expect(refresh.getAttribute("aria-busy")).toBeNull());
+  });
+
+  it("refreshes by itself past the cache", async () => {
+    const intervals = vi.spyOn(window, "setInterval");
+    const api = shop();
+    openDashboard(api, `/dashboard/${DASHBOARD_ID}?refresh=1`);
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    await screen.findByRole("figure", { name: "Orders by status" });
+    // The page looks every 15 seconds whether its minute has passed.
+    const looks = intervals.mock.calls.flatMap(([look, every]) =>
+      every === 15_000 && typeof look === "function" ? [look] : [],
+    );
+    intervals.mockRestore();
+    const later = Date.now() + 60_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+    try {
+      act(() => {
+        for (const look of looks) look();
+      });
+    } finally {
+      clock.mockRestore();
+    }
+    expect((await nextRun(api, 1))?.fresh).toBe(true);
   });
 
   it("says what an empty dashboard needs, in one line and one action", async () => {
