@@ -63,6 +63,9 @@ import {
  *   `profile.ts`) is answered from that list, searched on the server, with
  *   no run, for someone who sees every row of the table. Anyone a row
  *   policy limits gets a run, so their policy applies.
+ * - **It says when it was read** (`readAt`) where the profile or a kept
+ *   result answered. A request sent with `fresh` asks past both. A visitor
+ *   of a public link is not told: their page has no Refresh.
  * - **A dashboard filter** lists what it says it lists, and nothing else: its
  *   own list (`list`), nothing for a free-form input (no `values`), and for
  *   `targets` the columns it is wired to on the cards the person may see.
@@ -94,9 +97,11 @@ interface Listed {
   /** Whether it holds every value: not cut at the limit, not stopped by time. */
   complete: boolean;
   timedOut: boolean;
+  /** When it was read, where it was kept from before; null for one read now. */
+  readAt: string | null;
 }
 
-const OUT_OF_TIME: Listed = { values: [], complete: false, timedOut: true };
+const OUT_OF_TIME: Listed = { values: [], complete: false, timedOut: true, readAt: null };
 
 /**
  * The time a request's value lists share. Past it, what still runs is
@@ -217,7 +222,12 @@ function fromProfile(
   const values = fingerprint.values.filter(
     (value) => !narrows || String(value).toLowerCase().includes(needle),
   );
-  return { values: values.map((value) => ({ value })), complete: true, timedOut: false };
+  return {
+    values: values.map((value) => ({ value })),
+    complete: true,
+    timedOut: false,
+    readAt: fingerprint.sampledAt,
+  };
 }
 
 /**
@@ -292,7 +302,12 @@ async function listByRunning(
       rowLimit: wanted,
       timeoutMs: Math.max(1, time.until - Date.now()),
     });
-    return { values: valuesOf(result), complete: !result.truncated, timedOut: false };
+    return {
+      values: valuesOf(result),
+      complete: !result.truncated,
+      timedOut: false,
+      readAt: result.fromCache && !time.env.scope.checker.link ? result.computedAt : null,
+    };
   } catch (error) {
     if (time.over() || (isNoviError(error) && error.code === "query-timeout")) return OUT_OF_TIME;
     throw error;
@@ -316,11 +331,14 @@ function answer(lists: readonly Listed[], failures: readonly unknown[], wanted: 
   const complete = lists.every((list) => list.complete);
   const values = [...found.values()];
   if (complete) values.sort((a, b) => compareValues(a.value, b.value));
+  // Instants in one form (`toISOString`), whose order as text is their order in time.
+  const [readAt] = lists.flatMap((list) => list.readAt ?? []).sort();
   return {
     values: values.slice(0, wanted),
     truncated: !complete || values.length > wanted,
     timedOut: lists.some((list) => list.timedOut),
     someFailed: failures.length > 0,
+    ...(readAt === undefined ? {} : { readAt }),
   } satisfies FilterValues;
 }
 
@@ -334,6 +352,7 @@ export async function fieldValues(
   fieldId: string,
   search: string | undefined,
   limit: number | undefined,
+  fresh = false,
 ): Promise<FilterValues> {
   const [row] = await env.services.db
     .select({
@@ -363,10 +382,10 @@ export async function fieldValues(
   const type = typeOf(row.baseType);
   const wanted = wantedOf(env, limit);
   const listed =
-    fromProfile(row.fingerprint, access, type, search) ??
+    (fresh ? null : fromProfile(row.fingerprint, access, type, search)) ??
     (await listByRunning(
       listingTime(env),
-      { kind: "field-values", origin: "composed" },
+      { kind: "field-values", origin: "composed", fresh },
       distinctValuesQuery(
         row.datasourceId,
         { schema: row.schema, name: row.table },
@@ -394,6 +413,8 @@ interface CardWire {
   values: ParameterValues;
   search: string | undefined;
   wanted: number;
+  /** Whether to ask past the profile and what was kept. */
+  fresh: boolean;
 }
 
 /** One list to make: identical lists of several cards are made once. */
@@ -404,7 +425,7 @@ interface ListPlan {
 
 /** How one wire of a card is listed, or null when it lists nothing. */
 function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
-  const { question, parameter, search, wanted } = wire;
+  const { question, parameter, search, wanted, fresh } = wire;
   const choice = choiceSource(question.query, wire.target);
   if (!choice) return null;
   if (choice.type === "field") {
@@ -419,10 +440,10 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
     return {
       key: JSON.stringify(values),
       list: async (time) =>
-        (await fromProfileOf(env, datasourceId, table, column, search)) ??
+        (fresh ? null : await fromProfileOf(env, datasourceId, table, column, search)) ??
         listByRunning(
           time,
-          { kind: "parameter-values", origin: "saved", dashboardId: wire.dashboardId },
+          { kind: "parameter-values", origin: "saved", dashboardId: wire.dashboardId, fresh },
           values,
           wanted,
         ),
@@ -489,7 +510,7 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
       applied,
     ]),
     list: async (time) =>
-      (plain && source.type === "table"
+      (plain && !fresh && source.type === "table"
         ? await fromProfileOf(
             env,
             query.datasourceId,
@@ -507,6 +528,7 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
           wiring: others,
           values: applied,
           listing,
+          fresh,
         },
         cut,
         wanted,
@@ -532,11 +554,12 @@ export async function parameterValues(
   limit: number | undefined,
   others: ParameterValues = {},
   copy?: PublishedFilters,
+  fresh = false,
 ): Promise<FilterValues> {
   // What to list is the request's own preparing: done in a turn of the person's, as a run's is.
   env = startingRun(env);
   const planned = await inTurn(env, () =>
-    planValues(env, dashboardId, parameterId, search, limit, others, copy),
+    planValues(env, dashboardId, parameterId, search, limit, others, fresh, copy),
   );
   if (!("plans" in planned)) return planned;
   const time = listingTime(env);
@@ -572,6 +595,7 @@ async function planValues(
   search: string | undefined,
   limit: number | undefined,
   others: ParameterValues,
+  fresh: boolean,
   copy?: PublishedFilters,
 ): Promise<FilterValues | { plans: ListPlan[]; refused: unknown[]; wanted: number }> {
   const dashboard = copy ?? (await visibleDashboard(env, dashboardId));
@@ -661,6 +685,7 @@ async function planValues(
         values,
         search,
         wanted,
+        fresh,
       });
       if (plan && !plans.has(plan.key)) plans.set(plan.key, plan);
     }

@@ -87,6 +87,9 @@ describe("a published copy", () => {
     const values = await admin.ok(visit.values, { body: { ...list, search: "EM" } }, options);
     expect(values.values).toHaveLength(1);
     expect(JSON.stringify(values)).toContain("EMEA");
+    // Kept for as long as the link was made to: a visitor's page has no Refresh, and is told no time.
+    const kept = { body: { ...list, search: "EM" } };
+    expect(await guest.ok(visit.values, kept, options)).toEqual(values);
     expect(
       (await guest.ok(visit.values, { body: { ...list, search: "' OR 1=1 --" } }, options)).values,
     ).toEqual([]);

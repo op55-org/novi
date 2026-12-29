@@ -362,6 +362,84 @@ describe("filtering a dashboard", () => {
     expect(await within(popover()).findByRole("checkbox", { name: "Paid" })).toBeTruthy();
   });
 
+  it("says when a filter's values were read where they were kept, and reads them again on Refresh", async () => {
+    const { api, chip, popover } = await opened();
+    const user = userEvent.setup();
+    const now = api.filterValues.get("status");
+    if (!now) throw new Error("No values for Status.");
+    const readAt = new Date(Date.now() - 4 * 60_000).toISOString();
+    api.keptFilterValues.set("status", { ...now, values: [{ value: "Paid" }], readAt });
+    await user.click(chip("Status"));
+    await user.click(await within(popover()).findByRole("checkbox", { name: "Paid" }));
+    expect(within(popover()).getAllByRole("checkbox")).toHaveLength(1);
+    expect(within(popover()).getByText("Listed 4 minutes ago")).toBeDefined();
+    const refresh = within(popover()).getByRole("button", { name: "Refresh" });
+
+    // A list that cannot be read again leaves the one before, and says so.
+    api.filterValuesFail = true;
+    await user.click(refresh);
+    await within(popover()).findByText(
+      "The values could not be listed again. Listed 4 minutes ago",
+    );
+    expect(within(popover()).getAllByRole("checkbox")).toHaveLength(1);
+
+    api.filterValuesFail = false;
+    await user.click(refresh);
+    await waitFor(() =>
+      expect(within(popover()).getAllByRole("checkbox")).toHaveLength(now.values.length),
+    );
+    expect(within(popover()).getByText("Listed now")).toBeDefined();
+    // What was chosen stays, and so does the focus.
+    const paid = within(popover()).getByRole("checkbox", { name: "Paid" });
+    expect((paid as HTMLInputElement).checked).toBe(true);
+    expect(document.activeElement).toBe(refresh);
+
+    // Opened again it is the same list, which still says when it was read.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const asked = api.callsTo("POST", /\/values$/).length;
+    await user.click(chip("Status"));
+    await within(popover()).findByText("Listed now");
+    within(popover()).getByRole("button", { name: "Refresh" });
+    expect(api.callsTo("POST", /\/values$/)).toHaveLength(asked);
+  });
+
+  it("says nothing of a list read as it is opened, and when it was read where it is opened again", async () => {
+    const { chip, popover } = await opened();
+    const user = userEvent.setup();
+    await user.click(chip("Status"));
+    await within(popover()).findByRole("checkbox", { name: "Paid" });
+    expect(within(popover()).queryByRole("button", { name: "Refresh" })).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(chip("Status"));
+    await within(popover()).findByText("Listed now");
+    within(popover()).getByRole("button", { name: "Refresh" });
+  });
+
+  it("says when the values offered for what is typed were read, and offers none for what was typed before", async () => {
+    const { api, chip, popover } = await opened();
+    const user = userEvent.setup();
+    const now = api.filterValues.get("status");
+    if (!now) throw new Error("No values for Status.");
+    const readAt = new Date(Date.now() - 4 * 60_000).toISOString();
+    api.filterValues.set("status", { ...now, truncated: true });
+    api.keptFilterValues.set("status", { ...now, truncated: true, readAt });
+    await user.click(chip("Status"));
+    const box = await within(popover()).findByRole("combobox");
+    await user.type(box, "Pa");
+    await within(popover()).findByRole("option", { name: "Paid" });
+    within(popover()).getByText("Listed 4 minutes ago");
+    await user.click(within(popover()).getByRole("button", { name: "Refresh" }));
+    await within(popover()).findByText("Listed now");
+    within(popover()).getByRole("option", { name: "Paid" });
+    // At once, before the search for the new text is sent.
+    fireEvent.change(box, { target: { value: "Sh" } });
+    expect(within(popover()).queryByRole("option")).toBeNull();
+    expect(within(popover()).queryByText(/^Listed/)).toBeNull();
+    await within(popover()).findByRole("option", { name: "Shipped" });
+  });
+
   it("sets and clears each kind of filter, running again only the cards wired to it", async () => {
     const { api, chip, popover, search } = await opened();
     const user = userEvent.setup();

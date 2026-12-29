@@ -178,7 +178,13 @@ export function registerPipeline(router: Router, services: Services): void {
     statementOf(environment(subject, c.req.raw.signal), body.query),
   );
   router.route(runRoutes.fieldValues, async ({ subject, params, query, c }) =>
-    fieldValues(environment(subject, c.req.raw.signal), params.id, query.search, query.limit),
+    fieldValues(
+      environment(subject, c.req.raw.signal),
+      params.id,
+      query.search,
+      query.limit,
+      query.fresh === "true",
+    ),
   );
   router.route(runRoutes.parameterValues, async ({ subject, params, body, c }) =>
     parameterValues(
@@ -188,6 +194,8 @@ export function registerPipeline(router: Router, services: Services): void {
       body.search,
       body.limit,
       body.parameters ?? {},
+      undefined,
+      body.fresh,
     ),
   );
 

@@ -59,6 +59,13 @@
   font: var(--text-small);
 }
 
+.filter-values__read {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
 .filter-values__chips {
   display: flex;
   flex-wrap: wrap;
@@ -158,6 +165,7 @@
 @media (pointer: coarse) {
   .filter-values__chip,
   .filter-values__chip button,
+  .filter-values__read button,
   .filter-values__search input {
     min-height: 44px;
   }

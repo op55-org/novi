@@ -11,7 +11,7 @@ import { runEventSchema, SEALED_COLUMNS_LENGTH } from "../result.ts";
 import { defineRoute } from "../route.ts";
 import { textUse } from "../storable.ts";
 import { tableViewSchema, viewSortSchema, viewWindowSchema } from "../view.ts";
-import { idParamsSchema } from "./common.ts";
+import { idParamsSchema, instantSchema } from "./common.ts";
 import { cardWiringSchema } from "./dashboards.ts";
 
 /**
@@ -64,6 +64,12 @@ export const filterValuesSchema = z.strictObject({
   timedOut: z.boolean(),
   /** Whether the values of some of the columns the filter is wired to could not be listed. */
   someFailed: z.boolean(),
+  /**
+   * When the oldest of them was read, where some were kept from before (a
+   * kept result, a field's profile): the data may hold others since. Absent
+   * where every value was read now.
+   */
+  readAt: instantSchema.optional(),
 });
 export type FilterValues = z.infer<typeof filterValuesSchema>;
 
@@ -418,7 +424,13 @@ export const runRoutes = {
     method: "GET",
     path: "/api/v1/fields/:id/values",
     params: idParamsSchema,
-    query: unsaved(z.strictObject(valuesRequestShape)),
+    query: unsaved(
+      z.strictObject({
+        ...valuesRequestShape,
+        /** Ask the data source, not what was kept from it (Refresh). */
+        fresh: z.literal("true").optional(),
+      }),
+    ),
     response: filterValuesSchema,
     summary:
       "Distinct values of a field, for filter widgets while building. Needs `query` on its table; the person's row policies apply.",
@@ -430,6 +442,8 @@ export const runRoutes = {
     body: unsaved(
       z.strictObject({
         ...valuesRequestShape,
+        /** Ask the data sources, not what was kept from them (Refresh). */
+        fresh: z.boolean().optional(),
         /** The other filters' current values, by parameter id: each card's values are those they leave. */
         parameters: parameterValuesSchema.optional(),
       }),

@@ -74,12 +74,17 @@ export function filterValuesSource(
   return {
     key: ["dashboard-values", dashboardId, parameter.id, others],
     whole: true,
-    list: (text, limit, signal) =>
+    list: (text, limit, signal, fresh) =>
       call(
         runRoutes.parameterValues,
         {
           params: { id: dashboardId, parameterId: parameter.id },
-          body: { ...(text ? { search: text } : {}), limit, parameters: others },
+          body: {
+            ...(text ? { search: text } : {}),
+            limit,
+            ...(fresh ? { fresh } : {}),
+            parameters: others,
+          },
         },
         { signal },
       ),

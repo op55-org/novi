@@ -436,6 +436,10 @@ export class FakeDashboardApi {
           message: "There is no such question, or you do not have access to it.",
         };
   };
+  /** Whether what a filter lists cannot be read for now, as while the server is busy. */
+  filterValuesFail = false;
+  /** What was kept of them, which answers until they are asked for afresh. */
+  keptFilterValues = new Map<string, FilterValues>();
   /** The values each filter offers, by parameter id. */
   filterValues = new Map<string, FilterValues>();
   /** Fields whose lists the person may read. */
@@ -1028,9 +1032,11 @@ export class FakeDashboardApi {
       if (this.refuseDashboard) return this.refuseDashboard;
       const sent = heldTo(runRoutes.parameterValues, body);
       if (sent instanceof NoviError) return answerOf(sent);
+      if (this.filterValuesFail) return refuse(503, "unavailable", "Try again.");
       const list =
         values[1] === this.board.id && this.board.parameters.some((p) => p.id === values[2])
-          ? this.filterValues.get(values[2])
+          ? ((body.fresh ? undefined : this.keptFilterValues.get(values[2])) ??
+            this.filterValues.get(values[2]))
           : undefined;
       if (!list) return refuse(404, "not-found", "No values for that filter.");
       const search = typeof body.search === "string" ? body.search.toLowerCase() : "";

@@ -14,7 +14,7 @@ import {
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { fields, tables } from "../src/db/schema.ts";
+import { dataSources, fields, tables } from "../src/db/schema.ts";
 import { sampleWorld } from "./support/sample-copies.ts";
 import type { SampleWorld } from "./support/sample-world.ts";
 
@@ -164,6 +164,8 @@ describe("value lists", () => {
         truncated: false,
         timedOut: false,
         someFailed: false,
+        // Read when the profile was: values added since are not among them.
+        readAt: profile.sampledAt,
       });
       const searched = await world.clients.builder.ok(runRoutes.fieldValues, {
         params: { id: row.id },
@@ -177,12 +179,50 @@ describe("value lists", () => {
         query: {},
       });
       expect(regional.values).toEqual([{ value: world.country }]);
+      expect(regional.readAt).toBeUndefined();
       expect(statements).toHaveLength(1);
+      // Asked afresh, it is the table's list, read now.
+      const fresh = await world.clients.builder.ok(runRoutes.fieldValues, {
+        params: { id: row.id },
+        query: { fresh: "true" },
+      });
+      expect(fresh.values).toContainEqual({ value: world.country });
+      expect(fresh.values).not.toContainEqual({ value: "Atlantis" });
+      expect(fresh.readAt).toBeUndefined();
     } finally {
       await world.server.services.db
         .update(fields)
         .set({ fingerprint: row.fingerprint })
         .where(eq(fields.id, row.id));
+    }
+  });
+
+  it("say when they were read where a kept result answered, and are read again when asked afresh", async () => {
+    const lifetime = (cacheTtlSeconds: number | null) =>
+      world.server.services.db
+        .update(dataSources)
+        .set({ cacheTtlSeconds })
+        .where(eq(dataSources.id, world.ids.source));
+    const dashboard = await dashboardOf(
+      [statusParameter],
+      [{ questionId: world.ids.questions.plainOrders, wiring: [statusWire] }],
+    );
+    const ask = (fresh?: boolean) =>
+      world.clients.viewer.ok(runRoutes.parameterValues, {
+        params: { id: dashboard, parameterId: "status" },
+        body: fresh === undefined ? {} : { fresh },
+      });
+    await lifetime(300);
+    try {
+      const first = await ask();
+      const readAt = world.server.clock.now().toISOString();
+      world.server.clock.advance(60_000);
+      const kept = await ask();
+      expect(first.readAt).toBeUndefined();
+      expect(kept).toEqual({ ...first, readAt });
+      expect(await ask(true)).toEqual(first);
+    } finally {
+      await lifetime(null);
     }
   });
 

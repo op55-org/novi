@@ -6,10 +6,11 @@ import {
   runRoutes,
 } from "@novi/core";
 import { markBlanks } from "@novi/query";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useMemo, useState } from "react";
 import { call } from "../../api/index.ts";
+import { formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
 import { Button, Checkbox, ListFailure, matches, Skeleton } from "../../ui/index.ts";
 
@@ -31,8 +32,16 @@ export type ValuesSource = RemoteValues | { source: "list"; options: readonly Li
 interface RemoteValues {
   /** Names the list for the cache: the same key gives the same values. */
   key: readonly unknown[];
-  /** Asks for the values containing `search` (all when absent), at most `limit`. */
-  list(search: string | undefined, limit: number, signal: AbortSignal): Promise<FilterValues>;
+  /**
+   * Asks for the values containing `search` (all when absent), at most
+   * `limit`; `fresh` reads the data, not a list kept from before (`readAt`).
+   */
+  list(
+    search: string | undefined,
+    limit: number,
+    signal: AbortSignal,
+    fresh?: boolean,
+  ): Promise<FilterValues>;
   /** Whether the whole list is worth asking for first, to offer it as a checklist. */
   whole: boolean;
 }
@@ -61,10 +70,13 @@ export function fieldValuesSource(field: Field | undefined): RemoteValues | null
   return {
     key: ["field-values", field.id],
     whole: fewValues(field),
-    list: (search, limit, signal) =>
+    list: (search, limit, signal, fresh) =>
       call(
         runRoutes.fieldValues,
-        { params: { id: field.id }, query: search ? { search, limit } : { limit } },
+        {
+          params: { id: field.id },
+          query: { ...(search ? { search } : {}), limit, ...(fresh ? { fresh: "true" } : {}) },
+        },
         { signal },
       ),
   };
@@ -95,26 +107,83 @@ export interface ValuesProps {
 export function ValuesEditor(props: ValuesProps) {
   const { source } = props;
   if (source && "options" in source) {
-    return <Checklist {...props} options={source.options} someFailed={false} />;
+    return <Checklist {...props} options={source.options} someFailed={false} read={undefined} />;
   }
   return <RequestedValues {...props} source={source} />;
 }
 
 type RequestedProps = Omit<ValuesProps, "source"> & { source: RemoteValues | null };
 
-/** The whole list of a source worth asking for whole; asked once for everything that shows it. */
-function useWhole(source: RemoteValues | null) {
-  return useQuery({
-    queryKey: [...(source?.key ?? []), "whole", CHECKLIST_LIMIT],
-    queryFn: ({ signal }) => {
-      if (!source) throw new Error("There is no list to ask for.");
-      return source.list(undefined, CHECKLIST_LIMIT, signal);
-    },
-    enabled: source?.whole === true,
+/** When the values offered were read, where that is not just now, and reading them again. */
+interface ReadBefore {
+  at: string;
+  busy: boolean;
+  failed: boolean;
+  refresh: () => void;
+}
+
+/**
+ * A source's list of the values containing `search`, or of all of them
+ * (undefined); asked once for everything that shows it. `read` where it
+ * was not read just now: the server kept it, it was read before what shows
+ * it was opened, or it was read again on Refresh, which then stays where it
+ * was pressed.
+ */
+function useList(
+  source: RemoteValues | null,
+  search: string | undefined,
+  limit: number,
+  enabled: boolean,
+) {
+  const client = useQueryClient();
+  const [opened] = useState(() => Date.now());
+  const queryKey = [
+    ...(source?.key ?? []),
+    ...(search === undefined ? ["whole"] : ["search", search]),
+    limit,
+  ];
+  const list = async (signal: AbortSignal, fresh?: boolean) => {
+    if (!source) throw new Error("There is no list to ask for.");
+    return source.list(search, limit, signal, fresh);
+  };
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => list(signal),
+    enabled,
     staleTime: 60_000,
     retry: false,
   });
+  const { data, dataUpdatedAt } = query;
+  const at =
+    data?.readAt ??
+    (data && dataUpdatedAt < opened ? new Date(dataUpdatedAt).toISOString() : undefined);
+  const read: ReadBefore | undefined =
+    at === undefined
+      ? undefined
+      : {
+          at,
+          busy: query.isFetching,
+          failed: query.isError,
+          // What it comes to is the list's own state (`query`), for everything that shows it.
+          refresh: () =>
+            void client
+              .fetchQuery({
+                queryKey,
+                queryFn: async ({ signal }) => {
+                  const listed = await list(signal, true);
+                  return { ...listed, readAt: listed.readAt ?? new Date().toISOString() };
+                },
+                staleTime: 0,
+                retry: false,
+              })
+              .catch(() => undefined),
+        };
+  return { query, read };
 }
+
+/** The whole list of a source worth asking for whole. */
+const useWhole = (source: RemoteValues | null) =>
+  useList(source, undefined, CHECKLIST_LIMIT, source?.whole === true);
 
 /**
  * Every value a source holds, once it is known to be all of them;
@@ -123,7 +192,7 @@ function useWhole(source: RemoteValues | null) {
  */
 export function useEveryValue(source: ValuesSource | null): readonly ListedValue[] | undefined {
   const remote = source && !("options" in source) ? source : null;
-  const { data } = useWhole(remote);
+  const { data } = useWhole(remote).query;
   if (source && "options" in source) return source.options;
   return remote?.whole && data && isCompleteValueList(data) && !data.someFailed
     ? data.values
@@ -133,7 +202,7 @@ export function useEveryValue(source: ValuesSource | null): readonly ListedValue
 function RequestedValues(props: RequestedProps) {
   const { source } = props;
   const listed = source?.whole === true;
-  const all = useWhole(source);
+  const { query: all, read } = useWhole(source);
   if (listed && all.isPending) {
     return (
       <div className="filter-values__loading" role="status" aria-busy="true">
@@ -144,8 +213,15 @@ function RequestedValues(props: RequestedProps) {
       </div>
     );
   }
-  if (listed && all.data && isCompleteValueList(all.data)) {
-    return <Checklist {...props} options={all.data.values} someFailed={all.data.someFailed} />;
+  if (source && listed && all.data && isCompleteValueList(all.data)) {
+    return (
+      <Checklist
+        {...props}
+        options={all.data.values}
+        someFailed={all.data.someFailed}
+        read={read}
+      />
+    );
   }
   const why =
     listed && all.data?.timedOut
@@ -174,8 +250,13 @@ function Checklist({
   options,
   single,
   someFailed,
+  read,
   valueKey = String,
-}: ValuesProps & { options: readonly ListedValue[]; someFailed: boolean }) {
+}: ValuesProps & {
+  options: readonly ListedValue[];
+  someFailed: boolean;
+  read: ReadBefore | undefined;
+}) {
   const [search, setSearch] = useState("");
   const name = useId();
   const chosen = new Set(values.map(valueKey));
@@ -243,7 +324,24 @@ function Checklist({
       {someFailed ? (
         <p className="filter-values__hint">{t("Some questions could not list their values.")}</p>
       ) : null}
+      <ReadLine read={read} />
     </div>
+  );
+}
+
+/** Under values not read just now: when they were, and Refresh. */
+function ReadLine({ read }: { read: ReadBefore | undefined }) {
+  if (!read) return null;
+  return (
+    <p className="filter-values__hint filter-values__read">
+      <span role="status">
+        {read.failed ? `${t("The values could not be listed again.")} ` : null}
+        {t("Listed {when}", { when: formatRelative(read.at) })}
+      </span>
+      <Button size="compact" variant="quiet" loading={read.busy} onClick={read.refresh}>
+        {t("Refresh")}
+      </Button>
+    </p>
   );
 }
 
@@ -271,22 +369,14 @@ function TypedValues({
     const timer = window.setTimeout(() => setDebounced(text.trim()), 250);
     return () => window.clearTimeout(timer);
   }, [text]);
-  const suggestions = useQuery({
-    queryKey: [...(source?.key ?? []), "search", debounced, SUGGESTION_LIMIT],
-    queryFn: ({ signal }) => {
-      if (!source) throw new Error("There is no list to search.");
-      return source.list(debounced, SUGGESTION_LIMIT, signal);
-    },
-    enabled: source !== null && !numeric && debounced !== "",
-    staleTime: 60_000,
-    retry: false,
-  });
+  const searched = source !== null && !numeric && debounced !== "";
+  const suggestions = useList(source, debounced, SUGGESTION_LIMIT, searched);
+  // The matches for the text as it is now, never for the text a moment ago.
+  const found = searched && text.trim() === debounced ? suggestions.query.data : undefined;
   const offered = useMemo(() => {
     const taken = new Set(values.map(valueKey));
-    return (text.trim() === "" ? [] : (suggestions.data?.values ?? [])).filter(
-      (option) => !taken.has(valueKey(option.value)),
-    );
-  }, [suggestions.data, values, text, valueKey]);
+    return (found?.values ?? []).filter((option) => !taken.has(valueKey(option.value)));
+  }, [found, values, valueKey]);
 
   const add = (value: ChosenValue) => {
     if (values.some((existing) => valueKey(existing) === valueKey(value))) return;
@@ -384,9 +474,10 @@ function TypedValues({
           </div>
         ))}
       </div>
-      {source !== null && !numeric && suggestions.data?.truncated ? (
+      {found?.truncated ? (
         <p className="filter-values__hint">{t("More match. Keep typing.")}</p>
       ) : null}
+      {found ? <ReadLine read={suggestions.read} /> : null}
       {values.length > 0 ? (
         <Button size="compact" variant="quiet" onClick={() => onChange([])}>
           {t("Clear values")}

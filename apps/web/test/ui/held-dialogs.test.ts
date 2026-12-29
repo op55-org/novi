@@ -18,6 +18,7 @@ const READING: Readonly<Record<string, string>> = {
   "ui/States.tsx: retrying": "reads again what could not be read",
   "ui/LoadMore.tsx: loading": "reads the next part of a list",
   "features/subscriptions/Recipients.tsx: read.isFetchingNextPage": "reads the next part of a list",
+  "features/filters/values.tsx: read.busy": "reads a filter's values again",
   "features/collections/CollectionPicker.tsx: tops.isFetching": "reads the collections again",
   "features/collections/PublicLinks.tsx: list.isFetching": "reads the links again",
   "features/collections/PublicLinks.tsx: result.isFetching": "reads what would be public again",
