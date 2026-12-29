@@ -527,6 +527,26 @@ describe("the shared result store", () => {
     expect(store.memoryBytes).toBe(bytes(values) + ENTRY_BYTES + COLUMN_BYTES + named);
   });
 
+  it("cuts the lists of an answer it keeps, and copies none of one too large to keep", () => {
+    const meta = { id: "", datasourceId: "", metadataGeneration: 1, questionId: undefined };
+    const listsOf = (largest: number) => {
+      const head = { name: "n", databaseType: "text" };
+      const plain = { ...head, data: ["a"] };
+      const coded = { ...head, data: { codes: [0], dictionary: ["a"] } };
+      const input = { ...head, values: ["a"] };
+      const result = { kept: { columns: [input] }, collected: { columns: [plain, coded] } };
+      const lists = () => [plain.data, coded.data.codes, input.values];
+      const before = lists();
+      const store = new MemoryResultStore(1e6, largest);
+      store.keep("", result as unknown as CachedResult, { ...meta, expiresAt: 1 });
+      const after = lists();
+      expect(after).toEqual(before);
+      return after.map((list, at) => list === before[at]);
+    };
+    expect(listsOf(1e6)).toEqual([false, false, false]);
+    expect(listsOf(1)).toEqual([true, true, true]);
+  });
+
   it.each([
     ["one number", 1],
     ["one row of fifty columns", 50],

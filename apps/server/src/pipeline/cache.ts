@@ -226,12 +226,12 @@ interface MemoryEntry {
 /**
  * What an entry takes beside its texts and values, in bytes: itself, its key
  * and ids, and its place in the map; and each of its columns, however few
- * its rows: its own objects, and the list of its values with the room it
- * grew into. Measured with Node 22 on 64-bit Linux. Of a small answer they
+ * its rows: its own objects, and the list of its values, cut to its length
+ * (`cutLists`). Measured with Node 22 on 64-bit Linux. Of a small answer they
  * are nearly all there is.
  */
 export const ENTRY_BYTES = 1_100;
-export const COLUMN_BYTES = 330;
+export const COLUMN_BYTES = 210;
 
 /**
  * Results in this server's memory, bounded by bytes, oldest use evicted
@@ -307,6 +307,7 @@ export class MemoryResultStore implements ResultStore {
     }
     const bytes = ENTRY_BYTES + resultBytes(result);
     if (bytes > this.#largestBytes || this.#maxBytes <= 0) return null;
+    cutLists(result);
     const entry: StoredEntry = {
       id: meta.id,
       key,
@@ -370,6 +371,19 @@ export class MemoryResultStore implements ResultStore {
   }
 
   async stop(): Promise<void> {}
+}
+
+/**
+ * Cuts a result's lists to their length: one that grew a value at a time has
+ * room for more, 17 places for one value.
+ */
+function cutLists(result: CachedResult): void {
+  for (const column of result.kept?.columns ?? []) column.values = column.values.slice();
+  for (const column of result.collected.columns) {
+    const { data } = column;
+    if (Array.isArray(data)) column.data = data.slice();
+    else if ("codes" in data && Array.isArray(data.codes)) data.codes = data.codes.slice();
+  }
 }
 
 /** About how many bytes values take in memory, each by itself. */

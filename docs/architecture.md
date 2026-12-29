@@ -4196,9 +4196,9 @@ source's cache lifetime (`keptWithCopy` in `pipeline/run.ts`).
 | Its expiry is counted by | The server's clock | The application database's clock, from the lifetime the database holds when the entry is written, so servers whose clocks differ agree |
 
 - In a server's memory an entry counts as what it takes there: its values,
-  its columns' names and types, 330 bytes for each column, and 1,100 for
+  its columns' names and types, 210 bytes for each column, and 1,100 for
   itself (`cache.ts`). A small answer is mostly those: 128 MB keep some
-  55,000 of three columns and five rows, or 6,800 of fifty columns and one.
+  65,000 of three columns and five rows, or 9,800 of fifty columns and one.
 - An entry expires by its source's cache lifetime less a random part of
   up to 5% of it, so the cards of a dashboard computed together do not
   expire together. Changing a source's cache lifetime removes its
