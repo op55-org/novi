@@ -477,6 +477,31 @@ describe("the shared result store", () => {
     ]);
   });
 
+  /** What the values of an answer's only column count in a server's memory. */
+  async function countedOf(values: (string | number | null)[], baseType: "string" | "float") {
+    const handle: RunHandle = {
+      engineId: null,
+      readAhead: () => ({ rows: 0, bytes: 0 }),
+      columns: [{ name: "a", databaseType: "text", baseType }],
+      batches: (async function* () {
+        yield values.map((value) => [value]);
+        return { complete: true };
+      })(),
+    };
+    const zones = { timeZone: "UTC", sourceTimeZone: "UTC" };
+    const collected = await collect(handle, { maxRows: 10_000, maxBytes: 1e9, ...zones });
+    const store = new MemoryResultStore(1e9);
+    const meta = {
+      id: "",
+      datasourceId: "",
+      metadataGeneration: 1,
+      expiresAt: 1,
+      questionId: "",
+    };
+    store.keep("", { ...resultOf(""), collected }, meta);
+    return store.memoryBytes - ENTRY_BYTES - COLUMN_BYTES - 2 * "atext".length;
+  }
+
   /** What texts count each by itself: a character as two bytes, 16 beside them, 8 for a blank. */
   const byThemselves = (texts: readonly (string | null)[]) =>
     texts.reduce((sum, text) => sum + (text === null ? 8 : 2 * text.length + 16), 0);
@@ -503,31 +528,25 @@ describe("the shared result store", () => {
     ],
   ])("counts %s in a server's memory as they are held", async (_, text, bytes, rows) => {
     const values = Array.from({ length: rows }, (_, row) => text(row));
-    const handle: RunHandle = {
-      engineId: null,
-      readAhead: () => ({ rows: 0, bytes: 0 }),
-      columns: [{ name: "a", databaseType: "text", baseType: "string" }],
-      batches: (async function* () {
-        yield values.map((value) => [value]);
-        return { complete: true };
-      })(),
-    };
-    const zones = { timeZone: "UTC", sourceTimeZone: "UTC" };
-    const collected = await collect(handle, { maxRows: 10_000, maxBytes: 1e9, ...zones });
-    const store = new MemoryResultStore(1e9);
-    const meta = {
-      id: "",
-      datasourceId: "",
-      metadataGeneration: 1,
-      expiresAt: 1,
-      questionId: "",
-    };
-    store.keep("", { ...resultOf(""), collected }, meta);
-    const named = 2 * "atext".length;
-    expect(store.memoryBytes).toBe(bytes(values) + ENTRY_BYTES + COLUMN_BYTES + named);
+    expect(await countedOf(values, "string")).toBe(bytes(values));
   });
 
-  it("cuts the lists of an answer it keeps, and copies none of one too large to keep", () => {
+  it.each([
+    ["fractions", (row: number) => row + 0.5, 0],
+    ["fractions, one missing", (row: number) => (row === 7 ? null : row + 0.5), 1999],
+    ["whole numbers, one missing", (row: number) => (row === 7 ? null : row), 0],
+    ["whole numbers past 32 bits, one missing", (row: number) => (row ? 1.7e12 + row : null), 1999],
+    [
+      "a fraction and whole numbers, one missing",
+      (row: number) => (row === 1000 ? null : row || 0.5),
+      1,
+    ],
+  ])("counts %s in a server's memory as they are held", async (_, number, apart) => {
+    const values = Array.from({ length: 2000 }, (_, row) => number(row));
+    expect(await countedOf(values, "float")).toBe(8 * 2000 + 16 * apart);
+  });
+
+  it("makes anew the lists of an answer it keeps, and none of one too large to keep", () => {
     const meta = { id: "", datasourceId: "", metadataGeneration: 1, questionId: undefined };
     const listsOf = (largest: number) => {
       const head = { name: "n", databaseType: "text" };
@@ -548,9 +567,10 @@ describe("the shared result store", () => {
   });
 
   it.each([
-    ["one number", 1],
-    ["one row of fifty columns", 50],
-  ])("holds answers of %s in little more than its limit", async (_, width) => {
+    ["one number", 1, 1],
+    ["one row of fifty columns", 50, 1],
+    ["fractions, read back from the shared store", 1, 2000],
+  ])("holds answers of %s in little more than its limit", async (_, width, rows) => {
     setFlagsFromString("--expose-gc");
     const collectGarbage = runInNewContext("gc") as () => void;
     const heap = () => {
@@ -574,15 +594,18 @@ describe("the shared result store", () => {
         readAhead: () => ({ rows: 0, bytes: 0 }),
         columns: structuredClone(columns),
         batches: (async function* () {
-          yield [columns.map((_, at) => n + at)];
+          yield Array.from({ length: rows }, (_, row) =>
+            columns.map((_, at) => (rows > 1 ? n + row + 0.5 : n + at)),
+          );
           return { complete: true };
         })(),
       };
       const zones = { timeZone: "UTC", sourceTimeZone: "UTC" };
       const collected = await collect(handle, { maxRows: 2_000, maxBytes: 1e6, ...zones });
       const key = createHash("sha256").update(String(n)).digest("hex");
-      const result = { ...resultOf(""), collected };
-      await store.write(key, result, {
+      const made: CachedResult = { ...resultOf(""), collected };
+      const read = rows > 1 ? await decodeResult(await encodeResult(made)) : made;
+      await store.write(key, read as CachedResult, {
         datasourceId: structuredClone("00000000-0000-7000-8000-000000000001"),
         settingsVersion: 1,
         metadataGeneration: 1,

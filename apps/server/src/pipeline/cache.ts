@@ -226,8 +226,8 @@ interface MemoryEntry {
 /**
  * What an entry takes beside its texts and values, in bytes: itself, its key
  * and ids, and its place in the map; and each of its columns, however few
- * its rows: its own objects, and the list of its values, cut to its length
- * (`cutLists`). Measured with Node 22 on 64-bit Linux. Of a small answer they
+ * its rows: its own objects, and the list of its values, made anew
+ * (`remakeLists`). Measured with Node 22 on 64-bit Linux. Of a small answer they
  * are nearly all there is.
  */
 export const ENTRY_BYTES = 1_100;
@@ -307,7 +307,7 @@ export class MemoryResultStore implements ResultStore {
     }
     const bytes = ENTRY_BYTES + resultBytes(result);
     if (bytes > this.#largestBytes || this.#maxBytes <= 0) return null;
-    cutLists(result);
+    remakeLists(result);
     const entry: StoredEntry = {
       id: meta.id,
       key,
@@ -374,23 +374,38 @@ export class MemoryResultStore implements ResultStore {
 }
 
 /**
- * Cuts a result's lists to their length: one that grew a value at a time has
- * room for more, 17 places for one value.
+ * Makes a result's lists anew, by their values: one that grew a value at a time
+ * has room for more (17 places for one value), and one of numbers alone may
+ * hold each as an object, as V8 makes lists where it saw others mixed, and
+ * those it reads back. `map` starts from nothing each time, as measured with
+ * Node 22; a copy (`slice`) is as its list was.
  */
-function cutLists(result: CachedResult): void {
-  for (const column of result.kept?.columns ?? []) column.values = column.values.slice();
+function remakeLists(result: CachedResult): void {
+  const anew = <T>(list: readonly T[]): T[] => list.map((value) => value);
+  for (const column of result.kept?.columns ?? []) column.values = anew(column.values);
   for (const column of result.collected.columns) {
     const { data } = column;
-    if (Array.isArray(data)) column.data = data.slice();
-    else if ("codes" in data && Array.isArray(data.codes)) data.codes = data.codes.slice();
+    if (Array.isArray(data)) column.data = anew<unknown>(data) as typeof data;
+    else if ("codes" in data && Array.isArray(data.codes)) data.codes = anew(data.codes);
   }
 }
 
-/** About how many bytes values take in memory, each by itself. */
+/**
+ * About how many bytes a list of values takes in memory, made anew. Numbers
+ * alone are held in their places, 8 bytes each. In a list with a blank or a
+ * text among them, a number that is not whole within 32 bits (a fraction, a
+ * time) is an object of its own, 16 bytes more.
+ */
 function valuesBytes(values: readonly unknown[]): number {
   let bytes = 0;
-  for (const value of values) bytes += typeof value === "string" ? 2 * value.length + 16 : 8;
-  return bytes;
+  let objects = 0;
+  let mixed = false;
+  for (const value of values) {
+    bytes += typeof value === "string" ? 2 * value.length + 16 : 8;
+    if (typeof value !== "number") mixed = true;
+    else if (!Object.is(value | 0, value)) objects++;
+  }
+  return mixed ? bytes + 16 * objects : bytes;
 }
 
 /**
