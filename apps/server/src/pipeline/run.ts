@@ -2280,8 +2280,10 @@ async function readHanded(
 
 /**
  * The result another server kept for this statement while this run was on
- * its way to claiming it: served, and the claim ended with it, so the
- * statement is not executed again. Null when there is none.
+ * its way to claiming it: served, so the statement is not executed again,
+ * and the claim given up. A run waiting on it elsewhere finds the same as
+ * this one did, and one sent with `fresh`, which may have been asked for
+ * after that was computed, executes the statement. Null when there is none.
  */
 async function keptSince(
   context: RunContext,
@@ -2300,7 +2302,7 @@ async function keptSince(
   if (entry.inMemory) {
     const read = await cache.read(entry);
     if (read === null) return null;
-    await claim.done(entry.id);
+    await claim.abandon();
     return { result: read, fromCache: true };
   }
   let read: Executed | null;
@@ -2311,7 +2313,7 @@ async function keptSince(
     throw error;
   }
   if (read === null) return null;
-  await claim.done(entry.id);
+  await claim.abandon();
   return read;
 }
 

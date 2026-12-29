@@ -72,3 +72,55 @@ it("leaves no claim that nobody runs where a refresh meets an execution its serv
     told.open();
   }
 });
+
+/**
+ * A run of the first server that found nothing kept, and is about to look once
+ * more, having claimed the statement: the second server kept its result
+ * meanwhile. `before` is done just before the claim.
+ */
+async function aboutToFind(on: Cluster, before: () => Promise<unknown> = async () => {}) {
+  const [first] = on.servers;
+  if (!first) throw new Error("No server.");
+  const query = on.byRegion();
+  const claim = first.stage.hold(claiming);
+  const ordinary = run(on, 0, "analyst", query);
+  await claim.reached;
+  const kept = await run(on, 1, "admin", query);
+  expect(kept.error).toBeNull();
+  await before();
+  const look = first.stage.hold(
+    (text) => text.startsWith("select") && text.includes('from "stored_results"'),
+  );
+  claim.release();
+  await look.reached;
+  return { query, ordinary, kept, look };
+}
+
+const KEEPING = { servers: 2, statementLimit: 5, delayMs: 1, cacheTtlSeconds: 600 };
+
+it("asks the source for a Refresh where the run it waits for finds what was kept before it", async () => {
+  cluster = await startCluster(KEEPING);
+  const on = cluster;
+  const { query, ordinary, kept, look } = await aboutToFind(on);
+  const refreshed = run(on, 1, "admin", query, true);
+  await waitFor(async () => (await waiting(on)) === 1);
+  look.release();
+  expect((await ordinary).result?.computedAt).toBe(kept.result?.computedAt);
+  const answer = await soon(refreshed, "the answer of the Refresh");
+  expect(answer.error).toBeNull();
+  expect(answer.result?.computedAt).not.toBe(kept.result?.computedAt);
+  expect(on.source.received).toHaveLength(2);
+});
+
+it("keeps what was learned of a statement's memory where a run finds its result kept", async () => {
+  cluster = await startCluster(KEEPING);
+  const on = cluster;
+  // As a Refresh leaves the claim whose result had no room, and which was then refused.
+  const { ordinary, kept, look } = await aboutToFind(on, () =>
+    on.db.update(sharedExecutions).set({ status: "abandoned", reserved: true }),
+  );
+  look.release();
+  expect((await ordinary).result?.computedAt).toBe(kept.result?.computedAt);
+  const [claim] = await on.db.select().from(sharedExecutions);
+  expect([claim?.status, claim?.reserved]).toEqual(["abandoned", true]);
+});

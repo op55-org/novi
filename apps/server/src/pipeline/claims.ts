@@ -94,8 +94,6 @@ export interface Claim {
    * the deadline it last said.
    */
   waiting(): Promise<void>;
-  /** Ends the claim with a result already stored as `entryId`. */
-  done(entryId: string): Promise<void>;
   /** Stores a result and ends the claim with it, in one transaction, while the claim holds. */
   readonly write: ClaimedWrite;
   /** Ends the claim with the error every waiter gets. */
@@ -359,7 +357,6 @@ export class Claims {
             .where(open),
         );
       },
-      done: (entryId) => end({ status: "done", entryId }),
       write: {
         holds: async (tx) => {
           const rows = await tx

@@ -4669,7 +4669,9 @@ claim runs it; a server that does not get the claim waits for the outcome
 instead, and claims the statement itself if the claim is given up or its
 lease lapses (its server died, or stopped renewing it). A server that wins
 the claim of a statement whose source caches looks the result up once
-more first: another server may have kept it since. The runner stores the
+more first: another server may have kept it since. Where one has, it gives
+its claim up: the servers waiting on it look for themselves, one after
+another, and a Refresh executes the statement. The runner stores the
 result for the waiters (as a cached entry when the source caches, else
 kept for 1 minute for them alone) and marks the claim done in one
 transaction, only while its token still holds the claim; a runner whose
