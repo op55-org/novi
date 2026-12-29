@@ -1077,7 +1077,15 @@ describe("a question in a language its data source does not take", () => {
   it("says so, shows its text, runs nothing, and saves the language chosen from the source's", async () => {
     const api = shop();
     api.questions.set(ID, savedQuestion(ID, "Orders by status", inInfluxql()));
+    // The two are asked for together, and a question answered first runs before its source is
+    // known: the server refuses that run.
+    const sources = api.wire.hold("GET", /\/datasources$/);
+    const question = api.wire.hold("GET", new RegExp(`/questions/${ID}$`));
     openQuestion(api, `/question/${ID}`);
+    await waitFor(() => expect([sources.count(), question.count()]).toEqual([1, 1]));
+    sources.end();
+    await sources.landed();
+    question.end();
     const user = userEvent.setup();
     expect(
       await screen.findByText(

@@ -68,6 +68,7 @@ describe("adding a data source from nothing", () => {
     await user.type(files, "/data/orders.csv");
     await user.click(screen.getByRole("button", { name: "Test connection" }));
     expect(await screen.findByText("DuckDB v2.0.1")).toBeTruthy();
+    const reads = api.wire.hold("GET", /\/datasources\/[^/]+$/);
     await user.click(screen.getByRole("button", { name: "Connect" }));
 
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/v1\/datasources$/)).toHaveLength(1));
@@ -89,9 +90,14 @@ describe("adding a data source from nothing", () => {
     });
 
     // The new source's page follows its sync until it ends.
+    await waitFor(() => expect(reads.count()).toBe(1));
+    reads.release();
     expect(await screen.findByRole("heading", { name: "Shop", level: 1 })).toBeTruthy();
     expect(await screen.findByText("Waiting for its first sync")).toBeTruthy();
+    await waitFor(() => expect(reads.count()).toBe(1));
+    reads.release();
     expect(await screen.findByText("Syncing")).toBeTruthy();
+    reads.end();
     expect(await screen.findByText(/^Synced/)).toBeTruthy();
     expect(screen.getByText("2 tables")).toBeTruthy();
   });
