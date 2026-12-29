@@ -21,10 +21,10 @@ import {
 import { asc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
-import { queryExecutionInputs } from "../src/db/schema.ts";
+import { queryExecutionInputs, queryExecutions } from "../src/db/schema.ts";
 import { buildCombinedWorld, type CombinedWorld, rowsOf } from "./support/combined-world.ts";
 import { makeLink, sharing, answer as visitorAnswer } from "./support/public-links.ts";
-import { runEvents } from "./support/sample-world.ts";
+import { rawRequest, runEvents, runResult } from "./support/sample-world.ts";
 import { makeGroup, type TestClient } from "./support/server.ts";
 import { tablesWithFields } from "./support/tables.ts";
 
@@ -382,6 +382,44 @@ describe("a dashboard's filter on a card over several data sources", () => {
         ran.map((input) => [input.queryHash, true]),
       ]);
     }
+  });
+
+  it("is downloaded from its data sources, not from the inputs its card kept", async () => {
+    const query = ordersWithCustomers();
+    await runResult(world.clients.analyst, runRoutes.adHoc, { body: { query } });
+    const read = async () =>
+      (
+        await world.server.services.db
+          .select({ cacheHit: queryExecutionInputs.cacheHit })
+          .from(queryExecutionInputs)
+      ).filter((input) => !input.cacheHit).length;
+    const before = await read();
+    await runResult(world.clients.analyst, runRoutes.adHoc, { body: { query } });
+    expect(await read()).toBe(before);
+    const file = await rawRequest(world.server, world.clients.analyst, runRoutes.downloadAdHoc, {
+      body: { query, format: "csv" },
+    });
+    await file.text();
+    expect(file.status).toBe(200);
+    expect(await read()).toBe(before + 2);
+
+    // And so is a question over one of them.
+    const alone = world.table("shop", "orders");
+    for (const kept of [false, true]) {
+      const answer = await runResult(world.clients.analyst, runRoutes.adHoc, {
+        body: { query: alone },
+      });
+      expect(answer.fromCache).toBe(kept);
+    }
+    const orders = await rawRequest(world.server, world.clients.analyst, runRoutes.downloadAdHoc, {
+      body: { query: alone, format: "csv" },
+    });
+    await orders.text();
+    const downloads = await world.server.services.db
+      .select({ cacheHit: queryExecutions.cacheHit })
+      .from(queryExecutions)
+      .where(eq(queryExecutions.context, "download"));
+    expect(downloads).toEqual([{ cacheHit: false }, { cacheHit: false }]);
   });
 
   it("applies its filters to the card before the question is planned", async () => {

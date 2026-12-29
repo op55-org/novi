@@ -364,6 +364,8 @@ async function download(
   const open = await openDownload(env, {
     ...spec,
     kind: "download",
+    // Nor the inputs of a combined one: the file says no time, so it is read as it is written.
+    fresh: true,
     format,
     order: orderOf(env, sorted),
   });
