@@ -55,6 +55,7 @@ export const describeTable = defineTool({
               nullShare: profile.nullShare,
               min: profile.min,
               max: profile.max,
+              sampledAt: profile.sampledAt,
               values: profile.complete ? (profile.values ?? null) : null,
             }
           : null,

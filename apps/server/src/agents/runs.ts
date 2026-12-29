@@ -15,6 +15,8 @@ export type CallQuery = ({ query: Query } | { questionId: string }) & {
   parameters?: ParameterValues | undefined;
   /** At most this many rows, within what the call may still answer with. */
   limit?: number | undefined;
+  /** Whether the data source is asked even where an answer is kept. */
+  fresh?: boolean | undefined;
 };
 
 /** The answer of a tool's query, as far as one call may return it. */
@@ -65,6 +67,7 @@ export async function runForCall<T>(
     source,
     values: asked.parameters ?? {},
     rowLimit: asksFor,
+    fresh: asked.fresh,
     runId,
   };
   let charged = 0;

@@ -3,6 +3,7 @@ import {
   col,
   datasourceRoutes,
   holds,
+  lit,
   ROOT_COLLECTION_ID,
   type StructuredQuery,
 } from "@novi/core";
@@ -13,7 +14,7 @@ import { z } from "zod";
 import { builtinTools } from "../src/agents/builtin.ts";
 import { callTool, createToolRegistry, defineTool } from "../src/agents/registry.ts";
 import { readAgentSettings } from "../src/agents/settings.ts";
-import { auditEvents } from "../src/db/schema.ts";
+import { agentUsage, auditEvents } from "../src/db/schema.ts";
 import { verifyAccessToken } from "../src/identity/access-tokens.ts";
 import {
   connect,
@@ -107,6 +108,7 @@ beforeAll(async () => {
       settings: { host: "warehouse" },
       access: "query",
       profiling: false,
+      cacheTtlSeconds: 300,
     },
   });
   datasourceId = created.id;
@@ -259,6 +261,64 @@ describe("a call through the registry", () => {
       ok: false,
       refusal: { error: { code: "rate-limited", retryAfterSeconds: expect.any(Number) } },
     });
+  });
+});
+
+describe("an answer kept", () => {
+  it("says so and from when in the text an agent reads, whole or cut to fit, and `fresh` asks the source", async () => {
+    const token = await makeToken(admin, ["data:read"]);
+    const client = await connect(server, token.secret);
+    // Forty rows of 2 KB: more than the 64 KB an answer holds.
+    source.large = (text) => (text.includes("total") ? { batches: 40, bytes: 2_048 } : null);
+    try {
+      for (const cut of [false, true]) {
+        const query: StructuredQuery = {
+          type: "structured",
+          version: 1,
+          datasourceId,
+          source: { type: "table", schema: "public", table: "orders" },
+          stages: [
+            { fields: [col("region")], filters: cut ? [call(">", [col("total"), lit(0)])] : [] },
+          ],
+        };
+        const run = async (more: { fresh?: boolean } = {}) => {
+          const before = source.received.length;
+          const result = await client.callTool({
+            name: "run_query",
+            arguments: { query, ...more },
+          });
+          const [content] = result.content as { type: string; text: string }[];
+          const read = JSON.parse(content?.text ?? "") as Record<string, unknown>;
+          return { ...read, statements: source.received.length - before };
+        };
+        const first = server.clock.now().toISOString();
+        const now = { computedAt: first, fromCache: false, statements: 1, truncated: cut };
+        expect(await run()).toMatchObject({ ...now, note: expect.not.stringContaining("kept") });
+
+        server.clock.advance(60_000);
+        expect(await run()).toMatchObject({
+          computedAt: first,
+          fromCache: true,
+          statements: 0,
+          truncated: cut,
+          note: expect.stringContaining(`kept from an earlier run, computed ${first}`),
+        });
+        expect(await run({ fresh: true })).toMatchObject({
+          ...now,
+          computedAt: server.clock.now().toISOString(),
+          note: expect.not.stringContaining("kept"),
+        });
+      }
+      // Three calls of each query: one the cache answered, and one asked afresh, cost as any.
+      const [used] = await server.services.db
+        .select({ statements: agentUsage.statements })
+        .from(agentUsage)
+        .where(eq(agentUsage.key, `token:${token.id}`));
+      expect(used?.statements).toBe(6);
+    } finally {
+      source.large = undefined;
+      await client.close();
+    }
   });
 });
 

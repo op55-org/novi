@@ -366,13 +366,23 @@ describe("results that hold rows", () => {
       products.value as {
         data: {
           table: {
-            fields: { name: string; profile: { values: unknown[] | null } | null }[];
+            fields: {
+              name: string;
+              profile: { values: unknown[] | null; sampledAt: string } | null;
+            }[];
           };
         };
       }
     ).data.table;
     const category = table.fields.find((field) => field.name === "category");
     expect(category?.profile?.values?.length ?? 0).toBeGreaterThan(0);
+    // As the page of the data model does, it says from when.
+    const { fingerprint } = await readField(
+      world.clients.admin,
+      world.ids.source,
+      world.ids.fields["products.category"] ?? "",
+    );
+    expect(category?.profile?.sampledAt).toBe(fingerprint?.sampledAt ?? "a time");
     const question = await callChecked("read_question", { questionId: ids.question });
     expect(question.value).toMatchObject({ data: { question: { query: { type: "native" } } } });
     const filtered = await callChecked("read_question", { questionId: ids.filtered });

@@ -512,6 +512,11 @@ export const describeTableOutput = z.strictObject({
                   nullShare: z.number().nullable(),
                   min: z.number().nullable(),
                   max: z.number().nullable(),
+                  sampledAt: z
+                    .string()
+                    .describe(
+                      "When the rows were read (ISO 8601): the profile is of then, not of now.",
+                    ),
                   values: z.array(z.union([z.string(), z.number(), z.boolean()])).nullable(),
                 })
                 .nullable(),
@@ -588,6 +593,10 @@ export const runQueryInput = textUse(
         .max(2_000)
         .optional()
         .describe("At most this many rows; the installation's own limit applies too."),
+      fresh: z
+        .boolean()
+        .optional()
+        .describe("Ask the data source now, rather than be given an answer kept from before."),
     })
     .refine((input) => (input.query === undefined) !== (input.questionId === undefined), {
       message: "Give a query or a questionId, not both.",
