@@ -21,7 +21,9 @@ import {
   type SourceName,
 } from "./support/combined-world.ts";
 import { NOTHING, nothingHeld } from "./support/held.ts";
+import { createHolds } from "./support/holds.ts";
 import { rawRequest, runError, runResult } from "./support/sample-world.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * What a question over several data sources is held to: the cap on the
@@ -282,8 +284,9 @@ function world3(world: CombinedWorld): StructuredQuery {
 
 describe("kept inputs, zones, and downloads", () => {
   let world: CombinedWorld;
+  const holds = createHolds();
   beforeAll(async () => {
-    world = await buildCombinedWorld({ cacheTtlSeconds: 600 });
+    world = await buildCombinedWorld({ holds, cacheTtlSeconds: 600 });
   });
   afterAll(() => world?.stop());
 
@@ -308,6 +311,23 @@ describe("kept inputs, zones, and downloads", () => {
     // Another person's row policy is another input: nothing of the builder's is read by it.
     const regional = await runResult(world.clients.regional, runRoutes.adHoc, { body: { query } });
     expect(await hits(regional.runId)).toEqual([false, true, true]);
+  });
+
+  it("past the cache joins no run that read its inputs there", async () => {
+    const { executions } = world.server.services.pipeline;
+    const query = world3(world);
+    const run = (fresh: boolean) =>
+      runResult(world.clients.builder, runRoutes.adHoc, { body: { query, fresh } });
+    await run(false);
+    const combining = holds.hold({ at: "combine" });
+    const kept = run(false);
+    await combining.reached;
+    const fresh = run(true);
+    // It joins the run held, or goes on to an answer of its own.
+    await Promise.race([fresh, waitFor(() => executions.waiters > 1, "the second run to start")]);
+    combining.release();
+    expect((await kept).fromCache).toBe(true);
+    expect((await fresh).fromCache).toBe(false);
   });
 
   it("refuses to compute with times without a zone read in different zones, and passes them on", async () => {

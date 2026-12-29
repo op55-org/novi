@@ -638,7 +638,9 @@ function inputContext(
 
 /**
  * The key a combined run is shared by on this server: each input's key, in
- * order, the rest, and what the combining step is held to.
+ * order, the rest, what the combining step is held to, and whether its
+ * inputs may be ones kept from before: a run past the cache joins none that
+ * may have read there.
  */
 export function combinedKey(context: RunContext): string {
   const combined = need(context.combined, "plan");
@@ -653,6 +655,7 @@ export function combinedKey(context: RunContext): string {
     rest: statement.request.text,
     cap: limits.combineValues,
     memory: limits.combineMemoryBytes,
+    ...(context.spec.fresh ? { fresh: true } : {}),
   });
 }
 
