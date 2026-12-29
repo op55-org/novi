@@ -2430,7 +2430,12 @@ written in, registered with the server as one entry
   they arrive (`row-gate.ts`): a row is counted by its header before the
   client reads it, waits at the server while its room is asked for, and
   one too large for the run is passed on as missing values, its bytes
-  dropped unheld, so the connection stays usable. MySQL's and MariaDB's
+  dropped unheld, so the connection stays usable. A read is asked for by
+  its number of rows, before their size is known: where they come to more
+  than two batches, or than the run may still take in, those that passed
+  are handed over first, and the next waits at the server until the
+  reader asks. A row is kept out only where it is too large by itself.
+  MySQL's and MariaDB's
   watch packets the same way (`packet-gate.ts`), and count a row exactly
   once their library has parsed it. ClickHouse's and InfluxDB's read the response's lines
   on only with room for another piece (`Lines`). Trino's, Athena's, Databricks', and BigQuery's

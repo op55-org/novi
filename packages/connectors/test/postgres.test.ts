@@ -5,11 +5,13 @@ import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { FormValue } from "@novi/core";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { isOversize } from "../src/batch-bytes.ts";
 import {
   BATCH_BYTES,
   type Connection,
   collect,
+  type DriverValue,
   isExhausted,
   POSTGRES_WIRE,
   postgresDriver,
@@ -55,8 +57,8 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
     let fixture: Fixture;
     let connection: Connection;
     const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
-    const value = async (text: string) => {
-      const handle = await connection.run(
+    const value = async (text: string, from = connection) => {
+      const handle = await from.run(
         { kind: "sql", text, params: [] },
         { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
       );
@@ -199,6 +201,139 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
         }
       });
     }
+
+    /** Short rows, whose size the next read is asked for by, then `long` rows of `text`. */
+    const growing = (long: number, text: string) => ({
+      kind: "sql" as const,
+      text: `SELECT i, CASE WHEN i > 64 THEN ${text} END AS v FROM generate_series(1, ${64 + long}) i`,
+      params: [],
+    });
+    const running = (more: Partial<RunOptions> = {}): RunOptions => ({
+      runId: TEST_RUN,
+      signal: new AbortController().signal,
+      timeoutMs: 60_000,
+      ...more,
+    });
+
+    it.each([
+      // A read of them is far more than one row may hold.
+      ["rows longer than those before them", 300, "repeat('x', 40000)", { maxRowBytes: 1024 ** 2 }],
+      // More than the read that comes in parts was asked for.
+      ["a read after one in parts", 2100, "repeat('x', 5000)", {}],
+      ["a read in parts that is the last, and full", 2000, "repeat('x', 5000)", {}],
+      // Sent as text of twice their bytes, and counted as the few that say their size.
+      ["binary", 300, "decode(repeat('ab', 20000), 'hex')", { maxBytes: 2 * 1024 ** 2 }],
+    ])("cuts no result within its limits: %s", async (_, long, text, limit) => {
+      const room = new RecordingRoom(BATCH_BYTES);
+      const handle = await connection.run(growing(long, text), running({ ...limit, room }));
+      const batches = handle.batches[Symbol.asyncIterator]();
+      const seen = { keptOut: 0, uncounted: 0 };
+      const order: unknown[] = [];
+      for (;;) {
+        const next = await batches.next();
+        if (next.done) {
+          expect({ ...seen, end: next.value }).toEqual({
+            keptOut: 0,
+            uncounted: 0,
+            end: { complete: true },
+          });
+          expect(order).toEqual(Array.from({ length: 64 + long }, (_, n) => n + 1));
+          break;
+        }
+        order.push(...next.value.map((row) => row[0]));
+        seen.keptOut += next.value.filter((row) => row.some(isOversize)).length;
+        // What it says it holds is what its room counts, between two parts too.
+        seen.uncounted += Math.abs(handle.readAhead().bytes - room.taken);
+      }
+    });
+
+    it("ends before the row too large by itself, wherever it stands in a read", async () => {
+      const text = "repeat('x', CASE i WHEN 300 THEN 2000000 ELSE 40000 END)";
+      const handle = await connection.run(growing(300, text), running({ maxRowBytes: 1024 ** 2 }));
+      const rows: DriverValue[][] = [];
+      for await (const batch of handle.batches) rows.push(...batch);
+      expect(rows.length).toBe(300);
+      expect(rows.findIndex((row) => row.some(isOversize))).toBe(299);
+      expect(rows[299]).toEqual([{ oversize: 2_000_003 }, null]);
+    });
+
+    it.each([
+      ["an answer", {}],
+      ["a file", { maxRowBytes: 1024 ** 2, file: { decoding: null, maxRows: 1000 } }],
+    ])("fails %s for an error in a later part of a read", async (_, more) => {
+      const text = "repeat('x', 40000 / CASE i WHEN 600 THEN 0 ELSE 1 END)";
+      const handle = await connection.run(growing(600, text), running(more));
+      let rows = 0;
+      const read = async () => {
+        for await (const batch of handle.batches) rows += batch.length;
+      };
+      await expect(read()).rejects.toMatchObject({
+        code: "query-failed",
+        details: { databaseCode: "22012" },
+      });
+      // Those of the part before it were right, and are given.
+      expect(rows).toBeGreaterThan(200);
+      expect(rows).toBeLessThan(600);
+    });
+
+    it("gives its connection back between two parts of a read, however the run ends there", async () => {
+      const single = await postgresDriver().connect(
+        { ...fixture.settings(), maxConnections: 1 },
+        contextFor("postgres"),
+      );
+      onTestFinished(() => single.close());
+      const backend = () => value("SELECT pg_backend_pid()", single);
+      const pid = await backend();
+      /** A run that has handed over the short rows and a batch of the first part. */
+      const inParts = async (more?: Partial<RunOptions>) => {
+        // A server works on for an hour after the part, unless it is told to stop. PGlite cannot be.
+        const text = `repeat('x', 40000)${server ? " || CASE i WHEN 600 THEN pg_sleep(3600)::text ELSE '' END" : ""}`;
+        const room = new RecordingRoom(BATCH_BYTES);
+        const handle = await single.run(growing(600, text), running({ ...more, room }));
+        const batches = handle.batches[Symbol.asyncIterator]();
+        await batches.next();
+        expect((await batches.next()).done).toBe(false);
+        return { batches, room };
+      };
+      const stops: Promise<StopOutcome>[] = [];
+      const lingering = (stop: Promise<StopOutcome>) => stops.push(stop);
+      const early = await inParts({ lingering });
+      expect(early.room.taken).toBeGreaterThan(0);
+      await early.batches.return?.();
+      expect(early.room.taken).toBe(0);
+      expect(await Promise.all(stops.splice(0))).toMatchObject([{ confirmed: true }]);
+      expect(await backend()).toBe(pid);
+
+      const room = new RecordingRoom(9 * 1024 ** 2, { grant: "refuse" });
+      const refused = await single.run(
+        growing(300, "repeat('x', CASE i WHEN 300 THEN 10000000 ELSE 40000 END)"),
+        running({ room }),
+      );
+      await expect(
+        (async () => {
+          for await (const _ of refused.batches);
+        })(),
+      ).rejects.toThrow("no room");
+      expect(await backend()).toBe(pid);
+      if (!server) return;
+
+      const controller = new AbortController();
+      const stopped = await inParts({ signal: controller.signal, lingering });
+      controller.abort();
+      expect(stopped.room.taken).toBe(0);
+      await expect(stopped.batches.next()).rejects.toMatchObject({ code: "query-cancelled" });
+      expect(await Promise.all(stops)).toMatchObject([{ confirmed: true }]);
+      expect(await backend()).toBe(pid);
+
+      const lost = await inParts();
+      expect(await value(`SELECT pg_terminate_backend(${pid})`)).toBe(true);
+      await expect(
+        (async () => {
+          while (!(await lost.batches.next()).done);
+        })(),
+      ).rejects.toMatchObject({ code: "datasource-unavailable" });
+      expect(await value("SELECT 1", single)).toBe(1);
+    });
 
     it("replaces a connection whose row parser threw and keeps the next run usable", async () => {
       let broken = true;
@@ -634,6 +769,48 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
         expect(await value("SELECT 1")).toBe(1);
       },
     );
+
+    it("gives up a connection that says nothing more after a reader ended early", async () => {
+      // Held in the read's second part, for good; time passes only as the test says.
+      const relay = await holdingRelay(
+        Number(fixture.settings().port),
+        "novi_silent",
+        10 * 1024 ** 2,
+      );
+      const source = await postgresDriver().connect(
+        fixture.settings({ port: relay.port }),
+        contextFor("postgres"),
+      );
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      try {
+        relay.arm();
+        let stopped: Promise<StopOutcome> | undefined;
+        const lingering = (promise: Promise<StopOutcome>) => {
+          stopped = promise;
+        };
+        const statement = growing(600, "repeat('x', 40000) /* novi_silent */");
+        const handle = await source.run(statement, running({ timeoutMs: 3000, lingering }));
+        const batches = handle.batches[Symbol.asyncIterator]();
+        await batches.next();
+        await batches.next();
+        // Silent before the reader ends, so a cancel cannot come first.
+        await soon(relay.holding, "the server's silence");
+        // The reader is answered at once.
+        await soon(Promise.resolve(batches.return?.()), "the end of the rows");
+        await vi.advanceTimersByTimeAsync(1_500);
+        await soon(relay.disconnected, "the end of its connection");
+        await vi.advanceTimersByTimeAsync(3_500);
+        expect(await soon(Promise.resolve(stopped), "the end of the wait")).toMatchObject({
+          confirmed: false,
+          reason: /time limit/,
+        });
+      } finally {
+        vi.useRealTimers();
+        await source.close();
+        await relay.close();
+      }
+      expect(await value("SELECT 1")).toBe(1);
+    });
 
     it("filters introspection by schema", async () => {
       const pages = [];

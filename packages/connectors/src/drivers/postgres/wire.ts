@@ -136,10 +136,7 @@ export interface WireEngine {
   recordedRead?: ((client: pg.PoolClient, label: string) => Promise<RunRead | null>) | undefined;
 }
 
-function readCursor(
-  cursor: Cursor,
-  rows: number,
-): Promise<{ rows: unknown[][]; fields: pg.FieldDef[] }> {
+function readCursor(cursor: Cursor, rows: number): Promise<Rows> {
   return new Promise((resolve, reject) => {
     cursor.read(rows, (error, read, result) => {
       if (error) {
@@ -152,6 +149,26 @@ function readCursor(
       resolve({ rows: read as unknown[][], fields: result.fields });
     });
   });
+}
+
+/** Rows of a read, and the columns it said it has. */
+interface Rows {
+  rows: unknown[][];
+  fields: pg.FieldDef[];
+}
+
+/**
+ * The rows `cursor` has of its read in flight, taken from it: it gives a
+ * read's rows only once the server has sent them all, and keeps them until
+ * then. Those that come after are what the read then gives. The two fields
+ * are `pg-cursor`'s own, not its interface: the tests of a read in parts
+ * are what says that a newer release still has them.
+ */
+function rowsSoFar(cursor: Cursor): Rows {
+  const read = cursor as unknown as { _rows: unknown[][]; _result: { fields: pg.FieldDef[] } };
+  const rows = read._rows;
+  read._rows = [];
+  return { rows, fields: read._result.fields };
 }
 
 /** A client checked out for one run, and how far the run got. */
@@ -562,7 +579,7 @@ export class WirePool {
         if (lease.deadline !== null) void this.#reportRecorded(label, recorded, report);
       });
     }
-    let first: { rows: unknown[][]; fields: pg.FieldDef[] };
+    let first: Rows;
     // Reads are sized from the rows read so far, so a batch holds about
     // BATCH_BYTES; rows a read brought beyond a batch wait for the next,
     // counted in the run's room.
@@ -574,6 +591,13 @@ export class WirePool {
     const pendingSizes: number[] = [];
     /** Bytes of `pending`, as counted in the room. */
     let pendingBytes = 0;
+    /** Lets go of the rows the run has and hands over no more, and of what they take of its room. */
+    const letGo = () => {
+      room.take(-pendingBytes - lease.gate.settle());
+      pending.length = 0;
+      pendingSizes.length = 0;
+      pendingBytes = 0;
+    };
     const toBatch = (): DriverValue[][] => {
       meter.begin();
       let count = 0;
@@ -600,7 +624,7 @@ export class WirePool {
       const each = read.map(rowBytes);
       let exact = 0;
       for (const bytes of each) exact += bytes;
-      const gated = lease.gate.counted;
+      const gated = lease.gate.settle();
       if (room.take(exact - gated)) {
         pending.push(...read);
         pendingSizes.push(...each);
@@ -628,8 +652,9 @@ export class WirePool {
       return Math.min(byAverage, byTypes, byRoom);
     };
     // A row the room has no space for waits at the server while the run asks for it.
-    const watch = () =>
+    const watch = (parted: () => void) =>
       lease.gate.watch({
+        parted,
         limit: meter.rowLimit,
         room,
         blocked: (bytes) => {
@@ -644,20 +669,41 @@ export class WirePool {
           );
         },
       });
-    /** Reads up to `count` rows; a refusal of room for a row that waited ends it. */
-    const readOnce = async (cursor: Cursor, count: number) => {
-      watch();
-      const reading = readCursor(cursor, count);
-      lease.reading = reading;
-      const refused = new Promise<never>((_, reject) => {
-        lease.refuse = reject;
+    /** The read in flight, and how many rows it may still bring. */
+    let read: { rows: Promise<Rows>; left: number } | null = null;
+    /**
+     * The rows of a read of up to `count`, or the next part of the one in
+     * flight; a refusal of room for a row that waited ends it.
+     */
+    const readOnce = async (cursor: Cursor, count: number): Promise<Rows> => {
+      // The read, and the gate, outlast a part of it: they reach its rows through `hand`, let go below.
+      let hand: { take(rows: Rows): void; fail(error: unknown): void } | null = null;
+      const part = new Promise<Rows>((take, fail) => {
+        hand = { take, fail };
       });
-      refused.catch(ignore);
+      lease.refuse = (error) => hand?.fail(error);
+      watch(() => hand?.take(rowsSoFar(cursor)));
+      read ??= { rows: readCursor(cursor, count), left: count };
+      const reading = read;
+      lease.reading = reading.rows;
+      reading.rows.then(
+        (rows) => {
+          read = null;
+          hand?.take(rows);
+        },
+        (error: unknown) => hand?.fail(error),
+      );
       try {
-        const read = await untilStopped(Promise.race([reading, refused]), control);
-        lease.reading = null;
-        return read;
+        const got = await untilStopped(part, control);
+        reading.left -= got.rows.length;
+        if (read === null) {
+          lease.reading = null;
+          // A read of fewer rows than asked for reached the portal's end.
+          lease.complete = reading.left > 0;
+        }
+        return got;
       } finally {
+        hand = null;
         lease.refuse = null;
       }
     };
@@ -681,7 +727,6 @@ export class WirePool {
       first = await readOnce(cursor, firstRead);
       markOversize(first.rows, lease.gate.take());
       counted(first.rows);
-      lease.complete = first.rows.length < firstRead;
       const bound = engine.rowBytes?.(first.fields);
       if (bound !== undefined) {
         byTypes = Math.max(1, Math.min(BATCH_SIZE, Math.floor(FETCH_BYTES / Math.max(1, bound))));
@@ -689,6 +734,7 @@ export class WirePool {
     } catch (error) {
       // A read the room refused did not fail: its portal is closed as any left open is.
       if (control.reason === null && !lease.refused) lease.failed = lease.cursor !== null;
+      letGo();
       control.dispose();
       const finishing = this.#finish(lease);
       if (control.reason === null) await finishing;
@@ -701,14 +747,12 @@ export class WirePool {
     const source: BatchSource = {
       read: async () => {
         if (pending.length > 0) return toBatch();
-        // A read of fewer rows than asked for reached the portal's end.
         if (lease.complete || lease.cursor === null) return COMPLETE;
         const size = readSize();
         try {
           const next = await readOnce(lease.cursor, size);
           markOversize(next.rows, lease.gate.take());
           counted(next.rows);
-          if (next.rows.length < size) lease.complete = true;
           return next.rows.length === 0 ? COMPLETE : toBatch();
         } catch (error) {
           // The read in flight stays for the release to wait on.
@@ -717,11 +761,17 @@ export class WirePool {
         }
       },
       release: () => {
-        // Given back with the room: nothing of the run's rows outlives it.
-        pending.length = 0;
-        pendingSizes.length = 0;
-        pendingBytes = 0;
-        return this.#finish(lease);
+        // A reader that wants no more in the middle of a read leaves the statement running: it is
+        // stopped, and accounted for until it has ended, as a stopped run's is.
+        const early =
+          lease.reading !== null && !lease.failed && !lease.refused && control.reason === null;
+        if (early) {
+          this.#stop(lease);
+          options.lingering?.(lease.ended);
+        }
+        letGo();
+        const finished = this.#finish(lease);
+        return early ? Promise.resolve() : finished;
       },
       translate: this.translate,
     };

@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { BATCH_BYTES } from "../../batch-bytes.ts";
 import { MESSAGE_BYTES } from "../../message.ts";
 import type { RunRoom } from "../../room.ts";
 import { Report, unreadable } from "./report.ts";
@@ -28,8 +29,16 @@ import { Report, unreadable } from "./report.ts";
  *   is counted all the same. If the run cannot have it, the driver drains
  *   the gate (`drain`): every row after is passed on as a row of missing
  *   values, so the read ends and the connection is reused.
- * - **A row larger than what the read may still take in** (the result's
- *   budget) is passed on as a row of missing values instead, and its bytes
+ * - **A read's rows are handed over in parts** where they are more than
+ *   `PART_BYTES`, or than the run may still take in. At the header of the
+ *   row that would pass either, the gate stops reading the socket and tells
+ *   the driver (`parted`), which takes the rows that passed and watches the
+ *   next part: that row is its first. A read is asked for by its rows, before
+ *   their size is known, and what a row counts for is less than its bytes
+ *   here where it is binary: so what is left for a row is known only once
+ *   those before it are counted.
+ * - **A row larger than what the run may take in by itself**, the first of
+ *   its part, is passed on as a row of missing values instead, and its bytes
  *   are dropped as they arrive; its place and size are kept, for the driver
  *   to hand that row over as an `OversizeValue`. The protocol stays whole.
  *
@@ -61,9 +70,16 @@ const DATA_ROW = 0x44;
  */
 const ENDS_READ: ReadonlySet<number> = new Set([0x73, 0x43, 0x49, 0x45]);
 
-/** What a read is watched for: its budget for the result, and the room its rows are counted in. */
+/**
+ * Bytes of rows a part of a read may hold, but for a first row of more. A
+ * read asks for about a batch, so one is in parts only where its rows are
+ * larger than those before it.
+ */
+const PART_BYTES = 2 * BATCH_BYTES;
+
+/** What a part of a read is watched for: the run's limit, and the room its rows are counted in. */
 export interface Watch {
-  /** Bytes of rows the read may take in before a row is kept out as too large for the result. */
+  /** The most bytes the run may still take in: a row of more is kept out as too large. */
   limit: number;
   /** Where rows are counted as they pass; none to count nothing. */
   room: RunRoom | null;
@@ -72,6 +88,12 @@ export interface Watch {
    * the socket, and goes on once `resume` (or `drain`) is called.
    */
   blocked(bytes: number): void;
+  /**
+   * Told that the rows that passed are to be handed over before the next:
+   * the gate has stopped reading the socket, and goes on with the next
+   * `watch` (or `drain`).
+   */
+  parted(): void;
 }
 
 /** How the gate reaches the socket it reads: to stop and go on reading it, and to end it. */
@@ -92,20 +114,23 @@ const NOTICE_RESPONSE = 0x4e;
 const ignore = (): void => undefined;
 
 export class RowGate {
-  /** Bytes of rows the read in progress may still take in; unlimited when not watching. */
+  /** Bytes of rows the part in progress may still take in; unlimited when not watching. */
   #left = Number.POSITIVE_INFINITY;
   #room: RunRoom | null = null;
   #blocked: (bytes: number) => void = ignore;
+  #parted: () => void = ignore;
   /** Rows seen since `watch`. */
   #rows = 0;
   #oversize: OversizeRow[] = [];
-  /** Bytes counted in the room for the read's rows so far. */
+  /** Bytes of the rows that passed since `watch`. */
+  #passed = 0;
+  /** Bytes counted in the room for the part's rows so far, until they are counted exactly. */
   #counted = 0;
   /** Whether the answer to the read last watched is still arriving. */
   #reading = false;
   /** Whether to stop watching once it has arrived. */
   #unwatching = false;
-  /** While a row waits for room: what arrived from its header on, not yet passed on. */
+  /** While a row waits, for room or for its part: what arrived from its header on, not yet passed on. */
   #waiting: Buffer[] | null = null;
   /** Whether the next row is the one that waited, its room granted. */
   #granted = false;
@@ -134,29 +159,35 @@ export class RowGate {
     this.#password = password;
   }
 
-  /** Starts a read watched as `watch` says. Call it before the read is asked for. */
+  /**
+   * Starts a read watched as `watch` says, called before the read is asked
+   * for; or the next part of one, whose first row then goes on.
+   */
   watch(watch: Watch): void {
     this.#left = watch.limit;
     this.#room = watch.room;
     this.#blocked = watch.blocked;
+    this.#parted = watch.parted;
     this.#rows = 0;
+    this.#passed = 0;
     this.#oversize = [];
     this.#counted = 0;
     this.#reading = true;
     this.#unwatching = false;
     this.#draining = false;
     this.#granted = false;
+    this.#release();
   }
 
   /**
    * Ends watching, so everything passes: at once when no read's answer is
-   * arriving, and otherwise when the one that is has ended. A row waiting
-   * for room is let go first (`drain`).
+   * arriving, and otherwise when the one that is has ended: the rest of
+   * its rows are let go (`drain`), as nobody takes them.
    */
   unwatch(): void {
     if (this.#reading) {
       this.#unwatching = true;
-      if (this.#waiting !== null) this.drain();
+      this.drain();
     } else this.#forget();
   }
 
@@ -168,6 +199,7 @@ export class RowGate {
     this.#left = Number.POSITIVE_INFINITY;
     this.#room = null;
     this.#blocked = ignore;
+    this.#parted = ignore;
     this.#oversize = [];
     this.#granted = false;
   }
@@ -179,12 +211,19 @@ export class RowGate {
     return taken;
   }
 
-  /** Bytes counted in the room for the rows of the read since `watch`. */
+  /** Bytes counted in the room for the rows since `watch`, and not settled. */
   get counted(): number {
     return this.#counted;
   }
 
-  /** Whether a row waits for room. */
+  /** What was counted for them: the driver has the rows, and counts them itself. */
+  settle(): number {
+    const counted = this.#counted;
+    this.#counted = 0;
+    return counted;
+  }
+
+  /** Whether a row waits, for room or for its part. */
   get waiting(): boolean {
     return this.#waiting !== null;
   }
@@ -199,8 +238,8 @@ export class RowGate {
   /**
    * Gives up the read's rows: each row from here to the read's end is
    * passed on as a row of missing values and counts nothing, so the server
-   * can finish sending and the connection is reused. A row waiting for room
-   * goes on so.
+   * can finish sending and the connection is reused. A row that waits goes
+   * on so.
    */
   drain(): void {
     this.#draining = true;
@@ -294,7 +333,10 @@ export class RowGate {
         const fields = this.#header.readInt16BE(5);
         const values = length - 6 - 4 * fields;
         if (fields < 0 || values < 0) throw unreadable();
-        if (this.#draining || values > this.#left) {
+        // The first of a part may be as large as the run may take; the others, as the part has left.
+        const part = this.#rows > 0 ? PART_BYTES - this.#passed : Number.POSITIVE_INFINITY;
+        const waits = !this.#draining && this.#rows > 0 && values > Math.min(this.#left, part);
+        if (!waits && (this.#draining || values > this.#left)) {
           // Kept out: a row of as many missing values passes in its place.
           this.#rows++;
           if (start > from) deliver(chunk.subarray(from, start));
@@ -307,18 +349,20 @@ export class RowGate {
         }
         const bytes = values + ROW_VALUE_BYTES * fields;
         const room = this.#room;
-        if (room !== null && !granted && room.held - room.taken < bytes) {
+        if (waits || (room !== null && !granted && room.held - room.taken < bytes)) {
           // Waits at the server: what came before passes on, the header and the rest wait.
           if (start > from) deliver(chunk.subarray(from, start));
           const header = Buffer.from(this.#header.subarray(0, this.#have));
           this.#waiting = [header, chunk.subarray(i)];
           this.#socket.pause();
-          this.#blocked(bytes);
+          if (waits) this.#parted();
+          else this.#blocked(bytes);
           return;
         }
         this.#rows++;
         room?.take(bytes);
         this.#counted += bytes;
+        this.#passed += values;
         this.#left -= values;
       } else if (ENDS_READ.has(kind)) {
         // The read's answer ends with this message; what follows it belongs to other work.

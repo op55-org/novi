@@ -39,6 +39,16 @@ function missing(fields: number): Buffer {
   return message("D", body);
 }
 
+/** The bytes of the values of every `DataRow` in `stream`. */
+function valuesIn(stream: Buffer): number {
+  let bytes = 0;
+  for (let at = 0; at < stream.length; at += 1 + stream.readInt32BE(at + 1)) {
+    if (stream[at] === 0x44)
+      bytes += stream.readInt32BE(at + 1) - 6 - 4 * stream.readInt16BE(at + 5);
+  }
+  return bytes;
+}
+
 /** `PortalSuspended`: the server has sent the rows a read asked for, and there are more. */
 const SUSPENDED = message("s", Buffer.alloc(0));
 
@@ -65,8 +75,8 @@ function gated() {
   };
   const gate = new RowGate(socket, (piece) => out.push(Buffer.from(piece)));
   const asked: number[] = [];
-  const watch = (limit: number, room: RunRoom | null = null) =>
-    gate.watch({ limit, room, blocked: (bytes) => asked.push(bytes) });
+  const watch = (limit: number, room: RunRoom | null = null, parted = () => {}) =>
+    gate.watch({ limit, room, blocked: (bytes) => asked.push(bytes), parted });
   const passed = () => {
     const all = Buffer.concat(out);
     out.length = 0;
@@ -120,15 +130,25 @@ describe("the PostgreSQL row gate", () => {
     }
   });
 
-  it("keeps out rows past what the read may take in, whatever the pieces", () => {
+  it("keeps out rows past what the run may take in, whatever the pieces", () => {
     for (let seed = 1; seed < 300; seed++) {
       const next = splits(seed);
       const limit = 200 + Math.floor(next() * 400);
       const { gate, watch, passed } = gated();
-      watch(limit);
+      const out: Buffer[] = [];
+      const sizes: number[] = [];
+      // As the driver does: takes the part, counts it, and watches the next for what is left.
+      const watched = (rest: number) =>
+        watch(rest, null, () => {
+          const part = passed();
+          out.push(part);
+          sizes.push(...gate.take().map((row) => row.bytes));
+          watched(rest - valuesIn(part));
+        });
+      watched(limit);
       const input: Buffer[] = [message("T", Buffer.from("columns"))];
       const expected: Buffer[] = [input[0] as Buffer];
-      const kept: { row: number; bytes: number }[] = [];
+      const kept: number[] = [];
       let left = limit;
       for (let row = 0; row < 12; row++) {
         const fields = ["x".repeat(Math.floor(next() * 300)), "y", ""];
@@ -138,7 +158,7 @@ describe("the PostgreSQL row gate", () => {
         const values = sent.length - 7 - 4 * fields.length;
         if (values > left) {
           expected.push(missing(fields.length));
-          kept.push({ row, bytes: values });
+          kept.push(values);
         } else {
           expected.push(sent);
           left -= values;
@@ -148,12 +168,47 @@ describe("the PostgreSQL row gate", () => {
       input.push(done);
       expected.push(done);
       feed(gate, Buffer.concat(input), next);
-      expect({ seed, same: passed().equals(Buffer.concat(expected)) }).toEqual({
+      out.push(passed());
+      expect({ seed, same: Buffer.concat(out).equals(Buffer.concat(expected)) }).toEqual({
         seed,
         same: true,
       });
-      expect(gate.take()).toEqual(kept);
+      expect([...sizes, ...gate.take().map((row) => row.bytes)]).toEqual(kept);
     }
+  });
+
+  it("hands over a read's rows before they are more than two batches, or one row", () => {
+    const { gate, watch, passed, socket } = gated();
+    const parts: number[] = [];
+    const watched = () =>
+      watch(Number.MAX_SAFE_INTEGER - 1, null, () => {
+        // Nothing more is read until the next part is watched.
+        expect(socket.paused).toBe(true);
+        parts.push(valuesIn(passed()));
+        watched();
+      });
+    watched();
+    const sizes = [3, 3, 3, 1, 5, 20, 1].map((size) => size * 1024 * 1024);
+    for (const size of sizes) gate.feed(dataRow(["x".repeat(size)]));
+    gate.feed(SUSPENDED);
+    parts.push(valuesIn(passed()));
+    expect(parts.map((bytes) => bytes / 1024 / 1024)).toEqual([6, 4, 5, 20, 1]);
+    expect(socket.paused).toBe(false);
+  });
+
+  it("lets the rest of a read go where nobody waits for its next part", () => {
+    const { gate, watch, passed } = gated();
+    const row = dataRow(["x".repeat(3 * 1024 * 1024)]);
+    const parted = () => {
+      throw new Error("Nobody takes it");
+    };
+    watch(Number.MAX_SAFE_INTEGER - 1, null, parted);
+    gate.feed(row);
+    passed();
+    gate.unwatch();
+    for (let n = 0; n < 4; n++) gate.feed(row);
+    gate.feed(SUSPENDED);
+    expect(passed().equals(Buffer.concat([...Array(4).fill(missing(1)), SUSPENDED]))).toBe(true);
   });
 
   it("counts rows afresh, and passes everything again, once it stops watching", () => {
