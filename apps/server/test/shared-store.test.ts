@@ -14,6 +14,7 @@ import {
   type EntryMeta,
   expiryOf,
   MemoryResultStore,
+  refreshWindowMs,
 } from "../src/pipeline/cache.ts";
 import { type ClaimedWrite, ClaimLost } from "../src/pipeline/claims.ts";
 import {
@@ -242,6 +243,20 @@ describe("the shared result store", () => {
     expect(logs.lines.map((line) => line.msg)).toEqual([
       "The use of a stored result could not be recorded.",
     ]);
+  });
+
+  it("says how long an entry a server holds has left as the database does", async () => {
+    const { store } = storeOn(on);
+    const server = new TieredResultStore(new MemoryResultStore(1_000_000), store);
+    await server.write("k", resultOf("held"), await metaOf(on));
+    await on.db.execute(sql`update stored_results set expires_at = now() + interval '30 seconds'`);
+    const found = await server.find("k", Date.now());
+    expect(found?.inMemory).toBe(true);
+    expect(Number(found?.expiresAt) - Date.now()).toBeLessThanOrEqual(30_000);
+  });
+
+  it("is in demand again in the last tenth of a lifetime, for a second at least and a minute at most", () => {
+    expect([7, 100, 86_400].map(refreshWindowMs)).toEqual([1_000, 10_000, 60_000]);
   });
 
   it("keeps a handed-over result larger than the bound for its waiters, and evicts only cached ones", async () => {

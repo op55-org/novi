@@ -374,39 +374,36 @@ for (const { kind, title } of ON) {
         expect(on.source.received).toHaveLength(2);
       });
 
-      // A lifetime of ten minutes is recomputed in its last minute; one of seven seconds in
-      // its last second, though a tenth of it is less. What is left lies well between the two: a
-      // server counts it from when its write was committed, which can take a busy machine a while.
-      it.each([
-        { cacheTtlSeconds: 600, leftMs: 30_000 },
-        { cacheTtlSeconds: 7, leftMs: 750 },
-      ])(
-        "are computed again once, by one server, while still served when about to expire, kept for $cacheTtlSeconds s",
-        async ({ cacheTtlSeconds, leftMs }) => {
-          cluster = await start({
-            servers: 3,
-            statementLimit: 5,
-            delayMs: 100,
-            cacheTtlSeconds,
-          });
-          const on = cluster;
-          const query = on.native("select 'busy card' as n");
-          const first = await run(on, 0, "analyst", query);
-          expect(on.source.received).toHaveLength(1);
-          // Into the refresh window: everyone is served the kept result, and one refresh runs.
-          await nearExpiry(on, leftMs);
-          const during = await Promise.all(
-            Array.from({ length: 6 }, (_, index) => run(on, index % 3, "analyst", query)),
-          );
-          for (const answer of during) expect(answer.result?.fromCache).toBe(true);
-          await waitFor(() => on.source.received.length === 2 && on.source.running === 0);
-          await new Promise((resolve) => setTimeout(resolve, 300));
-          expect(on.source.received).toHaveLength(2);
-          const later = await run(on, 1, "analyst", query);
-          expect(later.result?.computedAt).not.toBe(first.result?.computedAt);
-          expect(on.source.received).toHaveLength(2);
-        },
-      );
+      it("are computed again once, by one server, while still served when about to expire", async () => {
+        cluster = await start({
+          servers: 3,
+          statementLimit: 5,
+          delayMs: 20,
+          cacheTtlSeconds: 600,
+        });
+        const on = cluster;
+        const refreshing = () =>
+          on.servers.reduce((sum, { novi }) => sum + novi.services.pipeline.refreshing.size, 0);
+        const query = on.native("select 'busy card' as n");
+        const first = await run(on, 0, "analyst", query);
+        expect(on.source.received).toHaveLength(1);
+        await nearExpiry(on);
+        const refresh = opening();
+        on.source.hold = () => refresh.promise;
+        // Everyone is served the kept result, on the server that holds it in memory and the others.
+        const during = await Promise.all(
+          Array.from({ length: 6 }, (_, index) => run(on, index % 3, "analyst", query)),
+        );
+        for (const answer of during) expect(answer.result?.fromCache).toBe(true);
+        // Each server began a refresh, and those of two found the third's claim.
+        await waitFor(() => on.source.running === 1 && refreshing() === 1);
+        refresh.open();
+        await waitFor(() => refreshing() === 0);
+        const later = await run(on, 1, "analyst", query);
+        expect(later.result?.fromCache).toBe(true);
+        expect(later.result?.computedAt).not.toBe(first.result?.computedAt);
+        expect(on.source.received).toHaveLength(2);
+      });
     });
   });
 }

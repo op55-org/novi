@@ -617,8 +617,10 @@ export async function tidyStoredResults(db: Database, maxBytes: number): Promise
  * results up to the memory tier's largest entry. A result found in memory
  * is served only while the shared store still holds the same entry (one
  * read of its row), so a result replaced on another server (a refresh) is
- * not served from an old copy; when the database cannot be asked, the copy
- * in memory is served until its own expiry.
+ * not served from an old copy. How long it has left is then the database's
+ * word too: the copy's own expiry was set by this server's clock, read some
+ * time after the database set the entry's. When the database cannot be
+ * asked, the copy in memory is served until that.
  */
 export class TieredResultStore implements ResultStore {
   readonly shared = true;
@@ -642,7 +644,9 @@ export class TieredResultStore implements ResultStore {
     } catch {
       return local?.entry ?? null;
     }
-    if (local && shared && local.entry.id === shared.id) return local.entry;
+    if (local && shared && local.entry.id === shared.id) {
+      return { ...local.entry, expiresAt: shared.expiresAt };
+    }
     if (local) this.#memory.delete(key);
     return shared;
   }

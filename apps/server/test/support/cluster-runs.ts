@@ -7,9 +7,8 @@ import {
   runEventSchema,
   runRoutes,
 } from "@novi/core";
-import { sql } from "drizzle-orm";
-import { vi } from "vitest";
-import { rowsOf } from "../../src/db/database.ts";
+import { and, eq, sql } from "drizzle-orm";
+import { storedResults } from "../../src/db/schema.ts";
 import type { Cluster, Person } from "./cluster.ts";
 import type { LargeAnswer } from "./counting-driver.ts";
 import { ORIGIN } from "./server.ts";
@@ -95,25 +94,22 @@ export async function open(on: Cluster, server: number, person: Person, query: Q
 }
 
 /**
- * Moves the clock of every server to `leftMs` before the results they keep
- * expire, inside the time a read starts a refresh in (`refreshWindowMs`:
- * the last minute of a lifetime of ten minutes or more), and holds it
- * there, so no test races to ask before they do. The database's own clock
- * stays. `vi.restoreAllMocks()` puts the clocks back.
+ * Leaves the results kept 50 seconds by the database's clock, which every
+ * server goes by: well inside the last minute of a lifetime of ten minutes
+ * or more, in which a read starts a refresh (`refreshWindowMs`).
  */
-export async function nearExpiry(on: Cluster, leftMs = 30_000): Promise<void> {
-  const [row] = rowsOf(
-    await on.db.execute(
-      sql`select (extract(epoch from (min(expires_at) - now())) * 1000)::float8 as left_ms
-          from stored_results where kind = 'cache'`,
-    ),
-  );
-  const ahead = Number(row?.left_ms) - leftMs;
-  if (!(ahead > 0)) throw new Error(`Nothing kept for longer than ${leftMs} ms: ${ahead}.`);
-  const then = Date.now() + ahead;
-  for (const { novi } of on.servers) {
-    vi.spyOn(novi.services.clock, "now").mockImplementation(() => new Date(then));
-  }
+export async function nearExpiry(on: Cluster): Promise<void> {
+  const kept = await on.db
+    .update(storedResults)
+    .set({ expiresAt: sql`now() + interval '50 seconds'` })
+    .where(
+      and(
+        eq(storedResults.kind, "cache"),
+        sql`${storedResults.expiresAt} > now() + interval '1 minute'`,
+      ),
+    )
+    .returning({ id: storedResults.id });
+  if (kept.length === 0) throw new Error("Nothing kept for longer than a minute.");
 }
 
 /** Whether a statement's text is one of a rebalance's writes to `source_shares`. */
