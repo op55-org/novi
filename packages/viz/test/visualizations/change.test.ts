@@ -231,6 +231,27 @@ describe("the arrows", () => {
     });
   });
 
+  it("say no change where only rounding tells two averages apart, and a small one where one is", async () => {
+    const average = (name: string, displayName: string) =>
+      number(name, displayName, { baseType: "float", additive: false });
+    const result = fixtures.makeResult(
+      [TEAM, average("before", "Before"), average("after", "After")],
+      [
+        ["Tea", 99.9, 99.90000000000002],
+        ["Jam", 99.9, 99.900001],
+      ],
+    );
+    const { changes, ways } = await seen(result);
+    expect(changes).toEqual(
+      new Map([
+        ["Tea", "0"],
+        ["Jam", "+0.000001"],
+      ]),
+    );
+    expect(ways.get("Tea")).toBe(0);
+    expect(ways.get("Jam")).toBeGreaterThan(0);
+  });
+
   it("run in the results' order, or the largest rise or fall first", async () => {
     expect((await seen(result())).names).toEqual(["Up", "Same", "Down", "Up a little"]);
     expect((await seen(result(), { sort: "descending" })).names).toEqual([

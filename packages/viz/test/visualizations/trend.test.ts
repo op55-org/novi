@@ -47,6 +47,29 @@ describe("a trend's periods", () => {
   });
 });
 
+describe("a trend of averages", () => {
+  const months = (...values: number[]) =>
+    fixtures.makeResult(
+      [
+        { name: "month", displayName: "Month", baseType: "datetime", unit: "month" },
+        { name: "price", displayName: "Price", baseType: "float", kind: "aggregation" },
+      ],
+      values.map((value, month) => [Date.UTC(2026, month, 1), value]),
+    );
+
+  it("reads no change where only rounding tells two apart, and a small one where one is", async () => {
+    for (const [now, text, change] of [
+      [99.90000000000002, "99.9", "0%"],
+      [99.900001, "99.900001", "+0.000001%"],
+    ] as const) {
+      const { drawing } = await draw("trend", months(99.9, now));
+      expect(drawing).toMatchObject({
+        tile: { text, previousText: "99.9", changeText: change, direction: "flat" },
+      });
+    }
+  });
+});
+
 describe("a trend without its line", () => {
   it("says how many earlier periods it does not show", async () => {
     const result = fixtures.revenueTrend();

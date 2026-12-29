@@ -9,11 +9,12 @@ import {
   readSingle,
   type SingleSettings,
   singleControls,
+  type Written,
   writeValue,
 } from "../../charts/single.ts";
 import { isTemporal, isTimeDimension } from "../../columns.ts";
 import type { TileDrawing, VisualizationImplementation } from "../../contracts.ts";
-import { difference, ratio } from "../../exact.ts";
+import { changeBetween, ratio } from "../../exact.ts";
 import { IssueList, rowsMeeting, rowsOf } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 import { paletteColor, themeFor } from "../../theme.ts";
@@ -133,7 +134,7 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
     const change =
       value !== null && writtenPrevious !== null && writtenPrevious.digits !== "0"
         ? ratio(
-            difference(written.digits, writtenPrevious.digits),
+            changeBetween(writtenPrevious.digits, written.digits, [column]),
             writtenPrevious.digits.replace(/^-/, ""),
           )
         : null;
@@ -155,10 +156,11 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
               : { maximumSignificantDigits: 2 }),
             signDisplay: "exceptZero",
           }).format(change);
-    // The two periods compared, never shortened alike where they differ.
+    // The two periods compared, never shortened alike where the number changed.
+    const chosen = (one: Written) => chosenText(one, settings.compact, context.width);
     const [text, previousText] =
-      writtenPrevious === null
-        ? [chosenText(written, settings.compact, context.width), null]
+      writtenPrevious === null || change === 0
+        ? [chosen(written), writtenPrevious && chosen(writtenPrevious)]
         : apartTexts(
             { value, written },
             { value: previous, written: writtenPrevious },

@@ -248,6 +248,32 @@ export function difference(a: string, b: string): string {
 }
 
 /**
+ * How far apart, as a share of them, two numbers reckoned in doubles still
+ * count as one that was rounded, as in Herceg's drawings: averages of a
+ * million equal numbers differ by up to 3e-11.
+ */
+const ROUNDING = 1e-10;
+
+/**
+ * How far a number went, by its digits before and after: none where only
+ * rounding tells the two apart, as it does averages of equal numbers over
+ * groups of different sizes. `columns` are those the two are of: numbers of
+ * a type that is exact, and whole numbers a double holds, are never rounded.
+ */
+export function changeBetween(
+  before: string,
+  after: string,
+  columns: readonly Pick<ResultColumn, "baseType">[],
+): string {
+  const change = difference(after, before);
+  if (!columns.some(({ baseType }) => baseType === "float")) return change;
+  const [from, to] = [Number(before), Number(after)];
+  if (Number.isSafeInteger(from) && Number.isSafeInteger(to)) return change;
+  const rounded = Math.abs(to - from) <= ROUNDING * Math.max(Math.abs(from), Math.abs(to));
+  return rounded ? "0" : change;
+}
+
+/**
  * The first quartile, the median, and the third of `count` numbers, `of`
  * giving the canonical digits of each by its rank from the least, 0: where
  * a quarter of the way falls between two of them, as far between their

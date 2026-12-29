@@ -25,8 +25,8 @@ import type {
 import {
   amountsOf,
   carriedAsDigits,
+  changeBetween,
   compareDigits,
-  difference,
   exactColumn,
   writeDigits,
 } from "../../exact.ts";
@@ -534,8 +534,13 @@ interface Compared {
 type Input = BuildInput<ChangeSettings>;
 type Named = ReturnType<typeof withNames>;
 
-const moveOf = (rows: Move["rows"], key: string, before: string, after: string): Move => {
-  const change = difference(after, before);
+const moveOf = (
+  rows: Move["rows"],
+  key: string,
+  [before, after]: readonly [string, string],
+  columns: readonly VizColumn[],
+): Move => {
+  const change = changeBetween(before, after, columns);
   const direction = change === "0" ? "same" : change.startsWith("-") ? "fall" : "rise";
   return { rows, key, before, after, change, direction };
 };
@@ -588,7 +593,8 @@ function betweenNumbers(input: Input, issues: IssueList, name: VizColumn, named:
     if (!kept[row]) continue;
     const key = dictionary[codes[row] ?? -1] ?? "";
     if (moves.has(key)) throw new NoviError("unsupported", ONE_ROW_A_NAME);
-    moves.set(key, moveOf([row], key, before(starts[row] ?? 0), after(ends[row] ?? 0)));
+    const digits = [before(starts[row] ?? 0), after(ends[row] ?? 0)] as const;
+    moves.set(key, moveOf([row], key, digits, [from, to]));
   }
   const axis = onOneAxis(
     input,
@@ -674,8 +680,8 @@ function betweenValues(input: Input, issues: IssueList, name: VizColumn, named: 
       alone++;
       continue;
     }
-    const digits = [own.before, own.after].map((row) => amount(amounts[row] ?? 0));
-    moves.set(key, moveOf([own.before, own.after], key, digits[0] ?? "0", digits[1] ?? "0"));
+    const digits = [amount(amounts[own.before] ?? 0), amount(amounts[own.after] ?? 0)] as const;
+    moves.set(key, moveOf([own.before, own.after], key, digits, [value]));
   }
   issues.add("unpaired", split.name, alone);
 
