@@ -2594,6 +2594,16 @@ the signal and clock, and counts the stop until it is confirmed.
   to confirm within two seconds the server kills the host. Other
   cursors there fail with instructions to run the question again.
   A synced copy uses this same driver with just its own file.
+  A chunk of rows is freed as its last row is made into a batch, or as
+  the reader leaves (`clearChunk`): the library frees it only as V8
+  collects a small object, which can be many answers later. DuckDB's
+  builds for Linux with glibc, as in the image, have an allocator of
+  their own (jemalloc), which gives what is freed back to the system soon
+  after, from a thread of its own (`allocator_background_threads`), also
+  in a host at rest. Its builds for musl and for macOS use the system's,
+  where the setting does nothing. The writer of an uploaded file frees each chunk
+  once it is appended. It and a combining step exit with their work,
+  and leave the allocator as it is.
 - Each sync pass owns a separate writer. Novi supplies its SQL, but
   values from the service can still exhaust memory or fail in the
   binding. The writer receives copy paths, table declarations, batches

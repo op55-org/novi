@@ -62,6 +62,17 @@ export function chunkRows(
   return { rows, next: r };
 }
 
+/**
+ * Frees what a chunk's values take, for whoever is done with them. The
+ * library frees a chunk only as V8 collects the object that stands for it,
+ * and V8 does not know that it holds up to tens of megabytes: it puts that
+ * off past the next answer, or past the end of a file. The chunk has no
+ * rows after.
+ */
+export function clearChunk(chunk: DuckDBDataChunk): void {
+  bindings.data_chunk_reset(chunk.chunk);
+}
+
 /** How a column of a chunk is read as driver values, by its type. */
 function columnReader(
   chunk: DuckDBDataChunk,

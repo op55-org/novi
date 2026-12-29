@@ -305,9 +305,10 @@ as a file.
   Below 1 GB some of the last are refused as busy. They ended an embedded
   server of 320 MB one time in three.
 - Large answers from files and synced sources need more: DuckDB reads those in
-  a process of its own, beside the server. Give 1 GB or more. Four people's
-  62 MB each at once ended servers of 1 GB too, about every second time, and
-  were refused as busy the others.
+  a process of its own, beside the server. Give 1 GB or more: with it four
+  people were answered 62 MB each at once, ten times of ten, but one person's
+  four of that size ended the server three times of ten. With 512 MB both
+  were refused each time.
 - What a server holds of answers follows its memory
   ([below](#statements-at-once-and-memory)).
 
@@ -601,6 +602,13 @@ limit covers its managed data. The resident threshold makes room for
 both and for native allocations, buffers, and threads. A host keeps
 only the part of a batch the server has yet to take, including for a
 cursor paused after its first rows.
+
+DuckDB hands over up to 2,048 rows at a time, and for a moment a host
+holds them twice. An answer of 62 MiB in 2,000 rows takes it from 75 to
+230 MB on Linux, and four at once to 650. Soon after the last row is
+read it is back to 100, or 140 after those four. What it read of the
+file stays in DuckDB's memory, within the source's memory limit, until
+the host exits.
 
 A watchdog checks resident memory every 100 ms and ends a host over
 its threshold. Usage can overshoot between checks. Leave headroom for

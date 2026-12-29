@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DuckDBInstance } from "@duckdb/node-api";
+import { type DuckDBDataChunk, DuckDBInstance } from "@duckdb/node-api";
 import { type FileChoices, fileProblem } from "@novi/core";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { previewFile, uploadedFiles } from "../src/index.ts";
@@ -293,15 +293,29 @@ describe("an immutable delimited input", () => {
     const file = join(folder, "many");
     await writeFile(file, data);
     const { reading } = await preview(data);
-    let peak = 0,
-      chunks = 0;
+    let peak = 0;
+    const chunks: DuckDBDataChunk[] = [];
     const read = await loadFile(file, reading, [{ name: "x", type: "integer" }], true, (chunk) => {
       peak = Math.max(peak, chunk.rowCount);
-      chunks++;
+      // The library would hold each until V8 collects it: the whole file.
+      expect(chunks.every((before) => before.rowCount === 0)).toBe(true);
+      chunks.push(chunk);
     });
     expect(read).toBe(131072);
-    expect(chunks).toBeGreaterThanOrEqual(64);
+    expect(chunks.length).toBeGreaterThanOrEqual(64);
     expect(peak).toBeLessThanOrEqual(2048);
+  });
+  it("frees a vector that could not be written", async () => {
+    const file = join(folder, "refused");
+    await writeFile(file, "x\n1\n");
+    const { reading } = await preview("x\n1\n");
+    let given: DuckDBDataChunk | undefined;
+    const load = loadFile(file, reading, [{ name: "x", type: "integer" }], true, (chunk) => {
+      given = chunk;
+      throw new Error("not written");
+    });
+    await expect(load).rejects.toThrow();
+    expect(given?.rowCount).toBe(0);
   });
   it("refuses an explicit decimal that would lose digits in a question", async () => {
     const p = await preview("price\n12345678901234567890.1234567890", {

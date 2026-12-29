@@ -499,7 +499,8 @@ export const LOAD_VERSION = 1;
 
 /**
  * One immutable file's typed rows in the destination table's order, for a
- * stage after its order column (`staged`), which is left empty.
+ * stage after its order column (`staged`), which is left empty. A chunk is
+ * `append`'s until it returns.
  */
 export async function loadFile(
   file: string,
@@ -508,6 +509,7 @@ export async function loadFile(
   staged: boolean,
   append: (chunk: DuckDBDataChunk) => void,
 ) {
+  const { clearChunk } = await import("../drivers/duckdb/types.ts");
   return read(file, async (db) => {
     const byName = new Map(
       reading.columns.flatMap((c, i) => (c.omit ? [] : [[c.name, { c, i }] as const])),
@@ -533,7 +535,11 @@ export async function loadFile(
         chunk = await result.fetchChunk()
       ) {
         rows += chunk.rowCount;
-        append(chunk);
+        try {
+          append(chunk);
+        } finally {
+          clearChunk(chunk);
+        }
       }
     } finally {
       result.closeSync();

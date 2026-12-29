@@ -19,6 +19,35 @@ import { TEST_RUN } from "./support/run-id.ts";
 import { valueAt } from "./support/values.ts";
 
 describe("DuckDB's reading of large values", { timeout: 30_000 }, () => {
+  it.each(["its last row is taken", "the reader leaves"])(
+    "frees a chunk once %s",
+    async (ending) => {
+      const fetch = vi.spyOn(DuckDBResult.prototype, "fetchChunk");
+      const connection = openDuckdb(
+        { dataFiles: csv, memoryLimitMb: 128 },
+        context,
+        FILE_OPEN_WORDS,
+      );
+      try {
+        // One chunk, more than one batch.
+        const handle = await connection.run(
+          { kind: "sql", text: "SELECT repeat('x', 1000000) AS n FROM range(10)", params: [] },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
+        );
+        const chunk = await fetch.mock.results.at(-1)?.value;
+        const rows = handle.batches[Symbol.asyncIterator]();
+        await rows.next();
+        expect(chunk.rowCount).toBe(10);
+        if (ending === "the reader leaves") await rows.return?.();
+        else while (chunk.rowCount > 0 && !(await rows.next()).done);
+        expect(chunk.rowCount).toBe(0);
+        await rows.return?.();
+      } finally {
+        fetch.mockRestore();
+        await connection.close();
+      }
+    },
+  );
   it.each([
     { ending: "oversize value", limit: { maxRowBytes: 16 }, cut: true },
     { ending: "byte limit", limit: { maxBytes: 16 }, cut: true },
@@ -396,6 +425,30 @@ describe("DuckDB's disk for queries that outgrow memory", { timeout: 120_000 }, 
     }
   });
 });
+
+it.each([
+  ["", "SELECT TYPE 'INTEGER'", []],
+  [", within a list and beside a parameter", "SELECT [TYPE 'INTEGER'], ? FROM range(5000)", [1]],
+])(
+  "gives back the connection of a query with a column of a type the library does not know%s",
+  async (_, text, params) => {
+    const connection = await duckdbDriver().connect({ path, maxConnections: 1 }, context);
+    const run = (text: string, params: number[] = []) =>
+      connection.run(
+        { kind: "sql", text, params },
+        { runId: TEST_RUN, timeoutMs: 10_000, signal: new AbortController().signal },
+      );
+    try {
+      await expect(run(text, params)).rejects.toMatchObject({ code: "query-failed" });
+      const handle = await run("SELECT 1");
+      const rows = handle.batches[Symbol.asyncIterator]();
+      expect(await rows.next()).toEqual({ done: false, value: [[1]] });
+      await rows.return?.();
+    } finally {
+      await connection.close();
+    }
+  },
+);
 
 it("interrupts just one of two statements in a single host", async () => {
   const hosts = channel("novi.engine.host");

@@ -9,6 +9,7 @@ import {
   type DuckDBType,
   StatementType,
 } from "@duckdb/node-api";
+import bindings from "@duckdb/node-bindings";
 import { NoviError, SQL_LANGUAGE } from "@novi/core/engine";
 import { ByteMeter } from "../../batch-bytes.ts";
 import {
@@ -35,8 +36,10 @@ import { checkWholeText } from "../../statement-gate.ts";
 import type {
   ConnectContext,
   Connection,
+  DriverValue,
   IntrospectedTable,
   IntrospectOptions,
+  RunColumn,
   RunHandle,
   RunOptions,
   RunRequest,
@@ -47,7 +50,7 @@ import { columnCollations } from "../column-collations.ts";
 import { duckdbColumnType } from "./column-type.ts";
 import { type DuckdbOpenFailure, readSettings } from "./driver.ts";
 import { jsonRows } from "./text.ts";
-import { chunkRows } from "./types.ts";
+import { chunkRows, clearChunk } from "./types.ts";
 
 /** Tables per page of `introspect`. */
 const PAGE_SIZE = 100;
@@ -262,6 +265,10 @@ class DuckdbSource implements Connection {
         temp_directory: spill ?? "",
         ...(spill === null ? {} : { max_temp_directory_size: `${settings.spillLimitGb}GB` }),
         memory_limit: `${settings.memoryLimitMb}MB`,
+        // The allocator of DuckDB's own, which its builds for Linux with glibc have, otherwise
+        // keeps what a query freed until the same thread works again, and a process at rest holds
+        // the memory of each large answer it gave. Nothing in other builds.
+        allocator_background_threads: "true",
         // Settings anyone with SQL can read (`current_setting`): none names the server's home,
         // and no secret is ever kept in a file.
         home_directory: NO_HOME,
@@ -390,6 +397,22 @@ class DuckdbSource implements Connection {
 }
 
 /**
+ * Closes a result, whatever its columns are. The library reads their types
+ * first, throws for one it does not know (a TYPE, also within a list), and
+ * leaves the result open, which keeps its rows in memory and its connection
+ * from another query. Such a type cannot be refused before the statement
+ * runs: a column whose type hangs on a parameter reads the same until then.
+ */
+function closeResult(result: DuckDBResult): void {
+  try {
+    result.closeSync();
+  } catch {
+    // biome-ignore lint/complexity/useLiteralKeys: TypeScript lets a protected property be read only so.
+    bindings.destroy_result_sync(result["result"]);
+  }
+}
+
+/**
  * Runs one read-only statement on a connection and streams its rows.
  * `giveConnection` is called once the statement's query has ended, which
  * is a stop's confirmation; a statement that is not a query is refused.
@@ -409,22 +432,41 @@ export async function streamStatement(
   const given = new Promise<StopOutcome>((resolve) => {
     giveBack = () => resolve(CONFIRMED);
   });
-  const release = () => {
-    giveConnection();
-    giveBack();
-  };
   control.onStop(() => {
     connection.interrupt();
     options.lingering?.(given);
   });
   let prepared: DuckDBPreparedStatement | null = null;
   let result: DuckDBResult | null = null;
-  const cleanUp = () => {
-    result?.closeSync();
-    prepared?.destroySync();
+  /** Lets go of all the statement holds. The connection goes back whatever else fails. */
+  const end = () => {
+    try {
+      if (chunk !== null) clearChunk(chunk);
+      chunk = null;
+      if (result !== null) closeResult(result);
+      prepared?.destroySync();
+    } finally {
+      giveConnection();
+      giveBack();
+    }
   };
-  let chunk: DuckDBDataChunk | null;
-  let types: DuckDBType[];
+  let chunk: DuckDBDataChunk | null = null;
+  let types: DuckDBType[] = [];
+  // A chunk's rows are converted a batch at a time; what a batch leaves of
+  // the chunk is converted for the next.
+  const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
+  let next = 0;
+  const fromChunk = (current: DuckDBDataChunk) => {
+    const taken = chunkRows(current, types, next, meter);
+    next = taken.next;
+    if (next >= current.rowCount) {
+      clearChunk(current);
+      chunk = null;
+    }
+    return taken.rows;
+  };
+  let columns: RunColumn[];
+  let first: DriverValue[][] | null = null;
   try {
     const extracted = await connection.extractStatements(text);
     if (extracted.count > 1) throw multipleStatements();
@@ -436,30 +478,20 @@ export async function streamStatement(
     control.throwIfStopped();
     result = await prepared.stream();
     types = result.columnTypes();
+    columns = result.columnNames().map((name, index) => {
+      const type = types[index];
+      const typeName = type?.toString() ?? "";
+      return { name, databaseType: typeName, baseType: duckdbColumnType(typeName).baseType };
+    });
     chunk = await result.fetchChunk();
+    if (chunk?.rowCount === 0) chunk = null;
+    if (chunk !== null) first = fromChunk(chunk);
   } catch (error) {
     control.dispose();
-    cleanUp();
-    release();
+    end();
     throw control.settle(words(error));
   }
-  const columns = result.columnNames().map((name, index) => {
-    const type = types[index];
-    const typeName = type?.toString() ?? "";
-    return { name, databaseType: typeName, baseType: duckdbColumnType(typeName).baseType };
-  });
-  // A chunk's rows are converted a batch at a time; what a batch leaves of
-  // the chunk is converted for the next.
-  const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
-  if (chunk?.rowCount === 0) chunk = null;
-  let next = 0;
-  let done = chunk === null;
-  const fromChunk = (current: DuckDBDataChunk) => {
-    const taken = chunkRows(current, types, next, meter);
-    next = taken.next;
-    if (next >= current.rowCount) chunk = null;
-    return taken.rows;
-  };
+  let done = first === null;
   const open = result;
   const source: BatchSource = {
     async read() {
@@ -476,14 +508,13 @@ export async function streamStatement(
       return fromChunk(fetched);
     },
     async release() {
-      cleanUp();
-      release();
+      end();
     },
     translate: words,
   };
   return {
     columns,
-    batches: new BatchStream(source, control, chunk === null ? null : fromChunk(chunk)),
+    batches: new BatchStream(source, control, first),
     engineId: null,
     // What a batch leaves of a chunk stays in DuckDB's memory, unconverted.
     readAhead: () => ({ rows: 0, bytes: 0 }),
