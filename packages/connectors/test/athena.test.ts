@@ -1417,16 +1417,16 @@ describe("a stop", () => {
   it.each([0, 1, 4])(
     "is confirmed by a query that says %i times more that it runs, once asked to stop",
     async (stopsAfter) => {
-      const standIn = await standInFor({ stopsAfter });
-      const connection = await connect(standIn);
       const controller = new AbortController();
+      // Stopped as it asks how the query is doing, so none of its own questions is still on its way.
+      const standIn = await standInFor({ stopsAfter }, ({ method }) => {
+        if (method === "GET") controller.abort();
+        return false;
+      });
+      const connection = await connect(standIn);
       const { outcomes, lingering } = stopping();
       const { signal } = controller;
-      const running = run(connection, STATEMENTS.slowQuery, [], [], { signal, lingering });
-      running.catch(() => undefined);
-      while (standIn.running(`novi-run-${TEST_RUN}`) === null) await sleep(10);
-      controller.abort();
-      await failure(running);
+      await failure(run(connection, STATEMENTS.slowQuery, [], [], { signal, lingering }));
       expect(await Promise.all(outcomes)).toEqual([{ confirmed: true }]);
       expect(standIn.started.map(({ state }) => state)).toEqual(["CANCELLED"]);
       // Asked to stop once, and then only how it is doing: the empty answer is no failure.
