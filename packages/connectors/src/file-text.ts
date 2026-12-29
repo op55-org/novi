@@ -11,7 +11,9 @@ import type { DriverValue, FileText, RunColumn } from "./types.ts";
 
 /**
  * How long a part of a file's text is, in UTF-16 units, but for what its
- * last row passes it by. A process that writes a part sees to its
+ * last row passes it by: its values and its columns' keys, as one row
+ * written anywhere takes. A batch's bytes do not bound its text, which has
+ * every key in every line of JSON. A process that writes a part sees to its
  * other statements before the next, and at this length they wait no longer
  * than for rows sent as values.
  */
@@ -112,21 +114,23 @@ export function jsonRow(
 }
 
 /**
- * The first rows a CSV takes, as its text. It is one part of the file: of
- * `maxRows` at most, and ending with the row that brings it to `PART_UNITS`.
- * It ends before a row a value was kept out of, which is for the file's
- * reader to say, as the one past `maxRows` is.
+ * The first rows a file takes, as its text: a CSV's, or lines of JSON under
+ * `keys`. It is one part of the file: of `maxRows` at most, and ending with
+ * the row that brings it to `PART_UNITS`. It ends before a row a value was
+ * kept out of, which is for the file's reader to say, as the one past
+ * `maxRows` is.
  */
 export function fileText(
   rows: readonly DriverValue[][],
   columns: readonly FileColumn[],
   maxRows: number,
+  keys?: readonly string[],
 ): FileText {
   let text = "";
   let count = 0;
   for (const row of rows) {
     if (count === maxRows || text.length >= PART_UNITS || row.some(isOversize)) break;
-    text += csvRow(row, columns);
+    text += keys === undefined ? csvRow(row, columns) : jsonRow(row, columns, keys);
     count++;
   }
   return { text, rows: count };

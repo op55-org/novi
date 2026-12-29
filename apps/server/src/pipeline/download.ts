@@ -16,6 +16,7 @@ import { type DownloadOrder, readerOf } from "./readings.ts";
 import {
   type DownloadColumn,
   inTurn,
+  jsonKeys,
   type OpenDownload,
   openDownload,
   type RunEnvironment,
@@ -96,7 +97,7 @@ function jsonLines(): FileFormat {
     extension: "jsonl",
     contentType: "application/jsonl; charset=utf-8",
     head: (columns) => {
-      keys = fileColumnNames(columns, (name) => JSON.stringify(name));
+      keys = jsonKeys(columns);
       return "";
     },
     row: (values, columns) => jsonRow(values, columns, keys),

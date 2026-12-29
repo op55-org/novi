@@ -560,6 +560,8 @@ export interface FileRows {
   decoding: readonly ColumnDecoding[] | null;
   /** The most rows the file may hold. */
   maxRows: number;
+  /** For JSON lines: each column's key, as JSON. A CSV without them. */
+  keys?: readonly string[] | undefined;
 }
 
 export interface RunOptions {
@@ -576,7 +578,7 @@ export interface RunOptions {
   /** Stop after this long, in milliseconds. */
   timeoutMs: number;
   /**
-   * Given by a reader that writes the rows into a CSV and takes
+   * Given by a reader that writes the rows into a file and takes
    * `RowBatch.fileText`: a driver may then write them where they arrive.
    * Without it a batch never carries text.
    */

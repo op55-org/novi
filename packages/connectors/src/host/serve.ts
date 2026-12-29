@@ -24,7 +24,7 @@ interface Operation {
   /** The bytes `kept` counts for (`batchBytes`). */
   bytes: number;
   /** For a run whose rows go into a file: how they are written, and how many more the file takes. */
-  file?: { columns: FileColumn[]; rowsLeft: number };
+  file?: { columns: FileColumn[]; rowsLeft: number; keys: readonly string[] | undefined };
 }
 
 /**
@@ -79,6 +79,7 @@ export function serveStatements(
           op.file = {
             columns: handle.columns.map((each, c) => fileColumn(each, file.decoding?.[c])),
             rowsLeft: file.maxRows,
+            keys: file.keys,
           };
         }
         return { columns: handle.columns, engineId: handle.engineId };
@@ -107,7 +108,7 @@ export function serveStatements(
         const fits = op.bytes <= room;
         // A batch the room has no place for goes as rows: the server decides on each (`room.take`).
         if (file !== undefined && fits) {
-          const part = fileText(kept, file.columns, file.rowsLeft);
+          const part = fileText(kept, file.columns, file.rowsLeft, file.keys);
           if (part.rows > 0) {
             const all = part.rows === kept.length;
             const bytes = all ? op.bytes : batchBytes(kept.splice(0, part.rows));

@@ -9,6 +9,7 @@ import {
   type DriverValue,
   EngineFailure,
   type FileColumn,
+  type FileRows,
   fileColumn,
   type HeldData,
   isExhausted,
@@ -60,6 +61,7 @@ import {
 import {
   blankColumn,
   choicesTaken,
+  fileColumnNames,
   generatedName,
   isViewRefusal,
   type Listing,
@@ -784,6 +786,21 @@ export async function checkOnly(env: RunEnvironment, spec: RunSpec): Promise<Sou
   }
 }
 
+/** The columns' keys in a file of JSON lines, each as JSON. */
+export const jsonKeys = (columns: readonly { displayName: string }[]): string[] =>
+  fileColumnNames(columns, (name) => JSON.stringify(name));
+
+/**
+ * What a download tells its driver of its file (`RunOptions.file`). Nothing
+ * for the JSON lines of SQL: they are keyed by its columns' names, which
+ * are known once it runs, so its rows are written here.
+ */
+function fileRows(statement: CompiledStatement, format?: DownloadFormat): FileRows | undefined {
+  const { columns, decoding, maxRows } = statement;
+  if (format !== "jsonl") return { decoding, maxRows };
+  return columns ? { decoding, maxRows, keys: jsonKeys(columns) } : undefined;
+}
+
 /** One column of a download: its heading, and how its values are written. */
 export interface DownloadColumn extends FileColumn {
   displayName: string;
@@ -942,9 +959,7 @@ export async function openDownload(
           maxBytes: limits.downloadMaxBytes,
           maxRowBytes: limits.downloadMaxRowBytes,
           // Rows that wait for a last check of their columns (`checkedDownload`) wait as rows.
-          ...(spec.format === "csv" && !statement.native?.length
-            ? { file: { decoding: statement.decoding, maxRows: statement.maxRows } }
-            : {}),
+          ...(statement.native?.length ? {} : { file: fileRows(statement, spec.format) }),
           reportRead: readReporter(context),
           lingering: linger,
         });

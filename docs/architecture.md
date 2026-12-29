@@ -2590,9 +2590,10 @@ counts a batch as it arrives, by what its driver counted. The rows of a
 run for a file (`RunOptions.file`) the host writes itself, by the function
 the server writes rows with (`file-text.ts`), a part at each pull: 512 K
 characters and what its last row adds. The rest of the batch waits as
-rows, and other statements of the host have their turns between parts.
-Such a run's values cross the pipe only from the row that cuts the file,
-and for a batch the run's room has no place for.
+rows, since its text can be many times its values (a line of JSON has
+every column's name), and other statements of the host have their turns
+between parts. Such a run's values cross the pipe only from the row that
+cuts the file, and for a batch the run's room has no place for.
 Advanced serialization preserves bigint and binary lengths. Each side
 can ask the other a question while a call is pending. The server keeps
 the signal and clock, and counts the stop until it is confirmed.
@@ -4261,10 +4262,12 @@ particular order, `someRows` ([Results](#results)).
 
 **Downloads** (`pipeline/download.ts`) are authorized and filtered exactly
 as running the same question, card, or query is. Most stream directly
-from the driver; a CSV's rows from an engine host arrive already written
-([Engine hosts](#engine-hosts)), but for a file whose columns are checked
-first. When a final SQL column check is needed, batches wait encrypted
-in a private temporary file, unlinked before its first write. If unlinking fails, the download is refused before writing any values
+from the driver; rows from an engine host arrive already written
+([Engine hosts](#engine-hosts)), but for the JSON lines of SQL, whose keys
+are its columns' names, known once it runs, and for a file whose columns
+are checked first. When a final SQL column check is needed, batches wait
+encrypted in a private temporary file, unlinked before its first write.
+If unlinking fails, the download is refused before writing any values
 and the server tries to remove the empty file again after closing it.
 Each batch is bound to the download and its place in the file. Only
 after the check passes are the batches read back, one at a time. The

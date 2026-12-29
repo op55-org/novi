@@ -119,6 +119,7 @@ async function written(
   connection: Connection,
   text: string,
   { maxRows = 1_000_000, ...bytes }: Limits,
+  keys: string[] | undefined,
   more: Partial<RunOptions> = {},
 ): Promise<Written> {
   const handle = await connection.run(
@@ -138,7 +139,7 @@ async function written(
       file.text += part.text;
       file.rows += part.rows;
       if (rest[0] === undefined) break;
-      part = fileText(rest, columns, maxRows - file.rows);
+      part = fileText(rest, columns, maxRows - file.rows, keys);
       if (part.rows === 0) {
         await batches.return?.();
         return { ...file, cutBy: rest[0].some(isOversize) ? "a value kept out" : "rows" };
@@ -156,49 +157,55 @@ function parting(one: string, other: string): string[] | null {
   return [one, other].map((text) => `at ${at}: ${JSON.stringify(text.slice(at - 40, at + 40))}`);
 }
 
+/** The keys of a file of JSON lines; none for a CSV. */
+const FORMATS = { CSV: undefined, "JSON lines": DECODING.map((_, c) => `"a \\"key\\" ${c}"`) };
+
 describe.each(ENGINES)("$id", ({ open, doubles }) => {
-  it("writes the same file where its rows arrive as from their values, to each limit's edge", async () => {
-    const connection = await open();
-    try {
-      const sql = statement(doubles);
-      const sizes: number[] = [];
-      const plain = await connection.run({ kind: "sql", text: sql, params: [] }, options({}));
-      for await (const batch of plain.batches) {
-        // Nobody asked for text, so there is none.
-        expect(batch.fileText).toBeUndefined();
-        sizes.push(...batch.map((row: DriverValue[]) => rowBytes(row)));
+  it.each(Object.entries(FORMATS))(
+    "%s: the same where its rows arrive as from their values, to each limit's edge",
+    async (_, keys) => {
+      const connection = await open();
+      try {
+        const sql = statement(doubles);
+        const sizes: number[] = [];
+        const plain = await connection.run({ kind: "sql", text: sql, params: [] }, options({}));
+        for await (const batch of plain.batches) {
+          // Nobody asked for text, so there is none.
+          expect(batch.fileText).toBeUndefined();
+          sizes.push(...batch.map((row: DriverValue[]) => rowBytes(row)));
+        }
+        const upTo = (rows: number) => sizes.slice(0, rows).reduce((sum, each) => sum + each, 0);
+        const largest = Math.max(...sizes);
+        expect(sizes.length).toBeGreaterThan(2001);
+        expect(upTo(sizes.length)).toBeGreaterThan(BATCH_BYTES);
+        const limits: [Limits, number][] = [
+          [{ maxRows: sizes.length }, sizes.length],
+          [{ maxRows: sizes.length - 1 }, sizes.length - 1],
+          [{ maxRows: 1 }, 1],
+          [{ maxBytes: upTo(700) }, 700],
+          [{ maxBytes: upTo(700) - 1 }, 699],
+          [{ maxRowBytes: largest }, sizes.length],
+          [{ maxRowBytes: largest - 1 }, sizes.indexOf(largest)],
+        ];
+        for (const [limit, rows] of limits) {
+          const values = await written(connection, sql, limit, keys);
+          const file = { decoding: DECODING, maxRows: limit.maxRows ?? 1_000_000, keys };
+          const room = new RecordingRoom(2 * BATCH_BYTES);
+          const { text, arrived, ...rest } = await written(connection, sql, limit, keys, {
+            file,
+            room,
+          });
+          const said = JSON.stringify(limit);
+          expect(parting(text, values.text), said).toBeNull();
+          expect({ ...rest, text: "", arrived: 0 }, said).toEqual({ ...values, text: "" });
+          expect({ rows: rest.rows, left: room.taken }, said).toEqual({ rows, left: 0 });
+          expect(arrived, said).toBe(rows);
+        }
+      } finally {
+        await connection.close();
       }
-      const upTo = (rows: number) => sizes.slice(0, rows).reduce((sum, each) => sum + each, 0);
-      const largest = Math.max(...sizes);
-      expect(sizes.length).toBeGreaterThan(2001);
-      expect(upTo(sizes.length)).toBeGreaterThan(BATCH_BYTES);
-      const limits: [Limits, number][] = [
-        [{ maxRows: sizes.length }, sizes.length],
-        [{ maxRows: sizes.length - 1 }, sizes.length - 1],
-        [{ maxRows: 1 }, 1],
-        [{ maxBytes: upTo(700) }, 700],
-        [{ maxBytes: upTo(700) - 1 }, 699],
-        [{ maxRowBytes: largest }, sizes.length],
-        [{ maxRowBytes: largest - 1 }, sizes.indexOf(largest)],
-      ];
-      for (const [limit, rows] of limits) {
-        const values = await written(connection, sql, limit);
-        const file = { decoding: DECODING, maxRows: limit.maxRows ?? 1_000_000 };
-        const room = new RecordingRoom(2 * BATCH_BYTES);
-        const { text, arrived, ...rest } = await written(connection, sql, limit, {
-          file,
-          room,
-        });
-        const said = JSON.stringify(limit);
-        expect(parting(text, values.text), said).toBeNull();
-        expect({ ...rest, text: "", arrived: 0 }, said).toEqual({ ...values, text: "" });
-        expect({ rows: rest.rows, left: room.taken }, said).toEqual({ rows, left: 0 });
-        expect(arrived, said).toBe(rows);
-      }
-    } finally {
-      await connection.close();
-    }
-  });
+    },
+  );
 });
 
 it.each([
@@ -244,21 +251,36 @@ it("writes nothing more once a stop is confirmed", async () => {
   await asked;
 });
 
+it("hands a batch's rows over in parts no longer than a part and a row, and counts each once", async () => {
+  const keys = Array.from({ length: 100 }, (_, c) => JSON.stringify("k".repeat(1000) + c));
+  const rows: DriverValue[][] = Array.from({ length: 100 }, (_, n) => keys.map(() => n % 10));
+  const statements = hosting(rows, keys);
+  const file = { decoding: null, maxRows: rows.length, keys };
+  await statements.run(1, REQUEST, { runId: TEST_RUN, timeoutMs: 0, file });
+  const lines = rows.map((row) => `{${row.map((value, c) => `${keys[c]}:${value}`).join(",")}}\n`);
+  let [text, bytes] = ["", 0];
+  for (;;) {
+    const next = await statements.next(1, batchBytes(rows), false);
+    if (!("rows" in next)) break;
+    const part = next.rows.fileText?.text ?? "";
+    expect(part.length).toBeLessThan(512 * 1024 + (lines[0]?.length ?? 0));
+    text += part;
+    bytes += next.bytes;
+  }
+  expect(text === lines.join("")).toBe(true);
+  expect(bytes).toBe(batchBytes(rows));
+});
+
 it("counts the rows its reader had to take past its room among the file's", async () => {
   const connection = await (ENGINES[0] as (typeof ENGINES)[number]).open();
   try {
     const sql = "SELECT 'hello' UNION ALL SELECT 'x'";
     const room = new RecordingRoom(5, { cap: 5 });
     const file = { decoding: null, maxRows: 1 };
-    const { text, cutBy } = await written(
-      connection,
-      sql,
-      { maxRows: 1 },
-      {
-        file,
-        room,
-      },
-    );
+    const { text, cutBy } = await written(connection, sql, { maxRows: 1 }, undefined, {
+      file,
+      room,
+    });
     expect({ text, cutBy }).toEqual({ text: "hello\r\n", cutBy: "rows" });
   } finally {
     await connection.close();
