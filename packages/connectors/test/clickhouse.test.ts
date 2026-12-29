@@ -304,10 +304,15 @@ if (server.url === null) {
         billedBytes: null,
         final: true,
       });
-      await admin("SYSTEM FLUSH LOGS");
-      const logged = await admin(
-        `SELECT read_rows FROM system.query_log WHERE query_id = '${handle.engineId}' AND type = 'QueryFinish' FORMAT TSV`,
-      );
+      // The server notes a statement's end once it has sent all of its answer: maybe after it is read.
+      let logged = "";
+      await until(async () => {
+        await admin("SYSTEM FLUSH LOGS");
+        logged = await admin(
+          `SELECT read_rows FROM system.query_log WHERE query_id = '${handle.engineId}' AND type = 'QueryFinish' FORMAT TSV`,
+        );
+        return logged !== "";
+      }, "the statement's end in the server's log");
       expect(logged.trim()).toBe("100000");
     });
 
