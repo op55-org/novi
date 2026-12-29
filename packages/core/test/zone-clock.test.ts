@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addUnits,
   formatLocal,
+  parseIsoText,
   parseTime,
   SQLITE_FUNCTIONS,
   type SqliteFunctions,
@@ -9,6 +10,7 @@ import {
   type ZoneClock,
   zoneClockSource,
 } from "../src/index.ts";
+import { mulberry32 } from "./random.ts";
 
 /** The clock as a worker thread gets it: evaluated from its source text, with no modules. */
 function clockFromSource(): ZoneClock {
@@ -94,6 +96,81 @@ describe("the zone clock", () => {
     });
     expect(clock.zoneOffset(end + 1, "Asia/Tokyo")).toBeNaN();
     expect(clock.parseTime("275760-09-13", "America/New_York")).toBeNull();
+  });
+
+  describe("reading a time as SQL writes one", () => {
+    /** The same reading in more digits, which the general grammar reads by a `Date`. */
+    const longer = (text: string) => (text.length === 19 ? `${text}.0000` : `${text}0`);
+
+    it("gives every day of 400 years, at any time of day, as the calendar and the grammar do", () => {
+      const random = mulberry32(7);
+      const wrong: string[] = [];
+      const end = Date.UTC(2200, 0, 1);
+      for (let day = Date.UTC(1800, 0, 1); day < end; day += 86_400_000) {
+        const at = day + Math.floor(random() * 86_400_000);
+        const text = new Date(at).toISOString().slice(0, 23);
+        if (parseIsoText(text, "UTC") !== at || parseIsoText(longer(text), "UTC") !== at) {
+          wrong.push(text);
+        }
+      }
+      expect(wrong).toEqual([]);
+    });
+
+    it("reads the calendar's edges, the clock's, and a zone's changes as the grammar does", () => {
+      const days = [
+        ...["0000-01-01", "0000-02-28", "0000-02-29", "0000-02-30", "0000-03-01", "0000-12-31"],
+        ...["0001-01-01", "0001-02-29", "0100-02-29", "9999-12-31", "9999-02-29"],
+        ...["1900-02-28", "1900-02-29", "2000-02-29", "2000-02-30", "2100-02-29", "2100-03-01"],
+        ...["2024-00-10", "2024-13-10", "2024-01-00", "2024-01-31", "2024-01-32", "2024-04-31"],
+        // Europe's clocks go forward and back; New York's; Chatham's, at a quarter to an hour.
+        ...["2026-03-29", "2026-10-25", "2026-03-08", "2026-11-01", "2026-04-05", "2026-09-27"],
+      ];
+      const times = [
+        ...["00:00:00", "23:59:59", "24:00:00", "12:60:00", "12:00:60", "12:00:00.001"],
+        ...["01:30:00", "02:00:00", "02:30:00", "02:45:00.500", "03:00:00", "03:30:00.999"],
+      ];
+      for (const zone of ZONES) {
+        for (const day of days) {
+          for (const time of times) {
+            for (const text of [`${day} ${time}`, `${day}T${time}`]) {
+              const read = [parseTime(text, zone), parseIsoText(text, zone)];
+              expect([text, zone, ...read]).toEqual([
+                text,
+                zone,
+                parseTime(longer(text), zone),
+                parseIsoText(longer(text), zone),
+              ]);
+            }
+          }
+        }
+      }
+      expect(parseTime("0000-02-29 00:00:00", "UTC")).toBe(-62_162_121_600_000);
+      expect(parseIsoText("0000-12-31 23:59:59.999", "UTC")).toBeNull();
+      expect(parseIsoText("0001-01-01 00:00:00", "UTC")).toBe(-62_135_596_800_000);
+    });
+
+    it("takes no other text of its length for one", () => {
+      // An offset is one in the place of the seconds too.
+      const grammar = /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d([+-]\d\d|:\d\d(\.\d{3})?)$/;
+      for (const text of ["2024-02-29 12:00:00", "2024-02-29 12:00:00.123"]) {
+        // Digits where a mark belongs, a mark where a digit does, and what is next to a digit.
+        for (let at = 0; at < text.length; at++) {
+          for (const other of ["0", "-", ":", ".", " ", "/", "t", "\u0660"]) {
+            const changed = text.slice(0, at) + other + text.slice(at + 1);
+            if (!grammar.test(changed)) {
+              expect([changed, parseIsoText(changed, "UTC")]).toEqual([changed, null]);
+            }
+          }
+        }
+      }
+      // Of the same lengths, and in the general grammar.
+      expect(parseIsoText("2024-02-29T12:00Z  ", "UTC")).toBeNull();
+      expect(parseTime("2024-02-29T12:00Z  ", "UTC")).toBe(Date.UTC(2024, 1, 29, 12));
+      expect(parseIsoText("2024-02-29 12:00+02", "UTC")).toBe(Date.UTC(2024, 1, 29, 10));
+      expect(parseIsoText("2024-02-29T12:00:00.12Z", "Asia/Tokyo")).toBe(
+        Date.UTC(2024, 1, 29, 12, 0, 0, 120),
+      );
+    });
   });
 
   it("moves an instant by days and months on a zone's clock as core does, in SQLite's years", () => {

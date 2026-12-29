@@ -318,33 +318,45 @@ export function zoneClock(): ZoneClock {
   };
 
   /**
-   * A reading as SQL writes one, `YYYY-MM-DD HH:MM:SS.sss` (or with `T`, or
-   * without the fraction), read without the general grammar: it is what
-   * SQLite hands over for each row. Undefined for any other text.
+   * What `wallClock` gives for a reading as SQL writes one, `YYYY-MM-DD
+   * HH:MM:SS.sss` (or with `T`, or without the fraction), read without the
+   * general grammar and without a `Date`: it is what SQLite hands over for
+   * each row. Null for a day or time the calendar does not have, undefined
+   * for any other text.
    */
-  const sqlReading = (text: string): Required<WallClockReading> | undefined => {
+  const sqlWall = (text: string): number | null | undefined => {
     const fraction = text.length === 23;
+    if (text.length !== 19 && !fraction) return undefined;
+    const between = text.charCodeAt(10);
     if (
-      (text.length !== 19 && !fraction) ||
-      text[4] !== "-" ||
-      text[7] !== "-" ||
-      (text[10] !== " " && text[10] !== "T") ||
-      text[13] !== ":" ||
-      text[16] !== ":" ||
-      (fraction && text[19] !== ".")
+      text.charCodeAt(4) !== 45 ||
+      text.charCodeAt(7) !== 45 ||
+      (between !== 32 && between !== 84) ||
+      text.charCodeAt(13) !== 58 ||
+      text.charCodeAt(16) !== 58 ||
+      (fraction && text.charCodeAt(19) !== 46)
     ) {
       return undefined;
     }
-    const reading = {
-      year: digitsAt(text, 0, 4),
-      month: digitsAt(text, 5, 2),
-      day: digitsAt(text, 8, 2),
-      hour: digitsAt(text, 11, 2),
-      minute: digitsAt(text, 14, 2),
-      second: digitsAt(text, 17, 2),
-      millisecond: fraction ? digitsAt(text, 20, 3) : 0,
-    };
-    return Object.values(reading).some(Number.isNaN) ? undefined : reading;
+    const year = digitsAt(text, 0, 4);
+    const month = digitsAt(text, 5, 2);
+    const day = digitsAt(text, 8, 2);
+    const hour = digitsAt(text, 11, 2);
+    const minute = digitsAt(text, 14, 2);
+    const second = digitsAt(text, 17, 2);
+    const millisecond = fraction ? digitsAt(text, 20, 3) : 0;
+    if (Number.isNaN(year + month + day + hour + minute + second + millisecond)) return undefined;
+    if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) return null;
+    if (day > 28 && day > daysIn(year, month)) return null;
+    // Years are counted from March, so a leap day ends one: whole years, then the days of their
+    // months. January and February of 0000 are of the year -1, whose leap day (0000-02-29) the
+    // floors count, as they do any other year's: cut toward zero, they would miss it.
+    const from = month > 2 ? year : year - 1;
+    const years =
+      from * 365 + Math.floor(from / 4) - Math.floor(from / 100) + Math.floor(from / 400);
+    const months = Math.floor((153 * (month > 2 ? month - 3 : month + 9) + 2) / 5);
+    const days = years + months + day - 719_469;
+    return days * 86_400_000 + hour * HOUR + minute * 60_000 + second * 1000 + millisecond;
   };
 
   /**
@@ -374,12 +386,8 @@ export function zoneClock(): ZoneClock {
   };
 
   const parseTime = (text: string, timeZone: string): number | null => {
-    const reading = sqlReading(text);
-    if (reading !== undefined) {
-      if (!onCalendar(reading)) return null;
-      const epoch = zonedToEpoch(reading, timeZone);
-      return Number.isFinite(epoch) ? epoch : null;
-    }
+    const wall = sqlWall(text);
+    if (wall !== undefined) return wall === null ? null : fromWall(wall, timeZone);
     const trimmed = text.trim();
     const day = DATE_ONLY.exec(trimmed);
     if (day) return parseMatch(day, timeZone);
@@ -389,8 +397,14 @@ export function zoneClock(): ZoneClock {
 
   /** Text of an `iso-text` column: `parseTime`'s grammar with four-digit years from 0001, and nothing around it. */
   const ISO_TEXT = /^[0-9]{4}-/;
+  /** The first instant of the year 1. */
+  const YEAR_ONE = -62_135_596_800_000;
 
   const parseIsoText = (text: string, timeZone: string): number | null => {
+    const wall = sqlWall(text);
+    if (wall !== undefined) {
+      return wall === null || wall < YEAR_ONE ? null : fromWall(wall, timeZone);
+    }
     if (!ISO_TEXT.test(text) || text.startsWith("0000") || text.trim() !== text) return null;
     return parseTime(text, timeZone);
   };
