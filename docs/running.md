@@ -57,10 +57,18 @@ small team. For anything people depend on, use
 database, and takes about 1.1 GB of memory while it does; later ones take
 half of that.
 
-In embedded mode, a server that is stopped or killed loses nothing that was
-saved. A power cut, or a machine that stops, may lose the last changes or
-damage the database, since the server does not wait for the disk: take
-[backups](#backups), or use PostgreSQL.
+In embedded mode, what Novi says is saved is on the disk: a server that is
+killed, a power cut, or a machine that stops loses none of it and leaves the
+database whole. That holds as far as the disk keeps its word. One that says
+it wrote what it still holds in a memory without power, or that breaks,
+loses data all the same: take [backups](#backups), or use PostgreSQL. So may
+a file system that cannot confirm the names of new files, as some shared
+folders cannot: a power cut may lose the secret key or the whole database
+there, and Novi warns of it in its log at each start. A file kept beside the
+database, one people upload or the copy of a synced data source, may be
+missing if a power cut comes just as it is put in its place. A disk that
+fails to write stops the server, which says so in its log; start it again
+once the disk is mended.
 
 ## The first administrator
 

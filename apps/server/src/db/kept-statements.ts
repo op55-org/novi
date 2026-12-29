@@ -48,6 +48,9 @@ export interface EmbeddedClient
  *
  * Statements and transactions run one after another, as they were asked, and
  * each waits for `held` first as its turn comes, failing when it rejects.
+ * What was asked is answered once `saved`, called as its work ends, has
+ * resolved, and fails when that rejects. Closing does nothing when `held`
+ * rejects; otherwise it calls `closed` once the client is closed.
  *
  * Tables and types are changed by a `CREATE`, `ALTER`, `DROP`, or `DO` asked
  * of `query`, which forgets what was kept for them. A change made any other
@@ -58,7 +61,17 @@ export interface EmbeddedClient
  */
 export async function keepingStatements(
   client: PGlite,
-  { held, most = MOST_KEPT }: { held?: () => Promise<void>; most?: number } = {},
+  {
+    held,
+    saved,
+    closed,
+    most = MOST_KEPT,
+  }: {
+    held?: () => Promise<void>;
+    saved?: () => Promise<void>;
+    closed?: () => Promise<void>;
+    most?: number;
+  } = {},
 ): Promise<EmbeddedClient> {
   /** By text, the last used last: its name in the engine, and what it was described as. */
   const kept = new Map<string, { name: string; described: messages.BackendMessage[] }>();
@@ -158,11 +171,22 @@ export async function keepingStatements(
 
   // One queue for all, which each joins as it is asked: PGlite's own calls join its queue some steps later.
   const turns = new Mutex();
-  const inTurn = <T>(work: () => Promise<T>): Promise<T> =>
-    turns.runExclusive(async () => {
-      await held?.();
-      return work();
-    });
+  const inTurn = async <T>(work: () => Promise<T>): Promise<T> => {
+    let onDisk: Promise<void> | undefined;
+    try {
+      return await turns.runExclusive(async () => {
+        await held?.();
+        try {
+          return await work();
+        } finally {
+          onDisk = saved?.();
+        }
+      });
+    } finally {
+      // The next has its turn meanwhile. An error too may tell of what others saved.
+      await onDisk;
+    }
+  };
   await inTurn(() => client.exec("set plan_cache_mode = force_custom_plan"));
   const query = queryOf(client, null);
   return {
@@ -170,7 +194,18 @@ export async function keepingStatements(
     exec: (...asked) => inTurn(() => client.exec(...asked)),
     transaction: (work) =>
       inTurn(() => client.transaction((tx) => work({ query: queryOf(tx, { changed: false }) }))),
-    close: () => turns.runExclusive(() => client.close()),
+    close: () =>
+      turns.runExclusive(async () => {
+        try {
+          await held?.();
+        } catch {
+          // The files are another process's, which takes up their log. PGlite lets go of its own only by
+          // writing: it keeps them until this process ends, which it is about to.
+          return;
+        }
+        await client.close();
+        await closed?.();
+      }),
     onNotification: (listener) => client.onNotification(listener),
   };
 }

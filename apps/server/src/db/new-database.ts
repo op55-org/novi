@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { DataDirectoryError } from "../platform/data-dir.ts";
 import { syncAll, syncFolder } from "../platform/on-disk.ts";
+import { markOnDisk } from "./disk.ts";
 import { embeddedDatabase } from "./embedded.ts";
 
 /**
@@ -79,6 +80,7 @@ async function placeNewDatabase(path: string, held: () => Promise<void>): Promis
     else await makeNewDatabase(own);
     await ownerOnly(own);
     await syncAll(own);
+    await markOnDisk(own);
     await held();
     await rename(own, path);
   } catch (error) {

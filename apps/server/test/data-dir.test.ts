@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -141,6 +141,20 @@ function meeting(): () => Promise<void> {
     await both;
   };
 }
+
+it("warns where it is made in a folder that may not be read, whose names cannot be synced", async () => {
+  const parent = join(await temp(), "closed");
+  await mkdir(parent, { mode: 0o300 });
+  const logs = memoryLogger();
+  for (const name of ["made", "there"]) {
+    const dir = join(parent, name);
+    if (name === "there") await mkdir(dir);
+    await (await openDataDirectory(dir, KEY, logs, FAST)).release();
+  }
+  const warned = logs.lines.filter(({ msg }) => String(msg).includes("may not read"));
+  expect(warned).toEqual([expect.objectContaining({ folder: parent })]);
+  await chmod(parent, 0o700);
+});
 
 describe("the data directory's lock", () => {
   it("admits exactly one of several processes starting at once", async () => {
@@ -512,7 +526,10 @@ describe("the data directory's lock", () => {
     });
     full = true;
     await sleep(FAST.heartbeatMs * 3);
-    expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    // One that a heartbeat writes just then is there for a moment; one left behind stays.
+    await vi.waitFor(async () =>
+      expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]),
+    );
     // It could not renew its lock, so nothing more is written under it.
     await sleep(FAST.watchMs);
     await expect(directory.held()).rejects.toThrow(/could not renew its lock/);

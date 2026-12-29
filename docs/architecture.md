@@ -9984,16 +9984,18 @@ startup.
   only. A clean stop says so in the lock, which the next start replaces
   at once; the newest file is never removed, so no number is used twice.
   The holder checks its lock is still
-  its own at each heartbeat, and before any statement once its last
-  heartbeat is older than one can be, so one stopped past the watch
-  writes nothing more and exits.
+  its own at each heartbeat, and before the embedded database starts, runs a
+  statement, or closes, once its last heartbeat is older than one can be, so
+  one stopped past the watch writes nothing more and exits. What it cannot
+  fence is one stopped within a statement, or within PostgreSQL's start or
+  close: it writes the rest of that when it goes on.
 - **A new embedded database is copied, not made**
   (`db/new-database.ts`). PGlite's `initdb` takes about 600 MB more than a
   server needs from then on, and the process keeps most of it. So the build
   makes a database once, from the PGlite and the migrations it ships (43 MB,
   5 MB compressed), and a first start copies it into a folder of its own
   beside `db/` (`db.being-made-` and six characters), for the user Novi runs
-  as alone, and renames that to `db/`. A `db/` that is there is PGlite's to
+  as alone, waits until all of it is on the disk, and renames that to `db/`. A `db/` that is there is PGlite's to
   open, or to make a database in where it is empty: it may be a volume,
   which no folder can be renamed over. Every start then migrates, and finds
   nothing to do on a new one. The database holds what migrations write, with
@@ -10031,6 +10033,45 @@ startup.
   were asked**, in one queue, and each asks for the data directory's lock as
   its turn comes. Novi reaches PGlite only through what
   `keepingStatements` gives, which has no way past that queue.
+- **What an embedded database answers is on the disk** (`db/disk.ts`).
+  PGlite's PostgreSQL never waits for it, so Novi puts itself between the
+  engine and the folder.
+  - *An answer waits, the server does not.* A save asks for one sync, of the
+    log's file. It is put off, the next statement runs, and what was asked is
+    answered once all that was saved up to the end of its work is on the disk,
+    a read or an error too, which may tell of what others saved. One wait
+    serves every save made before it began; with nothing to wait for there is
+    none. A wait under way is waited out even where the log reached the disk
+    another way meanwhile, since it may yet fail. A transaction is one thing
+    asked: only its end waits.
+  - *The log comes first.* Before anything else in the folder changes, the
+    sync put off is done, and the server stands still for it. Whatever the
+    storage does counts as a change unless it is known to leave the folder as
+    it is. Every other sync is done as PostgreSQL asks.
+  - *A sync that fails is the last.* The system may have thrown away what it
+    could not write, and would call the next one a success. Nothing more is
+    written or answered as saved, and the process ends as it does when it
+    lost its data directory. The next start goes on from the log.
+  - *What the database relies on is safe before it*: the secret key, and the
+    files of a new database before the rename that puts them in place, then
+    the rename.
+  - *A folder of many files is synced by a process of its own*
+    (`platform/on-disk.ts`), 128 at a time, where Node takes four: a new
+    database, some 1,300, and one that was not closed, whose files PostgreSQL
+    would sync one by one as it starts, with the server standing still past
+    its lock on the data directory.
+  - *A start syncs every file unless the database closed there.* Closing it
+    leaves `novi-on-disk` in the folder: what PostgreSQL's control file, the
+    last it writes, held then, and when it was changed. One or the other
+    differs once anything ran the database since, a release that did not wait
+    included, or copied it back from a backup, and nothing else would sync
+    what they left.
+  - *It is checked at each start*, by a save of nothing, since all this
+    reaches into PGlite: a release of it that does not wait is not run.
+
+  It relies on the file system as PostgreSQL does: a new file that is synced
+  keeps its name. Where one has no sync for folders, a start goes on, as
+  PostgreSQL's does, and warns of what that may lose.
 - **Two servers on a new data directory** cannot spoil it. A rename replaces
   nothing that has something in it, so `db/` is a whole database or not
   there, however two servers meet that both held the directory (one paused,

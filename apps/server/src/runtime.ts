@@ -85,8 +85,22 @@ export async function openRuntime(config: Config, logger: Logger): Promise<Runti
         const { databasePath, held } = directory;
         const { ensureDatabase } = await import("./db/new-database.ts");
         const { openEmbeddedDatabase } = await import("./db/embedded.ts");
-        await ensureDatabase(databasePath, held);
-        return openEmbeddedDatabase(databasePath, { held });
+        if (!(await ensureDatabase(databasePath, held))) {
+          logger.warn(
+            "The file system of the data directory cannot confirm that new files keep their names. A power cut may lose the secret key or the whole database, whatever Novi said was saved. Keep the data directory on another disk, or use PostgreSQL (NOVI_DATABASE_URL).",
+            { dataDir: directory.path },
+          );
+        }
+        return openEmbeddedDatabase(databasePath, {
+          held,
+          onDiskFailure: (error) => {
+            logger.error(
+              "The disk failed to keep what Novi wrote to its embedded database. This process stops now, so that nothing is said to be saved that is not. Check the disk, and that it is not full, then start Novi again: it goes on from what the disk holds.",
+              { database: databasePath, error },
+            );
+            process.exit(1);
+          },
+        });
       },
     );
     return {

@@ -1,7 +1,11 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
+import { syncAll } from "../platform/on-disk.ts";
 import { startParams } from "./buffers.ts";
 import { type Database, type DatabaseHandle, migrateChecked, schemaState } from "./database.ts";
+import { waitingDisk } from "./disk.ts";
 import { type EmbeddedClient, keepingStatements } from "./kept-statements.ts";
 import { embeddedSignals } from "./signals.ts";
 
@@ -11,21 +15,36 @@ import { embeddedSignals } from "./signals.ts";
  */
 
 /**
- * Opens PGlite: in `dataDir`, or in memory when it is null (tests). With
- * `held`, every statement and transaction waits for it first and fails
- * when it rejects: the data directory's lock (`DataDirectory.held`), so a
- * process that lost the directory writes nothing more to it.
+ * Opens PGlite: in `dataDir`, whose disk every answer waits for
+ * (`waitingDisk`), or in memory when it is null (tests). With
+ * `held`, a start, and every statement and transaction, waits for it first
+ * and fails when it rejects: the data directory's lock
+ * (`DataDirectory.held`), so a process that lost the directory writes
+ * nothing more to it, and closing changes nothing there. When the disk
+ * fails to keep what was written, `onDiskFailure` is to end the process.
  */
 export async function openEmbeddedDatabase(
   dataDir: string | null,
-  options: { held?: () => Promise<void> } = {},
+  {
+    held,
+    onDiskFailure = () => {},
+  }: { held?: () => Promise<void>; onDiskFailure?: (error: Error) => void } = {},
 ): Promise<DatabaseHandle> {
-  const client =
-    dataDir === null
-      ? new PGlite()
-      : new PGlite(dataDir, { startParams: await startParams(dataDir) });
-  await client.waitReady;
-  return embeddedDatabase(await keepingStatements(client, { held: options.held }));
+  if (dataDir === null) {
+    return embeddedDatabase(await keepingStatements(await PGlite.create(), { held }));
+  }
+  const isNew = !existsSync(join(dataDir, "PG_VERSION"));
+  const disk = waitingDisk(dataDir, { held, onFailure: onDiskFailure });
+  const client = await PGlite.create({
+    ...disk.options,
+    startParams: [...(await startParams(dataDir)), ...disk.startParams],
+  });
+  // PGlite made it now, in a folder that was empty, and no log describes that.
+  if (isNew) await syncAll(dataDir);
+  await disk.check(client);
+  return embeddedDatabase(
+    await keepingStatements(client, { held, saved: disk.saved, closed: disk.closed }),
+  );
 }
 
 /** The application database over a PGlite instance that is ready; closing the handle closes it. */
