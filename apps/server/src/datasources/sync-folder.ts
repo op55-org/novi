@@ -157,9 +157,9 @@ export async function claimSyncFolder(db: Executor, folder: string): Promise<str
   const mine = randomUUID();
   const marker = JSON.stringify({ version: MARKER_VERSION, installation: id, folder: mine });
   // Written whole beside it, then linked into place only if there is none: two servers starting at
-  // once make one marker, and neither reads one half written.
+  // once make one marker, and neither reads one half written, nor does a start after a power cut.
   const whole = `${path}.${mine}.tmp`;
-  await writeFile(whole, marker, { flag: "wx", mode: 0o600 });
+  await writeFile(whole, marker, { flag: "wx", mode: 0o600, flush: true });
   try {
     await link(whole, path);
     return mine;

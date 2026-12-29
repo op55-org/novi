@@ -253,6 +253,8 @@ export async function part(
         wrong,
       );
       if (length !== size) throw wrong();
+      // On the disk before the row says it is here: a part cut short by a power cut looks whole.
+      await handle.sync();
     } finally {
       await handle.close();
     }
@@ -298,6 +300,7 @@ export async function finish(services: Services, user: UserSubject, id: string) 
         for await (const chunk of createReadStream(join(folder(services, id), String(i))))
           await handle.writeFile(chunk);
       }
+      await handle.sync();
     } finally {
       await handle.close();
     }

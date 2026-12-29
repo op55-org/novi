@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, rmSync } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, open, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -175,6 +175,13 @@ export async function createSampleDatabase(
         }),
       )
       .finally(() => host.kill());
+    // SQLite was told not to wait for the disk, and after a power cut the file is there or not.
+    const file = await open(temporary, "r+");
+    try {
+      await file.sync();
+    } finally {
+      await file.close();
+    }
     await rename(temporary, path);
     return { path, rows };
   } catch (error) {

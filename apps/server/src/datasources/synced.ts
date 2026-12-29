@@ -1110,7 +1110,7 @@ async function syncHeld(
         if (stoppedLast || signal.aborted || current.generation !== row.generation) return false;
         // Renamed, and described, while the row is held, before the row names it.
         if (await exists(from)) await rename(from, to);
-        await writeFile(`${to}.json`, JSON.stringify(declaration));
+        await writeFile(`${to}.json`, JSON.stringify(declaration), { flush: true });
         bytes = (await stat(to)).size;
         try {
           checkSize(bytes, limitBytes);
