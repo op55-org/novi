@@ -20,6 +20,7 @@ import { createApp, type NoviApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
 import { type Database, type DatabaseHandle, openPostgresDatabase } from "../../src/db/database.ts";
 import { embeddedDatabase } from "../../src/db/embedded.ts";
+import type { EmbeddedClient } from "../../src/db/kept-statements.ts";
 import * as schema from "../../src/db/schema.ts";
 import { noSignals, type SignalChannel, type Signals } from "../../src/db/signals.ts";
 import type { EngineDefinition } from "../../src/engines.ts";
@@ -176,10 +177,10 @@ const gone = () => Promise.reject(new Error("Connection terminated: the server i
  * is gone. With `locks`, its transactions interleave (`stage.ts`).
  */
 function reachOf(
-  client: PGlite,
+  client: EmbeddedClient,
   stage: ServerStage,
   locks: AdvisoryLocks | null,
-): { handle: PGlite; cut(): void } {
+): { handle: EmbeddedClient; cut(): void } {
   let cut = false;
   const where = () => new Error().stack ?? "";
   const send = async <T>(text: string, work: () => Promise<T>): Promise<T> => {
@@ -188,13 +189,10 @@ function reachOf(
     return work();
   };
   type Query = (text: string, params?: unknown[], options?: unknown) => Promise<unknown>;
-  type Exec = (text: string, options?: unknown) => Promise<unknown>;
   /** A transaction's statements, each passing the stage. */
-  const staged = (tx: { query: Query; exec: Exec }) => ({
-    ...tx,
+  const staged = (tx: { query: Query }) => ({
     query: (text: string, params?: unknown[], options?: unknown) =>
       send(text, () => tx.query(text, params, options)),
-    exec: (text: string, options?: unknown) => send(text, () => tx.exec(text, options)),
   });
   const interleaved = async (callback: (tx: unknown) => Promise<unknown>) => {
     const held: (() => void)[] = [];
@@ -248,10 +246,6 @@ function reachOf(
         return (text: string, options?: unknown) =>
           send(text, () => target.exec(text, options as never));
       }
-      if (property === "sql") {
-        return (...args: unknown[]) =>
-          cut ? gone() : (target.sql as (...a: unknown[]) => unknown).apply(target, args);
-      }
       if (property === "transaction") {
         return async (callback: (tx: unknown) => Promise<unknown>) => {
           await stage.before("begin", where);
@@ -283,7 +277,7 @@ export async function pgliteDatabase(
   return {
     kind: "pglite",
     url: null,
-    db: drizzlePglite({ client: pglite, schema }) as unknown as Database,
+    db: drizzlePglite({ client: pglite as PGlite, schema }) as unknown as Database,
     locks,
     migrate: () => embeddedDatabase(pglite).migrate(),
     async open() {

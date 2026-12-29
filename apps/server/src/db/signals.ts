@@ -1,8 +1,8 @@
-import type { PGlite } from "@electric-sql/pglite";
 import { type SQL, sql } from "drizzle-orm";
 import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
 import type { Database } from "./database.ts";
+import type { EmbeddedClient } from "./kept-statements.ts";
 import { DATABASE_LIMITS } from "./limits.ts";
 
 /**
@@ -189,7 +189,7 @@ export function postgresSignals(
  * server that has it. Nothing is lost there: a statement hands over what it
  * told as it ends.
  */
-export function embeddedSignals(client: PGlite, db: Database, logger: Logger): Signals {
+export function embeddedSignals(client: EmbeddedClient, db: Database, logger: Logger): Signals {
   const listeners = new Listeners();
   let listening = false;
   const forget = client.onNotification((channel, payload) =>

@@ -1,6 +1,6 @@
-import type { PGlite } from "@electric-sql/pglite";
 import type { DatabaseHandle } from "../../src/db/database.ts";
 import { embeddedDatabase } from "../../src/db/embedded.ts";
+import type { EmbeddedClient } from "../../src/db/kept-statements.ts";
 import { migratedPglite } from "./embedded.ts";
 
 /**
@@ -22,7 +22,7 @@ export interface Counted {
 export interface CountedDatabase {
   database: DatabaseHandle;
   /** The client underneath, for reading plans. */
-  client: PGlite;
+  client: EmbeddedClient;
   /** Runs `work` and counts what it read. */
   measure<T>(work: () => Promise<T>): Promise<Counted & { value: T }>;
   /** The rows every step of a statement goes over, those it leaves out included, as the database counts them. */

@@ -2,6 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { startParams } from "./buffers.ts";
 import { type Database, type DatabaseHandle, migrateChecked, schemaState } from "./database.ts";
+import { type EmbeddedClient, keepingStatements } from "./kept-statements.ts";
 import { embeddedSignals } from "./signals.ts";
 
 /**
@@ -24,29 +25,13 @@ export async function openEmbeddedDatabase(
       ? new PGlite()
       : new PGlite(dataDir, { startParams: await startParams(dataDir) });
   await client.waitReady;
-  return embeddedDatabase(options.held ? guarded(client, options.held) : client);
-}
-
-/** `client`, whose statements and transactions each wait for `held` first. */
-function guarded(client: PGlite, held: () => Promise<void>): PGlite {
-  return new Proxy(client, {
-    get(target, property) {
-      const value = Reflect.get(target, property, target) as unknown;
-      if (typeof value !== "function") return value;
-      if (property === "query" || property === "exec" || property === "transaction") {
-        return async (...args: unknown[]) => {
-          await held();
-          return (value as (...a: unknown[]) => unknown).apply(target, args);
-        };
-      }
-      return value.bind(target);
-    },
-  });
+  return embeddedDatabase(await keepingStatements(client, { held: options.held }));
 }
 
 /** The application database over a PGlite instance that is ready; closing the handle closes it. */
-export function embeddedDatabase(client: PGlite): DatabaseHandle {
-  const db = drizzle({ client }) as unknown as Database;
+export function embeddedDatabase(client: EmbeddedClient): DatabaseHandle {
+  // Drizzle asks a PGlite of `query` and `transaction` alone.
+  const db = drizzle({ client: client as PGlite }) as unknown as Database;
   return {
     db,
     heartbeat: db,

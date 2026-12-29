@@ -3,6 +3,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { inject } from "vitest";
 import type { DatabaseHandle } from "../../src/db/database.ts";
 import { embeddedDatabase } from "../../src/db/embedded.ts";
+import { type EmbeddedClient, keepingStatements } from "../../src/db/kept-statements.ts";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -17,8 +18,12 @@ declare module "vitest" {
 /** The run's template, read once by each test file. */
 let template: Promise<Blob> | null = null;
 
-/** A PGlite of its own in memory, migrated and otherwise empty. */
-export async function migratedPglite(): Promise<PGlite> {
+/** A PGlite of its own in memory, migrated and otherwise empty, asked as the server asks its own. */
+export const migratedPglite = async (): Promise<EmbeddedClient> =>
+  keepingStatements(await plainPglite());
+
+/** The same, whose `query` is PGlite's own. */
+export async function plainPglite(): Promise<PGlite> {
   // `pnpm fixtures` asks a test server from Node itself, where no run made a template.
   if (process.env.VITEST === undefined) {
     const client = await PGlite.create();
@@ -40,12 +45,12 @@ export interface TestDatabase extends DatabaseHandle {
 
 /** An application database of a test's own, migrated and otherwise empty. */
 export async function testDatabase(): Promise<TestDatabase> {
-  return over(await migratedPglite());
+  return over(await plainPglite());
 }
 
-function over(client: PGlite): TestDatabase {
+async function over(client: PGlite): Promise<TestDatabase> {
   return {
-    ...embeddedDatabase(client),
+    ...embeddedDatabase(await keepingStatements(client)),
     async copies() {
       const files = await client.dumpDataDir("none");
       return async () => over(await PGlite.create({ loadDataDir: files }));

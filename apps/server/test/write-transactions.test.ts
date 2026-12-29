@@ -17,6 +17,8 @@ const MADE_ELSEWHERE: Record<string, readonly string[]> = {
     "migrations run once, under the migration lock; the fence wraps every one",
     "a pool's transaction itself, on a connection it gives back: what `transaction` calls",
   ],
+  // PGlite's own, with statements that are kept: what `transaction` calls in embedded mode.
+  "src/db/kept-statements.ts": ["the embedded database's transaction itself"],
   // Reads at repeatable read, read only: of one moment, and never given up for another.
   "src/access/grants.ts": ["a read-only snapshot of grants"],
   "src/agents/settings.ts": ["a read-only snapshot of agents' settings"],

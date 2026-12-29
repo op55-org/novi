@@ -9918,6 +9918,26 @@ startup.
   past its room before the next start reads some again: with 32 MB for
   tables of 63 MB, a question's row and its owner's took 3 reads of 8 kB
   from the system's cache, and none with 64 MB.
+- **An embedded database keeps its statements**
+  (`db/kept-statements.ts`). PGlite's own `query` parses and plans each
+  statement from nothing, in six trips into the engine, and copies its few
+  hundred parsers. Here a statement with values is parsed once and then runs
+  in one trip, with the same answer or error. It is planned at each run for
+  its values, so no plan made while a table was small stays; one without
+  values, whose plan PostgreSQL would keep, is not kept. The engine keeps
+  100,000 characters of statements, the last used, each counted as 150 more.
+  All that every page asks fits, in 2.5 MB of its memory, and the whole of
+  it is some 4 MB. One longer than 2,000 characters is not kept: such are
+  mostly written for their rows. A `CREATE`, `ALTER`, `DROP`, or `DO`
+  forgets them all, and nothing more is kept until its transaction ends. A
+  change behind another tag is not noticed (`CREATE TABLE AS`, `SELECT
+  INTO`, a function that alters a table, another `search_path`, PGlite's
+  `exec`); Novi sends none. PostgreSQL mode keeps no statements, since
+  behind a pooler the next may meet another session.
+- **An embedded database's statements and transactions run in the order they
+  were asked**, in one queue, and each asks for the data directory's lock as
+  its turn comes. Novi reaches PGlite only through what
+  `keepingStatements` gives, which has no way past that queue.
 - **Two servers on a new data directory** cannot spoil it. A rename replaces
   nothing that has something in it, so `db/` is a whole database or not
   there, however two servers meet that both held the directory (one paused,
