@@ -130,6 +130,33 @@ async function failure(work: Promise<unknown>): Promise<NoviError> {
   throw new Error("Expected the work to fail.");
 }
 
+/**
+ * Runs a statement that fails or runs out of time, and how its stops ended.
+ * On a busy machine the time may pass before the statement is sent: its stop
+ * is confirmed then, as nothing ran, and it is run again with twice the time.
+ */
+async function lingering(connection: Connection, timeoutMs = 300, text = "SELECT 1") {
+  const taken = () => standin.statements.filter((sent) => sent.text.endsWith(`\n${text}`)).length;
+  const before = taken();
+  for (let limit = timeoutMs; ; limit *= 2) {
+    const stops: Promise<StopOutcome>[] = [];
+    const error = await failure(
+      connection.run(
+        sql(text),
+        options({
+          timeoutMs: limit,
+          lingering: (stop) => {
+            stops.push(stop);
+          },
+        }),
+      ),
+    );
+    const outcomes = await Promise.all(stops);
+    const sent = taken() > before || !outcomes.every(({ confirmed }) => confirmed);
+    if (sent || error.code !== "query-timeout" || limit > 20_000) return { error, outcomes };
+  }
+}
+
 const numbers = (count: number): [string][] =>
   Array.from({ length: count }, (_, index) => [String(index + 1)]);
 const NUMBERS = [["n", "BIGINT"]] as const;
@@ -1335,42 +1362,14 @@ describe("stopping a Databricks statement", () => {
       ["RUNNING", /took longer than allowed/],
     ] as const) {
       standin.answer = () => ({ before: [state], forever: true });
-      const stops: Promise<StopOutcome>[] = [];
-      const error = await failure(
-        connection.run(
-          sql("SELECT 1"),
-          options({
-            timeoutMs: 700,
-            lingering: (stop) => {
-              stops.push(stop);
-            },
-          }),
-        ),
-      );
+      const { error, outcomes } = await lingering(connection, 700);
       expect(error).toMatchObject({
         code: "query-timeout",
         message: expect.stringMatching(words),
       });
-      expect(await Promise.all(stops)).toEqual([{ confirmed: true }]);
+      expect(outcomes).toEqual([{ confirmed: true }]);
     }
   });
-
-  /** Runs a statement that fails or runs out of time, and how its stops ended. */
-  async function lingering(connection: Connection, timeoutMs = 300, text = "SELECT 1") {
-    const stops: Promise<StopOutcome>[] = [];
-    const error = await failure(
-      connection.run(
-        sql(text),
-        options({
-          timeoutMs,
-          lingering: (stop) => {
-            stops.push(stop);
-          },
-        }),
-      ),
-    );
-    return { error, outcomes: await Promise.all(stops) };
-  }
 
   it("is not confirmed by an answer that does not say this statement ended", async () => {
     const connection = await connect();
@@ -2152,19 +2151,7 @@ describe("what Databricks repeats of a credential", () => {
       const echo = `Bearer ${standin.issued[0]} ${CLIENT_SECRET} ${BASIC}`;
       standin.interfere = ({ path }) =>
         path.endsWith("/cancel") ? { status: 500, body: { message: echo } } : undefined;
-      const stops: Promise<StopOutcome>[] = [];
-      await failure(
-        connection.run(
-          sql("SELECT 1"),
-          options({
-            timeoutMs: 300,
-            lingering: (stop) => {
-              stops.push(stop);
-            },
-          }),
-        ),
-      );
-      reasons.push(...(await Promise.all(stops)));
+      reasons.push(...(await lingering(connection)).outcomes);
       standin.interfere = () => ({ status: 401, body: { error: "x", error_description: echo } });
       await failure(rowsOf(await connect(PRINCIPAL, heard)));
     });
