@@ -5193,7 +5193,8 @@ execution, when that execution's source answered. `fromCache` says
 whether its rows were kept from an earlier execution and may be older than
 their data: an answer [kept with its copy](#running-a-query) is not. Each reader says it
 from these two: the question page's footer ("Ran 3 minutes ago", or
-"From the cache, computed 10 minutes ago" with Refresh), a dashboard
+"From the cache, computed 10 minutes ago" with Refresh; of a copy's
+answer "Data as of …" stands in place of "Ran"), a dashboard
 card's Refresh beside an answer from the cache (and its words, where the
 card is expanded), the line under a table that reads on, a version in
 History as the page it was of, a chart written as a

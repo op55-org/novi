@@ -9,7 +9,7 @@ worked out.
 | "Showing the first 2,000 rows", or "2,000 of about 30,000 rows, in no particular order" | There are more. A [table](#large-tables) usually reads on, and a [download](download.md) holds many more, up to a limit of its own. Better: summarize or filter. |
 | **Ran 5 minutes ago** | The database answered this then. |
 | **From the cache, computed 3 minutes ago** | Someone asked the same shortly before, and this is that answer. [How old a number may be](#how-old-a-number-may-be) says more. **Refresh** asks the database again. |
-| Data as of a time | The data is a copy, taken then: uploaded files and [synced sources](../admin/data-sources.md#synced-sources) work so. When the question ran makes no difference, so it is not said. |
+| Data as of a time | The data is a copy, taken then: uploaded files and [synced sources](../admin/data-sources.md#synced-sources) work so. When the question ran is said only [where it matters](#how-old-a-number-may-be). |
 | **Stopped: this answer is from before your last change.** | You stopped the run. The older answer is dimmed and takes no clicks. **Run** starts it again. |
 
 ## How old a number may be

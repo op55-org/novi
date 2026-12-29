@@ -274,23 +274,40 @@ describe("an answer and the question that produced it", () => {
     expect(within(cached).getByRole("button", { name: "Refresh" })).toBeDefined();
   });
 
-  it("says how old a copy's data is in the zone of the answer's times", async () => {
+  it("says how old a copy's data is in the zone of the answer's times, and when it ran only where that could matter", async () => {
     const api = shop();
     const answered = api.answer;
+    let fromCache = false;
     // The copy was taken at 23:30 UTC on 9 December: 13:30 on the 10th in Kiritimati.
     api.answer = (run) => {
       const result = answered(run);
       return "code" in result
         ? result
-        : { ...result, timeZone: "Pacific/Kiritimati", asOf: "2026-12-09T23:30:00.000Z" };
+        : {
+            ...result,
+            fromCache,
+            timeZone: "Pacific/Kiritimati",
+            asOf: "2026-12-09T23:30:00.000Z",
+          };
     };
-    openQuestion(api, `/question/${ID}`);
+    const tab = openQuestion(api, `/question/${ID}`);
     await answerChart();
     const answer = screen.getByRole("region", { name: "Answer" });
     // The date is said when it is not today there, and the year when it is not this year.
     expect(
       await within(answer).findByText(/^Data as of (Dec 10(, 2026)?, )?1:30\sPM$/),
     ).toBeDefined();
+    // The copy would give the same now, whenever it was asked.
+    expect(within(answer).queryByText(/^Ran /)).toBeNull();
+    tab.unmount();
+
+    // An answer that can move by itself, kept from before, says from when beside it.
+    fromCache = true;
+    openQuestion(api, `/question/${ID}`);
+    await answerChart();
+    const kept = screen.getByRole("region", { name: "Answer" });
+    expect(await within(kept).findByText(/^From the cache, computed /)).toBeDefined();
+    expect(within(kept).getByText(/^Data as of /)).toBeDefined();
   });
 
   it("says what rows in no particular order are where a limit cut them", async () => {

@@ -592,8 +592,8 @@ const WORTH_SAYING_MS = 1000;
 /**
  * What the run of the answer shown came to: its rows (unless cut short,
  * which the drawing says), how long it took when that was a second or
- * more, and when its data source answered (`computedAt`); and Refresh
- * for an answer from the cache. Shown only under an answer to the question
+ * more, and when its data source answered (`computedAt`), or of a copy
+ * alone when it was taken; and Refresh for an answer from the cache. Shown only under an answer to the question
  * as it stands: one that is out of date says nothing of its own run.
  */
 export function ResultFooter({
@@ -621,11 +621,11 @@ export function ResultFooter({
       ) : null}
       {/* A source Novi copies: how old its copy is, in the zone the result's times are in. */}
       {result.asOf ? <span>{dataAsOf(result)}</span> : null}
-      <span>
-        {cached
-          ? t("From the cache, computed {when}", { when: formatRelative(when) })
-          : t("Ran {when}", { when: formatRelative(when) })}
-      </span>
+      {cached ? (
+        <span>{t("From the cache, computed {when}", { when: formatRelative(when) })}</span>
+      ) : result.asOf ? null : (
+        <span>{t("Ran {when}", { when: formatRelative(when) })}</span>
+      )}
       {cached && onRefresh ? <LinkButton onClick={onRefresh}>{t("Refresh")}</LinkButton> : null}
     </p>
   );
