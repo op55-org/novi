@@ -134,6 +134,16 @@ The application database holds:
   1,000 rows found through the index on their time, each its own
   transaction; a row another server's sweep holds is skipped, not waited
   for (`jobs/retention.ts`).
+- **The files of an embedded database grow far more slowly once as much is
+  deleted as is written.** PostgreSQL writes new rows where deleted ones
+  were only after a `VACUUM`, which a PostgreSQL server runs by itself and
+  PGlite never. So the same job runs one, outside any transaction, for each
+  table that loses or rewrites rows all day: runs' records and those of
+  their inputs, audit events, jobs, recent items, and history. The server
+  stands still for one table at a time, and other requests can ask the
+  database between two of them. One that fails is logged and tried an hour
+  later. A file gets smaller only by the empty pages at its end. No
+  statistics are gathered: no list, search, or save was faster with them.
 - Ids are UUIDv7 made by the server, in small letters. A request may spell
   one in any; it is read as the database writes it (core's `idSchema`), so
   an id kept as text is one text. A deletion compares such a text whatever

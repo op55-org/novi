@@ -1,8 +1,17 @@
-import { sql } from "drizzle-orm";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { getTableName, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { type Database, rowsOf } from "../db/database.ts";
-import { auditEvents, queryExecutions } from "../db/schema.ts";
+import {
+  auditEvents,
+  jobs,
+  queryExecutionInputs,
+  queryExecutions,
+  recentViews,
+  revisions,
+} from "../db/schema.ts";
 import { readInstanceSettings } from "../services/settings.ts";
+import type { Services } from "../services.ts";
 
 /**
  * How long the record of each run (`query_executions`) and the audit trail
@@ -96,4 +105,35 @@ async function sweep(
     if (gone < batch) break;
   }
   return removed;
+}
+
+/** The tables whose files would grow for as long as Novi runs: what is deleted from them, or written anew, all day. */
+const GROWING = [queryExecutions, queryExecutionInputs, auditEvents, jobs, recentViews, revisions];
+
+/**
+ * Has the embedded database write new rows where deleted ones were. A
+ * PostgreSQL server does so by itself; PGlite never does, and its files
+ * would grow by all that is ever written.
+ *
+ * The whole server stands still for a table at a time. Between two of them
+ * other requests can ask the database, and a stop ends this; one that comes
+ * once a table's vacuum is asked for waits for that. A table that fails is
+ * tried again an hour later, with what was deleted since.
+ */
+export async function reuseRoom(
+  { db, logger }: Pick<Services, "db" | "logger">,
+  signal: AbortSignal,
+): Promise<void> {
+  for (const table of GROWING) {
+    await nextTurn();
+    if (signal.aborted) return;
+    try {
+      await db.execute(sql`vacuum ${table}`);
+    } catch (error) {
+      logger.warn("The room of deleted rows could not be used again; it is tried in an hour.", {
+        table: getTableName(table),
+        error,
+      });
+    }
+  }
 }

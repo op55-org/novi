@@ -71,6 +71,13 @@ missing if a power cut comes just as it is put in its place. A disk that
 fails to write stops the server, which says so in its log; start it again
 once the disk is mended.
 
+The files of the embedded database grow far more slowly once as much is
+removed as is written: mostly once Novi has run for as long as it keeps
+[runs](guide/admin/settings.md). From then on new records take the room of
+those removed. The files may get a little smaller, seldom much: keeping
+runs for fewer days slows their growth sooner and gives little of the disk
+back.
+
 ## The first administrator
 
 A new installation prints a setup link in its log:

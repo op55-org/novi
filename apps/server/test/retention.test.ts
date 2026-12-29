@@ -1,9 +1,11 @@
 import { newId, settingsRoutes } from "@novi/core";
 import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import type { Database } from "../src/db/database.ts";
-import { auditEvents, queryExecutions } from "../src/db/schema.ts";
-import { pruneKeptRecords } from "../src/jobs/retention.ts";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { type Database, rowsOf } from "../src/db/database.ts";
+import { auditEvents, jobs, queryExecutions } from "../src/db/schema.ts";
+import { pruneKeptRecords, reuseRoom } from "../src/jobs/retention.ts";
+import type { Services } from "../src/services.ts";
 import { CLUSTER_DATABASES, type Cluster, ON_POSTGRES, startCluster } from "./support/cluster.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
@@ -76,6 +78,25 @@ async function clearSeeds(db: Database): Promise<void> {
   await db.delete(auditEvents).where(eq(auditEvents.action, SEEDED_EVENT));
 }
 
+/** Runs the hourly prune as the queue runs it. */
+async function pruneAt({ db, jobs: queue }: Pick<Services, "db" | "jobs">): Promise<void> {
+  await queue.enqueue(db, { kind: "prune", dedupeKey: "prune", maxAttempts: 1 });
+  while (await queue.runNext()) {}
+}
+
+/** Fails each vacuum asked of `db`, and lists them. */
+function failingVacuums(db: Database): string[] {
+  const asked: string[] = [];
+  const execute = db.execute.bind(db);
+  vi.spyOn(db, "execute").mockImplementation((query) => {
+    const text = typeof query === "string" ? query : new PgDialect().sqlToQuery(query.getSQL()).sql;
+    if (!text.startsWith("vacuum")) return execute(query);
+    asked.push(text);
+    return Promise.reject(new Error("There is no room.")) as never;
+  });
+  return asked;
+}
+
 describe("how long runs and the audit trail are kept", () => {
   let server: TestServer;
   let admin: TestClient;
@@ -94,15 +115,7 @@ describe("how long runs and the audit trail are kept", () => {
     await admin.ok(settingsRoutes.update, { body: { revision, runsKeptDays, auditKeptDays } });
   };
 
-  /** Runs the hourly prune as the queue runs it. */
-  const prune = async () => {
-    await server.services.jobs.enqueue(server.services.db, {
-      kind: "prune",
-      dedupeKey: "prune",
-      maxAttempts: 1,
-    });
-    while (await server.services.jobs.runNext()) {}
-  };
+  const prune = () => pruneAt(server.services);
 
   it("keeps 90 days of runs and two years of the audit trail until an administrator says otherwise", async () => {
     const settings = await viewer.ok(settingsRoutes.get, {});
@@ -197,6 +210,75 @@ describe("how long runs and the audit trail are kept", () => {
       ],
     });
     await keep(90, 730);
+  });
+});
+
+describe("the room of deleted rows", () => {
+  let server: TestServer;
+  beforeAll(async () => {
+    server = await createTestServer();
+  });
+  afterAll(() => server.stop());
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is used again in embedded mode: the files stand still while deletion goes on", async () => {
+    const { services, clock } = server;
+    const sizes: number[] = [];
+    for (let round = 0; round < 8; round++) {
+      await seedRuns(services.db, clock.now(), Array(2000).fill(0));
+      clock.advance(91 * DAY);
+      await pruneAt(services);
+      const [row] = rowsOf(
+        await services.db.execute(sql`select pg_total_relation_size('query_executions') as bytes`),
+      );
+      sizes.push(Number(row?.bytes));
+    }
+    expect(await runAges(services.db, clock.now())).toEqual([]);
+    // An index has the room of a page again one sweep later, so not from the first round on.
+    expect(sizes[7]).toBeLessThan(1.3 * (sizes[3] ?? 0));
+  });
+
+  it("waits an hour where it cannot be had: what was deleted stays so, and the next table has its turn", async () => {
+    const { services, clock } = server;
+    const asked = failingVacuums(services.db);
+    await seedRuns(services.db, clock.now(), [91, 1]);
+    await pruneAt(services);
+    expect(asked[0]).toBe('vacuum "query_executions"');
+    expect(new Set(asked).size).toBe(6);
+    expect(asked).toHaveLength(6);
+    expect(await runAges(services.db, clock.now())).toEqual([1]);
+    const ended = await services.db
+      .select({ status: jobs.status })
+      .from(jobs)
+      .where(and(eq(jobs.kind, "prune"), inArray(jobs.status, ["queued", "running", "failed"])));
+    expect(ended).toEqual([]);
+  });
+
+  it("lets others in between two tables, and stops there when told to", async () => {
+    const stopping = new AbortController();
+    let taken = 0;
+    const execute = () => {
+      taken++;
+      setImmediate(() => stopping.abort());
+      return Promise.resolve();
+    };
+    await reuseRoom({ db: { execute } as never, logger: server.logs }, stopping.signal);
+    expect(taken).toBe(1);
+  });
+
+  it("is the database's own to use again where servers share one", async () => {
+    const cluster = await startCluster({ servers: 1, statementLimit: 1, database: "pglite" });
+    try {
+      const services = cluster.servers[0]?.novi.services;
+      if (!services) throw new Error("No server.");
+      const asked = failingVacuums(services.db);
+      await seedRuns(cluster.db, new Date(), [91]);
+      await pruneAt(services);
+      expect(await runAges(cluster.db, new Date())).toEqual([]);
+      expect(asked).toEqual([]);
+    } finally {
+      await cluster.stop();
+    }
   });
 });
 
