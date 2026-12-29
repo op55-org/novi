@@ -4,7 +4,7 @@
 // in megabytes: the heap and the memory outside it after that collection,
 // and the resident size, now and at their peaks since the last SIGUSR2
 // (which a check sends just before its load). Checks only.
-import { writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
 
 const file = process.env.NOVI_SS_HEAP;
 const collect = globalThis.gc;
@@ -30,6 +30,8 @@ if (file && typeof collect === "function") {
       externalMb: Math.max(peak.externalMb, current.externalMb),
       rssMb: Math.max(peak.rssMb, current.rssMb),
     };
-    writeFileSync(file, JSON.stringify({ now: current, peak }));
+    // Put in place whole: a check may read it at any time.
+    writeFileSync(`${file}.next`, JSON.stringify({ now: current, peak }));
+    renameSync(`${file}.next`, file);
   }, 100).unref();
 }
