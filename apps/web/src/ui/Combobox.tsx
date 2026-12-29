@@ -11,6 +11,7 @@ import { useFieldControl, useFieldLabel } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
 import { matches, useListNavigation } from "./listbox.ts";
 import { movedOn } from "./returnFocus.ts";
+import { Told } from "./Told.tsx";
 
 export interface ComboboxOption {
   value: string;
@@ -281,9 +282,9 @@ export function Combobox({
           emptyText !== null &&
           !more &&
           !groups?.some((group) => group.end) ? (
-            <p className="ui-listbox__empty" role="status">
+            <Told className="ui-listbox__empty">
               {emptyText ?? t("Nothing matches “{search}”.", { search })}
-            </p>
+            </Told>
           ) : null}
           <div
             className="ui-listbox"

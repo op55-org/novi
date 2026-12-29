@@ -1,7 +1,7 @@
 import { ROOT_COLLECTION_ID } from "@novi/core";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ANSWER_WAIT_MS } from "../../src/app/saving.tsx";
 import { changedRows } from "../conflict.ts";
 import { pickCollection } from "../pick.ts";
@@ -788,6 +788,21 @@ describe("a list that could not be read", () => {
     expect(within(nav).queryByText("Collections could not be loaded.")).toBeNull();
   });
 
+  it("ends its requests as other words are typed", async () => {
+    const user = userEvent.setup();
+    const { api } = office();
+    const tab = openTab(api, "/");
+    await user.click(await tab.page().findByRole("button", { name: "Search" }));
+    const field = await screen.findByRole("combobox", { name: "Search and commands" });
+    const held = [/^\/api\/v1\/search$/, /^\/api\/v1\/search\/tables$/].map((path) =>
+      api.wire.hold("GET", path),
+    );
+    await user.type(field, "rev");
+    for (const each of held) await waitFor(() => expect(each.count()).toBe(1));
+    await user.clear(field);
+    for (const each of held) await waitFor(() => expect(each.count()).toBe(0));
+  });
+
   it("says a search that failed, with Retry, and keeps the keyboard in the field", async () => {
     const user = userEvent.setup();
     const { api } = office();
@@ -1101,6 +1116,31 @@ describe("who can open a collection", () => {
     const again = await screen.findByRole("dialog", { name: "Collections" });
     await user.type(within(again).getByRole("searchbox", { name: "Search collections" }), "zzz");
     expect(await within(again).findByText("No collection matches.")).toBeTruthy();
+  });
+
+  it("asks no more for words pasted one after another, the field emptied between", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const dialog = await newCollection(user, tab);
+    await user.click(within(dialog).getByRole("button", { name: /Where it goes/ }));
+    const tree = await screen.findByRole("dialog", { name: "Collections" });
+    const field = within(tree).getByRole("searchbox", { name: "Search collections" });
+    const path = /^\/api\/v1\/search\/collections$/;
+    api.wire.hold("GET", path);
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    for (const value of ["sales", "", "quarter", "", "team"]) {
+      fireEvent.change(field, { target: { value } });
+      await act(() => vi.advanceTimersByTimeAsync(10));
+    }
+    const asked = () => api.wire.callsTo("GET", path).map((call) => call.query?.get("q"));
+    expect(asked()).toEqual(["sales"]);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(asked()).toEqual(["sales", "team"]);
   });
 });
 

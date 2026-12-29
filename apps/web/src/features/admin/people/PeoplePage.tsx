@@ -26,6 +26,7 @@ import {
   Table,
   type TableColumn,
   TextField,
+  Told,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "./AdminScreen.tsx";
 import { groupsQuery, invalidatePeople, statusOf, usePeople } from "./data.ts";
@@ -129,11 +130,7 @@ export function SearchField({
   return (
     <div className="people-search">
       <SearchInput value={value} onValueChange={onChange} aria-label={label} placeholder={label} />
-      {count ? (
-        <p className="people-search__count" aria-live="polite">
-          {count}
-        </p>
-      ) : null}
+      <Told className="people-search__count">{count}</Told>
     </div>
   );
 }

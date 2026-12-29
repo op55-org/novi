@@ -2,6 +2,7 @@ import "./Skeleton.css";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { t } from "../i18n/index.ts";
 import { cx } from "./cx.ts";
+import { Told } from "./Told.tsx";
 
 export interface SkeletonProps {
   /** CSS length; a number is pixels. */
@@ -68,8 +69,8 @@ const SKELETON_AFTER_MS = 200;
 export function Loading({ children, label }: LoadingProps) {
   const shown = useDelay(SKELETON_AFTER_MS);
   return (
-    <div role="status" aria-busy="true" aria-live="polite">
-      <span className="visually-hidden">{label ?? t("Loading")}</span>
+    <div>
+      <Told>{label ?? t("Loading")}</Told>
       {shown ? children : null}
     </div>
   );

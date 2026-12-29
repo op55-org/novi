@@ -1,7 +1,7 @@
 import { Check, Search } from "lucide-react";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { cx, matches, useListNavigation } from "../../../ui/index.ts";
+import { cx, matches, Told, useListNavigation } from "../../../ui/index.ts";
 
 /** One choice in a part's popover: a column, a summary, a table, a unit of time. */
 export interface Choice {
@@ -134,9 +134,9 @@ export function ChoiceList({
         />
       </div>
       {visible.length === 0 && footer === undefined && !ordered?.some((group) => group.end) ? (
-        <p className="ui-listbox__empty" role="status">
+        <Told className="ui-listbox__empty">
           {emptyText ?? t("Nothing matches “{search}”.", { search })}
-        </p>
+        </Told>
       ) : null}
       <div className="question-choices__list">
         <div

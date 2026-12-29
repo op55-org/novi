@@ -4,7 +4,12 @@ import { afterEach } from "vitest";
 
 // What a test waits for is found in milliseconds on a quiet machine; the
 // wait is long so that a machine busy with other test runs fails nothing.
-configure({ asyncUtilTimeout: 30_000 });
+configure({
+  asyncUtilTimeout: 30_000,
+  // Text shown is told to screen readers a moment later by a region beside it (`ui/Told.tsx`).
+  // Looked for by its words, it is the text shown; what is told is looked for by the region's role.
+  defaultIgnore: "script, style, p[aria-hidden=true] + .visually-hidden[role]",
+});
 
 // React's development build keeps the stack each element was made at, for the owners its warnings
 // name, up to 10,000 of them a second: a tenth of the whole suite's time, spent on stacks no test

@@ -10,6 +10,7 @@ import { call } from "./api.ts";
 import type { CallArgs } from "./client.ts";
 import { allUnread, type ReadAgain, whyLost } from "./kept-read.ts";
 import { apiKey } from "./queries.ts";
+import { useTyping } from "./typing.ts";
 
 const searchLimit = metadataRoutes.tableList.query?.shape.q.unwrap().maxLength;
 
@@ -79,19 +80,22 @@ export function useListsParts<R extends RouteContract, T>(
 ): ListParts<T, RouteResponse<R>>[] {
   const client = useQueryClient();
   const words = searchWords(options.search ?? "");
-  const [settled, setSettled] = useState(words);
-  useEffect(() => {
-    if (words === settled) return;
-    const timer = setTimeout(() => setSettled(words), 200);
-    return () => clearTimeout(timer);
-  }, [words, settled]);
-  const enabled = (options.enabled ?? true) && words === settled;
+  const inputFor = (input: RouteInput<R>, q: string) =>
+    q ? { ...input, query: { ...(input.query ?? {}), q } } : input;
+  const keyOf = (input: RouteInput<R>) => [...apiKey(contract, input), "part"];
+  const answered = (before: string) =>
+    inputs.every((input) => {
+      const read = client.getQueryState([...keyOf(inputFor(input, before)), null]);
+      if (read && read.fetchStatus !== "idle") return false;
+      return read?.status === "success" || (before === "" && read?.status !== "error");
+    });
+  const typed = useTyping(words, answered, 200);
+  const wantsAny = options.enabled ?? true;
+  const enabled = typed && wantsAny;
   const [wanted, setWanted] = useState<ReadonlyMap<string, number>>(() => new Map());
   const plans = inputs.map((original) => {
-    const input = words
-      ? { ...original, query: { ...(original.query ?? {}), q: words } }
-      : original;
-    const key = [...apiKey(contract, input), "part"];
+    const input = inputFor(original, words);
+    const key = keyOf(input);
     const id = JSON.stringify(key);
     const cursors: (string | null)[] = [null];
     const count = wanted.get(id) ?? 1;
@@ -137,7 +141,8 @@ export function useListsParts<R extends RouteContract, T>(
   const lists = plans.map((plan): ListParts<T, RouteResponse<R>> => {
     const parts = results.slice(offset, offset + plan.cursors.length);
     offset += plan.cursors.length;
-    if (!enabled)
+    // An answer kept from before is shown while its words wait to be asked for again.
+    if (!wantsAny || (!typed && parts[0]?.status !== "success"))
       return {
         first: undefined,
         items: [],
@@ -162,7 +167,7 @@ export function useListsParts<R extends RouteContract, T>(
     const pending = next?.isFetching ?? false;
     const error = next?.error ?? null;
     const ask = () => {
-      if (!enabled || pending) return;
+      if (pending) return;
       if (next) {
         if (next.isError) void next.refetch({ cancelRefetch: false });
       } else if (hasMore) want(new Map([[plan.id, answers.length + 1]]));

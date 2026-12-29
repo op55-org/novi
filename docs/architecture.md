@@ -3077,6 +3077,25 @@ The engine declares whether names are exact, bare names fold to lower
 case, or all names ignore ASCII case, including quoted ones. A partial search cannot establish that an unqualified
 name is unique.
 
+A list's search, and the search over everything, ask for the words typed
+by one rule (`useTyping`, `apps/web/src/api/typing.ts`):
+
+| What is typed | Asked |
+| --- | --- |
+| A letter after typing rested, when what was asked then is answered; a word pasted then | At once |
+| A first letter; a letter that follows another within the pause; any while an answer is on its way, or after a failure | Once typing rests: 200 ms in a list, 150 ms in the search over everything |
+
+A list is answered with its first part. So someone who types slower than the pause has each answer as soon as the
+server gives it, and a server that is slow to answer is asked no more
+often than typing rests. The first letter typed takes away what answered
+the words before and ends their request; a list whose answer for the new
+words is kept shows it meanwhile. Rows, counts, that nothing was found,
+and failures are shown as they come. A screen reader is told them apart
+from that (`Told`, `apps/web/src/ui/Told.tsx`), once the words have stood
+unchanged for 200 ms, so what lasted less is not told. A failure that
+takes a page's place (`ErrorState`) is told at once. What runs on a data source for
+the words typed (a filter's values) always waits for the pause.
+
 The server reads no further for a search nobody waits for: the routes of
 the searches, and of the lists people search, look before each statement
 whether the request was given up (`whileWaited`, `db/waited.ts`). So on a

@@ -443,6 +443,7 @@ describe("a refusal after listing data", () => {
         await screen.findByText(/You do not have access to the data this reads/);
         await act(() => router.history.back());
       }
+      await screen.findByText(/Looking for tables/);
       held.end();
       await waitFor(() => expect(screen.queryByText(/Looking for tables/)).toBeNull());
       expect(screen.queryByRole("option", { name: /customers/i })).toBeNull();
@@ -470,9 +471,12 @@ describe("a refusal after listing data", () => {
       await user.click(option);
       if (change === "view") await screen.findByText(/access to build questions/);
       else await waitFor(() => expect(api.runs).toHaveLength(1));
+      const held = api.wire.hold("GET", /table-list$/);
       await act(() => router.history.back());
-      await screen.findByRole("option", { name: "Orders" });
+      await screen.findByText(/Looking for tables/);
+      held.end();
       await waitFor(() => expect(screen.queryByText(/Looking for tables/)).toBeNull());
+      await screen.findByRole("option", { name: "Orders" });
       expect(screen.queryByRole("option", { name: /^Customers/ })).toBeNull();
       expect(!!screen.queryByRole("option", { name: "Big customers" })).toBe(change === "hidden");
       expect(asked(api, DATASOURCE).length).toBeGreaterThan(1);

@@ -80,7 +80,7 @@ describe("a group with different access to many tables", () => {
     const list = await listOf("Everyone");
     expect(rows(list)).toHaveLength(50);
     expect(screen.getByText("120 tables and schemas")).toBeTruthy();
-    expect(screen.getByText("Showing 50 of 120")).toBeTruthy();
+    expect(await screen.findByText("Showing 50 of 120")).toBeTruthy();
     await waitFor(() => expect(asked(api).sort()).toEqual(rows(list).sort()));
 
     const more = screen.getByRole("button", { name: "Show more" });

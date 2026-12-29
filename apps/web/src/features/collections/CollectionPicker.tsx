@@ -6,14 +6,7 @@ import {
 } from "@novi/core";
 import { notifyManager, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronsUpDown, Folder, UserRound } from "lucide-react";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type ReactNode, useCallback, useId, useState, useSyncExternalStore } from "react";
 import { apiKey, apiQuery, searchWords, useListParts, useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import {
@@ -26,6 +19,7 @@ import {
   PopoverTrigger,
   SearchField,
   Skeleton,
+  Told,
   useFieldControl,
 } from "../../ui/index.ts";
 import { type Audienced, audienceWords, sameAudience } from "./audience.ts";
@@ -51,9 +45,6 @@ export interface CollectionPickerProps {
   noneText?: string;
   "aria-label"?: string;
 }
-
-/** How long typing rests before the server is asked, in milliseconds. */
-const SEARCH_REST_MS = 200;
 
 /**
  * Chooses a collection: the tree as the sidebar shows it, a level at a
@@ -196,8 +187,20 @@ export function CollectionPicker({
               placeholder={t("Search collections")}
             />
           </div>
-          {typed.trim() === "" ? (
-            failed ? (
+          <Found
+            words={searchWords(typed)}
+            choice={(match) =>
+              choice(
+                match,
+                match.path.map((step) => ({
+                  id: step.id,
+                  name: step.name ?? t("Restricted collection"),
+                })),
+                true,
+              )
+            }
+          >
+            {failed ? (
               <ListFailure onRetry={() => void tops.refetch()}>
                 {t("Novi could not load the collections.")}
               </ListFailure>
@@ -214,22 +217,8 @@ export function CollectionPicker({
                   closed={exclude}
                 />
               </ul>
-            )
-          ) : (
-            <Found
-              words={searchWords(typed)}
-              choice={(match) =>
-                choice(
-                  match,
-                  match.path.map((step) => ({
-                    id: step.id,
-                    name: step.name ?? t("Restricted collection"),
-                  })),
-                  true,
-                )
-              }
-            />
-          )}
+            )}
+          </Found>
         </PopoverContent>
       </Popover>
       {failed && shown === null && !reading ? (
@@ -257,33 +246,25 @@ function Reading() {
   );
 }
 
-/** The words after typing has rested, so each key does not ask the server. */
-function useRested(words: string): string {
-  const [rested, setRested] = useState(words);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setRested(words), SEARCH_REST_MS);
-    return () => window.clearTimeout(timer);
-  }, [words]);
-  return rested;
-}
-
-/** What the server's search finds, a part at a time, each with where it is. */
+/** What the server's search finds, a part at a time, each with where it is; `children` without words. */
 function Found({
   words,
   choice,
+  children,
 }: {
   words: string;
   choice: (match: CollectionMatch) => ReactNode;
+  children: ReactNode;
 }) {
   const me = useMe();
-  const rested = useRested(words);
   const parts = useListParts(
     searchRoutes.collections,
-    { query: { q: rested } },
+    { query: { q: words } },
     (answer) => answer.collections,
-    { enabled: rested !== "" },
+    { search: words, enabled: words !== "" },
   );
-  if (parts.isPending || rested !== words) return <Reading />;
+  if (words === "") return children;
+  if (parts.isPending) return <Reading />;
   if (parts.firstError && parts.items.length === 0) {
     return (
       <ListFailure onRetry={parts.refetch} retrying={parts.refetching}>
@@ -292,11 +273,7 @@ function Found({
     );
   }
   if (parts.items.length === 0) {
-    return (
-      <p className="app-tree__error" role="status">
-        {t("No collection matches.")}
-      </p>
-    );
+    return <Told className="app-tree__error">{t("No collection matches.")}</Told>;
   }
   return (
     <ul className="app-tree app-picker-tree__found">

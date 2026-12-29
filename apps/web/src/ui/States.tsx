@@ -7,6 +7,7 @@ import { Button } from "./Button.tsx";
 import { cx } from "./cx.ts";
 import { IconButton } from "./IconButton.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "./Popover.tsx";
+import { Told } from "./Told.tsx";
 
 interface StateLayoutProps {
   title: ReactNode;
@@ -192,14 +193,16 @@ export function ListFailure({
   className,
 }: {
   /** What could not be read: "Collections could not be loaded." */
-  children: ReactNode;
+  children: string;
   onRetry: () => void;
   retrying?: boolean;
   className?: string;
 }) {
   return (
-    <div className={cx("ui-list-failure", className)} role="alert">
-      <span>{children}</span>{" "}
+    <div className={cx("ui-list-failure", className)}>
+      <Told className="ui-list-failure__text" role="alert">
+        {children}
+      </Told>{" "}
       <Button size="compact" variant="quiet" loading={retrying} onClick={onRetry}>
         {t("Retry")}
       </Button>

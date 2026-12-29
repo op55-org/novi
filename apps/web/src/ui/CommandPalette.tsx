@@ -5,6 +5,7 @@ import "./CommandPalette.css";
 import { Search } from "lucide-react";
 import { Dialog as Primitive } from "radix-ui";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useTyping } from "../api/typing.ts";
 import { t } from "../i18n/index.ts";
 import { useEscape } from "./escape.ts";
 import { useFloatingContainer } from "./floating.tsx";
@@ -13,6 +14,7 @@ import { matches, useListNavigation } from "./listbox.ts";
 import { useReturnFocus } from "./returnFocus.ts";
 import { Spinner } from "./Spinner.tsx";
 import { errorMessage, ListFailure } from "./States.tsx";
+import { Told } from "./Told.tsx";
 
 export interface Command {
   /** Unique among the palette's commands and results. */
@@ -36,8 +38,8 @@ export interface CommandPaletteProps {
   commands: readonly Command[];
   /**
    * What finds things for what is typed, in the order their results are
-   * listed; pass the same array while it does the same. Each is asked after
-   * a short pause in typing and answers, or fails, on its own. The signal
+   * listed; pass the same array while it does the same. Each is asked when
+   * `useTyping` says, and answers, or fails, on its own. The signal
    * aborts when the text changes again or the palette closes.
    */
   searches?: readonly CommandSearch[];
@@ -100,6 +102,10 @@ export function CommandPalette({
   const field = useRef<HTMLInputElement>(null);
   const returnFocus = useReturnFocus(open);
 
+  const query = text.trim();
+  const answered = () => found.every((state) => state.status === "done");
+  const ready = useTyping(query, answered, SEARCH_PAUSE_MS);
+
   useEffect(() => {
     if (!open) setText("");
   }, [open]);
@@ -117,23 +123,18 @@ export function CommandPalette({
   };
 
   useEffect(() => {
-    const query = text.trim();
     if (searches.length === 0 || !open || query === "") {
       setFound(NONE);
       return;
     }
+    setFound(searches.map((): SearchState => ({ status: "searching" })));
+    if (!ready) return;
     const controller = new AbortController();
     const words = { query, signal: controller.signal };
     asked.current = words;
-    setFound(searches.map((): SearchState => ({ status: "searching" })));
-    const timer = window.setTimeout(() => {
-      for (const index of searches.keys()) ask(index, words);
-    }, SEARCH_PAUSE_MS);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [text, searches, open]);
+    for (const index of searches.keys()) ask(index, words);
+    return () => controller.abort();
+  }, [query, ready, searches, open]);
 
   /** Asks the searches that failed again; the others keep what they found. */
   const retry = () => {
@@ -150,7 +151,6 @@ export function CommandPalette({
   };
 
   const shown = useMemo(() => {
-    const query = text.trim();
     const listed = query
       ? commands.filter((command) =>
           matches(`${command.label} ${command.keywords ?? ""} ${command.group ?? ""}`, query),
@@ -158,7 +158,7 @@ export function CommandPalette({
       : commands;
     const results = found.flatMap((state) => (state.status === "done" ? state.results : []));
     return [...results, ...listed];
-  }, [commands, found, text]);
+  }, [commands, found, query]);
 
   const run = (command: Command) => {
     onOpenChange(false);
@@ -265,15 +265,15 @@ export function CommandPalette({
                 ))}
               </div>
             ))}
-            <div role="status" aria-live="polite">
-              {shown.length > 0 || text.trim() === "" ? null : searching ? (
-                <p className="ui-palette__status">{t("Searching…")}</p>
-              ) : failure ? null : (
-                <p className="ui-palette__status">
-                  {t("Nothing matches “{search}”.", { search: text.trim() })}
-                </p>
-              )}
-            </div>
+            <Told className="ui-palette__status">
+              {shown.length > 0 || query === ""
+                ? undefined
+                : searching
+                  ? t("Searching…")
+                  : failure
+                    ? undefined
+                    : t("Nothing matches “{search}”.", { search: query })}
+            </Told>
           </div>
           {failure ? (
             <ListFailure

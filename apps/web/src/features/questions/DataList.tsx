@@ -4,7 +4,7 @@ import { ChartColumnBig, Table2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useListsParts } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { listEnd } from "../../ui/index.ts";
+import { listEnd, Told } from "../../ui/index.ts";
 import { type Choice, type ChoiceGroup, ChoiceList } from "./sentence/ChoiceList.tsx";
 
 /** Data a question can read: a table, or a saved question, of a data source. */
@@ -184,9 +184,7 @@ export function DataList({
   }
   const waiting = [...tables, ...saved].some((list) => list.isPending);
   const footer = waiting ? (
-    <p className="question-data__state" role="status">
-      {t("Looking for tables and saved questions…")}
-    </p>
+    <Told className="question-data__state">{t("Looking for tables and saved questions…")}</Told>
   ) : undefined;
   const nothing =
     search === "" && !waiting && choices.length === 0 && !groups.some((group) => group.end);

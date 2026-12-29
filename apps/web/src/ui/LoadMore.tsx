@@ -9,6 +9,7 @@ import { listScroller, movedByList } from "./listPlace.ts";
 import { useLatest } from "./refs.ts";
 import { Skeleton } from "./Skeleton.tsx";
 import { ListFailure } from "./States.tsx";
+import { Told } from "./Told.tsx";
 
 /** A cursor boundary, or a local list already held in full. */
 export type LoadMoreProps = { status?: string; className?: string | undefined } & (
@@ -86,11 +87,7 @@ export function LoadMore(props: LoadMoreProps) {
   }, [scrolls]);
   return (
     <div className={cx("ui-load-more", className)} ref={sentinel} tabIndex={-1}>
-      {status ? (
-        <span className="visually-hidden" role="status">
-          {status}
-        </span>
-      ) : null}
+      {status ? <Told>{status}</Told> : null}
       {hasMore && failed ? (
         <span className="ui-load-more__error" role="alert">
           {t("The rest of the list could not be loaded.")}
@@ -163,11 +160,7 @@ export function listEnd({
   if (list.firstError) {
     const error = list.firstError;
     if (isNoviError(error) && (error.code === "forbidden" || error.code === "not-found"))
-      return (
-        <p role="status" className="ui-listbox__empty">
-          {error.message}
-        </p>
-      );
+      return <Told className="ui-listbox__empty">{error.message}</Told>;
     return (
       <ListFailure onRetry={list.refetch} retrying={list.refetching}>
         {failure}

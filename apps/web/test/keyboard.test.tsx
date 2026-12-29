@@ -479,7 +479,7 @@ describe("CommandPalette", () => {
     await user.clear(screen.getByRole("combobox"));
     await user.type(screen.getByRole("combobox"), "zzz");
     expect(screen.queryAllByRole("option")).toHaveLength(0);
-    expect(screen.getByRole("status").textContent).toContain("Nothing matches");
+    expect(screen.getByText("Nothing matches “zzz”.")).toBeTruthy();
   });
 
   it("lists search results, and aborts a search the next keystroke replaces", async () => {
@@ -523,7 +523,7 @@ describe("CommandPalette", () => {
     await user.type(input, "rev");
     // One failed while the other is still asked for: neither hides the other.
     const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(screen.getByRole("status").textContent).toBe("Searching…");
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Searching…"));
     act(() => answerTables(found("Revenue", "Tables")));
     expect(await screen.findByRole("option", { name: "Revenue" })).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("");

@@ -227,7 +227,7 @@ describe("what a person allows", () => {
       held = novi.wire.hold("GET", SOURCES);
     });
     await user.click(await screen.findByRole("button", { name: "Advanced options" }));
-    expect(screen.getByText("Loading the data sources")).toBeTruthy();
+    expect(await screen.findByText("Loading the data sources")).toBeTruthy();
     held?.end();
     await waitFor(() => expect(screen.queryByText("Loading the data sources")).toBeNull());
     await user.click(screen.getByRole("combobox", { name: "Data sources" }));

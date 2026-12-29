@@ -23,6 +23,7 @@ import {
 import { holdsTimes, keyMatch } from "@novi/query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { onTestFinished, vi } from "vitest";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { LIMITS } from "../files.ts";
@@ -830,7 +831,11 @@ export function savedSource(
 }
 
 /** Opens the app at `path` over `api`. */
-export function openApp(path: string, api: Pick<FakeNovi, "fetch">) {
+export function openApp(
+  path: string,
+  api: Pick<FakeNovi, "fetch">,
+  wrap = (page: ReactNode) => page,
+) {
   vi.stubGlobal("fetch", api.fetch);
   const app = createNoviApp({
     history: createMemoryHistory({ initialEntries: [path] }),
@@ -838,6 +843,6 @@ export function openApp(path: string, api: Pick<FakeNovi, "fetch">) {
     retry: false,
   });
   onTestFinished(() => app.close());
-  const view = render(<NoviApp app={app} />);
+  const view = render(wrap(<NoviApp app={app} />));
   return { ...view, router: app.router(), queryClient: app.queryClient() };
 }

@@ -4,7 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ListParts } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
-import { Link, LoadMore, listEnd, SearchField, Skeleton } from "../../../ui/index.ts";
+import { Link, LoadMore, listEnd, SearchField, Skeleton, Told } from "../../../ui/index.ts";
 import { tableWords } from "../datasources/index.ts";
 import { usePendingSaves } from "./saves.tsx";
 import { rowEstimateText } from "./words.ts";
@@ -231,9 +231,7 @@ export function TableList({
           aria-label={t("Search tables")}
           placeholder={t("Search tables")}
         />
-        <p className="dm-list__count" aria-live="polite">
-          {countText}
-        </p>
+        <Told className="dm-list__count">{countText}</Told>
       </div>
       {list.isPending ? (
         <div className="dm-list__scroll" aria-hidden>

@@ -75,6 +75,7 @@ export {
   ToastProvider,
   useToast,
 } from "./Toast.tsx";
+export { Told } from "./Told.tsx";
 export { Tooltip, TooltipProvider } from "./Tooltip.tsx";
 export { useCopy } from "./useCopy.ts";
 export { useValueFocus } from "./valueFocus.ts";

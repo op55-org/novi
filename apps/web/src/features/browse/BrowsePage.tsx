@@ -23,6 +23,7 @@ import {
   PageHeader,
   SearchField,
   SkeletonText,
+  Told,
   useListPlace,
 } from "../../ui/index.ts";
 import { useDatasources } from "../questions/metadata.ts";
@@ -133,18 +134,19 @@ function Sources({ sources }: { sources: readonly DatasourceSummary[] }) {
           </Loading>
         ) : null}
       </div>
-      <div role="status">
-        {words !== "" && !looking && shown.length === 0 ? (
-          <p className="browse__note">
-            {t("No table matches “{query}”.", { query: words })}
-            {unread.length > 0
-              ? ` ${t("The list is incomplete: Novi has not read all of {sources}.", {
+      <Told className="browse__note">
+        {words !== "" && !looking && shown.length === 0
+          ? [
+              t("No table matches “{query}”.", { query: words }),
+              unread.length > 0 &&
+                t("The list is incomplete: Novi has not read all of {sources}.", {
                   sources: new Intl.ListFormat(locale(), { type: "conjunction" }).format(unread),
-                })}`
-              : null}
-          </p>
-        ) : null}
-      </div>
+                }),
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : undefined}
+      </Told>
     </>
   );
 }
