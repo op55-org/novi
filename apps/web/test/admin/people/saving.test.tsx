@@ -112,6 +112,38 @@ describe("a draft keeps the revision it was started from", () => {
     expect(mia).toMatchObject({ name: "Mia H.", email: "mia.horvat@example.com" });
   });
 
+  it("keeps a blank typed after a person's name as it takes a newer read, but not over a new name", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({ name: "Mia", email: "mia@example.com" });
+    const { queryClient } = openApp(`/admin/people/${mia.id}`, api);
+    await user.type(await screen.findByRole("textbox", { name: "Name" }), " ");
+    api.changePerson(mia, { email: "mia.horvat@example.com" });
+    await readAgain(queryClient);
+    await waitFor(() => expect(field("Email").value).toBe("mia.horvat@example.com"));
+    expect(field("Name").value).toBe("Mia ");
+    // A blank alone changes nothing, so a name given elsewhere is taken and not undone.
+    api.changePerson(mia, { name: "Mia Horvat" });
+    await readAgain(queryClient);
+    await waitFor(() => expect(field("Name").value).toBe("Mia Horvat"));
+  });
+
+  it("keeps a blank typed after the site's name as it takes a newer read, but not over a new name", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const { queryClient } = openApp("/admin/settings", api);
+    await user.type(await screen.findByRole("textbox", { name: "Site name" }), " ");
+    api.changeSettings({ weekStart: 0 });
+    await readAgain(queryClient);
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Weeks start on" }).textContent).toBe("Sunday"),
+    );
+    expect(field("Site name").value).toBe("Novi ");
+    api.changeSettings({ siteName: "Adriatic BI" });
+    await readAgain(queryClient);
+    await waitFor(() => expect(field("Site name").value).toBe("Adriatic BI"));
+  });
+
   it("keeps an attribute someone else removed removed, unless kept on purpose", async () => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();

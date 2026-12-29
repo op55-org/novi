@@ -13,7 +13,7 @@ import { useBlocker, useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, Unlink, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { allUnread, apiQuery, call, keptRead, useMe } from "../../../api/index.ts";
-import { keepFieldChangesSince } from "../../../app/drafts.ts";
+import { keepFieldChangesSince, mayMoveTo } from "../../../app/drafts.ts";
 import {
   ConflictDialog,
   LeaveDialog,
@@ -334,7 +334,7 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
   const rowErrors = attributeErrors(draft.attributes, given);
   // An attribute without a name or a value yet is an edit too, though it is not sent.
   const dirty = hasChanges(changes) || rowErrors.size > 0;
-  if (!dirty && !saving && person !== base) {
+  if (!dirty && !saving && mayMoveTo(base, person)) {
     setBase(person);
     setDraft((current) => rebaseDraft(base, current, person));
   }

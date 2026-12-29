@@ -72,3 +72,23 @@ export function keepFieldChangesSince<T extends object>(sent: T, held: T, saved:
   const entries = (value: T) => new Map(Object.entries(value) as [string, unknown][]);
   return Object.fromEntries(keepChangesSince(entries(sent), entries(held), entries(saved))) as T;
 }
+
+/** The counts a read carries, each one higher at every change of what it counts. */
+interface Counted {
+  revision: number;
+  settingsVersion?: number;
+}
+
+/**
+ * Whether a form on `base` may move to `read`, another read of the thing.
+ * As a save is answered, the page can still hold the read from before it
+ * for a moment: taken, that would undo what was just saved, and with it
+ * what was typed since.
+ */
+export function mayMoveTo(base: Counted, read: Counted): boolean {
+  return (
+    read !== base &&
+    read.revision >= base.revision &&
+    (read.settingsVersion ?? 0) >= (base.settingsVersion ?? 0)
+  );
+}

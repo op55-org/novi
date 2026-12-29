@@ -15,6 +15,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
+import { mayMoveTo } from "../../../app/drafts.ts";
 import {
   type Attempt,
   type ConflictChange,
@@ -452,10 +453,13 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     ? Object.keys(changes).length > 0 || numberTyped
     : !same(draft, startDraft(engine, undefined));
 
-  // Without changes, a newer read of the source is taken; with changes, the
-  // draft stays on the read it started from.
-  if (saved !== undefined && base !== undefined && saved !== base && !dirty && !save.saving) {
-    setHeld({ base: saved, draft: startDraft(engine, saved) });
+  // Without changes, what a newer read of the source changed is taken, and the rest stays as it
+  // was typed: a blank after a word is no change yet, and the next word may follow. With changes,
+  // the draft stays on the read it started from.
+  if (saved && base && mayMoveTo(base, saved) && !dirty && !save.saving) {
+    const { access, schemaTyping } = draft;
+    const taken = rebaseDraft(startDraft(engine, base), startDraft(engine, saved), draft);
+    setHeld({ base: saved, draft: { ...taken, access, schemaTyping } });
   }
 
   const secrets = base?.secrets ?? {};

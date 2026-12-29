@@ -12,7 +12,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { apiKey, apiQuery, call, keptRead, useListParts } from "../../../api/index.ts";
-import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
+import { keepFieldChangesSince, mayMoveTo, sameValue } from "../../../app/drafts.ts";
 import { ConflictDialog, LeaveDialog, useFormSave } from "../../../app/saving.tsx";
 import { useUnread } from "../../../app/shell/Page.tsx";
 import { t } from "../../../i18n/index.ts";
@@ -150,7 +150,7 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
   const [error, setError] = useState<unknown>(null);
   const [theirs, setTheirs] = useState<AgentSettingsRead | null>(null);
   const dirty = !sameValue(draft, base.settings);
-  if (!dirty && !saving && saved !== base) {
+  if (!dirty && !saving && mayMoveTo(base, saved)) {
     setBase(saved);
     setDraft(saved.settings);
   }

@@ -12,6 +12,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { call } from "../../../api/index.ts";
+import { mayMoveTo } from "../../../app/drafts.ts";
 import {
   type ConflictChange,
   ConflictDialog,
@@ -161,10 +162,14 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
       JSON.stringify(formValueToSubmit(spec, draft.settings)) !==
         JSON.stringify(formValueToSubmit(spec, draftOf(spec).settings));
 
-  // Without changes, a newer read of the provider is taken; with changes, the draft stays on the
-  // read it started from.
-  if (saved !== undefined && base !== undefined && saved !== base && !dirty && !saving) {
-    setHeld({ base: saved, draft: draftOf(spec, saved) });
+  // Without changes, what a newer read of the provider changed is taken, and the rest stays as it
+  // was typed: a blank after a word is no change yet. With changes, the draft stays on the read it
+  // started from.
+  if (saved && base && mayMoveTo(base, saved) && !dirty && !saving) {
+    setHeld({
+      base: saved,
+      draft: rebaseDraft(draftOf(spec, base), draftOf(spec, saved), draft),
+    });
   }
 
   const secrets = base?.secrets ?? {};

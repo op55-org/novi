@@ -201,15 +201,18 @@ export function rulesReady(errors: RuleErrors): boolean {
 
 /**
  * `mine`, made from `from`, moved onto `to`: each part changed here stays
- * as changed, every other part and setting is as `to` has it.
+ * as changed, every other part and setting is as `to` has it. A name that
+ * says the same, a blank after it say, stays as typed while `to` says that
+ * too: the next word may follow.
  */
 export function rebaseDraft(from: ProviderDraft, mine: ProviderDraft, to: ProviderDraft) {
+  const name = from.name.trim();
   const admissionMine = admissionOf(mine);
   const keepAdmission = !same(admissionMine, admissionOf(from));
   const groupsChanged = !same(groupsOf(mine), groupsOf(from));
   const attributesChanged = !same(attributesOf(mine), attributesOf(from));
   return {
-    name: mine.name.trim() === from.name ? to.name : mine.name,
+    name: mine.name.trim() === name && to.name !== name ? to.name : mine.name,
     settings: rebaseSettings(from.settings, mine.settings, to.settings),
     newPeople: keepAdmission ? mine.newPeople : to.newPeople,
     domains: keepAdmission ? mine.domains : to.domains,

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { openApp } from "../harness.tsx";
@@ -65,6 +65,36 @@ it("does not send a secret again with a change made while it was being saved", a
   await send();
   expect(patches(api)).toMatchObject([{ settings: { clientSecret: "new-secret" } }, {}]);
   expect(patches(api)[1]).toEqual({ revision: 2, name: "Okta A" });
+});
+
+it("keeps a blank typed while its save is on its way", async () => {
+  const { user, name, send, answer } = await openOkta();
+  await user.type(name, " A");
+  await send();
+  await user.type(name, " ");
+  await answer();
+  await user.type(name, "2");
+  expect(name.value).toBe("Okta A 2");
+});
+
+it("keeps a blank typed after a word as the page takes a newer read", async () => {
+  const user = userEvent.setup();
+  const api = new FakeSignInNovi();
+  const okta = api.addProvider({ name: "Okta" });
+  const app = openApp(`/admin/sign-in/${okta.id}`, api);
+  const name = (await screen.findByRole("textbox", { name: /^Name/ })) as HTMLInputElement;
+  const issuer = screen.getByRole("textbox", { name: /^Issuer/ }) as HTMLInputElement;
+  await user.type(name, " ");
+  // Somebody else changes it, and the page reads it again.
+  api.providers.set(okta.id, {
+    ...okta,
+    revision: okta.revision + 1,
+    settings: { ...okta.settings, issuer: "https://other.example.com" },
+  });
+  await act(() => app.queryClient.invalidateQueries());
+  await waitFor(() => expect(issuer.value).toBe("https://other.example.com"));
+  await user.type(name, "2");
+  expect(name.value).toBe("Okta 2");
 });
 
 /** The page of a provider that is on, changed to one no one could sign in with. */

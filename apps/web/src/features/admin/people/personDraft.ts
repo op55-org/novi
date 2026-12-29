@@ -114,7 +114,9 @@ function rebaseAttributes(
 
 /**
  * A draft started from `base` moved onto a newer read of the person: what
- * it changed stays changed, and everything else is as `next` has it.
+ * it changed stays changed, and everything else is as `next` has it. A name
+ * or an address that says the same as `base`, a blank after it say, stays as
+ * typed while `next` says that too: the next word may follow.
  */
 export function rebaseDraft(base: UserDetail, draft: PersonDraft, next: UserDetail): PersonDraft {
   const from = draftOf(base);
@@ -123,8 +125,8 @@ export function rebaseDraft(base: UserDetail, draft: PersonDraft, next: UserDeta
   const added = draft.groups.filter((id) => !from.groups.includes(id) && !to.groups.includes(id));
   const removed = from.groups.filter((id) => !draft.groups.includes(id));
   return {
-    name: changes.name === undefined ? to.name : draft.name,
-    email: changes.email === undefined ? to.email : draft.email,
+    name: changes.name === undefined && to.name !== from.name ? to.name : draft.name,
+    email: changes.email === undefined && to.email !== from.email ? to.email : draft.email,
     admin: draft.admin === from.admin ? to.admin : draft.admin,
     groups: [...to.groups.filter((id) => !removed.includes(id)), ...added],
     attributes: rebaseAttributes(ownAttributes(base), draft.attributes, ownAttributes(next)),

@@ -50,6 +50,31 @@ describe("a port that is not one", () => {
   });
 });
 
+it("keeps a blank typed after a word while the page reads the source again", async () => {
+  const user = userEvent.setup();
+  const api = new FakeNovi();
+  const source = warehouse(api);
+  const app = openApp(`/admin/datasources/${source.id}`, api);
+  const field = (name: string | RegExp) =>
+    screen.getByRole("textbox", { name }) as HTMLInputElement;
+  await screen.findByRole("textbox", { name: "Name" });
+  /** What a read brings that somebody else changed, once the page shows it. */
+  const readAgain = async (description: string, more = {}) => {
+    api.changeElsewhere(source.id, { description, ...more });
+    await act(() => app.queryClient.invalidateQueries());
+    await waitFor(() => expect(field(/^Description/).value).toBe(description));
+  };
+  await user.type(field("Name"), " ");
+  await readAgain("Read again.");
+  await user.type(field("Name"), "2");
+  expect(field("Name").value).toBe(`${source.name} 2`);
+  // A blank alone is no change: a name given elsewhere is taken, not undone by the next save.
+  await user.type(field("Name"), "{Backspace}");
+  expect(field("Name").value).toBe(`${source.name} `);
+  await readAgain("And again.", { name: "Main warehouse" });
+  expect(field("Name").value).toBe("Main warehouse");
+});
+
 describe("a change someone else saved first", () => {
   it("keeps my draft on the revision it started from, and meets the server's conflict", async () => {
     const user = userEvent.setup();

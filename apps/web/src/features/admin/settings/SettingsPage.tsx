@@ -20,7 +20,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useMemo, useState } from "react";
 import { apiQuery, authStatusQuery, call, keptRead } from "../../../api/index.ts";
-import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
+import { keepFieldChangesSince, mayMoveTo, sameValue } from "../../../app/drafts.ts";
 import { ConflictDialog, LeaveDialog, useFormSave } from "../../../app/saving.tsx";
 import { locale, t } from "../../../i18n/index.ts";
 import {
@@ -186,20 +186,28 @@ function changesOf(base: InstanceSettings, draft: Draft): Partial<InstanceSettin
   return changes;
 }
 
-/** A draft started from `base` moved onto newer settings: what it changed stays changed. */
+/**
+ * A draft started from `base` moved onto newer settings: what it changed
+ * stays changed, and everything else is as `next` has it. What says the same
+ * as `base`, a name with a blank after it say, stays as typed while `next`
+ * says that too: the next word may follow.
+ */
 function rebaseSettings(base: InstanceSettings, draft: Draft, next: InstanceSettings): Draft {
   const changes = changesOf(base, draft);
-  const fresh = fieldsOf(next);
+  const from = fieldsOf(base);
+  const to = fieldsOf(next);
+  const pick = <K extends keyof Draft>(setting: keyof InstanceSettings, field: K): Draft[K] =>
+    setting in changes || sameValue(from[field], to[field]) ? draft[field] : to[field];
   return {
-    map: "baseMap" in changes ? draft.map : fresh.map,
-    siteName: "siteName" in changes ? draft.siteName : fresh.siteName,
-    reportTimeZone: "reportTimeZone" in changes ? draft.reportTimeZone : fresh.reportTimeZone,
-    weekStart: "weekStart" in changes ? draft.weekStart : fresh.weekStart,
-    largeRows: "largeTableRows" in changes ? draft.largeRows : fresh.largeRows,
-    largePeriod: "largeTablePeriod" in changes ? draft.largePeriod : fresh.largePeriod,
-    runsKept: "runsKeptDays" in changes ? draft.runsKept : fresh.runsKept,
-    auditKept: "auditKeptDays" in changes ? draft.auditKept : fresh.auditKept,
-    trashKept: "trashKeptDays" in changes ? draft.trashKept : fresh.trashKept,
+    map: pick("baseMap", "map"),
+    siteName: pick("siteName", "siteName"),
+    reportTimeZone: pick("reportTimeZone", "reportTimeZone"),
+    weekStart: pick("weekStart", "weekStart"),
+    largeRows: pick("largeTableRows", "largeRows"),
+    largePeriod: pick("largeTablePeriod", "largePeriod"),
+    runsKept: pick("runsKeptDays", "runsKept"),
+    auditKept: pick("auditKeptDays", "auditKept"),
+    trashKept: pick("trashKeptDays", "trashKept"),
   };
 }
 
@@ -290,7 +298,7 @@ function SettingsForm({ saved }: { saved: SettingsAdministered }) {
   const weekdays = useMemo(() => weekdayOptions(), []);
   const changes = changesOf(base, draft);
   const dirty = Object.keys(changes).length > 0;
-  if (!dirty && !saving && saved !== base) {
+  if (!dirty && !saving && mayMoveTo(base, saved)) {
     setBase(saved);
     setDraft((current) => rebaseSettings(base, current, saved));
   }
