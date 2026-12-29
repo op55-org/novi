@@ -2320,7 +2320,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
                     if (field !== document.activeElement) field.scrollLeft = 0;
                   }}
                   onKeyDown={(event) => {
-                    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                    if (event.key !== "Escape") return;
                     event.preventDefault();
                     event.stopPropagation();
                     dispatch({ type: "rename", name: nameAtFocus.current, merge: "typing" });

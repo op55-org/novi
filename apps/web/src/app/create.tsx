@@ -14,6 +14,7 @@ import { forgetRecentTables } from "../features/questions/recent.ts";
 import { VisualizationRegistryProvider } from "../features/visualization/registry.tsx";
 import { SignedInProvider } from "../features/visualization/signedIn.tsx";
 import { FunctionRegistryProvider } from "../functions.tsx";
+import { leaveComposingKeys } from "../ui/composing.ts";
 import { createToaster, ToastProvider, TooltipProvider } from "../ui/index.ts";
 import { KeptWork } from "./keep.ts";
 import { createAppRouter } from "./router.tsx";
@@ -46,7 +47,7 @@ export interface NoviAppInstance {
   keep: () => KeptWork;
   /** Where the app is. */
   location: () => ReturnType<typeof createAppRouter>["state"]["location"];
-  /** Stops listening to the API and the other tabs (a test's tab closing). */
+  /** Stops listening to the API, the other tabs, and the keys (a test's tab closing). */
   close: () => void;
 }
 
@@ -89,6 +90,7 @@ export function createNoviApp(options: NoviAppOptions = {}): NoviAppInstance {
   });
   // A request found the session over: it expired, or was ended elsewhere.
   const stop = onSessionEnded(() => void session.ended());
+  const stopLeaving = leaveComposingKeys(window);
   return {
     session,
     visualizations,
@@ -100,6 +102,7 @@ export function createNoviApp(options: NoviAppOptions = {}): NoviAppInstance {
     location: () => session.view().router.state.location,
     close: () => {
       stop();
+      stopLeaving();
       session.close();
     },
   };

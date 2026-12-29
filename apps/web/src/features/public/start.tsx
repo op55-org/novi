@@ -3,6 +3,7 @@ import "@fontsource-variable/atkinson-hyperlegible-next";
 import "../../ui/tokens.css";
 import "../../ui/base.css";
 import type { VisualizationRegistry } from "@novi/viz";
+import { leaveComposingKeys } from "../../ui/composing.ts";
 import { adoptStyleNonce } from "../../ui/styleNonce.ts";
 import { PublicView } from "./PublicView.tsx";
 import { publicRoot } from "./root.ts";
@@ -20,6 +21,7 @@ export interface StartPublicPageOptions {
  */
 export function startPublicPage(options: StartPublicPageOptions = {}): void {
   adoptStyleNonce(document);
+  leaveComposingKeys(window);
   const element = document.getElementById("root");
   if (!element) throw new Error("Missing page root.");
   const root = publicRoot(element);

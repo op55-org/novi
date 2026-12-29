@@ -63,7 +63,7 @@ export function BaseMapFields({
       original.current = value;
     },
     onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
-      if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+      if (event.key !== "Escape") return;
       event.preventDefault();
       write(original.current);
     },

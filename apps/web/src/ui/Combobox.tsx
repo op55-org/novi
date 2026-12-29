@@ -265,7 +265,6 @@ export function Combobox({
               spellCheck={false}
               onChange={(event) => searchFor(event.target.value)}
               onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return;
                 if (entry && event.key === "Enter") {
                   if (entry.multiple && event.shiftKey) return;
                   if (nav.active < 0) {

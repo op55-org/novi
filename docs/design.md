@@ -723,6 +723,9 @@ more, a count ("4 more") that opens them all.
   out of view brings it into view before it opens.
 - A table's heading keeps the focus through the sort it asks for, also
   where the sorted answer is a new run or a table that reads on.
+- While an input method composes a letter, its keys (Enter, the arrows,
+  Escape) are its own: no field, list, or dialog acts on them
+  (`ui/composing.ts`), and what listens for keys need not ask.
 - Escape closes what is on top, and that alone, from the moment it is
   shown and whatever opened it: a dialog, a panel, the command palette, a
   popover, a list, a menu. A toast that shows meanwhile stays; Escape puts

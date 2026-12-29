@@ -211,7 +211,6 @@ export function TableList({
             setScrollTop(0);
           }}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
             // From the search box, Down goes to the first table that matches.
             if (event.key === "ArrowDown" && tableIndexes.length > 0) {
               event.preventDefault();

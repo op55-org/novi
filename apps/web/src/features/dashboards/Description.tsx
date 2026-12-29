@@ -58,7 +58,7 @@ export function DescriptionField({
         }}
         onBlur={() => onOpenChange(false)}
         onKeyDown={(event) => {
-          if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+          if (event.key !== "Escape") return;
           event.preventDefault();
           event.stopPropagation();
           onChange(atFocus.current);

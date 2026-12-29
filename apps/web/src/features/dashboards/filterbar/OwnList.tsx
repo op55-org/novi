@@ -283,7 +283,7 @@ function ValueField({
           onBlur={() => onEditing(false)}
           onChange={(event) => onChange(input.asTyped(event.target.value))}
           onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            if (event.key !== "Enter") return;
             event.preventDefault();
             if (value !== null) onNext();
           }}

@@ -83,8 +83,6 @@ export function useListNavigation<Item>({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    // These keys are the input method's while it composes a letter.
-    if (event.nativeEvent.isComposing) return;
     if (items.length === 0) {
       if (event.key === "Enter") event.preventDefault();
       return;

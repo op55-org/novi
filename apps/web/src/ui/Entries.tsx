@@ -65,13 +65,7 @@ export function Entries({
         value={typing}
         onChange={(event) => onTyping(event.target.value)}
         onKeyDown={(event) => {
-          if (
-            event.key !== "Enter" ||
-            typing === "" ||
-            (lines && event.shiftKey) ||
-            event.nativeEvent.isComposing
-          )
-            return;
+          if (event.key !== "Enter" || typing === "" || (lines && event.shiftKey)) return;
           event.preventDefault();
           onAdd();
         }}

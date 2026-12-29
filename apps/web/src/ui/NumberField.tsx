@@ -297,7 +297,7 @@ export function NumberField({
   };
 
   const press = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape" && edit !== null && !event.nativeEvent.isComposing) {
+    if (event.key === "Escape" && edit !== null) {
       event.preventDefault();
       event.stopPropagation();
       restore(edit);
