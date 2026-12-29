@@ -285,17 +285,20 @@ as a file.
 
 | Mode | Memory | Processor | Healthy after | A dashboard | A report |
 | --- | --- | --- | --- | --- | --- |
-| PostgreSQL, its database elsewhere | 192 MB | 1 | 6 s | 0.5 s | 1.5 s |
-| | 512 MB | 0.25 | 6 s | 3.5 s | 8.5 s |
-| | 192 MB | 0.1 | 13 s | 7 s | 21 s |
-| | 192 MB | 0.05 | 20 s | 11 to 13 s | 35 to 42 s |
-| Embedded | 256 MB | 1 | 6 s | 0.9 s | 2.2 s |
-| | 256 MB | 0.1 | 31 s | 9 s | 33 s |
+| PostgreSQL, its database elsewhere | 192 MB | 1 | 6 s | 0.8 s | 2 s |
+| | 192 MB | 0.25 | 7 s | 3.5 s | 10 s |
+| | 192 MB | 0.1 | 13 s | 7 to 8 s | 20 to 24 s |
+| | 192 MB | 0.05 | 20 to 27 s | 15 to 18 s | 48 to 56 s |
+| Embedded | 256 MB | 1 | 6 s | 0.5 s | 1.2 s |
+| | 256 MB | 0.1 | 18 to 25 s | 7 s | 23 to 26 s |
 
 - With less memory than this, processes are ended for want of it: at 160 MB
   with PostgreSQL, and at 224 MB embedded, not every step was done.
-- With 0.1 of a processor or less, the million rows as a file were not done
-  after a minute, which is as long as was waited for them.
+- A quarter of a processor is the least on which all of it was done, each step
+  within a minute, which is as long as was waited. With 0.1 the million rows
+  as a file mostly take longer, and an embedded server of 256 MB refused the
+  copy one time in two. With 0.05 the file always takes longer, and the copy
+  and the report at times.
 - Large answers of long texts and of numbers from databases (four people with
   62 MB each, 3.4 million numbers) ended no server with PostgreSQL and 256 MB
   or more, nor an embedded one with 512 MB. With less, some did: 192 MB with
