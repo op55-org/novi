@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { serialize } from "node:v8";
 import { Worker } from "node:worker_threads";
+import { type IdleHosts, idleHosts } from "@novi/connectors";
 import { REPORT_LIMITS, type ResultSet, type Visualization } from "@novi/core";
 import { type HeldResultSet, plainResult } from "../pipeline/stream.ts";
 import { fontCoverage } from "./fonts.ts";
@@ -58,6 +59,15 @@ export interface DrawingLimits {
 
 export const DRAWING_LIMITS: DrawingLimits = { startMs: 60_000, drawingMs: 15_000 };
 
+/**
+ * Bytes of memory a picture may need, all of it the server's own: where a container has less, the
+ * system ends the server, and an idle engine process beside it can be the difference. The first
+ * picture starts the thread, which with its charts, fonts and first drawings came to 50 to 65 MB
+ * on Linux. Each after it needs its pixels: 1216 by 1920 of 4 bytes at most, held a second time as
+ * they are written as a file.
+ */
+export const PICTURE_ROOM = { first: 64 * 1024 ** 2, next: 16 * 1024 ** 2 };
+
 /** One lazy worker and bounded cache for a single sequential sending. */
 export class Pictures {
   #worker: Worker | undefined;
@@ -66,19 +76,23 @@ export class Pictures {
   #signal: AbortSignal;
   #visualizations: URL;
   #limits: DrawingLimits;
+  #hosts: IdleHosts;
   constructor(
     signal: AbortSignal,
     {
       visualizations = BUILTIN_VISUALIZATIONS,
       limits = DRAWING_LIMITS,
+      hosts = idleHosts,
     }: {
       visualizations?: URL;
       limits?: DrawingLimits;
+      hosts?: IdleHosts;
     } = {},
   ) {
     this.#signal = signal;
     this.#visualizations = visualizations;
     this.#limits = limits;
+    this.#hosts = hosts;
   }
   /** Whether a thread is there to draw the next part, which starts one where none is. */
   get running() {
@@ -97,9 +111,12 @@ export class Pictures {
       coverage: fontCoverage(),
       visualizations: this.#visualizations.href,
     };
-    this.#worker ??= this.#start(setup);
-    const worker = this.#worker;
+    const counted = await this.#room();
     const part = await new Promise<Answer>((resolve, reject) => {
+      // In the step that starts the thread: a sending cancelled before it would not end it.
+      this.#signal.throwIfAborted();
+      this.#worker ??= this.#start(setup);
+      const worker = this.#worker;
       let stopped = false;
       // Word of a thread's failure can overtake a drawing it sent before,
       // which comes by its end at the latest.
@@ -117,6 +134,8 @@ export class Pictures {
       const message = (said: Said) => {
         if (said === DRAWING_BEGINS) {
           if (stopped) return;
+          // What it loaded is the system's to count from now on.
+          counted();
           clearTimeout(limit);
           limit = setTimeout(stop, this.#limits.drawingMs);
           return;
@@ -144,7 +163,7 @@ export class Pictures {
       } catch {
         stop();
       }
-    });
+    }).finally(counted);
     // One on its way as its sending was cancelled comes all the same.
     this.#signal.throwIfAborted();
     const bytes = serialize(part).length;
@@ -153,6 +172,26 @@ export class Pictures {
       this.#bytes += bytes;
     }
     return part;
+  }
+  /**
+   * Ends idle engine processes until there is room for the next picture, or none is left: it is
+   * drawn all the same then. Returns what ends the counting of that room.
+   */
+  async #room(): Promise<() => void> {
+    for (;;) {
+      const worker = this.#worker;
+      const needed = worker ? PICTURE_ROOM.next : PICTURE_ROOM.first;
+      const counted = this.#hosts.starting(needed, this.#signal);
+      try {
+        await this.#hosts.makeRoom(this.#signal);
+      } catch (error) {
+        counted();
+        throw error;
+      }
+      if (this.#worker === worker) return counted;
+      // The thread ended meanwhile, and another needs more than its next picture did.
+      counted();
+    }
   }
   /**
    * Starts the thread. It is listened to for as long as it lives: what fails

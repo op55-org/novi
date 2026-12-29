@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { IdleHosts, idleHosts } from "@novi/connectors";
 import type { ResultSet, Visualization } from "@novi/core";
 import {
   builtinVisualizations,
@@ -21,10 +22,11 @@ import {
   type Answer,
   DRAWING_LIMITS,
   type DrawingLimits,
+  PICTURE_ROOM,
   Pictures,
 } from "../src/subscriptions/pictures.ts";
 import { PATIENT_DRAWING } from "./support/server.ts";
-import { opening, waitFor } from "./support/waiting.ts";
+import { opening, settled, waitFor } from "./support/waiting.ts";
 
 const pictures = new Pictures(new AbortController().signal, { limits: PATIENT_DRAWING });
 afterAll(() => pictures.close());
@@ -329,6 +331,7 @@ async function threadOf(
   module: string,
   { startMs, drawingMs }: DrawingLimits = DRAWING_LIMITS,
   signal = new AbortController().signal,
+  hosts = idleHosts,
 ) {
   const visualizations = new URL(module, new URL("./support/", import.meta.url));
   const input = { title: "Sales", locale: "en", result: await exampleOf("bar") };
@@ -344,7 +347,7 @@ async function threadOf(
     },
   };
   return {
-    pictures: new Pictures(signal, { visualizations, limits }),
+    pictures: new Pictures(signal, { visualizations, limits, hosts }),
     counts: { startMs: counts.startMs.promise, drawingMs: counts.drawingMs.promise },
     part: (type: string) => ({ ...input, choice: { type, settings: {} } }),
   };
@@ -412,6 +415,139 @@ it("goes on with another thread where one fails after it has drawn", async () =>
     expect((await pictures.answer(part("bar"))).kind).toBe("picture");
   } finally {
     await pictures.close();
+  }
+});
+
+/** A machine with `left` bytes of memory, and its idle engine processes. */
+function machineWith(left: number) {
+  const machine = { left, told: 0 };
+  const hosts = new IdleHosts(() => machine.left);
+  /** One more idle process, which is gone only once what this returns is called. */
+  const idle = () => {
+    const { promise, open } = opening();
+    const close = () => {
+      machine.told++;
+      return promise;
+    };
+    hosts.rest(close, 60_000);
+    return open;
+  };
+  return { machine, hosts, idle };
+}
+
+it("draws once an idle engine process is gone where a thread, or a further picture, has too little memory", async () => {
+  const { machine, hosts, idle } = machineWith(PICTURE_ROOM.first - 1);
+  const limits = PATIENT_DRAWING;
+  const drawing = new Pictures(new AbortController().signal, { limits, hosts });
+  const result = await exampleOf("bar");
+  const ask = (title: string) =>
+    drawing.answer({ title, result, choice: { type: "bar", settings: {} }, locale: "en" });
+  try {
+    const firstGone = idle();
+    const first = ask("First");
+    expect(await settled(first)).toBe(false);
+    expect(machine.told).toBe(1);
+    expect(drawing.running).toBe(false);
+    firstGone();
+    expect((await first).kind).toBe("picture");
+
+    const nextGone = idle();
+    machine.left = PICTURE_ROOM.next;
+    expect((await ask("Second")).kind).toBe("picture");
+    machine.left--;
+    // One drawn before needs nothing.
+    await ask("Second");
+    expect(machine.told).toBe(1);
+    const third = ask("Third");
+    expect(await settled(third)).toBe(false);
+    expect(machine.told).toBe(2);
+    nextGone();
+    expect((await third).kind).toBe("picture");
+  } finally {
+    await drawing.close();
+  }
+});
+
+it("makes a thread's room where the one it had ends while an idle process does", async () => {
+  const { machine, hosts, idle } = machineWith(PICTURE_ROOM.first);
+  const visualizations = new URL("./support/endless-visualizations.ts", import.meta.url);
+  const { signal } = new AbortController();
+  const drawing = new Pictures(signal, { visualizations, limits: PATIENT_DRAWING, hosts });
+  const result = await exampleOf("bar");
+  const ask = (type: string) =>
+    drawing.answer({ title: "Sales", result, choice: { type, settings: {} }, locale: "en" });
+  try {
+    expect((await ask("leaving")).kind).toBe("table");
+    const gone = idle();
+    const otherGone = idle();
+    otherGone();
+    machine.left = 0;
+    const drawn = ask("bar");
+    await waitFor(() => !drawing.running, "the thread's end");
+    // Enough for a further picture of the thread that was there.
+    machine.left = PICTURE_ROOM.next;
+    gone();
+    expect((await drawn).kind).toBe("picture");
+    expect(machine.told).toBe(2);
+  } finally {
+    await drawing.close();
+  }
+});
+
+it("counts what a thread will take until it has loaded, and no longer", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "novi-charts-"));
+  const [held, until] = [join(folder, "held"), join(folder, "until")];
+  const module = `./held-visualizations.ts?${new URLSearchParams({ held, until })}`;
+  const { hosts, idle } = machineWith(PICTURE_ROOM.first);
+  const { signal } = new AbortController();
+  const { pictures, counts, part } = await threadOf(module, PATIENT_DRAWING, signal, hosts);
+  idle();
+  try {
+    const drawn = pictures.answer(part("bar"));
+    await waitFor(() => existsSync(held), "the load");
+    // A byte more, for another start, is a byte too much beside the thread's.
+    hosts.starting(1);
+    expect(hosts.short).toBe(true);
+    await writeFile(until, "");
+    await counts.drawingMs;
+    expect(hosts.short).toBe(false);
+    expect((await drawn).kind).toBe("picture");
+  } finally {
+    await pictures.close();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+it("starts no thread for a sending cancelled while an idle process ends for it", async () => {
+  const { hosts, idle } = machineWith(0);
+  const gone = idle();
+  const sending = new AbortController();
+  const drawing = new Pictures(sending.signal, { limits: PATIENT_DRAWING, hosts });
+  const result = await exampleOf("bar");
+  const choice = { type: "bar", settings: {} };
+  const asked = drawing.answer({ title: "Sales", result, choice, locale: "en" });
+  expect(await settled(asked)).toBe(false);
+  sending.abort(new Error("Cancelled."));
+  await expect(asked).rejects.toThrow("Cancelled.");
+  expect(drawing.running).toBe(false);
+  gone();
+});
+
+it("starts no thread for a sending cancelled in the moment there is room", async () => {
+  const { hosts } = machineWith(PICTURE_ROOM.first);
+  const sending = new AbortController();
+  const drawing = new Pictures(sending.signal, { limits: PATIENT_DRAWING, hosts });
+  const result = await exampleOf("bar");
+  const choice = { type: "bar", settings: {} };
+  try {
+    const asked = drawing.answer({ title: "Sales", result, choice, locale: "en" });
+    // The room was found, and the drawing not begun.
+    await Promise.resolve();
+    sending.abort(new Error("Cancelled."));
+    await expect(asked).rejects.toThrow("Cancelled.");
+    expect(drawing.running).toBe(false);
+  } finally {
+    await drawing.close();
   }
 });
 

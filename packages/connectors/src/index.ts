@@ -43,6 +43,7 @@ export {
   partValues,
   plainData,
 } from "./held.ts";
+export { IdleHosts, idleHosts } from "./host/idle.ts";
 export { memoryLimit } from "./host/memory.ts";
 export {
   type HoldOptions,

@@ -8637,7 +8637,13 @@ an omission notice before the worker sends the table back. Each of two sending s
 worker. Starting it and loading the charts has a minute of its own, since a
 small server takes long over it, and a drawing 15 seconds from when the
 worker begins it (`DRAWING_LIMITS`). A worker that fails between two
-drawings is replaced for the next one. It accepts results and settings, checks the static markup again
+drawings is replaced for the next one. A worker's memory is the
+server's own, so a container without enough for it ends the server for
+everybody. Before one starts, and before each further drawing, idle
+[engine hosts](#engine-hosts) therefore end as they do for a host about to
+start, where less than 64 MB is left for the first or 16 MB for one after
+it (`PICTURE_ROOM`), which count for other starts until the worker begins to
+draw. Only their exit is waited for, and no picture is left out. It accepts results and settings, checks the static markup again
 before rasterizing, and limits drawings to 8 MiB of SVG and 1216 by
 1920 pixels. The sending caches up to 10 MiB of output by a digest of
 the answer, title, locale and settings. The run id, elapsed time and

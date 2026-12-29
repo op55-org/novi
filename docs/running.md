@@ -320,9 +320,10 @@ as a file.
   then.** The table is of each thing done once, one after another. Where
   people open and refresh dashboards all day, give it 320 MB. Such use of
   SQLite data sources, the sample's kind, ended nothing with 320 MB. With 256,
-  cards were refused for want of memory within minutes, and sending a report
-  ended the server about one time in two. Novi is then away until it is
-  started again, so have the container do that by itself (Docker's
+  cards were refused for want of memory within minutes, and the server ended
+  in 2 of 248 reports sent one after another, and in 6 of 64 sent while ten
+  people refreshed dashboards. Novi is then away until it is started again,
+  so have the container do that by itself (Docker's
   `--restart unless-stopped`, as the compose file has).
 - A quarter of a processor is the least on which all of it was done, each step
   within a minute, which is as long as was waited. With 0.1 the million rows
@@ -621,12 +622,14 @@ above these figures for spikes.
 Hosts open on demand. Unused pool members exit after 30 seconds, or
 earlier where another process is about to start and the container has
 less memory free than an eighth of that process's threshold (128 MiB for
-SQLite, 384 MiB for DuckDB at its default): the longest idle first, and
-only as many as that takes. Without a container's limit the machine's
-free memory counts. Files the system only keeps cached count as free. A
-process with a statement, or with rows still to read, is never ended for
-room, and a start never waits for one: where that leaves too little, the
-system decides, as below.
+SQLite, 384 MiB for DuckDB at its default), or where a report's picture is
+about to be drawn, in the server itself, and less than 64 MB is free for the
+first or 16 MB for one after it: the longest idle first, and only as many as
+that takes. The start or the picture waits until those are gone. Without a
+container's limit the machine's free memory counts. Files the system only
+keeps cached count as free. A process at work, with a statement or with rows
+still to read, is never ended for room, and its end is not waited for: where
+that leaves too little, the system decides, as below.
 Each has a 512 MiB V8 old-space limit, and where the server has less than
 2 GiB of memory (its container's limit, or the machine's) a small young
 generation too: 25 to 35 MB less for each at work, for about 5 % more of
