@@ -145,6 +145,8 @@ describe("a new SQL query", () => {
     await waitFor(() => expect(api.runs).toHaveLength(1));
     expect(lastRun(api)?.sql).toMatchObject({ text: "SELECT id, total FROM orders", tags: [] });
     expect(lastRun(api)?.draftOf).toBeUndefined();
+    // Whoever changed a row a moment ago sees it: the data source is asked, not the cache.
+    expect(lastRun(api)?.fresh).toBe(true);
     expect(await within(await answer()).findByText("120")).toBeDefined();
     // The answer is a table first.
     expect(within(await answer()).getByRole("grid")).toBeDefined();
@@ -621,7 +623,7 @@ describe("a new SQL query", () => {
     });
     await user.click(button);
     await waitFor(() => expect(api.runs).toHaveLength(1));
-    expect(lastRun(api)?.sql?.text).toBe("SELECT nme FROM orders");
+    expect(lastRun(api)).toMatchObject({ fresh: true, sql: { text: "SELECT nme FROM orders" } });
 
     const alert = await within(await answer()).findByRole("alert");
     expect(within(alert).getByText("The data source could not run this query.")).toBeDefined();
@@ -660,7 +662,10 @@ describe("a new SQL query", () => {
     await waitFor(() =>
       expect(document.querySelector(".question-result__stage[data-stale]")).toBeNull(),
     );
-    expect(lastRun(api)?.sql?.text).toBe("SELECT id, total FROM orders LIMIT 1");
+    expect(lastRun(api)).toMatchObject({
+      fresh: true,
+      sql: { text: "SELECT id, total FROM orders LIMIT 1" },
+    });
   });
 
   it("keeps what was typed through a reload of the tab", async () => {

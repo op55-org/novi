@@ -330,7 +330,7 @@ export function ResultArea({
   const failure = run?.status === "failed" ? run.error : undefined;
   // Runs the question as the page asks it now: a run the person stopped, or one never asked.
   const runNow = () => {
-    if (request) runner.run(request);
+    if (request) runner.run(request, true);
   };
   // An answer to what the page asked before is out of date: drawn quieter and taking no clicks.
   // It is busy only while a run is on its way; stopped, it says so and offers Run; a run that
@@ -596,7 +596,7 @@ const WORTH_SAYING_MS = 1000;
  * for an answer from the cache. Shown only under an answer to the question
  * as it stands: one that is out of date says nothing of its own run.
  */
-function ResultFooter({
+export function ResultFooter({
   result,
   onRefresh,
 }: {

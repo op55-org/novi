@@ -320,6 +320,31 @@ describe("running a dashboard's cards", () => {
     expect(streams[1]?.body).toEqual({ cardIds: ["b"], parameters: {}, fresh: true });
   });
 
+  it("asks past the cache again on Retry of a refresh that failed", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a")], {});
+    runs.setVisibility("a", "visible");
+    await settle();
+    answerAll(streams[0]);
+    await settle();
+    const fails = async (stream: (typeof streams)[number] | undefined) => {
+      const error = { code: "query-failed", message: "The database refused the query." } as const;
+      stream?.send({ type: "error", key: "a", error });
+      stream?.send({ type: "done" });
+      stream?.end();
+      await settle();
+    };
+    runs.refresh();
+    await settle();
+    await fails(streams[1]);
+    runs.retry("a");
+    await settle();
+    await fails(streams[2]);
+    runs.retryFailed();
+    await settle();
+    expect(streams.map((stream) => stream.body.fresh)).toEqual([undefined, true, true, true]);
+  });
+
   it("shows a card's own error, and asks again on Retry", async () => {
     const { runs, streams } = runner();
     runs.plan([card("a"), card("b")], {});

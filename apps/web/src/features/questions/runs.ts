@@ -115,6 +115,8 @@ export class QuestionRunner {
   #controller: AbortController | null = null;
   /** What ran last; the page's own reading of it, once its access is another. */
   #last: RunRequest | null = null;
+  /** Whether that was asked past the cache. */
+  #lastFresh = false;
   onFailure: ((request: RunRequest, error: unknown) => boolean) | undefined;
   #refused: string | null = null;
   /** When the page last asked something else (`Date.now()`), and the run that waits for it to rest. */
@@ -205,13 +207,18 @@ export class QuestionRunner {
     this.#settling = false;
   }
 
-  /** Runs `request`, cancelling the run under way. `fresh` asks past the cache. */
+  /**
+   * Runs `request`, cancelling the run under way. `fresh` asks past the
+   * cache: for a run the person asked for by hand (Run, Refresh), who may
+   * have changed the data a moment ago.
+   */
   run(request: RunRequest, fresh = false): void {
     this.#stopWaiting();
     this.#controller?.abort();
     const controller = new AbortController();
     this.#controller = controller;
     this.#last = request;
+    this.#lastFresh = fresh;
     this.#refused = null;
     const previous = this.#snapshot.result;
     this.#set({
@@ -265,11 +272,13 @@ export class QuestionRunner {
 
   /**
    * Runs again what ran last. While a change waits to run, that is run in
-   * its place; one the page has taken back is not.
+   * its place; one the page has taken back is not. A run asked past the
+   * cache is asked so again: what was kept is not its answer.
    */
   retry(fresh = false): void {
-    const request = this.#waiting ?? this.#last;
-    if (request) this.run(request, fresh);
+    const waiting = this.#waiting;
+    if (waiting) this.run(waiting, fresh);
+    else if (this.#last) this.run(this.#last, fresh || this.#lastFresh);
   }
 
   /** Stops the run under way; the result before it, if any, stays on screen. */

@@ -261,7 +261,9 @@ export function SqlWorkspace({
     runner.run(next);
   }, [answerKey]);
   const canRun = text.trim() !== "";
-  const run = (withValues: ParameterValues = values) => {
+  // Pressed by hand it reads the data source, as Refresh does; a value set may be answered from
+  // the cache, as a change of the question is.
+  const run = (withValues: ParameterValues = values, fresh = true) => {
     if (!editable) return;
     const chosen = editor.current?.selection() ?? null;
     flush();
@@ -276,7 +278,7 @@ export function SqlWorkspace({
       next = asking({ ...live, text: chosen.text, tags: part }, withValues);
     }
     setRan({ key: pageKey(text, tags, withValues), request: next, from: chosen?.from ?? 0 });
-    runner.run(next);
+    runner.run(next, fresh);
   };
   const runLatest = useLatest(run);
   const onRun = useCallback(() => runLatest.current(), []);
@@ -287,7 +289,7 @@ export function SqlWorkspace({
     if (value === undefined) delete next[parameter.id];
     else next[parameter.id] = value;
     onValues(next);
-    if (!asSaved && ran !== null) run(next);
+    if (!asSaved && ran !== null) run(next, false);
   };
 
   // -- An error, and the place it names --
@@ -451,7 +453,7 @@ export function SqlWorkspace({
       onChange={applyValue}
       onReset={() => {
         onValues({});
-        if (!asSaved && ran !== null) run({});
+        if (!asSaved && ran !== null) run({}, false);
       }}
       sourceFor={sourceFor}
       opened={opened}

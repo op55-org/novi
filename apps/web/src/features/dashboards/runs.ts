@@ -149,6 +149,8 @@ interface Entry {
   runningKey: string | null;
   /** Its next answer skips the cache (Refresh on the card). */
   forceFresh: boolean;
+  /** Whether its last run skipped the cache, as a Retry of it then does. */
+  lastFresh: boolean;
   state: CardRunState;
   listeners: Set<() => void>;
 }
@@ -329,14 +331,20 @@ export class DashboardRunner {
   retry(id: string): void {
     const entry = this.#entries.get(id);
     if (!entry) return;
-    entry.doneKey = null;
+    this.#again(entry);
     this.#schedule();
+  }
+
+  /** Has a card's run asked for again, past the cache where that run was: what was kept is not its answer. */
+  #again(entry: Entry): void {
+    entry.doneKey = null;
+    entry.forceFresh = entry.lastFresh;
   }
 
   /** Asks again for every card whose run failed. */
   retryFailed(): void {
     for (const entry of this.#entries.values()) {
-      if (entry.state.run?.status === "failed") entry.doneKey = null;
+      if (entry.state.run?.status === "failed") this.#again(entry);
     }
     this.#schedule();
   }
@@ -424,6 +432,7 @@ export class DashboardRunner {
         doneAt: -1,
         runningKey: null,
         forceFresh: false,
+        lastFresh: false,
         state: IDLE,
         listeners: new Set(),
       };
@@ -563,6 +572,7 @@ export class DashboardRunner {
     for (const entry of entries) {
       entry.runningKey = this.#fullKey(entry);
       entry.forceFresh = false;
+      entry.lastFresh = fresh;
       const previous = entry.state.run;
       const shown: ResultSet | undefined =
         previous?.status === "done" || previous?.status === "running" ? previous.result : undefined;

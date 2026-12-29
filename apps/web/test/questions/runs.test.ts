@@ -120,21 +120,27 @@ describe("running a question", () => {
     expect(runner.getSnapshot().phase).toBe("running");
   });
 
-  it("asks past the cache on Refresh, and only then", async () => {
+  it("asks past the cache on Refresh, and again on Retry of it, and only then", async () => {
     const runs = stubRuns();
     const runner = new QuestionRunner();
-    runner.run({
+    const request = {
       kind: "question",
       questionId: "0193a000-0000-7000-8000-0000000000aa",
       revision: 1,
       query: ordersQuery(),
-    });
-    await settle();
-    runner.retry(true);
+    } as const;
+    runner.run(request);
     await settle();
     runner.retry();
     await settle();
-    expect(runs.map((run) => run.body)).toEqual([{}, { fresh: true }, {}]);
+    runner.retry(true);
+    await settle();
+    // What was kept is not the answer to a Refresh that failed.
+    runner.retry();
+    await settle();
+    runner.run(request);
+    await settle();
+    expect(runs.map((run) => run.body)).toEqual([{}, {}, { fresh: true }, { fresh: true }, {}]);
   });
 
   it("runs a saved question as saved, by its id", async () => {
