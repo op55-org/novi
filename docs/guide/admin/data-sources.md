@@ -44,9 +44,11 @@ Under **Advanced options**:
 | **Database time zone** | Two things. Times stored without a zone are read as this zone's, and as UTC until you choose. Reports on this source are counted in it, and in [the site's zone](settings.md#which-zone-a-question-is-counted-in) until you choose. A wrong one moves every chart by some hours. |
 | **Sync tables and fields** | How often Novi reads the list of tables and columns. |
 | **Sample tables after each sync** | Whether Novi also reads some rows, to learn what fields hold. |
+| **Keep results** | How long an answer may be given again to whoever asks the same, before the database is asked anew. **5 minutes** as you add a source: a number may be that old when it is given, [and says so](../questions/read-an-answer.md#how-old-a-number-may-be). Longer spares a slow or costly database. **Off** asks it every time. An answer that is [exactly what a copy holds](../questions/read-an-answer.md#how-old-a-number-may-be) is kept until the next copy, whatever is chosen here. |
+| **Queries at once** | How many questions run on it at the same time. |
 
-How many questions run on it at once, and how long answers are kept to be
-served again, are set [through the API](../../running.md#settings-of-one-data-source).
+[Settings of one data source](../../running.md#settings-of-one-data-source)
+has the last two in full, and how to set them through the API.
 
 To change the connection later, change the fields and choose **Save
 changes**. Novi tests the new settings before it keeps them, then reads the
@@ -58,7 +60,7 @@ tables again.
 | --- | --- | --- |
 | The list of tables and columns | Names, types, and keys. No rows. | At each sync: on its schedule, after the connection changes, and with **Sync now**. |
 | A sample | Up to 10,000 rows of each table, for lists of values and good bins. On an engine that bills by what it reads, it costs money, and starts off there. | After a sync, while **Sample tables after each sync** is on. |
-| Answers | What the question asks. An answer asked for again soon can be served from memory. | When someone opens or runs it, or an email goes out. |
+| Answers | What the question asks. | When someone opens it and no answer [is kept](../questions/read-an-answer.md#how-old-a-number-may-be), and always when someone refreshes it or runs its SQL by hand, for a download, and for an email. |
 | A copy, of a [synced source](#synced-sources) | All its rows, or what changed since the last time. | At each of its syncs. |
 
 The page of a source says where its sync stands:

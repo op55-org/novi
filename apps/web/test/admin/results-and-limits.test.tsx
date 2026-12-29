@@ -184,7 +184,11 @@ describe("how long results are kept, and queries at once", () => {
     });
   });
 
-  it("can be set while a source is added", async () => {
+  it.each([
+    ["1 day", 86_400],
+    // Off is said, or the source would have the default.
+    ["Off", null],
+  ])("starts at 5 minutes as a source is added, and can be set there: %s", async (choice, sent) => {
     const user = userEvent.setup();
     const api = new FakeNovi();
     openApp("/admin/datasources/new?engine=sqlite", api);
@@ -194,13 +198,16 @@ describe("how long results are kept, and queries at once", () => {
       "/data/shop.db",
     );
     await advanced(user);
-    await choose(user, "1 day");
+    expect(keep().textContent).toBe("5 minutes");
+    await choose(user, choice);
     await user.type(atOnce(), "2");
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/v1\/datasources$/)).toHaveLength(1));
     expect(api.callsTo("POST", /^\/api\/v1\/datasources$/)[0]?.body).toMatchObject({
-      cacheTtlSeconds: 86_400,
+      cacheTtlSeconds: sent,
       statementLimit: 2,
     });
+    const [added] = api.sources.values();
+    expect(added?.cacheTtlSeconds).toBe(sent);
   });
 });

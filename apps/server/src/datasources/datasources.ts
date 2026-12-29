@@ -2,6 +2,7 @@ import type { Connection, Driver } from "@novi/connectors";
 import {
   type DatasourceDetail,
   type DatasourceSummary,
+  DEFAULT_CACHE_TTL_SECONDS,
   DEFAULT_COPY_LIMIT_GB,
   type Engine,
   type EngineLanguage,
@@ -443,7 +444,9 @@ export async function createDatasource(
         profiling: input.profiling ?? !driver.capabilities.billsByRead,
         schemas: input.schemas ?? null,
         statementLimit: input.statementLimit ?? null,
-        cacheTtlSeconds: input.cacheTtlSeconds ?? null,
+        // Null is Off, which was chosen; the default is for whoever did not say.
+        cacheTtlSeconds:
+          input.cacheTtlSeconds === undefined ? DEFAULT_CACHE_TTL_SECONDS : input.cacheTtlSeconds,
         createdBy: actor.subject.type === "user" ? actor.subject.userId : null,
         createdAt: now,
         updatedAt: now,

@@ -2979,8 +2979,8 @@ After a source is added, and on a schedule, Novi:
      of a field with at most 200 distinct values also keeps them all
      (`values`), sorted.
    - Smallest and largest are exact or left out: a number a double cannot
-     hold is not rounded. A profile is stamped with when its sample was
-     computed (for a cached sample, when it was cached).
+     hold is not rounded. A profile stands until the next sync, so its
+     sample is read past the cache; it is stamped with when that was.
    - A sync that gives a field another type drops its profile, in the
      transaction that changes the type, and a change to the source's
      connection drops all of them: they tell of the database it named
@@ -3849,6 +3849,13 @@ reads the catalog and closes the connection when the request ends.
 - A field whose profile lists every value of the whole table is answered
   from the profile, searched on the server, with no run, for someone who
   sees every row of the table. Anyone a row policy limits gets a run.
+- A list says when it was read (`readAt`, its oldest part's) where a
+  profile or a kept result answered any of it. The page says it under the
+  values it offers, a checklist's and the matches for what is typed
+  ("Listed 4 minutes ago"), with Refresh, which asks the sources past both
+  (`fresh`); so it does of a list it read itself before the filter was
+  opened. One read just then says nothing. The matches offered are those
+  for the text as it stands. A visitor of a public link is not told.
 - Bytes, which a result shows by their size (`<2 bytes>`), are not among
   the values listed: no filter finds them by it. Where an engine keeps
   bytes in a column of any type, its dialect tells them apart
@@ -4103,12 +4110,25 @@ work under a system identity. Combined questions cache their inputs as
 usual. Eviction, invalidation and installation-wide cache limits still
 apply.
 
-**Cache.** Outside public runs, off for a database unless an administrator sets its cache
-lifetime (`cacheTtlSeconds`); an answer from a copy Novi holds is
-kept with its copy, with nothing set (below). Authorization always comes before a lookup,
+**Cache.** Outside public runs, a data source's results are kept for its
+cache lifetime (`cacheTtlSeconds`): 5 minutes for one added without saying
+(`DEFAULT_CACHE_TTL_SECONDS`, in the contract, which the form and every
+way of adding one read), what an administrator chose otherwise, and not at
+all where it is null, which is Off and a choice like any other. An answer
+from a copy Novi holds is kept with its copy instead, whatever the
+lifetime, where it cannot move by itself (below). The lifetime is on
+because people ask the same again: a dashboard is opened by one person
+after another, and every opening would have the company's database compute
+every card anew. The price is an answer up to that much older than its
+data as it is given. So an answer kept for a lifetime says so and from when
+wherever it is shown ([Results](#results)), and whoever asks by hand is
+answered by the source. Authorization always comes before a lookup,
 so a change of access applies to the next run. A run sent with `fresh`
-(Refresh, auto-refresh) skips the lookup and replaces the entry for every
-server; it is authorized as any run. A saved result, an input kept for a
+(Refresh, auto-refresh, Run pressed by hand, a sample for a field's
+profile) skips the lookup and replaces the entry for every
+server; it is authorized as any run. One over several data sources reads
+each input so, and joins no run of the same question that may have read
+its inputs from the cache. A saved result, an input kept for a
 question over several data sources included, is known by its statement and
 by how its values were read: its engine's `readingRevision`
 ([Drivers](#drivers)), and a version of what the server does with every
@@ -4171,11 +4191,13 @@ source's cache lifetime (`keptWithCopy` in `pipeline/run.ts`).
   entries, with any being written under the old lifetime as it changes;
   a source that no longer caches keeps none.
 - An entry read in the last tenth of its source's cache lifetime (at least 1 second, at
-  most 1 minute) is served, and computed again in the background once, by
-  the one server that claims the statement; the new result replaces it
-  for everyone. The refresh is recorded as a run of kind `refresh`, as
+  most 1 minute) is served, and computed again in the background by the
+  server that claims the statement; the new result replaces it for
+  everyone. A server that stalls between finding the entry and claiming
+  the statement can compute it a second time: one query more, and no wrong
+  answer. The refresh is recorded as a run of kind `refresh`, as
   the person whose run found the entry, without taking their place, in the
-  class of work of that run (a profiling sample's refresh is maintenance).
+  class of work of that run.
   It claims the statement before any run can join it: a refresh that does
   not get the claim does nothing, so a run that joins one is never failed
   by it.
@@ -5168,9 +5190,12 @@ whether its rows were kept from an earlier execution and may be older than
 their data: an answer [kept with its copy](#running-a-query) is not. Each reader says it
 from these two: the question page's footer ("Ran 3 minutes ago", or
 "From the cache, computed 10 minutes ago" with Refresh), a dashboard
-card's Refresh beside an answer from the cache, a chart written as a
+card's Refresh beside an answer from the cache (and its words, where the
+card is expanded), the line under a table that reads on, a version in
+History as the page it was of, a chart written as a
 picture (its last line, "Data as of …", in the result's zone), the
-agents' `run_query`, and a field's profile (when it was sampled). A result
+agents' `run_query` (in its note too, for an answer kept), and a field's
+profile (when it was sampled), to a person and to an agent. A result
 from a [synced source](#synced-sources) also says when its copy was taken
 (`asOf`), which a picture says in place of `computedAt`, and a download
 in its file's name; a download reads its source anew and says no other
@@ -5416,11 +5441,11 @@ view; the database does the work.
 - Read in one line under the table how many rows it shows ("300,000
   rows" or "About 300 thousand rows" where the number is an estimate,
   Counting below), when the table was opened on a database ("Opened
-  5:41 PM", with ", computed since 5:37 PM" where a window or the
-  totals came from the cache and were computed before that) or when a
-  synced source's copy was taken ("Data as of 5:41 PM"), and Refresh.
-  Where a list cannot be read on past a row, the line says why, and the
-  rows read stay.
+  5:41 PM"), or when the oldest of its windows, or its totals, was computed
+  where the cache answered one from before that ("From the cache, computed
+  5:38 PM"), or when a synced source's copy was taken ("Data as of
+  5:41 PM"), and Refresh. Where a list cannot be read on past a row, the
+  line says why, and the rows read stay.
 - Refresh as opening the page does: the page reads what the table shows
   again (the question, or the dashboard and its card, as they are now)
   and runs it past the cache. An answer with the same columns keeps its
@@ -8811,9 +8836,9 @@ checker decides as for the person, then narrows:
 | `read_history`, `read_version` | `content:read` | metadata | A question or dashboard's changes, a part at a time, or one revision. Change labels contain names. The two query texts or sentences, filter defaults, chart settings and free text are content. Neither tool runs data or publishes changes. |
 | `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time, each with whether it counts as [large](#opening-a-large-table), as its person's page is told, and the main time column a question can use. |
-| `describe_table` | `content:read` | metadata | The same of one table, with its fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages; in parts where the fields are more than one answer holds. Profiles and value lists only where results may hold rows. |
+| `describe_table` | `content:read` | metadata | The same of one table, with its fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages; in parts where the fields are more than one answer holds. Profiles, with when their sample was read, and value lists only where results may hold rows. |
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
-| `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
+| `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, whether the answer was kept and from when, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). `fresh` asks the data source past the cache, at the same cost. |
 | `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. To keep a drawing, pass it as `visualization`. A measure’s `axis` takes `left`, `right` or `own`. |
 | `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts, into the person's own collection or the collections the token is limited to. |
 
@@ -9754,8 +9779,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
   adds it, not a letter at a time.
   After 200 ms the page says whether the run waits for other
   questions or is being worked on, with Cancel. Retry and Refresh run
-  what ran last, or the change that waits; Refresh asks past the cache
-  (`fresh`). An answer carries its request, the access keys of
+  what ran last, or the change that waits. What a person starts by hand
+  (Refresh, Run in the SQL editor, Run after Cancel) asks past the cache
+  (`fresh`), as they may have changed the data a moment ago, and so does
+  Retry of such a run; what runs by itself because the question, a
+  filter, or a variable changed, or a page opened, may be answered from
+  the cache, and says so. A dashboard's Refresh holds for its every card:
+  one not asked for yet, out of view or on another tab, asks past the
+  cache when it is. An answer carries its request, the access keys of
   the tables it reads and the revisions of its saved inputs, including
   those read through other questions. The editor and dashboard share
   that reading. Learning of a change retires the affected answers and
@@ -9877,7 +9908,7 @@ those.
   engine quotes them. The tables are listed beside the editor, closed
   until asked for (on a phone, in a sheet).
 - **Keys.** Run, or Ctrl or Cmd and Enter, runs the text, or the text
-  selected. Tab takes the completion offered, and otherwise indents;
+  selected, past the cache. Tab takes the completion offered, and otherwise indents;
   Escape puts a completion list away, and Escape and then Tab leaves the
   editor, which its description tells a screen reader. The editor is the
   question's text, not an edit to drop: Undo takes changes back.

@@ -48,7 +48,8 @@ behind a total. Before you add one, think of who opens the dashboard.
 | On another variable of a question in SQL | Nothing: people type a value. |
 | Of dates, or yes or no | Nothing from the data. |
 
-A long list is shown in part, and typing searches the rest. A question of
+A list read some time ago says so under its values, with **Refresh**. A long
+list is shown in part, and typing searches the rest. A question of
 completed orders lists Completed alone under Status, and one of all orders
 lists every status. The other filters protect nothing: whoever opens the
 dashboard can clear them.

@@ -1,4 +1,5 @@
 import {
+  DEFAULT_CACHE_TTL_SECONDS,
   datasourceRoutes,
   EVERYONE_GROUP_ID,
   metadataRoutes,
@@ -107,6 +108,30 @@ describe("engines", () => {
 });
 
 describe("adding a data source", () => {
+  it.each([
+    ["not said", {}, DEFAULT_CACHE_TTL_SECONDS],
+    ["Off", { cacheTtlSeconds: null }, null],
+    ["an hour", { cacheTtlSeconds: 3600 }, 3600],
+  ])("keeps its results for the default only where that is %s", async (said, body, kept) => {
+    const added = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name: `Kept, ${said}`,
+        engine: "fake",
+        settings: { host: "h", database: "d" },
+        access: "none",
+        ...body,
+      },
+    });
+    expect(added.cacheTtlSeconds).toBe(kept);
+    // Another change says nothing of it, and leaves it.
+    const renamed = await admin.ok(datasourceRoutes.update, {
+      params: { id: added.id },
+      body: { description: "Changed", revision: added.revision },
+    });
+    expect(renamed.cacheTtlSeconds).toBe(kept);
+    await admin.ok(datasourceRoutes.delete, { params: { id: added.id } });
+  });
+
   it("checks the form against the driver's", async () => {
     const base = { name: "Bad", engine: "fake", access: "query" as const };
     await admin.fails(

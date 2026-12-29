@@ -7,7 +7,8 @@ Choose **New**, then **SQL query**. It is there if you
 2. Write the query. Names of tables and columns are completed as you type.
    **Tables** lists them beside the editor.
 3. Choose **Run**, or press Control+Enter, or Command+Enter on a Mac. With
-   part of the text selected, only that part runs.
+   part of the text selected, only that part runs. **Run** always asks the
+   database, never [an answer kept](../questions/read-an-answer.md#how-old-a-number-may-be).
 4. Choose **Chart** above the answer, and [which](../questions/charts.md).
 5. **Save** it. It goes on dashboards, is shared, and is downloaded like
    any other.

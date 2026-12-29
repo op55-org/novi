@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   call,
   col,
+  DEFAULT_CACHE_TTL_SECONDS,
   datasourceRoutes,
   type NativeQuery,
   uploadRoutes as routes,
@@ -64,6 +65,11 @@ const target = async (name: string, mode: "append" | "replace") => {
   if (!table) throw Error(`There is no ${name}.`);
   return { id: table.id, revision: table.uploadRevision, mode } satisfies UploadStatus["target"];
 };
+it("keeps the results of the source made for them as any new source does", async () => {
+  const { cacheTtlSeconds } = await admin.ok(datasourceRoutes.get, { params: { id: source } });
+  expect(cacheTtlSeconds).toBe(DEFAULT_CACHE_TTL_SECONDS);
+});
+
 /** As the schedule queues it. */
 const daily = () => queueSync(server.services, server.services.db, source, { sooner: true });
 const syncNow = () => admin.ok(datasourceRoutes.sync, { params: { id: source } });

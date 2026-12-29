@@ -343,7 +343,7 @@ A question is shown, and edited, as a sentence of parts:
 
 - **Viewing** is the default. Cards have a title and the chart, at their
   final size before any answer; a card's menu appears on hover or focus,
-  and how old a cached answer is shows there too. An empty dashboard says
+  and how old a cached answer is shows there too, in the editor as well. An empty dashboard says
   "Nothing here yet." and offers "Add a question".
 - **Its description** is on the page, under its name, as it was written.
   In the editor it is a field in the same place, part of the draft as the

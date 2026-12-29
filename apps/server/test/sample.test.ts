@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnectContext } from "@novi/connectors";
-import { authRoutes, datasourceRoutes } from "@novi/core";
+import { authRoutes, DEFAULT_CACHE_TTL_SECONDS, datasourceRoutes } from "@novi/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
@@ -82,6 +82,10 @@ describe("the sample data source", () => {
       expect(sources.datasources.map((source) => source.name)).toEqual(["Sample data"]);
       const sample = sources.datasources[0]!;
       expect(sample.engine).toBe("sqlite");
+      const { cacheTtlSeconds } = await admin.ok(datasourceRoutes.get, {
+        params: { id: sample.id },
+      });
+      expect(cacheTtlSeconds).toBe(DEFAULT_CACHE_TTL_SECONDS);
       // What its engine can run, from its dialect: the builder offers only these.
       expect(sample.functions).toContain("count");
       expect(sample.functions).not.toContain("median");

@@ -43,7 +43,8 @@ To go on with your own data and other people, follow
 - **Not a service.** You run it, on one machine or several. Nothing about
   your data goes to its makers.
 - **Not a warehouse.** A question runs in your database when it is asked. An
-  answer can be kept for a while and served again to whoever may see it. Two
+  answer can be [kept for a few minutes](questions/read-an-answer.md#how-old-a-number-may-be)
+  and served again to whoever may see it. Two
   kinds of data are copied, because they cannot be asked otherwise: uploaded
   files and [synced sources](admin/data-sources.md#synced-sources).
 - **Not a way to change data.** It only reads.

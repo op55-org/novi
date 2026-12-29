@@ -1,6 +1,7 @@
 import {
   COPY_LIMIT_GB_RANGE,
   type DatasourceDetail,
+  DEFAULT_CACHE_TTL_SECONDS,
   DEFAULT_COPY_LIMIT_GB,
   datasourceRoutes,
   type Engine,
@@ -191,7 +192,8 @@ function startDraft(engine: Engine, saved: DatasourceDetail | undefined): Draft 
     syncIntervalMinutes: saved?.syncIntervalMinutes ?? engine.synced?.defaultIntervalMinutes ?? 60,
     copyLimitGb: saved?.copyLimitGb == null ? "" : String(saved.copyLimitGb),
     statementLimit: saved?.statementLimit == null ? "" : String(saved.statementLimit),
-    cacheTtlSeconds: saved?.cacheTtlSeconds ?? null,
+    // Null is Off, which a source that has it keeps.
+    cacheTtlSeconds: saved ? saved.cacheTtlSeconds : DEFAULT_CACHE_TTL_SECONDS,
     schemas: saved?.schemas ?? [],
     schemaTyping: "",
   };
@@ -623,9 +625,8 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
                 syncIntervalMinutes: snapshot.draft.syncIntervalMinutes,
                 ...(typeof copyLimit === "number" ? { copyLimitGb: copyLimit } : {}),
                 ...(typeof statements === "number" ? { statementLimit: statements } : {}),
-                ...(snapshot.draft.cacheTtlSeconds === null
-                  ? {}
-                  : { cacheTtlSeconds: snapshot.draft.cacheTtlSeconds }),
+                // Off is said: left out, the source would have the default.
+                cacheTtlSeconds: snapshot.draft.cacheTtlSeconds,
                 profiling: snapshot.draft.profiling,
                 access: snapshot.draft.access,
                 // Every schema unless some are chosen.

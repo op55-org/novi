@@ -115,8 +115,6 @@ export class WindowsFixture {
   cut: number | undefined;
   estimate: number | null;
   cells: number | undefined;
-  /** When its windows were read, where they are kept from before: until one is asked afresh. */
-  kept: string | null = null;
   #readings = new Map<string, { expired: boolean; startedAt: string; target: string }>();
   /** The keys across each reading gave out, and where their list goes on from, as the server seals them. */
   #pivots = new Map<string, { shape: string; keys: Value[]; next: string | null; more: boolean }>();
@@ -165,9 +163,7 @@ export class WindowsFixture {
       if (hold?.kind === "fail") throw hold.error;
       if (hold?.kind === "hold") await hold.release;
       if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
-      const answer = this.answer(ask, target);
-      if (this.kept === null || ask.fresh) return answer;
-      return { ...answer, result: { ...answer.result, computedAt: this.kept, fromCache: true } };
+      return this.answer(ask, target);
     };
   }
 

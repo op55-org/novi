@@ -196,6 +196,26 @@ it("breaks an in-flight comparison against an old layout without losing its colu
   expect(rows.every((r) => storedColumnsSchema.safeParse(r.result_columns).success)).toBe(true);
 });
 
+it("leaves how long each data source keeps its results as it was", async () => {
+  const { query, database } = await releaseBefore("0010_saved_tls");
+  for (const [name, seconds] of [
+    ["Off", null],
+    ["An hour", 3600],
+  ]) {
+    await query(
+      `INSERT INTO data_sources (id, name, engine, settings, secrets, cache_ttl_seconds, created_at, updated_at)
+       VALUES (gen_random_uuid(), $1, 'postgres', '{}', '{}', $2, now(), now())`,
+      [name, seconds],
+    );
+  }
+  await database.migrate();
+  const { rows } = await query("SELECT name, cache_ttl_seconds FROM data_sources ORDER BY name");
+  expect(rows).toEqual([
+    { name: "An hour", cache_ttl_seconds: 3600 },
+    { name: "Off", cache_ttl_seconds: null },
+  ]);
+});
+
 describe("encryption saved before verified was every engine's default", () => {
   it("keeps the choice each source was saved with", async () => {
     const { query, database } = await releaseBefore("0010_saved_tls");

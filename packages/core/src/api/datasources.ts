@@ -439,6 +439,13 @@ const statementLimitSchema = z
 /** The shortest and longest a source's results may be kept, in seconds, where they are kept at all. */
 export const CACHE_TTL_SECONDS_RANGE = { min: 1, max: 7 * 24 * 60 * 60 } as const;
 
+/**
+ * How long a source's results are kept, in seconds, when whoever adds it does
+ * not say: absent is this, null is keeping none. An answer may then be this
+ * much older than its data, and says so wherever it is shown.
+ */
+export const DEFAULT_CACHE_TTL_SECONDS = 5 * 60;
+
 /** Seconds results are kept; null to keep none. */
 const cacheTtlSchema = z
   .number()
@@ -520,7 +527,7 @@ export const datasourceRoutes = {
       schemas: syncSchemasSchema.optional(),
       /** How many statements it runs at once; its engine's default when absent or null. */
       statementLimit: statementLimitSchema.optional(),
-      /** Seconds results are kept; none are when absent or null. */
+      /** Seconds results are kept: `DEFAULT_CACHE_TTL_SECONDS` when absent, none when null. */
       cacheTtlSeconds: cacheTtlSchema.optional(),
       access: initialAccessSchema,
     }),

@@ -1,6 +1,7 @@
 import {
   canListChoices,
   type DatasourceDetail,
+  DEFAULT_CACHE_TTL_SECONDS,
   DEFAULT_COPY_LIMIT_GB,
   DEFAULT_INSTANCE_SETTINGS,
   datasourceRoutes,
@@ -435,7 +436,10 @@ export class FakeNovi {
       schemas: Array.isArray(body.schemas) ? (body.schemas as string[]) : null,
       statementLimit: typeof body.statementLimit === "number" ? body.statementLimit : null,
       defaultStatementLimit: engine.defaultStatementLimit,
-      cacheTtlSeconds: typeof body.cacheTtlSeconds === "number" ? body.cacheTtlSeconds : null,
+      cacheTtlSeconds:
+        body.cacheTtlSeconds === undefined
+          ? DEFAULT_CACHE_TTL_SECONDS
+          : (body.cacheTtlSeconds as number | null),
       copyLimitGb: engine.synced
         ? typeof body.copyLimitGb === "number"
           ? body.copyLimitGb

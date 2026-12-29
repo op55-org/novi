@@ -1,3 +1,4 @@
+import { DEFAULT_CACHE_TTL_SECONDS } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -85,6 +86,7 @@ describe("adding a data source from nothing", () => {
       },
       timeZone: null,
       syncIntervalMinutes: 60,
+      cacheTtlSeconds: DEFAULT_CACHE_TTL_SECONDS,
       profiling: true,
       access: "none",
     });

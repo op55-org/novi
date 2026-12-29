@@ -31,6 +31,10 @@ Each card's menu has:
 
 ## Keep it current
 
+A card's answer may be [some minutes old](../questions/read-an-answer.md#how-old-a-number-may-be).
+Point at the card: a clock beside its menu says from when, and choosing it
+asks again.
+
 **Refresh** asks the database again for the cards of the tab you see.
 **More**, then **Refresh automatically**, does so every 1, 5, 15, or 60
 minutes, while the page is open and in view. It waits while cards are still

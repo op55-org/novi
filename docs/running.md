@@ -184,7 +184,7 @@ Data sources**, **Advanced options** (in brackets, the property that
 | Setting | Default | Means |
 | --- | --- | --- |
 | **Queries at once** (`statementLimit`) | Empty: the engine's, which the field shows (16 unless the engine says) | How many queries Novi runs on the source at once, all servers together or on each server for a synced copy. Give a warehouse its number of slots, less any kept for others. A quarter of it (at least one) is kept for people's questions: downloads and profiling never take those places, and profiling runs one query at a time and never on a source limited to one. |
-| **Keep results** (`cacheTtlSeconds`) | Off | How long a result is kept and served again, to anyone the access rules give the same rows. A change removes the results already kept. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. A synced source and uploaded files need none: an answer from their copy is kept until the next copy, and is never older than it. There it is only for what can change by itself: SQL written by hand, and a calculation, filter, or row policy that reads the time now. |
+| **Keep results** (`cacheTtlSeconds`) | 5 minutes for a data source as it is added. An upgrade changes none: one added before this was the default keeps what it had, Off unless someone set it | How long a result is kept and served again, to anyone the access rules give the same rows. A change removes the results already kept. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. A synced source and uploaded files do not go by it: an answer from their copy is kept until the next copy, and is never older than it. There it is only for what can change by itself: SQL written by hand, and a calculation, filter, or row policy that reads the time now. |
 
 The API takes them too, from an administrator who signed in, not a token.
 This signs one in who has a password, and signs them out at the end. Put your site's
@@ -251,8 +251,8 @@ sh source-settings.sh 0198c0de-0000-7000-8000-000000000000 \
 ```
 
 `revision` is the one the first command shows; it grows with every change,
-and a change based on an earlier one is refused. `null` puts a setting back
-to its default.
+and a change based on an earlier one is refused. `null` puts
+`statementLimit` back to its default, and is Off for `cacheTtlSeconds`.
 
 The password is asked for, not shown, and never written to a file or seen in
 the list of processes. The session is in a folder only you can read, which
@@ -4969,8 +4969,9 @@ aws logs filter-log-events --log-group-name <LogGroup> \
    ```
 
 2. The table opens with both rows. **Save** it as a question, and keep its
-   page open. Reloading that page asks again: no result is kept of a data
-   source unless you set it.
+   page open. Turn off [keeping results](#settings-of-one-data-source) for
+   the uploaded files until you are done, so that reloading that page reads
+   the file again.
 3. List the two servers' tasks. The last part of each ARN is the task's
    id:
 

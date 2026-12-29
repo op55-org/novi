@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { mkdir, open, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  DEFAULT_CACHE_TTL_SECONDS,
   fileProblem,
   NoviError,
   newId,
@@ -94,6 +95,7 @@ export async function ensureSource(
       updatedAt: now,
       syncIntervalMinutes: kind.limits.defaultIntervalMinutes,
       profiling: false,
+      cacheTtlSeconds: DEFAULT_CACHE_TTL_SECONDS,
     })
     .onConflictDoNothing()
     .returning({ id: dataSources.id });
