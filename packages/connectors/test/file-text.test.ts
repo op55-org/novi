@@ -251,24 +251,29 @@ it("writes nothing more once a stop is confirmed", async () => {
   await asked;
 });
 
-it("hands a batch's rows over in parts no longer than a part and a row, and counts each once", async () => {
+it("hands a batch's rows over in parts no longer than a part and a row, and counts each by its rows", async () => {
   const keys = Array.from({ length: 100 }, (_, c) => JSON.stringify("k".repeat(1000) + c));
-  const rows: DriverValue[][] = Array.from({ length: 100 }, (_, n) => keys.map(() => n % 10));
+  const rows: DriverValue[][] = Array.from({ length: 100 }, (_, n) =>
+    keys.map(() => "x".repeat(n % 10)),
+  );
   const statements = hosting(rows, keys);
   const file = { decoding: null, maxRows: rows.length, keys };
   await statements.run(1, REQUEST, { runId: TEST_RUN, timeoutMs: 0, file });
-  const lines = rows.map((row) => `{${row.map((value, c) => `${keys[c]}:${value}`).join(",")}}\n`);
-  let [text, bytes] = ["", 0];
+  const lines = rows.map(
+    (row) => `{${row.map((value, c) => `${keys[c]}:"${value}"`).join(",")}}\n`,
+  );
+  const longest = Math.max(...lines.map((line) => line.length));
+  let [text, written] = ["", 0];
   for (;;) {
     const next = await statements.next(1, batchBytes(rows), false);
     if (!("rows" in next)) break;
-    const part = next.rows.fileText?.text ?? "";
-    expect(part.length).toBeLessThan(512 * 1024 + (lines[0]?.length ?? 0));
-    text += part;
-    bytes += next.bytes;
+    const part = next.rows.fileText ?? { text: "", rows: 0 };
+    expect(part.text.length).toBeLessThan(512 * 1024 + longest);
+    expect(next.bytes).toBe(batchBytes(rows.slice(written, written + part.rows)));
+    text += part.text;
+    written += part.rows;
   }
   expect(text === lines.join("")).toBe(true);
-  expect(bytes).toBe(batchBytes(rows));
 });
 
 it("counts the rows its reader had to take past its room among the file's", async () => {

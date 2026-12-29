@@ -2409,9 +2409,10 @@ written in, registered with the server as one entry
   and a binary value is handed over as its length only. Bytes are counted
   one way everywhere: the value's JSON text in UTF-8.
 - A reader that writes the rows into a file says so (`RunOptions.file`). A
-  driver may then write rows where they arrive (`RowBatch.fileText`); a driver that does not know of it hands over rows,
-  and a run that did not ask never gets text. The row that cuts a file is
-  handed over as a row, so the reader alone says what cut it.
+  driver may then write rows where they arrive (`RowBatch.fileText`); a
+  driver that does not know of it hands over rows, and a run that did not
+  ask never gets text. The row that cuts a file is handed over as a row,
+  so the reader alone says what cut it.
 - A run's room bounds what a driver holds while it reads (`RunRoom`,
   [Results held](#running-a-query)): it takes the room's first grant
   together with its connection, or neither, sends its engine nothing
