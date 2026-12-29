@@ -7,8 +7,23 @@
  * Usage: node pglite-server.ts <fixture SQL>. Prints `{"port": n}` once
  * listening, and stops on SIGTERM.
  */
+
+import type { Socket } from "node:net";
 import { PGlite } from "@electric-sql/pglite";
-import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
+import { PGLiteSocketHandler, PGLiteSocketServer } from "@electric-sql/pglite-socket";
+
+// PGlite takes a cancel request and does nothing. A server also closes the
+// connection it came on, which is all that says it has dealt with it.
+const handler = PGLiteSocketHandler.prototype as unknown as {
+  socket: Socket | null;
+  handleCancelRequest(): boolean;
+};
+const { handleCancelRequest } = handler;
+handler.handleCancelRequest = function () {
+  const cancel = handleCancelRequest.call(this);
+  if (cancel) this.socket?.end();
+  return cancel;
+};
 
 const db = await PGlite.create();
 const fixture = process.argv[2] ?? "";
