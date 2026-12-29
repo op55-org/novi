@@ -20,21 +20,28 @@ import { embeddedSignals } from "./signals.ts";
  * `held`, a start, and every statement and transaction, waits for it first
  * and fails when it rejects: the data directory's lock
  * (`DataDirectory.held`), so a process that lost the directory writes
- * nothing more to it, and closing changes nothing there. When the disk
- * fails to keep what was written, `onDiskFailure` is to end the process.
+ * nothing more to it, and closing changes nothing there. `heldNow` is asked
+ * before each change a statement under way makes (`DataDirectory.heldNow`).
+ * When the disk fails to keep what was written, or `heldNow` has thrown,
+ * `onDiskFailure` is to end the process.
  */
 export async function openEmbeddedDatabase(
   dataDir: string | null,
   {
     held,
+    heldNow,
     onDiskFailure = () => {},
-  }: { held?: () => Promise<void>; onDiskFailure?: (error: Error) => void } = {},
+  }: {
+    held?: () => Promise<void>;
+    heldNow?: () => void;
+    onDiskFailure?: (error: Error) => void;
+  } = {},
 ): Promise<DatabaseHandle> {
   if (dataDir === null) {
     return embeddedDatabase(await keepingStatements(await PGlite.create(), { held }));
   }
   const isNew = !existsSync(join(dataDir, "PG_VERSION"));
-  const disk = waitingDisk(dataDir, { held, onFailure: onDiskFailure });
+  const disk = waitingDisk(dataDir, { held, heldNow, onFailure: onDiskFailure });
   const client = await PGlite.create({
     ...disk.options,
     startParams: [...(await startParams(dataDir)), ...disk.startParams],

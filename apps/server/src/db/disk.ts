@@ -113,12 +113,21 @@ export interface WaitingDisk {
 /**
  * The disk of the database in `folder`. `held` is asked before anything in
  * the folder changes for a start, which fails when it rejects: the folder is
- * another process's then. `onFailure`, called as a sync has failed, ends the
- * process.
+ * another process's then. `heldNow` is asked before each change, whatever
+ * makes it, and throws where that is so by now. `onFailure`, called as a sync
+ * has failed or `heldNow` has thrown, ends the process.
  */
 export function waitingDisk(
   folder: string,
-  { held, onFailure }: { held?: () => Promise<void>; onFailure: (error: Error) => void },
+  {
+    held,
+    heldNow,
+    onFailure,
+  }: {
+    held?: () => Promise<void>;
+    heldNow?: () => void;
+    onFailure: (error: Error) => void;
+  },
 ): WaitingDisk {
   let inside: Inside | undefined;
   /** The log's file whose sync was put off last: the only one that may still wait. */
@@ -160,6 +169,12 @@ export function waitingDisk(
         if (leaveAsIs.includes(name)) continue;
         operations[name] = (target, ...rest) => {
           logFirst(target);
+          // After the log's sync, which may take longer than the lock holds.
+          try {
+            heldNow?.();
+          } catch (error) {
+            throw failed(error);
+          }
           const [named] = rest;
           const changed = typeof named === "string" ? named : (target.node ?? target).name;
           if (changed !== OWN_LOCK) allSynced = false;

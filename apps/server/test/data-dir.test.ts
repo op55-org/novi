@@ -1,9 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import fs, { readFileSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DataDirectoryError, openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { opening } from "./support/waiting.ts";
@@ -416,6 +418,61 @@ describe("the data directory's lock", () => {
     while (performance.now() <= end);
     await expect(directory.held()).rejects.toThrow(/has taken over the data directory/);
     expect(lost).toEqual(["a newer lock file exists"]);
+    await directory.release();
+  });
+
+  const TAKEN = ["has taken over the data directory", ["a newer lock file exists"]] as const;
+  it.each([
+    ["is seen to change", "never", "held", []],
+    ["is found taken", "before", ...TAKEN],
+    ["is found taken as it could not be renewed", "as it is renewed", ...TAKEN],
+    ["holds as long as its last heartbeat does, unread", "unread", "held", []],
+    ["holds no longer than that, unread", "unread for long", "EIO", []],
+  ] as const)("%s, before a change by one that stands still", async (_, what, says, why) => {
+    // The clocks move only as told, so a busy machine changes nothing.
+    let clock = 1_000_000;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+      syncBuiltinESMExports();
+    });
+    const dir = await temp();
+    const lost: string[] = [];
+    const directory = await openDataDirectory(dir, KEY, memoryLogger(), {
+      ...CONTENDED,
+      onLost: (reason) => lost.push(reason),
+    });
+    const own = join(dir, "novi.lock.1");
+    const before = readFileSync(own, "utf8");
+    const take = () => {
+      const newer = JSON.stringify({ pid: 1, host: "b", holder: "b" });
+      writeFileSync(join(dir, "novi.lock.2"), newer);
+    };
+    if (what === "before") take();
+    if (what === "as it is renewed") {
+      vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+        take();
+        throw new Error("ENOSPC: no space left on device, rename");
+      });
+    }
+    if (what === "unread" || what === "unread for long") {
+      vi.spyOn(fs, "readFileSync").mockImplementationOnce(() => {
+        if (what === "unread for long") clock += CONTENDED.watchMs - CONTENDED.heartbeatMs;
+        throw new Error("EIO: i/o error, read");
+      });
+    }
+    syncBuiltinESMExports();
+    clock += 2 * CONTENDED.heartbeatMs;
+    let said = "held";
+    try {
+      directory.heldNow();
+    } catch (error) {
+      said = String(error);
+    }
+    expect(said).toContain(says);
+    expect(lost).toEqual(why);
+    expect(readFileSync(own, "utf8") !== before).toBe(what === "never");
     await directory.release();
   });
 

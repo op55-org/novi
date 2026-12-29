@@ -394,9 +394,11 @@ describe("the log", () => {
   let disk: ReturnType<typeof waitingDisk>;
   let client: PGlite;
   let files: Files;
+  /** Called as the lock on the folder is looked at. */
+  let asked = () => {};
   beforeAll(async () => {
     const path = await database(root);
-    disk = waitingDisk(path, { onFailure: () => {} });
+    disk = waitingDisk(path, { heldNow: () => asked(), onFailure: () => {} });
     client = await PGlite.create({
       ...disk.options,
       startParams: [...PGlite.defaultStartParams, ...disk.startParams],
@@ -423,9 +425,10 @@ describe("the log", () => {
     ["a link", "symlinkSync", () => files.symlink?.("changed", `${at}.link`)],
     ["a rename", "renameSync", () => files.rename?.(at, `${at}.renamed`)],
     ["a removal", "unlinkSync", () => files.unlink?.(at)],
-  ])("is on the disk before %s", async (_, name, change) => {
+  ])("is on the disk before %s, and the lock looked at since", async (_, name, change) => {
     const open = await putOff(at);
     const order: string[] = [];
+    asked = () => void order.push("lock");
     for (const each of ["fsyncSync", name] as const) {
       const own = fs[each] as (...given: unknown[]) => unknown;
       vi.spyOn(fs, each as "fsyncSync").mockImplementation((...given: unknown[]) => {
@@ -435,7 +438,7 @@ describe("the log", () => {
     }
     syncBuiltinESMExports();
     change(open);
-    expect(order.slice(0, 2)).toEqual(["fsyncSync", name]);
+    expect(order.slice(0, 3)).toEqual(["fsyncSync", "lock", name]);
     // Once is enough.
     expect(order.filter((each) => each === "fsyncSync")).toHaveLength(1);
     await disk.saved();
@@ -460,6 +463,24 @@ describe("the log", () => {
     await close();
     expect(failed).not.toHaveBeenCalled();
   });
+});
+
+it("changes nothing more in a folder taken as a statement ran, and says so once", async () => {
+  let isTaken = false;
+  const taken = new Error("Another process has taken over the data directory");
+  const failed = vi.fn();
+  const { db } = await openEmbeddedDatabase(await database(), {
+    heldNow: () => {
+      if (isTaken) throw taken;
+    },
+    onDiskFailure: failed,
+  });
+  await db.execute(save);
+  const written = spyOn("writeSync");
+  isTaken = true;
+  await expect(db.execute(save)).rejects.toThrow();
+  expect(written).not.toHaveBeenCalled();
+  expect(failed.mock.calls).toEqual([[expect.objectContaining({ cause: taken })]]);
 });
 
 describe("a sync that fails", () => {

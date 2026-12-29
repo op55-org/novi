@@ -10033,9 +10033,18 @@ startup.
   The holder checks its lock is still
   its own at each heartbeat, and before the embedded database starts, runs a
   statement, or closes, once its last heartbeat is older than one can be, so
-  one stopped past the watch writes nothing more and exits. What it cannot
-  fence is one stopped within a statement, or within PostgreSQL's start or
-  close: it writes the rest of that when it goes on.
+  one stopped past the watch writes nothing more and exits. The engine runs
+  in the server's process, so a statement, and PostgreSQL's start and close,
+  keep the heartbeat waiting until they end. Each change they make in the
+  database's folder (`db/disk.ts`) therefore looks at the lock once a
+  heartbeat was missed, and renews it: a server at work on a long one is
+  seen to be alive, and one that was overtaken ends before its next change.
+  One that changes nothing for 4 seconds, working or stopped, is taken for
+  gone. What the lock cannot fence is the one change a server is stopped or
+  held up in, between its look and the file: it makes that when it goes on.
+  And it takes a file system that shows every server the same files at once;
+  one that shows some a while late, as a folder shared over a network may,
+  can let two in.
 - **A new embedded database is copied, not made**
   (`db/new-database.ts`). PGlite's `initdb` takes about 600 MB more than a
   server needs from then on, and the process keeps most of it. So the build

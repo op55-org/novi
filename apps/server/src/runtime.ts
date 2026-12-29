@@ -82,7 +82,7 @@ export async function openRuntime(config: Config, logger: Logger): Promise<Runti
         left: "Novi stopped before changing anything in it. If its files are damaged, restore the data directory from your backup.",
       },
       async () => {
-        const { databasePath, held } = directory;
+        const { databasePath, held, heldNow } = directory;
         const { ensureDatabase } = await import("./db/new-database.ts");
         const { openEmbeddedDatabase } = await import("./db/embedded.ts");
         if (!(await ensureDatabase(databasePath, held))) {
@@ -93,6 +93,7 @@ export async function openRuntime(config: Config, logger: Logger): Promise<Runti
         }
         return openEmbeddedDatabase(databasePath, {
           held,
+          heldNow,
           onDiskFailure: (error) => {
             logger.error(
               "The disk failed to keep what Novi wrote to its embedded database. This process stops now, so that nothing is said to be saved that is not. Check the disk, and that it is not full, then start Novi again: it goes on from what the disk holds.",

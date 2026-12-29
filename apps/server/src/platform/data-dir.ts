@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { link, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -48,6 +48,12 @@ import { syncFolder } from "./on-disk.ts";
  *   heartbeat can be (`DataDirectory.held`), so a holder that was stopped
  *   (SIGSTOP, a paused machine) past `watchMs` finds the newer lock before
  *   it writes anything more, and stops: it logs why and exits at once.
+ * - **A statement keeps the heartbeat's timer waiting** until it ends, since
+ *   the database's engine runs in the process. So what one is about to
+ *   change in the directory asks too, standing still
+ *   (`DataDirectory.heldNow`), and renews the lock as the timer would: a
+ *   server at work on a long one is seen to be alive, and one that was
+ *   overtaken makes no change after the one it was held up in.
  */
 
 /** Thrown when the data directory cannot be used; the message says what to do. */
@@ -71,6 +77,14 @@ export interface DataDirectory {
    * Everything that writes to the directory waits for it first.
    */
   held(): Promise<void>;
+  /**
+   * `held` for what cannot wait: returns while this process holds the lock,
+   * looking at it and renewing it first, standing still, when its last
+   * heartbeat was missed; throws once it is lost, after `onLost` was
+   * called, or where that cannot be told. Whatever changes a file of the
+   * directory after it began to stand still asks it just before.
+   */
+  heldNow(): void;
   /** Gives up the lock. Safe to call more than once. */
   release(): Promise<void>;
 }
@@ -131,15 +145,17 @@ function generationOf(name: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
-/** The lock files in the directory, highest number first. */
-async function lockFiles(dir: string): Promise<{ generation: number; path: string }[]> {
+/** The lock files among the names in the directory, highest number first. */
+function locksAmong(names: string[], dir: string): { generation: number; path: string }[] {
   const found: { generation: number; path: string }[] = [];
-  for (const name of await readdir(dir)) {
+  for (const name of names) {
     const generation = generationOf(name);
     if (generation !== null) found.push({ generation, path: join(dir, name) });
   }
   return found.sort((a, b) => b.generation - a.generation);
 }
+
+const lockFiles = async (dir: string) => locksAmong(await readdir(dir), dir);
 
 function parseLock(text: string): LockContent | null {
   try {
@@ -227,11 +243,8 @@ interface Moment {
 
 const momentNow = (): Moment => ({ monotonic: performance.now(), wall: Date.now() });
 
-/** The lock and what keeps it: `held` and `release` of `DataDirectory`. */
-interface HeldLock {
-  held(): Promise<void>;
-  release(): Promise<void>;
-}
+/** The lock and what keeps it. */
+type HeldLock = Pick<DataDirectory, "held" | "heldNow" | "release">;
 
 /** Takes the directory's lock, or throws `DataDirectoryError` saying who holds it. */
 async function acquireLock(dir: string, logger: Logger, options: LockOptions): Promise<HeldLock> {
@@ -360,26 +373,34 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
   let confirmed = placed;
   /** How long after `confirmed` this process may still write without looking: a margin short of `watchMs`. */
   const freshMs = watchMs - heartbeatMs;
+  /** How long after `confirmed` the timer's next heartbeat is late: something keeps it waiting. */
+  const missedMs = Math.min(2 * heartbeatMs, freshMs);
 
-  /** Why the lock is no longer this process's, or null while it is. */
-  const check = async (): Promise<string | null> => {
-    const [newest] = await lockFiles(dir);
-    if (newest?.path !== own) return "a newer lock file exists";
-    const current = await readLock(own);
-    if (current?.content?.holder !== mine.holder) {
-      return "the lock file no longer names this process";
-    }
-    return null;
-  };
-  /** Whether the lock is still this process's; where it is not, says so once and stops. */
-  const stillMine = async (): Promise<boolean> => {
-    const reason = await check();
+  /** Whether what was found is still this process's lock; where it is not, says so once and stops. */
+  const isMine = (newest: string | undefined, content: LockContent | null | undefined): boolean => {
     if (stopped) return false;
-    if (reason === null) return true;
+    if (newest === own && content?.holder === mine.holder) return true;
     stopped = true;
-    lostReason = reason;
-    lost(reason);
+    lostReason =
+      newest === own ? "the lock file no longer names this process" : "a newer lock file exists";
+    lost(lostReason);
     return false;
+  };
+  const stillMine = async (): Promise<boolean> => {
+    const [newest] = await lockFiles(dir);
+    return isMine(newest?.path, newest?.path === own ? (await readLock(own))?.content : null);
+  };
+  /** `stillMine`, standing still. */
+  const stillMineNow = (): boolean => {
+    const [newest] = locksAmong(readdirSync(dir), dir);
+    let content: LockContent | null = null;
+    try {
+      if (newest?.path === own) content = parseLock(readFileSync(own, "utf8"));
+    } catch (error) {
+      // Tidied away since by one that has a newer lock.
+      if (!isCode(error, "ENOENT")) throw error;
+    }
+    return isMine(newest?.path, content);
   };
   /**
    * Checks the lock, rewrites it, and checks again: another process may
@@ -397,7 +418,24 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
       logger.warn("Writing the data directory's heartbeat failed.", { dataDir: dir, error });
     }
   };
-  /** One heartbeat at a time: the timer's and one a writer asked for are the same. */
+  /** `beatOnce`, standing still; one the timer began may be under way, and ends after it. */
+  const beatNow = (): void => {
+    if (!stillMineNow()) return;
+    const began = momentNow();
+    mine.beat++;
+    const temporary = `${own}.${mine.holder}.${mine.beat}.tmp`;
+    let isWritten = false;
+    try {
+      writeFileSync(temporary, JSON.stringify(mine), { flag: "wx", mode: 0o600 });
+      renameSync(temporary, own);
+      isWritten = true;
+    } catch {
+      // The next change tries again, and looks first. The timer's says why it cannot be written.
+      rmSync(temporary, { force: true });
+    }
+    if (stillMineNow() && isWritten) confirmed = began;
+  };
+  /** One heartbeat waited for at a time: the timer's and one `held` asks for are the same. */
   let beating: Promise<void> | null = null;
   const beat = (): Promise<void> => {
     beating ??= beatOnce().finally(() => {
@@ -414,11 +452,20 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
   };
   schedule();
 
-  const fresh = () => {
+  const isYounger = (ms: number) => {
     const now = momentNow();
-    return now.monotonic - confirmed.monotonic < freshMs && now.wall - confirmed.wall < freshMs;
+    return now.monotonic - confirmed.monotonic < ms && now.wall - confirmed.wall < ms;
   };
+  const fresh = () => isYounger(freshMs);
   let released = false;
+  const refuseLost = () => {
+    if (lostReason !== null) {
+      throw new DataDirectoryError(
+        `Another process has taken over the data directory ${dir} (${lostReason}); this process writes nothing more to it.`,
+      );
+    }
+    if (released) throw new DataDirectoryError(`This process gave up the data directory ${dir}.`);
+  };
   return {
     async held() {
       if (lostReason === null && !released && fresh()) return;
@@ -427,19 +474,22 @@ async function acquireLock(dir: string, logger: Logger, options: LockOptions): P
       // embedded database takes seconds of the processor on a slow machine), and says nothing of
       // now: one begun since does.
       if (lostReason === null && !released && !fresh()) await beat();
-      if (lostReason !== null) {
-        throw new DataDirectoryError(
-          `Another process has taken over the data directory ${dir} (${lostReason}); this process writes nothing more to it.`,
-        );
-      }
-      if (released) {
-        throw new DataDirectoryError(`This process gave up the data directory ${dir}.`);
-      }
+      refuseLost();
       if (!fresh()) {
         throw new DataDirectoryError(
           `Novi could not renew its lock on the data directory ${dir}, so it does not write to it. Check that the directory can be written to and is not full.`,
         );
       }
+    },
+    heldNow() {
+      if (lostReason === null && !released && isYounger(missedMs)) return;
+      try {
+        if (lostReason === null && !released) beatNow();
+      } catch (error) {
+        // Nobody can have taken it yet, whatever kept this from looking.
+        if (!fresh()) throw error;
+      }
+      refuseLost();
     },
     async release() {
       if (released) return;
@@ -572,7 +622,7 @@ export async function openDataDirectory(
   const lock = await acquireLock(dir, logger, options);
   try {
     const secretKeys = await loadKeys(dir, databasePath, configuredKeys, logger);
-    return { path: dir, databasePath, secretKeys, held: lock.held, release: lock.release };
+    return { path: dir, databasePath, secretKeys, ...lock };
   } catch (error) {
     await lock.release();
     throw error;
