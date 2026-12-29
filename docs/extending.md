@@ -2948,6 +2948,7 @@ safe to assume of any function:
 | `presence` | That it asks only whether its argument is there, as a count does, so it can be given a column whose values are of no one kind | It refuses such a column |
 | `takesBlankTimes` | That its SQL is given a time no result shows, which reads as blank, as it is kept, because it tests for one itself (`Compiled.present`) or computes from it as from any other | Such a time is made missing before the call |
 | `neverFails` | That no value of a column makes the engine fail in it: true of a count, a smallest, or a comparison, not of a sum, which can overflow, or a conversion | It is not computed for a row a filter would have dropped |
+| `unsteady` | That the same arguments can give another value each time: the time now, a random number, a sample. Say it of any function whose SQL does. | An answer that calls it may be [kept for as long as its copy is](architecture.md#running-a-query), and show a value that has moved |
 
 An aggregate says more:
 

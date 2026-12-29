@@ -258,7 +258,12 @@ export const resultSetSchema = z.object({
    * answered.
    */
   computedAt: z.string(),
-  /** Whether the rows were kept from an earlier execution (the cache) rather than read now. */
+  /**
+   * Whether the rows were kept from an earlier execution (the cache) and may
+   * be older than their data. False where they were read now, and for an
+   * answer kept with the copy it was read from (`asOf`), which that copy
+   * would give again.
+   */
   fromCache: z.boolean(),
   /**
    * For a data source Novi copies from a service and queries in a store of

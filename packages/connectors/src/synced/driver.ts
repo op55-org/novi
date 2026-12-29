@@ -89,6 +89,7 @@ export function syncedDriver(kind: SyncedKind): Driver {
     statementLimitPerServer: true,
     // What reads the copy decides how its values arrive.
     readingRevision: duckdb.readingRevision,
+    engineVersion: duckdb.engineVersion,
     async connect(config, context) {
       const synced = context.synced;
       if (synced === undefined) {

@@ -9,6 +9,7 @@ import type {
   StructuredQuery,
 } from "@novi/core";
 import { call, walkExpr } from "@novi/core";
+import type { FunctionRegistry } from "./functions/registry.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import { followedKeys } from "./scope.ts";
 
@@ -223,6 +224,17 @@ export function visitStage(stage: Stage, each: (node: Expr) => void): void {
   for (const filter of stage.filters ?? []) visit(filter);
   for (const field of stage.fields ?? []) visit(field);
   for (const order of stage.orderBy ?? []) if (order.by.type !== "output") visit(order.by);
+}
+
+/** Whether a query, or an expression, calls a function that can answer anew each time (`FunctionDef.unsteady`). */
+export function isUnsteady(asked: StructuredQuery | Expr, functions: FunctionRegistry): boolean {
+  let unsteady = false;
+  const look = (node: Expr) => {
+    if (node.type === "call" && functions.get(node.fn)?.unsteady) unsteady = true;
+  };
+  if (asked.type === "structured") for (const stage of asked.stages) visitStage(stage, look);
+  else walkExpr(asked, look);
+  return unsteady;
 }
 
 /** Read a wire as the filter it inserts, including the keys needed to reach its field. */

@@ -71,6 +71,8 @@ export interface PoolLease {
    * service. Null for a database, and before a synced source's first copy.
    */
   asOf: Date | null;
+  /** For a synced source: the file of the copy this pool reads; null as for `asOf`. */
+  copy: string | null;
   /** Gives the pool back. Safe to call more than once. */
   release(): void;
 }
@@ -169,6 +171,7 @@ interface Pool {
   /** For a synced source, the generation of the copy it reads; 0 otherwise. */
   copyGeneration: number;
   asOf: Date | null;
+  copy: string | null;
   driver: Driver;
   connection: Promise<SourceConnection>;
   leases: number;
@@ -413,6 +416,7 @@ export function createConnectionManager(deps: {
           generation,
           copyGeneration,
           asOf: copy?.asOf ?? null,
+          copy: copy?.file ?? null,
           driver: engine.driver,
           connection:
             engine.synced === undefined
@@ -449,6 +453,7 @@ export function createConnectionManager(deps: {
           connection: await leased.connection,
           driver: leased.driver,
           asOf: leased.asOf,
+          copy: leased.copy,
           release,
         };
       } catch (error) {

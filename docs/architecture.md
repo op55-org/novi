@@ -2304,6 +2304,7 @@ written in, registered with the server as one entry
 | `defaultStatementLimit` | How many statements a source of the engine runs at once, all servers together, unless an administrator sets another number: `DEFAULT_STATEMENT_LIMIT` (16), or fewer for a warehouse with a fixed number of slots. |
 | `statementLimitPerServer` | Whether each server reads its own copy of a source's data (a synced source's copy on that server's disk), so the limit holds on each server instead of being divided among them; false where the servers read one database. |
 | `readingRevision` | The revision of how the engine's values are read, 1 where left out: part of what every saved result and combining input is known by, so none is served once its engine's values read as something else. Raised by whoever changes that. |
+| `engineVersion` | The version of an engine that comes with Novi (DuckDB's): part of what an answer kept with its copy is known by, since another version may compute another. |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
 | `test()` | Checks reachability, credentials, and that the account allows what the dialect needs, with errors a person can act on. |
 | `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters; where it declares `resumesListing`, from after a given table (`after`), each page at the cost of a page. One table it cannot read is listed with why (`unread`), and the listing goes on. |
@@ -3755,7 +3756,7 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
    table's policy where the table is read, and refuses a table that was
    not authorized.
 6. **Look up the cache**, under a key of the result validation and
-   collection rules' version, the source, its settings
+   collection rules' version, the source, the copy a synced source reads, its settings
    version, and its metadata generation (raised, in the database, by any
    sync or metadata edit that changes its tables or fields, so a cached
    `SELECT *` is not served after its table changed), the statement and
@@ -4102,8 +4103,9 @@ work under a system identity. Combined questions cache their inputs as
 usual. Eviction, invalidation and installation-wide cache limits still
 apply.
 
-**Cache.** Outside public runs, off for a data source unless an administrator sets its cache
-lifetime (`cacheTtlSeconds`). Authorization always comes before a lookup,
+**Cache.** Outside public runs, off for a database unless an administrator sets its cache
+lifetime (`cacheTtlSeconds`); an answer from a copy Novi holds is
+kept with its copy, with nothing set (below). Authorization always comes before a lookup,
 so a change of access applies to the next run. A run sent with `fresh`
 (Refresh, auto-refresh) skips the lookup and replaces the entry for every
 server; it is authorized as any run. A saved result, an input kept for a
@@ -4113,6 +4115,48 @@ by how its values were read: its engine's `readingRevision`
 engine's values alike. So servers of two releases on one database never
 read each other's answers as meaning something else, and an upgrade that
 changes a reading leaves the answers saved before it to expire unread.
+
+**Kept with its copy.** The copy of a [synced source](#synced-sources),
+[uploaded files](#uploaded-files) among them, changes only when another is
+published. So an answer read from one is what the copy answers now for as
+long as that copy is the one read, and is kept until then whatever the
+source's cache lifetime (`keptWithCopy` in `pipeline/run.ts`).
+
+- *What ends it* is that a run no longer asks for its key, or may not ask:
+
+  | Change | Known by |
+  | --- | --- |
+  | Another copy: a sync or an upload finished (with the same rows and columns too), a copy started over | The copy's file name, a random one never used again, and the metadata generation |
+  | A field, a type, a table's name | The metadata generation |
+  | The source's connection or time zone, the report's time zone, the start of the week | The settings version, the zones and the day |
+  | A row policy, an attribute of the person | The policies as applied |
+  | A grant, a question's collection | Authorization, before the lookup |
+  | How values are read, the engine's version, Novi's release | `readingRevision`, `Driver.engineVersion`, the release |
+  | The most rows or bytes an answer may hold | The limits |
+
+- *A copy published as the run waited*, or another than the key names for
+  any reason: the run answers from the copy it read, and its answer is
+  not kept (`PoolLease.copy` against the key's).
+- *Never kept so*: an answer that can move by itself. SQL written by hand
+  (it may call `random()` or take a sample) and what is built on it; a
+  question or a row policy that calls a function that says it is
+  `unsteady` (`now()`). "The previous 7 days" is a range of bound times
+  and is kept until the day turns. These go by the source's cache
+  lifetime, which then says how old their time now may be: no lifetime
+  carries an answer past its copy.
+- *Nor*: a public link's answers and a report's, which have lifetimes of
+  their own; the inputs of a question over several data sources, by their
+  sources' lifetimes; a window of a [table's reading](#large-tables) and a profile's
+  sample, which are not asked again as they were.
+- *What people see.* It is not an older answer, so `fromCache` is false:
+  the page offers no Refresh for it and says "Data as of …" (`asOf`), and
+  `computedAt` still says when it was computed. A run that finds one is
+  recorded with `cache_hit`. Refresh asks the copy again.
+- *How long.* It has a lifetime of 30 days (`COPY_ANSWER_SECONDS`), only
+  so that what nobody asks for does not lie in the database for good. No
+  run is spent on computing it again before that. It shares the bounds
+  below with every other result: the least recently used goes first,
+  whatever is left of its life.
 
 | | Embedded mode | PostgreSQL mode |
 | --- | --- | --- |
@@ -4126,7 +4170,7 @@ changes a reading leaves the answers saved before it to expire unread.
   expire together. Changing a source's cache lifetime removes its
   entries, with any being written under the old lifetime as it changes;
   a source that no longer caches keeps none.
-- An entry read in the last tenth of its lifetime (at least 1 second, at
+- An entry read in the last tenth of its source's cache lifetime (at least 1 second, at
   most 1 minute) is served, and computed again in the background once, by
   the one server that claims the statement; the new result replaces it
   for everyone. The refresh is recorded as a run of kind `refresh`, as
@@ -4145,8 +4189,10 @@ changes a reading leaves the answers saved before it to expire unread.
   result handed to runs waiting on another server is kept for them for a
   minute, outside the bound. An entry is kept only if its source's
   connection settings and metadata generation are still those it was
-  computed with; entries of older ones are removed, as are those that
-  expired, and all of a source's with the source. Each server tidies in
+  computed with; entries of older ones are removed (from a server's memory
+  as it keeps the source's first result of a newer one), as are those that
+  expired, and all of a source's with the source. Finding an entry is its
+  use, for a server that has its rows in memory too. Each server tidies in
   the background after it writes, once every 10 seconds, or at once when
   it has written a quarter of the bound since its last tidy (about 60 ms
   for 200,000 entries on PGlite); whether a write succeeded never depends
@@ -4979,7 +5025,7 @@ beside 8 MB held.
   source's settings version and metadata generation, its text and bound
   values, each row policy as applied, the zones, its row bound, and that
   its values are kept for combining. It is kept only when it ended within
-  its bound, for its source's lifetime, and shared by every run whose
+  its bound, for its source's cache lifetime (a synced source's too), and shared by every run whose
   input is the same statement, whichever question it is for, on this
   server or another (claimed as any statement is).
 - The combined answer is not kept: a run combines again over its inputs,
@@ -5118,7 +5164,8 @@ written.
 Every result says when its data source answered (`computedAt`): for one
 from the cache, when it was computed; for one that shared another run's
 execution, when that execution's source answered. `fromCache` says
-whether its rows were kept from an earlier execution. Each reader says it
+whether its rows were kept from an earlier execution and may be older than
+their data: an answer [kept with its copy](#running-a-query) is not. Each reader says it
 from these two: the question page's footer ("Ran 3 minutes ago", or
 "From the cache, computed 10 minutes ago" with Refresh), a dashboard
 card's Refresh beside an answer from the cache, a chart written as a

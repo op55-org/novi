@@ -177,6 +177,12 @@ export interface FunctionDef {
   conditionArguments?: "all" | ((call: CallInfo) => readonly number[]) | undefined;
   /** When its result is missing. */
   missing: MissingRule;
+  /**
+   * Set where the same arguments can give another value each time it is asked
+   * (the time now, a random number): no answer that calls it is kept for as
+   * long as its data stays the same.
+   */
+  unsteady?: true;
   /** A further check of the arguments and options; returns what is wrong. */
   check?: ((call: CallInfo) => string | undefined) | undefined;
   /**

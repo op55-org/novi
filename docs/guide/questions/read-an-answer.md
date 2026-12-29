@@ -8,8 +8,8 @@ worked out.
 | A number of rows | All of the answer is here. |
 | "Showing the first 2,000 rows", or "2,000 of about 30,000 rows, in no particular order" | There are more. A [table](#large-tables) usually reads on, and a [download](download.md) holds many more, up to a limit of its own. Better: summarize or filter. |
 | **Ran 5 minutes ago** | The database answered this then. |
-| **From the cache, computed 5 minutes ago** | Someone asked the same shortly before, and this is that answer. Data sources keep answers only where an administrator [set how long](../../running.md#settings-of-one-data-source). **Refresh** asks the database again. |
-| Data as of a time | The data is a copy, taken then. [Synced sources](../admin/data-sources.md#synced-sources) work so. |
+| **From the cache, computed 5 minutes ago** | Someone asked the same shortly before, and this is that answer. Databases keep answers only where an administrator [set how long](../../running.md#settings-of-one-data-source). **Refresh** asks the database again. |
+| Data as of a time | The data is a copy, taken then. [Synced sources](../admin/data-sources.md#synced-sources) work so. The answer itself may have been worked out before: Novi keeps an answer until the next copy, since the copy would give the same. |
 | **Stopped: this answer is from before your last change.** | You stopped the run. The older answer is dimmed and takes no clicks. **Run** starts it again. |
 
 ## While it runs

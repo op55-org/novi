@@ -68,6 +68,9 @@ const form: FormSpec = {
   ],
 };
 
+/** What `SELECT version()` says of the DuckDB this package depends on, held to it by a test. */
+export const DUCKDB_VERSION = "v2.0.1";
+
 /** Why a database file could not be opened. */
 export type DuckdbOpenFailure = "locked" | "not-duckdb" | "version" | "other";
 
@@ -104,6 +107,7 @@ export function duckdbDriver(options: DuckdbDriverOptions = {}): Driver {
       statementLimitPerServer: false,
       // Text keeps a leading U+FEFF, in a column and within lists and structs.
       readingRevision: 2,
+      engineVersion: DUCKDB_VERSION,
       capabilities: {
         structured: true,
         native: true,

@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DuckDBBlobVector, DuckDBPreparedStatement, DuckDBResult } from "@duckdb/node-api";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { FILE_OPEN_WORDS } from "../src/drivers/duckdb/driver.ts";
+import { DUCKDB_VERSION, FILE_OPEN_WORDS } from "../src/drivers/duckdb/driver.ts";
 import { openDuckdb } from "../src/drivers/duckdb/engine.ts";
 import {
   type Connection,
@@ -12,6 +12,8 @@ import {
   duckdbDriver,
   type IntrospectedTable,
   isExhausted,
+  syncedDriver,
+  uploadedFiles,
 } from "../src/index.ts";
 import { base, context, csv, json, other, parquet, path, root } from "./engines/duckdb.ts";
 import { contextFor } from "./support/languages.ts";
@@ -96,6 +98,16 @@ describe("DuckDB's reading of large values", { timeout: 30_000 }, () => {
       }
     },
   );
+
+  it("says the version of the engine that computes, by which answers kept with a copy are known", async () => {
+    const connection = openDuckdb({ dataFiles: csv }, context, FILE_OPEN_WORDS);
+    try {
+      expect(await connection.test()).toEqual({ version: `DuckDB ${DUCKDB_VERSION}` });
+      expect(syncedDriver(uploadedFiles()).engineVersion).toBe(DUCKDB_VERSION);
+    } finally {
+      await connection.close();
+    }
+  });
 
   it("reads the bytes DuckDB stores for inline and out-of-line VARCHAR codes", async () => {
     const connection = openDuckdb({ dataFiles: csv }, context, FILE_OPEN_WORDS);

@@ -187,6 +187,7 @@ type EntryRow = {
   id: string;
   kind: StoredEntry["kind"];
   datasourceId: string;
+  metadataGeneration: number;
   computedAt: Date;
   /** Milliseconds of its life left, by the database's clock. */
   leftMs: number;
@@ -197,6 +198,7 @@ const entryColumns = {
   id: storedResults.id,
   kind: storedResults.kind,
   datasourceId: storedResults.datasourceId,
+  metadataGeneration: storedResults.metadataGeneration,
   computedAt: storedResults.computedAt,
   leftMs: sql<number>`(extract(epoch from (${storedResults.expiresAt} - now())) * 1000)::float8`,
   resultBytes: storedResults.resultBytes,
@@ -251,6 +253,7 @@ export class DatabaseResultStore implements ResultStore {
       key,
       kind: row.kind,
       datasourceId: row.datasourceId,
+      metadataGeneration: row.metadataGeneration,
       computedAt: row.computedAt.getTime(),
       expiresAt: this.#clock.now().getTime() + Math.max(0, Number(row.leftMs)),
       resultBytes: row.resultBytes,
@@ -258,10 +261,17 @@ export class DatabaseResultStore implements ResultStore {
     };
   }
 
-  /** The cached entry for `key` that has not expired by the database's clock; `now` is not used. */
+  /**
+   * The cached entry for `key` that has not expired by the database's clock;
+   * `now` is not used. Finding it is its use: a server that has its rows in
+   * memory reads no more than this.
+   */
   async find(key: string, _now?: number): Promise<StoredEntry | null> {
     const [row] = await this.#db
-      .select(entryColumns)
+      .select({
+        ...entryColumns,
+        idle: sql<boolean>`${storedResults.usedAt} < now() - make_interval(secs => ${USED_EVERY_MS / 1000})`,
+      })
       .from(storedResults)
       .where(
         and(
@@ -270,7 +280,24 @@ export class DatabaseResultStore implements ResultStore {
           sql`${storedResults.expiresAt} > now()`,
         ),
       );
-    return row ? this.#entryOf(row, key) : null;
+    if (!row) return null;
+    // Before the update: what is left of its life counts from when it was read.
+    const entry = this.#entryOf(row, key);
+    if (row.idle) {
+      // Its use only says what goes first: unwritten, what was found is still the entry.
+      try {
+        await this.#db
+          .update(storedResults)
+          .set({ usedAt: sql`now()` })
+          .where(eq(storedResults.id, row.id));
+      } catch (error) {
+        this.#logger.warn("The use of a stored result could not be recorded.", {
+          entryId: entry.id,
+          error,
+        });
+      }
+    }
+    return entry;
   }
 
   async handed(id: string, key: string): Promise<StoredEntry | null> {
@@ -289,15 +316,6 @@ export class DatabaseResultStore implements ResultStore {
         await this.#db.delete(storedResults).where(eq(storedResults.id, entry.id));
         return null;
       }
-      await this.#db
-        .update(storedResults)
-        .set({ usedAt: sql`now()` })
-        .where(
-          and(
-            eq(storedResults.id, entry.id),
-            sql`${storedResults.usedAt} < now() - make_interval(secs => ${USED_EVERY_MS / 1000})`,
-          ),
-        );
       return result;
     } catch (error) {
       this.#logger.warn("A stored result could not be read; the query runs instead.", {
@@ -385,6 +403,7 @@ export class DatabaseResultStore implements ResultStore {
           id,
           key,
           datasourceId: meta.datasourceId,
+          metadataGeneration: meta.metadataGeneration,
           computedAt: result.computedAt,
           expiresAt: this.#clock.now().getTime() + Math.max(0, leftMs),
           resultBytes: result.collected.bytes,
@@ -454,9 +473,7 @@ export class DatabaseResultStore implements ResultStore {
   ): Promise<number | null> {
     const { meta } = entry;
     const lifetime =
-      meta.publicLifetime === undefined
-        ? dataSources.cacheTtlSeconds
-        : sql`${meta.publicLifetime}::int`;
+      meta.lifetime === undefined ? dataSources.cacheTtlSeconds : sql`${meta.lifetime}::int`;
     const values = sql`${entry.id}::uuid, ${entry.storedKey}, ${meta.kind}, ${meta.datasourceId}::uuid,
       ${meta.questionId ?? null}::uuid, ${meta.settingsVersion}::int, ${meta.metadataGeneration}::int, ${entry.resultBytes}::bigint,
       ${entry.storedBytes}::bigint, ${entry.chunks}::int, ${entry.computedAt.toISOString()}::timestamptz`;

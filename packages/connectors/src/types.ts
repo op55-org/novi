@@ -367,6 +367,12 @@ export interface Driver {
    */
   readingRevision?: number | undefined;
   /**
+   * The version of an engine that comes with Novi and computes the answers
+   * itself: an answer kept for as long as its data stays the same is known
+   * by it, as another version may compute another.
+   */
+  engineVersion?: string | undefined;
+  /**
    * Opens a pool for one data source. `config` is the form's value with
    * secrets in place. It does not have to reach the database yet: `test`
    * does that.

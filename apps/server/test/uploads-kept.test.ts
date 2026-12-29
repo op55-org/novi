@@ -1,10 +1,13 @@
 import { copyFile, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  call,
+  col,
   datasourceRoutes,
   type NativeQuery,
   uploadRoutes as routes,
   runRoutes,
+  type StructuredQuery,
   type UploadStatus,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
@@ -161,6 +164,32 @@ it.each(["constructor", "valueOf", "hasOwnProperty", "__proto__"])(
     expect((await rows("Boxes"))?.[1]).toEqual([1, 2, 3]);
   },
 );
+
+it("keeps an answer until its table's rows are added to or replaced", async () => {
+  await save(await ready("n\n1\n2"), "Counted");
+  const query: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId: source,
+    source: { type: "table", schema: null, table: "Counted" },
+    stages: [{ aggregations: [{ name: "total", expr: call("sum", [col("n")]) }] }],
+  };
+  /** The total, and whether it was computed for this. */
+  const ask = async () => {
+    server.clock.advance(1000);
+    const now = server.clock.now().toISOString();
+    const { data, computedAt } = await runResult(admin, runRoutes.adHoc, { body: { query } });
+    return [data, computedAt === now];
+  };
+  expect(await ask()).toEqual([[[3]], true]);
+  expect(await ask()).toEqual([[[3]], false]);
+  await save(await ready("n\n4", await target("Counted", "append")), "Counted");
+  expect(await ask()).toEqual([[[7]], true]);
+  await save(await ready("n\n5", await target("Counted", "replace")), "Counted");
+  expect(await ask()).toEqual([[[5]], true]);
+  expect(await ask()).toEqual([[[5]], false]);
+  await remove("Counted");
+});
 
 it("adds rows that fit the total limit only in a copy made from nothing", async () => {
   await remove("Trips");

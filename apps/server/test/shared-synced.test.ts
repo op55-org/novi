@@ -10,6 +10,8 @@ import type {
   SyncedTable,
 } from "@novi/connectors";
 import {
+  call,
+  col,
   datasourceRoutes,
   type Query,
   type RunEvent,
@@ -23,6 +25,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { dataSources, storedResults } from "../src/db/schema.ts";
 import { type EngineDefinition, syncedEngine } from "../src/engines.ts";
+import { tidyStoredResults } from "../src/pipeline/store.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
 import { run } from "./support/cluster-runs.ts";
 import { opening, waitFor } from "./support/waiting.ts";
@@ -268,6 +271,43 @@ for (const database of CLUSTER_DATABASES) {
         expect(after.rows).toEqual([{ n: 3 }]);
         expect(Date.parse(after.asOf as string)).toBeGreaterThan(Date.parse(first.asOf as string));
       }
+    });
+
+    it("keeps an answer with its copy for every server, no lifetime set, and lets it go with the copy", async () => {
+      const { on, id, syncAgain } = await withLedger({ database, statementLimit: 4 });
+      const total: Query = {
+        type: "structured",
+        version: 1,
+        datasourceId: id,
+        source: { type: "table", schema: null, table: "entries" },
+        stages: [{ aggregations: [{ name: "total", expr: call("sum", [col("amount")]) }] }],
+      };
+      const ask = async (server: number) => {
+        const before = statements.started;
+        const { result, error } = await run(on, server, "admin", total);
+        if (!result) throw new Error(JSON.stringify(error));
+        return { rows: resultRows(result), ran: statements.started - before };
+      };
+      const kept = () =>
+        on.db
+          .select({ generation: storedResults.metadataGeneration, kind: storedResults.kind })
+          .from(storedResults);
+      expect(await ask(1)).toEqual({ rows: [{ total: 30 }], ran: 1 });
+      for (const server of [0, 1])
+        expect(await ask(server)).toEqual({ rows: [{ total: 30 }], ran: 0 });
+      const [before] = await kept();
+      expect(before?.kind).toBe("cache");
+
+      service.rows.push({ id: 3, amount: 5 });
+      await syncAgain(0);
+      expect(await ask(1)).toEqual({ rows: [{ total: 35 }], ran: 1 });
+      for (const server of [0, 1])
+        expect(await ask(server)).toEqual({ rows: [{ total: 35 }], ran: 0 });
+      // What the copy before answered is not left in the store.
+      await tidyStoredResults(on.db, Number.MAX_SAFE_INTEGER);
+      const after = await kept();
+      expect(after).toHaveLength(1);
+      expect(after[0]?.generation).toBeGreaterThan(before?.generation ?? 0);
     });
 
     it("ends a window's reading on a copy published while the window waited, before its statement runs", async () => {

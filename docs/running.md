@@ -184,7 +184,7 @@ Data sources**, **Advanced options** (in brackets, the property that
 | Setting | Default | Means |
 | --- | --- | --- |
 | **Queries at once** (`statementLimit`) | Empty: the engine's, which the field shows (16 unless the engine says) | How many queries Novi runs on the source at once, all servers together or on each server for a synced copy. Give a warehouse its number of slots, less any kept for others. A quarter of it (at least one) is kept for people's questions: downloads and profiling never take those places, and profiling runs one query at a time and never on a source limited to one. |
-| **Keep results** (`cacheTtlSeconds`) | Off | How long a result is kept and served again, to anyone the access rules give the same rows. A change removes the results already kept. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. |
+| **Keep results** (`cacheTtlSeconds`) | Off | How long a result is kept and served again, to anyone the access rules give the same rows. A change removes the results already kept. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. A synced source and uploaded files need none: an answer from their copy is kept until the next copy, and is never older than it. There it is only for what can change by itself: SQL written by hand, and a calculation, filter, or row policy that reads the time now. |
 
 The API takes them too, from an administrator who signed in, not a token.
 This signs one in who has a password, and signs them out at the end. Put your site's

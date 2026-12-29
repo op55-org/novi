@@ -183,6 +183,7 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     params: [],
     returns: "datetime",
     missing: "never",
+    unsteady: true,
     format: () => "now",
   }),
 ];

@@ -622,7 +622,7 @@ export const runQueryOutput = z.strictObject({
   fromCache: z
     .boolean()
     .describe(
-      "Whether the rows were kept from an earlier run (Novi's cache) rather than read now.",
+      "Whether the rows were kept from an earlier run (Novi's cache) and may be older than their data. False for rows read now, or kept from the copy `asOf` tells of, which would give the same.",
     ),
   asOf: holds(
     "structure",

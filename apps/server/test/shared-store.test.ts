@@ -10,6 +10,7 @@ import { type Database, type Executor, rowsOf } from "../src/db/database.ts";
 import { sharedExecutions } from "../src/db/schema.ts";
 import {
   type CachedResult,
+  COPY_ANSWER_SECONDS,
   type EntryMeta,
   expiryOf,
   MemoryResultStore,
@@ -19,6 +20,7 @@ import {
   DatabaseResultStore,
   decodeResult,
   encodeResult,
+  TieredResultStore,
   tidyStoredResults,
 } from "../src/pipeline/store.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
@@ -205,6 +207,41 @@ describe("the shared result store", () => {
       await on.db.execute(sql`select metadata_generation as g from stored_results`),
     );
     expect(kept.map((row) => Number(row.g))).toEqual([first + 1]);
+  });
+
+  it("counts finding an entry as its use, for a server that holds its rows, and evicts by it", async () => {
+    const { store } = storeOn(on);
+    for (const key of ["found", "forgotten"]) {
+      await store.write(key, resultOf(noise(50_000)), {
+        ...(await metaOf(on)),
+        lifetime: key === "found" ? 60 : COPY_ANSWER_SECONDS,
+      });
+    }
+    await on.db.execute(sql`update stored_results set used_at = now() - interval '1 hour'`);
+    expect(await store.find("found")).not.toBeNull();
+    // Room for one: the month one has to live counts for nothing.
+    await tidyStoredResults(on.db, 60_000);
+    expect(await store.find("found")).not.toBeNull();
+    expect(await store.find("forgotten")).toBeNull();
+  });
+
+  it("finds the entry that replaced one a server holds, also when its use cannot be written", async () => {
+    const { store, logs } = storeOn(on);
+    const server = new TieredResultStore(new MemoryResultStore(1_000_000), store);
+    const meta = await metaOf(on);
+    await server.write("k", resultOf("old"), meta);
+    // Another server's.
+    const newer = await store.write("k", resultOf("new"), meta);
+    await on.db.execute(sql`update stored_results set used_at = now() - interval '1 hour'`);
+    vi.spyOn(on.db, "update").mockImplementationOnce(() => {
+      throw new Error("The database went away.");
+    });
+    const found = await server.find("k", Date.now());
+    expect(found?.id).toBe(newer?.id);
+    expect(found && (await server.read(found))?.collected.columns[0]?.data).toEqual(["new"]);
+    expect(logs.lines.map((line) => line.msg)).toEqual([
+      "The use of a stored result could not be recorded.",
+    ]);
   });
 
   it("keeps a handed-over result larger than the bound for its waiters, and evicts only cached ones", async () => {
@@ -406,7 +443,13 @@ describe("the shared result store", () => {
 
   it("counts a packed column in a server's memory by its characters, and lets the oldest go", () => {
     const store = new MemoryResultStore(250_000, 250_000);
-    const meta = { id: "", datasourceId: "", expiresAt: Number.POSITIVE_INFINITY, questionId: "" };
+    const meta = {
+      id: "",
+      datasourceId: "",
+      metadataGeneration: 1,
+      expiresAt: Number.POSITIVE_INFINITY,
+      questionId: "",
+    };
     const texts = JSON.stringify(["a".repeat(100_000)]);
     for (const key of ["a", "b", "c"]) store.keep(key, packed(texts), meta);
     expect(["a", "b", "c"].map((key) => store.peek(key, 0) !== undefined)).toEqual([
@@ -446,7 +489,13 @@ describe("the shared result store", () => {
     const zones = { timeZone: "UTC", sourceTimeZone: "UTC" };
     const collected = await collect(handle, { maxRows: 10_000, maxBytes: 1e9, ...zones });
     const store = new MemoryResultStore(1e9);
-    const meta = { id: "", datasourceId: "", expiresAt: 1, questionId: "" };
+    const meta = {
+      id: "",
+      datasourceId: "",
+      metadataGeneration: 1,
+      expiresAt: 1,
+      questionId: "",
+    };
     store.keep("", { ...resultOf(""), collected }, meta);
     // 256 for the entry itself.
     expect(store.memoryBytes).toBe(bytes(values) + 256);

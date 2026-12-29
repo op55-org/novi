@@ -63,6 +63,7 @@ import {
   choicesTaken,
   fileColumnNames,
   generatedName,
+  isUnsteady,
   isViewRefusal,
   type Listing,
   listingQuery,
@@ -105,6 +106,7 @@ import { z } from "zod";
 import { unseen, unseenSource } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
+import { RELEASE } from "../db/database.ts";
 import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
 import {
   currentLayout,
@@ -120,6 +122,7 @@ import {
   queryExecutionInputs,
   queryExecutions,
   questions,
+  syncedCopies,
 } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { languageNames, queryLanguage, readingRevision } from "../engines.ts";
@@ -129,6 +132,7 @@ import type { Services } from "../services.ts";
 import { type GraphAccess, inspectAccess, requireAccess, requireFound } from "./authorize.ts";
 import {
   type CachedResult,
+  COPY_ANSWER_SECONDS,
   cacheKey,
   expiryOf,
   expirySpread,
@@ -398,6 +402,13 @@ export interface RunDatasource {
   revision: number;
   /** The limit holds on each server instead (its engine's `statementLimitPerServer`). */
   limitPerServer: boolean;
+  /**
+   * The file of the copy a synced source's questions read, as the run was
+   * prepared; null for a database and before the first copy. Absent for an
+   * input of a question over several data sources, whose values are kept
+   * only by its source's cache lifetime.
+   */
+  copy?: string | null;
 }
 
 /** A statement ready for the driver, and how to read its rows. */
@@ -488,6 +499,8 @@ export interface RunContext {
   executed: CachedResult | null;
   /** Gives back the run's share of its result's memory; null when it holds none. */
   release: (() => void) | null;
+  /** The copy its statement read (`PoolLease.copy`), once this run executed it. */
+  readCopy?: string | null;
   /** Whether the rows came from the cache or from an identical statement already executing. */
   cacheHit: boolean;
   /** Whether the rows were kept from an earlier execution (the cache), not read now. */
@@ -1120,8 +1133,10 @@ async function load(context: RunContext): Promise<void> {
       metadataGeneration: dataSources.metadataGeneration,
       statementLimit: dataSources.statementLimit,
       revision: dataSources.revision,
+      copy: syncedCopies.file,
     })
     .from(dataSources)
+    .leftJoin(syncedCopies, eq(syncedCopies.datasourceId, dataSources.id))
     .where(eq(dataSources.id, query.datasourceId));
   if (!source) throw unseenSource();
   const engine = services.engines.get(source.engine);
@@ -1864,6 +1879,7 @@ export function statementKey(context: RunContext, combined?: Json): string {
     settingsVersion: source.settingsVersion,
     metadataGeneration: source.metadataGeneration,
     reading: readingRevision(need(context.driver, "load")),
+    ...(source.copy ? { copy: [source.copy, RELEASE, context.driver?.engineVersion ?? null] } : {}),
     kind: statement.request.kind,
     text: statement.request.text,
     params: statement.request.params,
@@ -1931,8 +1947,8 @@ export async function lookUpCache(context: RunContext): Promise<void> {
     return;
   }
   if (entry === null) return;
-  if (!context.env.scope.checker.link && !context.env.scope.checker.report)
-    refreshAhead(context, entry);
+  const { link, report } = context.env.scope.checker;
+  if (!link && !report && !keptWithCopy(context)) refreshAhead(context, entry);
   if (!entry.inMemory) {
     // Read in `execute`, once for every run of this server that wants it.
     context.stored = entry;
@@ -1951,9 +1967,34 @@ function invocationLifetime(context: RunContext) {
   return checker.report ? REPORT_LIMITS.durationMs / 1000 : checker.link?.lifetime;
 }
 
-/** Whether this run's data source keeps results, for how many seconds; 0 when it does not. */
+/**
+ * Whether a run's answer is the same for as long as its source's copy is, so
+ * that it is kept with the copy its key names, whatever the source's cache
+ * lifetime. Not where the answer can move by itself (SQL written by hand,
+ * which may say `random()`, and what is built on it; a time now in the
+ * question or a row policy), not for a public link or a report, whose
+ * lifetimes are their own, and not what is not asked again as it was: a
+ * window of a table's reading, a profile's sample.
+ */
+function keptWithCopy(context: RunContext): boolean {
+  const { spec, graph, prepared, datasource } = context;
+  if (!datasource?.copy || graph === null || graph.combined || graph.readsNative) return false;
+  if (spec.window !== undefined || spec.kind === "profile") return false;
+  if (invocationLifetime(context) !== undefined) return false;
+  const { functions } = context.env.services.pipeline;
+  return ![
+    graph.root.query,
+    ...[...graph.questions.values()].map(({ row }) => row.query),
+    ...(prepared?.policies.values() ?? []),
+  ].some((asked) => asked && asked.type !== "native" && isUnsteady(asked, functions));
+}
+
+/** Whether this run's answer is kept, for how many seconds; 0 when it is not. */
 function cacheable(context: RunContext): number {
-  const ttl = invocationLifetime(context) ?? context.datasource?.cacheTtlSeconds ?? null;
+  const ttl =
+    invocationLifetime(context) ??
+    (keptWithCopy(context) ? COPY_ANSWER_SECONDS : context.datasource?.cacheTtlSeconds) ??
+    null;
   if (ttl === null || ttl <= 0 || context.env.services.pipeline.limits.cacheBytes <= 0) return 0;
   return ttl;
 }
@@ -2358,11 +2399,14 @@ async function keep(
     settingsVersion: source.settingsVersion,
     metadataGeneration: source.metadataGeneration,
   };
-  const publicLifetime = invocationLifetime(context);
+  // Published as it waited, another copy was read than its key names: it is no later run's answer.
+  const moved = source.copy !== undefined && source.copy !== context.readCopy;
+  const lifetime =
+    invocationLifetime(context) ?? (keptWithCopy(context) ? COPY_ANSWER_SECONDS : undefined);
   // Its source's lifetime changed as it ran, and what was kept by the one before went then.
-  const outlived = publicLifetime === undefined && source.forgotten !== cache.forgotten(source.id);
-  const ttl = outlived ? 0 : cacheable(context);
-  const spread = publicLifetime ? 1 : expirySpread();
+  const outlived = lifetime === undefined && source.forgotten !== cache.forgotten(source.id);
+  const ttl = moved || outlived ? 0 : cacheable(context);
+  const spread = lifetime ? 1 : expirySpread();
   try {
     if (ttl > 0) {
       const entry = await cache.write(
@@ -2370,7 +2414,7 @@ async function keep(
         result,
         {
           ...meta,
-          publicLifetime,
+          lifetime,
           expiresAt: expiryOf(result.computedAt, ttl, spread),
           spread,
           kind: "cache",
@@ -2585,6 +2629,7 @@ async function executeStatement(
         async (room): Promise<Attempt<Read>> => {
           const handle = await reach(async () => {
             pool ??= await leaseForRun(context, source.id);
+            context.readCopy = pool.copy;
             checkWork(context, signal);
             // A refusal of the run's own: another run sharing the statement goes on, and checks for itself.
             if (!copyStands(context, pool.asOf)) throw new OwnRefusal(expired());
@@ -2685,9 +2730,8 @@ export function resultRoomCap(limits: { maxResultBytes: number }): number {
 /**
  * Whether a window's reading may go on with the synced copy the connection
  * reads (`asOf`), before its statement runs: only with the copy its first
- * window read. A sync that keeps the same tables does not move the
- * source's metadata generation, which the reading's own check reads
- * (`readingExpired`).
+ * window read. The reading's own check (`readingExpired`) read the source
+ * before the run waited for its place, and a copy can be published since.
  */
 function copyStands(context: RunContext, asOf: Date | null): boolean {
   const reading = context.reading;
@@ -3033,7 +3077,8 @@ async function normalize(context: RunContext): Promise<void> {
     ...(collected.truncated && context.window === null ? readsOnAnswer(context, columns) : {}),
     durationMs: executed.durationMs,
     computedAt: new Date(executed.computedAt).toISOString(),
-    fromCache: context.fromCache,
+    // What is kept with its copy is what the copy answers now.
+    fromCache: context.fromCache && !keptWithCopy(context),
     ...(executed.asOf === undefined ? {} : { asOf: new Date(executed.asOf).toISOString() }),
   };
   if (context.window !== null) answerWindow(context, executed.asOf ?? null);

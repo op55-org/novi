@@ -50,6 +50,11 @@ export interface CacheKeyParts {
   params: readonly unknown[];
   /** What each value stands for, which decides how the source binds it. */
   kinds: readonly string[];
+  /**
+   * For a synced source: the copy it reads (a file's name, made anew for
+   * each copy and never used again), and the release and engine that compute.
+   */
+  copy?: readonly (string | null)[] | undefined;
   /** Each table's row policy as applied, by table. */
   policies: Readonly<Record<string, unknown>>;
   reportTimeZone: string;
@@ -113,8 +118,8 @@ export interface CachedResult {
 
 /** What a result is kept with, besides its key. */
 export interface EntryMeta {
-  /** A public page has its own cache lifetime, independent of a source. */
-  publicLifetime?: number | undefined;
+  /** Seconds it lives, where that is not its source's cache lifetime: a public page's, or a copy's (`COPY_ANSWER_SECONDS`). */
+  lifetime?: number | undefined;
   datasourceId: string;
   /** The saved question whose run it is kept for: it goes when that question is deleted for good. */
   questionId?: string | undefined;
@@ -141,6 +146,7 @@ export interface StoredEntry {
   id: string;
   key: string;
   datasourceId: string;
+  metadataGeneration: number;
   /** Epoch milliseconds. */
   computedAt: number;
   /** Epoch milliseconds. */
@@ -276,16 +282,26 @@ export class MemoryResultStore implements ResultStore {
   keep(
     key: string,
     result: CachedResult,
-    meta: Pick<StoredEntry, "id" | "datasourceId" | "expiresAt"> & Pick<EntryMeta, "questionId">,
+    meta: Pick<StoredEntry, "id" | "datasourceId" | "metadataGeneration" | "expiresAt"> &
+      Pick<EntryMeta, "questionId">,
   ): StoredEntry | null {
     // Kept or not, it is the newer: an older one under its key is never read again.
     this.delete(key);
+    const { datasourceId, metadataGeneration } = meta;
+    // What it holds of a source is of one generation: no run asks for an entry of one before.
+    for (const { entry } of this.#entries.values()) {
+      if (entry.datasourceId !== datasourceId) continue;
+      if (entry.metadataGeneration > metadataGeneration) return null;
+      if (entry.metadataGeneration === metadataGeneration) break;
+      this.delete(entry.key);
+    }
     const bytes = resultBytes(result) + key.length + 256;
     if (bytes > this.#largestBytes || this.#maxBytes <= 0) return null;
     const entry: StoredEntry = {
       id: meta.id,
       key,
-      datasourceId: meta.datasourceId,
+      datasourceId,
+      metadataGeneration,
       computedAt: result.computedAt,
       expiresAt: meta.expiresAt,
       resultBytes: result.collected.bytes,
@@ -314,12 +330,14 @@ export class MemoryResultStore implements ResultStore {
     this.#bytes -= prior.bytes;
   }
 
+  #drop(which: (held: MemoryEntry) => boolean): void {
+    for (const [key, held] of this.#entries) if (which(held)) this.delete(key);
+  }
+
   async forget(datasourceId: string, gone = false): Promise<void> {
     if (gone) this.#forgotten.delete(datasourceId);
     else this.#forgotten.set(datasourceId, this.forgotten(datasourceId) + 1);
-    for (const [key, held] of this.#entries) {
-      if (held.entry.datasourceId === datasourceId) this.delete(key);
-    }
+    this.#drop(({ entry }) => entry.datasourceId === datasourceId);
   }
 
   async keptFor(questionIds: readonly string[], now: number): Promise<number> {
@@ -333,9 +351,7 @@ export class MemoryResultStore implements ResultStore {
 
   forgetQuestions(ids: readonly string[]): void {
     const gone = new Set(ids);
-    for (const [key, held] of this.#entries) {
-      if (held.questionId !== undefined && gone.has(held.questionId)) this.delete(key);
-    }
+    this.#drop(({ questionId }) => questionId !== undefined && gone.has(questionId));
   }
 
   clear(): void {
@@ -375,6 +391,13 @@ function resultBytes(result: CachedResult): number {
   }
   return bytes;
 }
+
+/**
+ * How long an answer read from a copy Novi holds is kept, in seconds. It is
+ * the same answer for as long as the copy its key names is the one read, so
+ * this ends only what nobody has replaced in a month.
+ */
+export const COPY_ANSWER_SECONDS = 30 * 24 * 60 * 60;
 
 /**
  * The part of its source's cache lifetime an entry lives: the whole less a
