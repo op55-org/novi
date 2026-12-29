@@ -156,14 +156,22 @@ export class RecordingRoom implements RunRoom {
     this.taken += bytes;
     if (bytes > 0 && this.taken > this.held) this.overdrawn++;
     this.peak = Math.max(this.peak, this.taken);
-    if (bytes < 0) {
-      const waiters = this.#waiters;
-      this.#waiters = [];
-      for (const waiter of waiters) {
-        if (this.held >= Math.min(this.#cap, this.taken + waiter.bytes)) waiter.resolve();
-        else this.#waiters.push(waiter);
-      }
-    }
+    if (bytes < 0) this.#answer();
     return true;
+  }
+
+  /** Holds `bytes`, and answers who waited for no more than that. */
+  hold(bytes: number): void {
+    this.held = bytes;
+    this.#answer();
+  }
+
+  #answer(): void {
+    const waiters = this.#waiters;
+    this.#waiters = [];
+    for (const waiter of waiters) {
+      if (this.held >= Math.min(this.#cap, this.taken + waiter.bytes)) waiter.resolve();
+      else this.#waiters.push(waiter);
+    }
   }
 }

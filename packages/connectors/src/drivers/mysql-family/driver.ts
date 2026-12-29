@@ -492,6 +492,15 @@ class MysqlFamilyConnection implements Connection {
       // ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION.
       case 1792:
         return notReadOnly();
+      // ER_SERVER_SHUTDOWN, MariaDB's ER_CONNECTION_KILLED, and MySQL's ER_SESSION_WAS_KILLED and
+      // ER_CLIENT_INTERACTION_TIMEOUT, said before the connection closes, where anything is.
+      case 1053:
+      case 1927:
+      case 3169:
+      case 4031:
+        return unavailable(
+          "The database server ended the connection. It may be restarting: try again in a moment.",
+        );
       // ER_DISK_FULL, ER_OUTOFMEMORY, ER_OUT_OF_SORTMEMORY, ER_OUT_OF_RESOURCES, and
       // ER_RECORD_FILE_FULL, which a read-only statement meets only in its temporary tables.
       case 1021:
@@ -593,12 +602,19 @@ class MysqlFamilyConnection implements Connection {
    * until `deadline`. Until the stop is answered, what the statement still
    * sends is read and dropped (`PacketGate.drain`), so the server is never
    * cut off while it writes; then the connection is destroyed, since its
-   * result ended midway.
+   * result ended midway. `lost` is what the statement begins with, given
+   * where the connection ended by itself: the server is then asked first
+   * whether it still runs the statement.
    */
-  #kill(connection: PoolConnection, deadline: number, lingering: RunOptions["lingering"]): void {
+  #kill(
+    connection: PoolConnection,
+    deadline: number,
+    lingering: RunOptions["lingering"],
+    lost?: string,
+  ): void {
     const threadId = connection.threadId;
     packetGate(connection).drain();
-    const attempt = this.#stopThread(threadId).finally(() => connection.destroy());
+    const attempt = this.#stopThread(threadId, lost).finally(() => connection.destroy());
     this.#kills.add(attempt);
     void attempt.then(() => this.#kills.delete(attempt));
     lingering?.(
@@ -607,7 +623,7 @@ class MysqlFamilyConnection implements Connection {
   }
 
   /** `stopThread` on one of the connections that stop statements; never rejects. */
-  async #stopThread(threadId: unknown): Promise<StopOutcome> {
+  async #stopThread(threadId: unknown, lost?: string): Promise<StopOutcome> {
     if (typeof threadId !== "number" || !Number.isInteger(threadId)) {
       return unconfirmed(
         "Novi did not know which connection ran the statement, so it could not ask the database to stop it. Novi waited out the statement's own time limit.",
@@ -629,7 +645,7 @@ class MysqlFamilyConnection implements Connection {
       return ask(await held, sql, values);
     };
     const describe = (error: unknown) => messageOf(this.#translate(error));
-    const outcome = await stopThread(asking, threadId, { describe });
+    const outcome = await stopThread(asking, threadId, { describe, lost });
     // A connection with a request still unanswered is not reused.
     void (held as Promise<PoolConnection> | null)?.then(
       (connection) => (outcome.confirmed ? connection.release() : connection.destroy()),
@@ -706,7 +722,8 @@ class MysqlFamilyConnection implements Connection {
     });
     // The run's id as a comment, which the server's process list and logs show.
     const label = runLabel(options.runId);
-    const text = `/* ${label} */ ${written}`;
+    const comment = `/* ${label} */`;
+    const text = `${comment} ${written}`;
     const control = new RunControl(options);
     this.#runs.add(control);
     const ended = () => this.#runs.delete(control);
@@ -726,9 +743,11 @@ class MysqlFamilyConnection implements Connection {
     // as the statement starts.
     let deadline = Date.now() + control.engineLimit();
     let destroyed = false;
+    /** Whether the connection ended by itself with the statement's answer still on it. */
+    let lost = false;
     control.onStop(() => {
       destroyed = true;
-      this.#kill(connection, deadline, options.lingering);
+      this.#kill(connection, deadline, options.lingering, lost ? comment : undefined);
     });
     let fields: MysqlField[];
     let first: DriverValue[][];
@@ -738,11 +757,22 @@ class MysqlFamilyConnection implements Connection {
     const room = control.room;
     const gate = packetGate(connection);
     const rows = new RowQueue(gate, room, (row) => convert(row, readings));
+    // As a connection ends, `mysql2` tells the statements that gave it a callback, and else the
+    // connection alone: one read as it arrives would wait for its answer until its time was up. Its
+    // run is stopped, whatever it waits for. While a packet waits for room nothing is read, and the
+    // end is heard once there is some.
+    const cut = (error: unknown) => {
+      if (!rows.open) return;
+      lost = true;
+      control.stop("cancelled", this.#translate(error) as NoviError);
+    };
+    connection.on("error", cut);
     /**
      * Gives the connection back, or ends it where a statement's answer is
      * still on it (a result read only in part cannot be left there).
      */
     const close = async (): Promise<void> => {
+      connection.off("error", cut);
       if (destroyed) return;
       if (rows.open) {
         destroyed = true;

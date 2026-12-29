@@ -831,6 +831,35 @@ describe("stopping a statement", () => {
     expect(asked).toEqual(["KILL QUERY 42"]);
   });
 
+  it("stops what a lost connection left running, and nothing another runs on its thread's number", async () => {
+    const lost = "/* novi-run-7 */";
+    const own: [string, string] = ["Query", `${lost} SELECT 1`];
+    const left = killer(async () => [], [own, own, null]);
+    expect(await stopThread(left.ask, 42, { lost, pollMs: 1 })).toEqual({ confirmed: true });
+    expect(left.asked.filter((sql) => sql === "KILL QUERY 42")).toHaveLength(1);
+    const others: ([string, string] | null)[] = [null, ["Query", "/* novi-run-70 */ SELECT 1"]];
+    for (const thread of others) {
+      const { ask, asked } = killer(async () => [], [thread]);
+      expect(await stopThread(ask, 42, { lost })).toEqual({ confirmed: true });
+      expect(asked).not.toContain("KILL QUERY 42");
+    }
+    // What a stored function of the statement runs, for all the list says: stopped once it is seen to be its own.
+    const inner: [string, string] = ["Query", "SELECT total INTO t FROM orders"];
+    const calling = killer(async () => [], [inner, own, inner, null]);
+    expect(await stopThread(calling.ask, 42, { lost, pollMs: 1 })).toEqual({ confirmed: true });
+    expect(calling.asked.map((sql) => sql.startsWith("KILL"))).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+    ]);
+    const unseen = killer(async () => [], [inner]);
+    const outcome = await stopThread(unseen.ask, 42, { lost, graceMs: 60, pollMs: 5 });
+    expect(outcome.confirmed).toBe(false);
+    expect(unseen.asked).not.toContain("KILL QUERY 42");
+  });
+
   it("does not confirm a statement still running when its time to stop is up", async () => {
     const { ask } = killer(async () => [], ["Query"]);
     const outcome = await stopThread(ask, 42, { graceMs: 60, pollMs: 5 });

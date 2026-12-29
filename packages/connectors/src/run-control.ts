@@ -6,9 +6,12 @@ import type { DriverValue, RunEnd, RunOptions, StatementPlace, StopOutcome } fro
 /** At least this much longer than Novi's own limit is the engine's, in milliseconds. */
 const ENGINE_MARGIN_MS = 2000;
 
+/** What the label of every run begins with. */
+export const RUN_LABEL = "novi-run-";
+
 /**
  * The label a run carries into an engine's own logs and process lists:
- * `novi-run-` and Novi's id for it. The id must hold only letters, digits,
+ * `RUN_LABEL` and Novi's id for it. The id must hold only letters, digits,
  * and dashes (Novi's ids do), so the label can be written into a
  * statement's text or a setting; anything else is a programming error.
  */
@@ -16,7 +19,7 @@ export function runLabel(runId: string): string {
   if (!/^[A-Za-z0-9-]{1,64}$/.test(runId)) {
     throw new NoviError("internal", "A run's id must hold only letters, digits, and dashes.");
   }
-  return `novi-run-${runId}`;
+  return `${RUN_LABEL}${runId}`;
 }
 
 /** Why a run was stopped before it finished. */

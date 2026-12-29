@@ -1,11 +1,14 @@
-import type { FormValue } from "@novi/core";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FormValue, NoviError } from "@novi/core";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { BATCH_BYTES } from "../src/batch-bytes.ts";
 import { PROBES } from "../src/drivers/mysql-family/driver.ts";
 import {
   type Connection,
   collect,
   type IntrospectedTable,
   READ_SLACK,
+  type RunOptions,
+  runLabel,
   type StopOutcome,
 } from "../src/index.ts";
 import {
@@ -590,6 +593,125 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       } finally {
         await source.close();
       }
+    });
+
+    describe("whose connection the server ends under a statement", () => {
+      const sql = (text: string) => ({ kind: "sql" as const, text, params: [], kinds: [] });
+      const digits = "(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3)";
+      const ENDLESS = sql(
+        `SELECT REPEAT('x', 1000) AS x FROM ${Array.from("abcdefghijkl", (n) => `${digits} AS ${n}`).join(", ")}`,
+      );
+      // A batch, and then nothing: no row waits, so the driver goes on reading its socket.
+      const RESTING = sql(
+        `SELECT REPEAT('x', ${BATCH_BYTES}) AS x, SLEEP(IF(d < 1, 0, 3600)) AS s FROM ${digits} AS a`,
+      );
+      const LOST = /closed unexpectedly|closed by the other side/;
+      const SAID = /ended the connection/;
+      let admin: Awaited<ReturnType<typeof administer>>;
+      let source: Connection;
+      let stops: Promise<StopOutcome>[];
+      beforeEach(async () => {
+        admin = await administer(target);
+        source = await target
+          .driver()
+          .connect(settings(target, base.database, base.user), context());
+        stops = [];
+      });
+      afterEach(async () => {
+        await source.close();
+        await admin.end();
+      });
+      const options = (more: Partial<RunOptions> = {}): RunOptions => ({
+        runId: runId(),
+        signal: signal(),
+        // Longer than a test may take: no time limit of the run's ends it.
+        timeoutMs: 3_600_000,
+        lingering: (stop) => {
+          stops.push(stop);
+        },
+        ...more,
+      });
+      /** Ends the connection of the run `id`, as an administrator does, or a server that stops. */
+      const end = async (id: string) => {
+        let threads: unknown[] = [];
+        await until(async () => {
+          const [rows] = await admin.query(
+            "SELECT ID FROM information_schema.PROCESSLIST WHERE INFO LIKE ? AND ID <> CONNECTION_ID()",
+            [`/* ${runLabel(id)} */%`],
+          );
+          threads = (rows as { ID: unknown }[]).map(({ ID }) => ID);
+          return threads.length === 1;
+        }, "the statement runs");
+        await admin.query(`KILL ${Number(threads[0])}`);
+      };
+      /** `work` fails for the connection's end, and the run's place is free again unless the server said so itself. */
+      const isLost = async (work: Promise<unknown>) => {
+        const error = await work.then(
+          () => null,
+          (failed: NoviError) => failed,
+        );
+        expect(error?.code).toBe("datasource-unavailable");
+        if (SAID.test(error?.message ?? "")) return;
+        expect(error?.message).toMatch(LOST);
+        expect(await Promise.all(stops)).toEqual([{ confirmed: true }]);
+      };
+
+      it("says so at once, before the first row, and uses another connection next", async () => {
+        const run = options();
+        const answer = source.run(sql("SELECT SLEEP(3600) AS s"), run);
+        answer.catch(() => undefined);
+        await end(run.runId);
+        await isLost(answer);
+        expect((await rowsOf(source, "SELECT 2 AS two")).column("two").values).toEqual([2]);
+      });
+
+      it("says so at once as rows arrive", async () => {
+        const run = options();
+        const handle = await source.run(ENDLESS, run);
+        await end(run.runId);
+        await isLost(
+          (async () => {
+            for await (const _ of handle.batches) {
+              // The rows that had arrived may come first.
+            }
+          })(),
+        );
+      });
+
+      it("says so at once while the reader waits for room", async () => {
+        const room = new RecordingRoom(64_000_000, { grant: "wait" });
+        const run = options({ room });
+        const handle = await source.run(RESTING, run);
+        const rows = handle.batches[Symbol.asyncIterator]();
+        await rows.next();
+        room.held = 0;
+        const next = rows.next();
+        next.catch(() => undefined);
+        await end(run.runId);
+        await isLost(next);
+      });
+
+      it("says so once there is room for a row it waited to read", async () => {
+        const room = new RecordingRoom(1000, { grant: "wait" });
+        const run = options({ room });
+        const answer = source.run(RESTING, run);
+        answer.catch(() => undefined);
+        await until(async () => room.asks.length > 0, "the row waits");
+        await end(run.runId);
+        room.hold(64_000_000);
+        // The row that had arrived may come first.
+        await isLost(answer.then((handle) => collect(handle, limits)));
+      });
+
+      it("says so to a reader who comes later, and stops nothing again as the run is cancelled", async () => {
+        const controller = new AbortController();
+        const run = options({ signal: controller.signal });
+        const handle = await source.run(RESTING, run);
+        await end(run.runId);
+        await until(async () => stops.length === 1, "the run heard it");
+        controller.abort();
+        await isLost(handle.batches[Symbol.asyncIterator]().next());
+      });
     });
 
     it("connects again after the server closed an idle connection", async () => {

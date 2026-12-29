@@ -110,6 +110,37 @@ WHERE CONVERT(varchar(128), r.context_info) LIKE @p1 + '%' AND ${where}`,
     }
   });
 
+  it("says that the server ended its connection, not that the query failed", async () => {
+    const runId = nextRun();
+    const answer = connection.run(
+      { kind: "sql", text: SLOW, params: [], kinds: [] },
+      { runId, signal: new AbortController().signal, timeoutMs: 300_000 },
+    );
+    answer.catch(() => undefined);
+    let session = 0;
+    await until(async () => {
+      const [[id] = []] = await admin.rows(
+        `SELECT session_id FROM sys.dm_exec_requests
+WHERE CONVERT(varchar(128), context_info) LIKE @p1 + '%'`,
+        [runLabel(runId)],
+      );
+      session = Number(id ?? 0);
+      return session > 0;
+    });
+    await admin.rows(`KILL ${session}`);
+    await expect(answer).rejects.toMatchObject({
+      code: "datasource-unavailable",
+      message: expect.stringMatching(/ended the connection|closed unexpectedly/),
+    });
+    const next = await connection.run(
+      { kind: "sql", text: "SELECT 1 AS one", params: [], kinds: [] },
+      { runId: nextRun(), signal: new AbortController().signal, timeoutMs: 60_000 },
+    );
+    let rows = 0;
+    for await (const batch of next.batches) rows += batch.length;
+    expect(rows).toBe(1);
+  });
+
   it("ends when the Novi that asked was killed", async () => {
     const child = spawn(
       process.execPath,

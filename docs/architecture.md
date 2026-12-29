@@ -2484,7 +2484,11 @@ written in, registered with the server as one entry
   statement or is gone, reading and dropping what the statement still
   sends meanwhile, and destroy the run's connection after: a server cut
   off while it writes a row nobody reads can fail itself (MariaDB 10.6
-  ends with signal 11). DuckDB interrupts the query in its own process.
+  ends with signal 11). Where the connection ends by itself under a
+  statement, the run fails at once, and the process list is read before
+  anything is killed: a thread seen to run that statement is stopped the
+  same way, and one whose number another statement may have by then is left
+  alone. DuckDB interrupts the query in its own process.
   InfluxDB closes the run's request, which it notices and stops the
   statement on, but cannot say that it did. Trino is sent a `DELETE` of
   the statement's next page, and asked for its pages until one says the

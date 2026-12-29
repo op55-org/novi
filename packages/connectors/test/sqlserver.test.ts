@@ -455,6 +455,7 @@ describe("what its errors say", () => {
     [10961, "query-timeout", /processor time an administrator allows/],
     [40549, "query-timeout", /how long it had run/],
     [40613, "datasource-unavailable", /busy or restarting/],
+    [596, "datasource-unavailable", /ended the connection/],
     [208, "query-failed", /could not run this query/],
   ])("%i is %s", (number, code, message) => {
     const error = of(said(number));

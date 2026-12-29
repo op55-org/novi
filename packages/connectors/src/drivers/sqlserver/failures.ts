@@ -23,6 +23,8 @@ const UNDER_PRESSURE =
   "The database server had no room for this query just now: its memory, temporary space, or workers were in use by other work. Run it again in a minute. If it keeps happening, narrow it with filters, or ask an administrator to look at the server.";
 const PASSING_MOMENT =
   "The database is busy or restarting and stopped this query. Run it again in a minute.";
+const ENDED_CONNECTION =
+  "The database server ended the connection. It may be restarting: try again in a moment.";
 /** The message for a number or a time past what the server holds, as the dialect words it. */
 const OVERFLOW =
   "A number this question computes is past the largest the database holds. Leave out the largest values, or compute with smaller ones.";
@@ -100,6 +102,9 @@ const PRESSED = new Set([
 
 /** A server that is moving or starting: the same request may pass in a moment. */
 const PASSING = new Set([615, 4221, 17187, 17809, 40143, 40166, 40197, 40540, 40613]);
+
+/** What a server says as it ends a connection: its session was ended there, or the server is stopping. */
+const ENDED = new Set([596, 6005]);
 
 /** A sign-in the server refused for good: the name, the password, or the account's state. */
 const SIGN_IN = new Set([18451, 18452, 18456, 18461, 18470, 18486, 18487, 18488, 40532]);
@@ -272,6 +277,7 @@ export function failureOf(error: unknown, settings: ServerSettings): unknown {
       details: databaseDetails(message, { secrets, code: number }),
     });
   }
+  if (ENDED.has(number)) return refused(ENDED_CONNECTION, { number, message });
   if (PASSING.has(number)) return refused(PASSING_MOMENT, { number, message });
   return queryFailed(message, { secrets, code: number });
 }
