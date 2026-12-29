@@ -1,5 +1,6 @@
-import { randomBytes } from "node:crypto";
-import { serialize } from "node:v8";
+import { createHash, randomBytes } from "node:crypto";
+import { serialize, setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { deflateRawSync } from "node:zlib";
 import { collect, type RunHandle } from "@novi/connectors";
 import { type ColumnData, questionRoutes, ROOT_COLLECTION_ID, runRoutes } from "@novi/core";
@@ -10,7 +11,9 @@ import { type Database, type Executor, rowsOf } from "../src/db/database.ts";
 import { sharedExecutions } from "../src/db/schema.ts";
 import {
   type CachedResult,
+  COLUMN_BYTES,
   COPY_ANSWER_SECONDS,
+  ENTRY_BYTES,
   type EntryMeta,
   expiryOf,
   MemoryResultStore,
@@ -483,15 +486,23 @@ describe("the shared result store", () => {
       "texts held apart",
       (row: number) => (row % 3 ? null : `${row}`.padEnd(99, "a") + (row % 12 ? "a" : "’")),
       byThemselves,
+      10_000,
     ],
-    ["texts JSON escapes", (row: number) => `${row}`.padEnd(24, "\u0001"), byThemselves],
+    ["texts JSON escapes", (row: number) => `${row}`.padEnd(24, "\u0001"), byThemselves, 10_000],
     [
       "a dictionary's codes",
       (row: number) => String(row % 2200),
       (texts: (string | null)[]) => 4 * texts.length + byThemselves([...new Set(texts)]),
+      10_000,
     ],
-  ])("counts %s in a server's memory as they are held", async (_, text, bytes) => {
-    const values = Array.from({ length: 10_000 }, (_, row) => text(row));
+    [
+      "a short dictionary's codes",
+      () => "same",
+      (texts: (string | null)[]) => 8 * texts.length + byThemselves([...new Set(texts)]),
+      255,
+    ],
+  ])("counts %s in a server's memory as they are held", async (_, text, bytes, rows) => {
+    const values = Array.from({ length: rows }, (_, row) => text(row));
     const handle: RunHandle = {
       engineId: null,
       readAhead: () => ({ rows: 0, bytes: 0 }),
@@ -512,8 +523,58 @@ describe("the shared result store", () => {
       questionId: "",
     };
     store.keep("", { ...resultOf(""), collected }, meta);
-    // 256 for the entry itself.
-    expect(store.memoryBytes).toBe(bytes(values) + 256);
+    const named = 2 * "atext".length;
+    expect(store.memoryBytes).toBe(bytes(values) + ENTRY_BYTES + COLUMN_BYTES + named);
+  });
+
+  it.each([
+    ["one number", 1],
+    ["one row of fifty columns", 50],
+  ])("holds answers of %s in little more than its limit", async (_, width) => {
+    setFlagsFromString("--expose-gc");
+    const collectGarbage = runInNewContext("gc") as () => void;
+    const heap = () => {
+      collectGarbage();
+      collectGarbage();
+      return process.memoryUsage().heapUsed;
+    };
+    const limit = 4 * 1024 ** 2;
+    const store = new MemoryResultStore(limit);
+    const before = heap();
+    // Until one more is no more: each with texts of its own, as an engine's process sends them.
+    for (let n = 0, held = -1; store.memoryBytes > held; n++) {
+      held = store.memoryBytes;
+      const columns = Array.from({ length: width }, (_, at) => ({
+        name: `column ${at}`,
+        databaseType: "INTEGER",
+        baseType: "integer" as const,
+      }));
+      const handle: RunHandle = {
+        engineId: null,
+        readAhead: () => ({ rows: 0, bytes: 0 }),
+        columns: structuredClone(columns),
+        batches: (async function* () {
+          yield [columns.map((_, at) => n + at)];
+          return { complete: true };
+        })(),
+      };
+      const zones = { timeZone: "UTC", sourceTimeZone: "UTC" };
+      const collected = await collect(handle, { maxRows: 2_000, maxBytes: 1e6, ...zones });
+      const key = createHash("sha256").update(String(n)).digest("hex");
+      const result = { ...resultOf(""), collected };
+      await store.write(key, result, {
+        datasourceId: structuredClone("00000000-0000-7000-8000-000000000001"),
+        settingsVersion: 1,
+        metadataGeneration: 1,
+        expiresAt: Date.now(),
+        spread: 1,
+        kind: "cache",
+      });
+    }
+    const took = heap() - before;
+    expect(took).toBeLessThan(1.5 * limit);
+    expect(store.memoryBytes).toBeGreaterThan(limit / 2);
+    expect(store.memoryBytes).toBeLessThanOrEqual(limit);
   });
 
   it("runs a question again when what is stored for it holds a number no result may", async () => {

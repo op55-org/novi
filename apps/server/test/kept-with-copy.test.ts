@@ -26,7 +26,9 @@ import { dataSources, queryExecutions, syncedCopies } from "../src/db/schema.ts"
 import { type EngineDefinition, syncedEngine } from "../src/engines.ts";
 import {
   type CachedResult,
+  COLUMN_BYTES,
   COPY_ANSWER_SECONDS,
+  ENTRY_BYTES,
   MemoryResultStore,
 } from "../src/pipeline/cache.ts";
 import { runError, runResult } from "./support/sample-world.ts";
@@ -488,7 +490,9 @@ it("gives way in memory to what was used since, whatever its lifetime, and to no
   const text = "a".repeat(1000);
   const result = {
     collected: {
-      columns: [{ name: "a", baseType: "string", encoding: "string", data: [text] }],
+      columns: [
+        { name: "a", databaseType: "text", baseType: "string", encoding: "string", data: [text] },
+      ],
       rowCount: 1,
       truncated: false,
       bytes: 1000,
@@ -496,7 +500,9 @@ it("gives way in memory to what was used since, whatever its lifetime, and to no
     durationMs: 1,
     computedAt: 0,
   } as unknown as CachedResult;
-  const store = new MemoryResultStore(3 * 2300, 2300);
+  // Room for three.
+  const each = ENTRY_BYTES + COLUMN_BYTES + 2 * "atext".length + 2 * text.length + 16;
+  const store = new MemoryResultStore(3 * each, each);
   const meta = { id: "", datasourceId: "a", metadataGeneration: 2, questionId: undefined };
   const month = { ...meta, expiresAt: COPY_ANSWER_SECONDS * 1000 };
   store.keep("minute", result, { ...meta, datasourceId: "b", expiresAt: 60_000 });

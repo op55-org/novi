@@ -224,6 +224,16 @@ interface MemoryEntry {
 }
 
 /**
+ * What an entry takes beside its texts and values, in bytes: itself, its key
+ * and ids, and its place in the map; and each of its columns, however few
+ * its rows: its own objects, and the list of its values with the room it
+ * grew into. Measured with Node 22 on 64-bit Linux. Of a small answer they
+ * are nearly all there is.
+ */
+export const ENTRY_BYTES = 1_100;
+export const COLUMN_BYTES = 330;
+
+/**
  * Results in this server's memory, bounded by bytes, oldest use evicted
  * first. An entry larger than `largestBytes` is not kept.
  */
@@ -295,7 +305,7 @@ export class MemoryResultStore implements ResultStore {
       if (entry.metadataGeneration === metadataGeneration) break;
       this.delete(entry.key);
     }
-    const bytes = resultBytes(result) + key.length + 256;
+    const bytes = ENTRY_BYTES + resultBytes(result);
     if (bytes > this.#largestBytes || this.#maxBytes <= 0) return null;
     const entry: StoredEntry = {
       id: meta.id,
@@ -375,16 +385,23 @@ function valuesBytes(values: readonly unknown[]): number {
  * they take less), so packing keeps no result out of the cache.
  */
 function resultBytes(result: CachedResult): number {
+  const kept = result.kept?.columns ?? [];
+  const { columns } = result.collected;
   let bytes = 0;
-  for (const column of result.kept?.columns ?? []) bytes += valuesBytes(column.values);
-  for (const { data } of result.collected.columns) {
+  // A query written by hand names its columns at any length, and an engine may spell a type out.
+  for (const { name, databaseType } of [...kept, ...columns]) {
+    bytes += COLUMN_BYTES + 2 * (name.length + databaseType.length);
+  }
+  for (const column of kept) bytes += valuesBytes(column.values);
+  for (const { data } of columns) {
     if ("parts" in data) {
       for (const { json } of data.parts) {
         bytes += typeof json === "string" ? packedBytes(json) : valuesBytes(json);
       }
     } else if ("dictionary" in data) {
       const { codes, dictionary } = data;
-      bytes += 4 * ("parts" in codes ? codes.rows : codes.length) + valuesBytes(dictionary);
+      bytes += "parts" in codes ? 4 * codes.rows : 8 * codes.length;
+      bytes += valuesBytes(dictionary);
     } else {
       bytes += valuesBytes(data);
     }
