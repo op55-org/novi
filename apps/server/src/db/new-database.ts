@@ -3,6 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises
 import { basename, dirname, join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { DataDirectoryError } from "../platform/data-dir.ts";
+import { syncAll, syncFolder } from "../platform/on-disk.ts";
 import { embeddedDatabase } from "./embedded.ts";
 
 /**
@@ -57,10 +58,18 @@ const BEING_MADE = ".being-made-";
  * so an attempt makes its database in a folder no other knows, and renames
  * it, which replaces nothing that has something in it. Of several, the
  * first to rename has made the database; the others stop here.
+ *
+ * It is on the disk before it has its name. The name is on it before this
+ * resolves, and with it the secret key's beside it: at every start, since
+ * the one before may have been cut off just then. Resolves to false where
+ * the file system cannot say that names are on the disk (`syncFolder`).
  */
-export async function ensureDatabase(path: string, held: () => Promise<void>): Promise<void> {
+export async function ensureDatabase(path: string, held: () => Promise<void>): Promise<boolean> {
   if (!existsSync(path)) await placeNewDatabase(path, held);
+  // `db/` may be a volume, on a file system of its own.
+  const areKept = [await syncFolder(dirname(path)), await syncFolder(path)];
   await removeAttempts(path);
+  return !areKept.includes(false);
 }
 
 async function placeNewDatabase(path: string, held: () => Promise<void>): Promise<void> {
@@ -69,6 +78,7 @@ async function placeNewDatabase(path: string, held: () => Promise<void>): Promis
     if (existsSync(MADE_AHEAD)) await cp(MADE_AHEAD, own, { recursive: true });
     else await makeNewDatabase(own);
     await ownerOnly(own);
+    await syncAll(own);
     await held();
     await rename(own, path);
   } catch (error) {

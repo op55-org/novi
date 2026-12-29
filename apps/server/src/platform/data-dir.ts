@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { link, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { decodeSecretKey } from "../config.ts";
 import type { Logger } from "./logger.ts";
+import { syncFolder } from "./on-disk.ts";
 
 /**
  * The embedded mode's data directory: the PGlite database, a lock that
@@ -512,7 +514,15 @@ async function loadKeys(
     );
   }
   const key = randomBytes(32);
-  await writeFile(path, `${key.toString("base64")}\n`, { flag: "wx", mode: 0o600 });
+  // On the disk before it has its name: cut off, a start leaves no key, or a whole one. Its name is
+  // on the disk before anything is saved with it (`ensureDatabase`).
+  const whole = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await writeFile(whole, `${key.toString("base64")}\n`, { flag: "wx", mode: 0o600, flush: true });
+    await link(whole, path);
+  } finally {
+    await unlink(whole).catch(() => {});
+  }
   logger.info(
     "Created a secret key for the embedded installation. Back it up with the data directory.",
     {
@@ -520,6 +530,30 @@ async function loadKeys(
     },
   );
   return [key];
+}
+
+/**
+ * Resolves once the names of `dir` and of the folders above it are on the
+ * disk: this start made some of them, `made` the first, or one before it
+ * that was cut off. A folder Novi may not read was there before, and so was
+ * all above it: a name made in one cannot be confirmed.
+ */
+async function syncAbove(dir: string, made: string | undefined, logger: Logger): Promise<void> {
+  for (let folder = resolve(dir); folder !== dirname(folder); ) {
+    folder = dirname(folder);
+    try {
+      await syncFolder(folder);
+    } catch (error) {
+      if (!["EACCES", "EPERM", "EROFS"].some((code) => isCode(error, code))) throw error;
+      if (made !== undefined && dirname(resolve(made)) === folder) {
+        logger.warn(
+          "Novi made its data directory in a folder it may not read, so it cannot confirm that the directory keeps its name. A power cut in the next minute may lose the whole installation. Let Novi read that folder before you start it there again.",
+          { folder },
+        );
+      }
+      return;
+    }
+  }
 }
 
 /**
@@ -532,9 +566,10 @@ export async function openDataDirectory(
   logger: Logger,
   options: LockOptions = {},
 ): Promise<DataDirectory> {
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const lock = await acquireLock(dir, logger, options);
+  const made = await mkdir(dir, { recursive: true, mode: 0o700 });
   const databasePath = join(dir, "db");
+  if (!existsSync(databasePath)) await syncAbove(dir, made, logger);
+  const lock = await acquireLock(dir, logger, options);
   try {
     const secretKeys = await loadKeys(dir, databasePath, configuredKeys, logger);
     return { path: dir, databasePath, secretKeys, held: lock.held, release: lock.release };
