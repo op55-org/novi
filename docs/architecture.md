@@ -10190,7 +10190,10 @@ startup.
   seconds and 2 minutes, unless its handler says another attempt would
   meet the same failure (`WouldRepeat`): it then fails at once. A sync a
   person asks for, or whose connection they change, does not wait out that
-  pause, nor heed a stop asked of the one that waited. How each
+  pause, nor heed a stop asked of the one that waited. A server that dies in
+  a sync's last try records nothing of the source: once the job has failed,
+  the minute's look for due syncs says that the sync did, and ends the
+  uploaded file it was to bring in. How each
   way a run ends is handled is stated once, in `jobs/queue.ts`; for a
   synced source's sync, in `datasources/synced.ts`.
 - **A server killed in embedded mode** takes up what it was doing as it

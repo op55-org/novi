@@ -15,15 +15,16 @@ import {
   type SyncProgress,
   type TableEdit,
 } from "@novi/core";
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, or, sql } from "drizzle-orm";
 import { inIds, inTexts, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { insertRows } from "../db/insert.ts";
-import { dataSources, fields, jobs, syncedCopies, tables } from "../db/schema.ts";
+import { dataSources, fields, jobs, syncedCopies, tables, uploads } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { queueProfile } from "../pipeline/profile.ts";
 import type { Services } from "../services.ts";
-import { finishPublishedFiles } from "../uploads/copy.ts";
+import { failFiles, finishPublishedFiles, UPLOAD_UNFINISHED } from "../uploads/copy.ts";
+import { holdUploads } from "../uploads/files.ts";
 import { wordsOf } from "./connections.ts";
 import { uploadedFields } from "./field.ts";
 import { addUntyped, asksKinds, readPageKinds, untypedWords } from "./kinds.ts";
@@ -1002,6 +1003,7 @@ class RoundTooOld extends Error {}
  */
 export async function queueDueSyncs(services: Services): Promise<void> {
   const now = services.clock.now().getTime();
+  await endLeftSyncs(services);
   const sources = await services.db
     .select({
       id: dataSources.id,
@@ -1030,6 +1032,72 @@ export async function queueDueSyncs(services: Services): Promise<void> {
       source.startedAt.getTime() + source.interval * 60_000 <= now;
     if (due) await queueSync(services, services.db, source.id);
   }
+}
+
+/**
+ * Ends what is said to be under way though the last job for it failed: its
+ * last try could not record how it ended, as where its server died. The
+ * files it was to bring in fail with it, or no other could be added. A pass
+ * that is to be followed by another ends its job as done, and is left alone.
+ */
+async function endLeftSyncs({ db }: Pick<Services, "db">): Promise<void> {
+  const filesOf = db
+    .select({ id: uploads.id })
+    .from(uploads)
+    .where(
+      and(eq(uploads.source, dataSources.id), inArray(uploads.stage, ["reading", "published"])),
+    );
+  // One that waits or runs comes first: it has not finished.
+  const lastJobOf = db
+    .select({ status: jobs.status })
+    .from(jobs)
+    .where(eq(jobs.dedupeKey, sql`${syncKey("")}::text || ${dataSources.id}::text`))
+    .orderBy(desc(jobs.finishedAt), desc(jobs.createdAt))
+    .limit(1);
+  const isLeft = and(
+    or(eq(dataSources.syncStatus, "running"), exists(filesOf)),
+    // Of one that failed long ago, before a server that was away came back, the row may be gone.
+    eq(sql`coalesce((${lastJobOf}), 'failed')`, "failed"),
+  );
+  const left = db.select({ id: dataSources.id }).from(dataSources).where(isLeft);
+  if ((await left).length === 0) return;
+  await transaction(db, async (tx) => {
+    // Nobody confirms a file meanwhile, and none of the sources changes from here on: a server
+    // held up in the last try may have ended it just now, which the next statement sees.
+    await holdUploads(tx);
+    const held = await tx
+      .select({ id: dataSources.id })
+      .from(dataSources)
+      .where(isLeft)
+      .for("update");
+    const ended = await tx
+      .update(dataSources)
+      .set({
+        syncStatus: "failed",
+        lastSyncError:
+          "This sync ended without saying how: its server stopped, or could not record it. Sync now to try again.",
+        syncProgress: null,
+      })
+      .where(
+        and(
+          inIds(
+            dataSources.id,
+            held.map(({ id }) => id),
+          ),
+          isLeft,
+        ),
+      )
+      .returning({ id: dataSources.id });
+    for (const { id } of ended) {
+      await failFiles(tx, id, UPLOAD_UNFINISHED);
+      // That server may go on where it was: it writes nothing without the claim, and no other pass
+      // goes on with the file it may still write.
+      await tx
+        .update(syncedCopies)
+        .set({ claim: null, working: null })
+        .where(eq(syncedCopies.datasourceId, id));
+    }
+  });
 }
 
 /** The key that keeps one sync of a source waiting or running at a time. */

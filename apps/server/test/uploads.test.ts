@@ -19,6 +19,7 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { canUpload } from "../src/access/uploads.ts";
+import { syncKey } from "../src/datasources/sync.ts";
 import { dataSources, jobs as queue, syncedCopies, tables, uploads } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { factsPath, filePath, tidyUploads } from "../src/uploads/files.ts";
@@ -491,9 +492,10 @@ it("says a preview's process ended in a file's words, and in the log with its so
 describe("an upload that stops its server each time it is read", () => {
   /**
    * Confirms a file and has the server killed in as many passes of it, each
-   * leaving its claim and its count. Returns its id, as the server starts again.
+   * leaving its claim and its count, the last at the job's try `attempts`.
+   * Returns its id, as the server starts again.
    */
-  async function killer(name: string, kills: number): Promise<string> {
+  async function killer(name: string, kills: number, attempts = kills): Promise<string> {
     const id = await ready("name,n\nNorth,1");
     const params = { id };
     const { token } = await admin.ok(routes.preview, { params, body: { header: true } });
@@ -505,13 +507,18 @@ describe("an upload that stops its server each time it is read", () => {
       .update(queue)
       .set({
         status: "running",
-        attempts: kills,
-        // A first attempt is taken up as the server starts, and a second when its lease has run out.
-        leaseExpiresAt: new Date(kills === 1 ? "2999-01-01" : 0),
+        attempts,
+        // A first attempt is taken up as the server starts, and a later one when its lease has run out.
+        leaseExpiresAt: new Date(attempts === 1 ? "2999-01-01" : 0),
       })
       .where(eq(queue.status, "queued"));
     await server.start();
     return id;
+  }
+  /** The key the jobs of the files' source have. */
+  async function key(): Promise<string> {
+    const [source] = await server.services.db.select().from(dataSources);
+    return syncKey(source?.id ?? "");
   }
   /** Does the work that is due, and says how many copies were begun. */
   async function copiesBegun(): Promise<number> {
@@ -542,6 +549,47 @@ describe("an upload that stops its server each time it is read", () => {
     const twice = await killer("Twice", 2);
     expect(await copiesBegun()).toBe(0);
     expect(await admin.ok(routes.status, { params: { id: twice } })).toMatchObject(failed);
+  });
+
+  it.each(["failed", "failed and gone"])(
+    "fails when it was the last try of its job, which is %s, and holds up no other",
+    async (job) => {
+      const id = await killer(`Last, ${job}`, 1, 3);
+      const status = () => admin.ok(routes.status, { params: { id } });
+      // The job has failed, and its server said nothing of the file.
+      expect(await copiesBegun()).toBe(0);
+      expect(await status()).toMatchObject({ stage: "reading" });
+      if (job === "failed and gone") await server.services.db.delete(queue);
+      server.clock.advance(60_000);
+      expect(await copiesBegun()).toBe(0);
+      expect(await status()).toMatchObject(failed);
+      // A server only held up in it finds that the copy is no longer its own.
+      const [copy] = await server.services.db.select().from(syncedCopies);
+      expect(copy).toMatchObject({ claim: null, working: null });
+      const next = await save(await ready("name,n\nNorth,1"), `After, ${job}`);
+      expect(next).toMatchObject({ stage: "done", error: null });
+    },
+  );
+
+  it("goes on where a pass ended to be followed by another", async () => {
+    const id = await killer("In passes", 1);
+    const { db } = server.services;
+    // The job of the pass, and one that failed before it though it was asked for later.
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute));
+    await db.delete(queue);
+    const its = { kind: "sync", payload: {}, dedupeKey: await key(), runAt: at(0) };
+    await db.insert(queue).values([
+      { ...its, id: newId(), status: "done", createdAt: at(1), finishedAt: at(4) },
+      { ...its, id: newId(), status: "failed", createdAt: at(2), finishedAt: at(3) },
+    ]);
+    await db.update(syncedCopies).set({ claim: null, unendedPasses: 0 });
+    await db.update(dataSources).set({
+      syncStatus: "incomplete",
+      syncProgress: { tables: 0, schemas: 0, through: null, stoppedBy: "time-limit" },
+    });
+    server.clock.advance(60_000);
+    expect(await copiesBegun()).toBe(1);
+    expect(await admin.ok(routes.status, { params: { id } })).toMatchObject({ stage: "done" });
   });
 
   it("is followed by no sync of the files that are kept, however long nobody asks", async () => {

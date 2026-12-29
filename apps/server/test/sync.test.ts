@@ -149,6 +149,26 @@ describe("syncs of several sources", () => {
   });
 });
 
+it("says that a sync failed once the server of its last try is gone, and not while a job has it", async () => {
+  const id = await addSource("Its server died");
+  await syncDatasource(server.services, id);
+  const { db } = server.services;
+  await db.update(dataSources).set({ syncStatus: "running" }).where(eq(dataSources.id, id));
+  await queueSync(server.services, db, id);
+  const look = async (job: Partial<typeof jobs.$inferInsert>) => {
+    await db.update(jobs).set(job).where(eq(jobs.kind, "sync"));
+    server.clock.advance(60_000);
+    await server.services.jobs.runDue();
+    return sync(id);
+  };
+  const running = { status: "running", leaseExpiresAt: new Date("2999-01-01") } as const;
+  expect(await look(running)).toMatchObject({ status: "running", lastError: null });
+  expect(await look({ status: "failed", leaseExpiresAt: null })).toMatchObject({
+    status: "failed",
+    lastError: expect.stringContaining("ended without saying how"),
+  });
+});
+
 describe("a sync in passes", () => {
   it("keeps what a pass that ran out of time has not read, and later passes finish the round", async () => {
     server.fake.tables = [...SIX];

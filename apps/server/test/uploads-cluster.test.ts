@@ -13,14 +13,19 @@ import {
   userRoutes,
   visitorRoutes,
 } from "@novi/core";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
-import { jobs as queue } from "../src/db/schema.ts";
+import { queueDueSyncs } from "../src/datasources/sync.ts";
+import { rowsOf } from "../src/db/database.ts";
+import { dataSources, jobs as queue, uploads } from "../src/db/schema.ts";
+import { transaction } from "../src/db/transactions.ts";
+import type { Services } from "../src/services.ts";
 import { CLUSTER_DATABASES, type Cluster, type Person } from "./support/cluster.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { runResult } from "./support/sample-world.ts";
 import { TestClient } from "./support/server.ts";
 import { uploadsCluster } from "./support/uploads-cluster.ts";
+import { waitFor } from "./support/waiting.ts";
 
 describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
   const { folder, grant, jobs, progress, sendPart, prepare, cluster } = uploadsCluster(database);
@@ -377,4 +382,33 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       });
       expect(data[1]).toEqual([43, 44]);
     });
+
+  // One connection serves PGlite, where nothing waits for a row.
+  it.skipIf(database === "pglite")(
+    "does not fail a file that its server, held up in the last try, ends just then",
+    async () => {
+      const file = await prepare(10);
+      expect((await file.confirm(0, "Held up")).status).toBe(200);
+      const [{ db }, other] = c.servers.map(({ novi }) => novi.services) as [Services, Services];
+      await db.update(queue).set({ status: "failed" }).where(eq(queue.kind, "sync"));
+      const [row] = await db.select().from(uploads).where(eq(uploads.id, file.id));
+      const isIts = eq(dataSources.id, row?.source ?? "");
+      let look: Promise<void> | undefined;
+      await transaction(db, async (tx) => {
+        await tx.update(dataSources).set({ syncStatus: "ok" }).where(isIts);
+        await tx.update(uploads).set({ stage: "done" }).where(eq(uploads.id, file.id));
+        look = queueDueSyncs(other);
+        await waitFor(async () => {
+          const waits = await db.execute(
+            sql`select pid from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+          );
+          return rowsOf(waits).length > 0;
+        }, "the look to wait for the source");
+      });
+      await look;
+      const [source] = await db.select().from(dataSources).where(isIts);
+      expect(source?.syncStatus).toBe("ok");
+      expect(await progress(file.id)).toMatchObject({ stage: "done", error: null });
+    },
+  );
 });
