@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { engine } from "./engines.ts";
@@ -42,5 +42,23 @@ describe("a long list of tables", () => {
     expect(document.activeElement?.textContent).toContain("Table 80");
     await user.keyboard("{ArrowDown}");
     expect(document.activeElement?.textContent).toContain("Table 81");
+  });
+
+  it("leaves the arrows and Enter in its search to a letter being composed", async () => {
+    const api = new FakeNovi();
+    const source = savedSource(engine("sqlite"), { name: "Files" });
+    api.seed(source, [table(source.id, "orders", [field("id")], { displayName: "Orders" })]);
+    const { router } = openApp(`/admin/data-model/${source.id}`, api);
+    const link = await screen.findByRole("link", { name: /^Orders/ });
+    const search = screen.getByRole("searchbox", { name: "Search tables" });
+    const path = () => router.state.location.pathname;
+    const before = path();
+    fireEvent.keyDown(search, { key: "ArrowDown", isComposing: true });
+    expect(document.activeElement).not.toBe(link);
+    fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+    await act(async () => {});
+    expect(path()).toBe(before);
+    fireEvent.keyDown(search, { key: "Enter" });
+    await waitFor(() => expect(path()).not.toBe(before));
   });
 });
