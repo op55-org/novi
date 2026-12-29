@@ -51,6 +51,7 @@ export class IdleHosts {
     const done = () => {
       this.#starting -= bytes;
       bytes = 0;
+      signal?.removeEventListener("abort", done);
     };
     signal?.addEventListener("abort", done, { once: true });
     return done;
@@ -67,13 +68,19 @@ export class IdleHosts {
    * that the room is wanted no more.
    */
   async makeRoom(signal?: AbortSignal): Promise<void> {
+    let stop = () => {};
     const unwanted = new Promise<void>((resolve) => {
-      signal?.addEventListener("abort", () => resolve(), { once: true });
+      stop = resolve;
+      signal?.addEventListener("abort", stop, { once: true });
     });
-    while (this.short && !signal?.aborted) {
-      const [ending] = this.#ending;
-      const [longest] = this.#idle;
-      await Promise.race([ending ?? longest?.(), unwanted]);
+    try {
+      while (this.short && !signal?.aborted) {
+        const [ending] = this.#ending;
+        const [longest] = this.#idle;
+        await Promise.race([ending ?? longest?.(), unwanted]);
+      }
+    } finally {
+      signal?.removeEventListener("abort", stop);
     }
   }
 }

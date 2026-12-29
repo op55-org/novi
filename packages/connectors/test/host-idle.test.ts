@@ -1,4 +1,5 @@
 import { channel } from "node:diagnostics_channel";
+import { getEventListeners } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -174,6 +175,20 @@ it("waits no more, and ends no more, for a start that was cancelled", async () =
   leave[0]?.();
   await other;
   expect(machine.told).toEqual([true, false]);
+});
+
+it("leaves nothing listening to the signal of a start that had its room", async () => {
+  let free = 0;
+  const idle = new IdleHosts(() => free);
+  idle.rest(async () => {
+    free = MB;
+  }, 60_000);
+  const { signal } = new AbortController();
+  const started = idle.starting(MB, signal);
+  await idle.makeRoom(signal);
+  started();
+  expect(free).toBe(MB);
+  expect(getEventListeners(signal, "abort")).toEqual([]);
 });
 
 it("reads what a container has left from its own group's files, without what is only cache", () => {
