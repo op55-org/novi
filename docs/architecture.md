@@ -4671,10 +4671,10 @@ lease lapses (its server died, or stopped renewing it). A server that wins
 the claim of a statement whose source caches looks the result up once
 more first: another server may have kept it since. Where one has, it gives
 its claim up: the servers waiting on it look for themselves, one after
-another, and a Refresh executes the statement. The runner stores the
-result for the waiters (as a cached entry when the source caches, else
-kept for 1 minute for them alone) and marks the claim done in one
-transaction, only while its token still holds the claim; a runner whose
+another, and a Refresh, there or here, executes the statement. The runner
+stores the result for the waiters (as a cached entry when the source
+caches, else kept for 1 minute for them alone) and marks the claim done in
+one transaction, only while its token still holds the claim; a runner whose
 claim was taken over gives its result to its own runs and stores it
 nowhere. Or it marks the claim failed with its error, which every waiter
 gets. A claim whose run was refused for a reason of its own is given up,

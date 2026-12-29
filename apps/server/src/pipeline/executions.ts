@@ -80,6 +80,11 @@ export interface Executed {
    * computed for it; for a combined one, whether any of its inputs was.
    */
   fromCache?: boolean | undefined;
+  /**
+   * Whether its run found it kept as it was about to execute the statement:
+   * it may be from before a run that joined was sent.
+   */
+  keptBefore?: boolean | undefined;
 }
 
 /** What a waiter gets: the result, whether it joined another's execution, and its share to give back. */
@@ -88,6 +93,8 @@ export interface Joined {
   joined: boolean;
   /** As the execution said it (`Executed.fromCache`). */
   fromCache: boolean;
+  /** As the execution said it (`Executed.keptBefore`). */
+  keptBefore: boolean;
   /** Gives back this waiter's share of the result's memory, once it has been written. */
   release(): void;
 }
@@ -428,6 +435,7 @@ export class Executions {
               result: executed.result,
               joined: waiter.joined,
               fromCache: executed.fromCache === true,
+              keptBefore: executed.keptBefore === true,
               release: () => {
                 if (given) return;
                 given = true;

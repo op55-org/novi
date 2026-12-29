@@ -2141,15 +2141,23 @@ export async function execute(context: RunContext): Promise<void> {
     }
   }
   const joinedAt = performance.now();
-  const joined = await executions.join(key, waiter, (control) => {
-    // Started now, or passed on to this run by the one that started it.
-    context.turnBy += performance.now() - joinedAt;
-    return obtain(context, key, control);
-  });
-  context.executed = joined.result;
-  context.release = joined.release;
-  context.cacheHit = joined.joined || joined.fromCache;
-  context.fromCache = joined.fromCache;
+  for (;;) {
+    const asking = { ...waiter, deadline: context.deadline };
+    const joined = await executions.join(key, asking, (control) => {
+      // Started now, or passed on to this run by the one that started it.
+      context.turnBy += performance.now() - joinedAt;
+      return obtain(context, key, control);
+    });
+    if (!(context.spec.fresh && joined.joined && joined.keptBefore)) {
+      context.executed = joined.result;
+      context.release = joined.release;
+      context.cacheHit = joined.joined || joined.fromCache;
+      context.fromCache = joined.fromCache;
+      return;
+    }
+    // Sent for what the source says now, it asks again where what it joined was kept before.
+    joined.release();
+  }
 }
 
 /** Reads a kept result into memory, once room for it is reserved; `StoredGone` when it is gone. */
@@ -2283,7 +2291,8 @@ async function readHanded(
  * its way to claiming it: served, so the statement is not executed again,
  * and the claim given up. A run waiting on it elsewhere finds the same as
  * this one did, and one sent with `fresh`, which may have been asked for
- * after that was computed, executes the statement. Null when there is none.
+ * after that was computed, executes the statement; so does one that shares
+ * this execution (`Executed.keptBefore`). Null when there is none.
  */
 async function keptSince(
   context: RunContext,
@@ -2303,7 +2312,7 @@ async function keptSince(
     const read = await cache.read(entry);
     if (read === null) return null;
     await claim.abandon();
-    return { result: read, fromCache: true };
+    return { result: read, fromCache: true, keptBefore: true };
   }
   let read: Executed | null;
   try {
@@ -2314,7 +2323,7 @@ async function keptSince(
   }
   if (read === null) return null;
   await claim.abandon();
-  return read;
+  return { ...read, keptBefore: true };
 }
 
 /**

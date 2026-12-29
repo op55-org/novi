@@ -100,19 +100,27 @@ async function aboutToFind(on: Cluster, before: () => Promise<unknown> = async (
 
 const KEEPING = { servers: 2, statementLimit: 5, delayMs: 1, cacheTtlSeconds: 600 };
 
-it("asks the source for a Refresh where the run it waits for finds what was kept before it", async () => {
-  cluster = await startCluster(KEEPING);
-  const on = cluster;
-  const { query, ordinary, kept, look } = await aboutToFind(on);
-  const refreshed = run(on, 1, "admin", query, true);
-  await waitFor(async () => (await waiting(on)) === 1);
-  look.release();
-  expect((await ordinary).result?.computedAt).toBe(kept.result?.computedAt);
-  const answer = await soon(refreshed, "the answer of the Refresh");
-  expect(answer.error).toBeNull();
-  expect(answer.result?.computedAt).not.toBe(kept.result?.computedAt);
-  expect(on.source.received).toHaveLength(2);
-});
+it.each([
+  { where: "on another server", server: 1 },
+  { where: "on the same server", server: 0 },
+])(
+  "asks the source for a Refresh $where, where a run finds what was kept before it",
+  async ({ server }) => {
+    cluster = await startCluster(KEEPING);
+    const on = cluster;
+    const { query, ordinary, kept, look } = await aboutToFind(on);
+    const refreshed = run(on, server, "admin", query, true);
+    const executions = on.servers[0]?.novi.services.pipeline.executions;
+    if (server === 1) await waitFor(async () => (await waiting(on)) === 1);
+    else await waitFor(() => executions?.waiters === 2);
+    look.release();
+    expect((await ordinary).result?.computedAt).toBe(kept.result?.computedAt);
+    const answer = await soon(refreshed, "the answer of the Refresh");
+    expect(answer.error).toBeNull();
+    expect(answer.result?.computedAt).not.toBe(kept.result?.computedAt);
+    expect(on.source.received).toHaveLength(2);
+  },
+);
 
 it("keeps what was learned of a statement's memory where a run finds its result kept", async () => {
   cluster = await startCluster(KEEPING);
