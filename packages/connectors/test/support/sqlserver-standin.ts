@@ -59,7 +59,7 @@ export interface StandInOptions extends Omit<TdsOptions, "answers" | "tls"> {
   edition?: number;
   level?: number;
   tables?: readonly StandInTable[];
-  /** What a statement of the test's answers. */
+  /** What a statement of the test's answers; null leaves one of the catalog's to `tables`. */
   answers?: (asked: TdsAsked) => TdsAnswer | null;
 }
 
@@ -264,6 +264,6 @@ export async function startSqlServer(options: StandInOptions = {}): Promise<TdsS
     ...wire,
     ...(certificate === null ? {} : { tls: certificate }),
     answers: (asked) =>
-      isCheck(asked.text) ? check(options) : (catalog(tables, asked) ?? answers?.(asked) ?? null),
+      isCheck(asked.text) ? check(options) : (answers?.(asked) ?? catalog(tables, asked)),
   });
 }

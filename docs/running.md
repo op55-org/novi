@@ -1278,6 +1278,8 @@ dashboard that refreshes by itself keeps it from pausing.
   Novi's ask to be the one (`DEADLOCK_PRIORITY LOW`). That spares a
   statement of a higher priority, as an application's are unless it asks
   for less; among equals the server ends the one that is cheapest to undo.
+  A person is told to run the question again. A sync asks up to three
+  times for what it reads of the tables before its pass ends with that.
 
 **Finding Novi's statements.** Every connection is named `Novi`, and each
 question's statement carries the question's run in its context:

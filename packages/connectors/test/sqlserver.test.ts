@@ -1087,6 +1087,25 @@ onStandIn("the catalog", () => {
     ]);
   });
 
+  it("asks again where the server ended a statement for another, and gives up where it does each time", async () => {
+    let ends = 2;
+    const { standIn, connection } = await source({
+      tables: TABLES,
+      answers: ({ text }) =>
+        text.startsWith("SELECT c.object_id, c.column_id") && ends-- > 0
+          ? { error: { number: 1205, message: "Rerun the transaction." } }
+          : null,
+    });
+    const asked = () =>
+      standIn.asked.filter(({ text }) => /sys\.columns AS c\nJOIN/.test(text)).length;
+    const tables = await listed(connection);
+    expect(tables.find(({ name }) => name === "Orders")?.columns).toHaveLength(10);
+    expect(asked()).toBe(3);
+    ends = Number.POSITIVE_INFINITY;
+    await expect(listed(connection)).rejects.toMatchObject({ details: { databaseCode: "1205" } });
+    expect(asked()).toBe(6);
+  });
+
   it("lists a page at a time, the schemas asked for, and goes on where it stopped", async () => {
     const many = Array.from({ length: 250 }, (_, index) => ({
       schema: index < 120 ? "a" : "b",

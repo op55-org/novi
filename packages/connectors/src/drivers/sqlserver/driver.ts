@@ -30,7 +30,7 @@ import {
 } from "../../types.ts";
 import type { ServerFormOptions } from "../server-settings.ts";
 import { readCatalog } from "./catalog.ts";
-import { failureOf } from "./failures.ts";
+import { endedForAnother, failureOf } from "./failures.ts";
 import { checkSqlServerStatement } from "./gate.ts";
 import { readSqlServerSettings, type SqlServerSettings, sqlserverForm } from "./routes.ts";
 import { RowBatches } from "./rows.ts";
@@ -72,6 +72,8 @@ const FORM_OPTIONS: ServerFormOptions = { port: 1433, alwaysEncrypted: true };
 const BATCH_SIZE = 2000;
 /** How long a statement of the catalog's may take before it is stopped. */
 const CATALOG_LIMIT_MS = 60_000;
+/** How often one is asked, where the server ends it for another statement each time. */
+const CATALOG_TRIES = 3;
 /** How long testing a connection may take, once there is one. */
 const TEST_LIMIT_MS = 30_000;
 /** How long a connection is kept that nothing uses. */
@@ -417,17 +419,27 @@ class SqlServerConnection implements Connection {
     );
   }
 
-  /** One statement of the catalog's, stopped by `signal` and at `CATALOG_LIMIT_MS`. */
-  #read(
+  /**
+   * One statement of the catalog's, stopped by `signal` and at
+   * `CATALOG_LIMIT_MS`; asked again where the server ended it for one that
+   * changes tables, which each waited for the other.
+   */
+  async #read(
     sql: string,
     values: readonly BoundValue[],
     signal: AbortSignal | undefined,
   ): Promise<unknown[][]> {
-    return this.#alone((session) => session.ask(sql, values), {
-      limitMs: CATALOG_LIMIT_MS,
-      late: "Reading the database's tables took too long and was stopped. Try again when the server is less busy.",
-      signal,
-    });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.#alone((session) => session.ask(sql, values), {
+          limitMs: CATALOG_LIMIT_MS,
+          late: "Reading the database's tables took too long and was stopped. Try again when the server is less busy.",
+          signal,
+        });
+      } catch (error) {
+        if (attempt === CATALOG_TRIES || !endedForAnother(error)) throw error;
+      }
+    }
   }
 
   /**

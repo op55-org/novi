@@ -27,6 +27,9 @@ const PASSING_MOMENT =
 const OVERFLOW =
   "A number this question computes is past the largest the database holds. Leave out the largest values, or compute with smaller ones.";
 
+/** The number of the error a statement ends with where it and another waited for each other. */
+const DEADLOCK = 1205;
+
 /** What a statement's error says to do, by its number. The server's own words go beside it. */
 const STATEMENT_ERRORS: ReadonlyMap<
   number,
@@ -53,7 +56,7 @@ const STATEMENT_ERRORS: ReadonlyMap<
         "This question divides by zero. Leave out the rows where the divisor is zero, or divide by NULLIF(divisor, 0).",
       ],
       [
-        [1205],
+        [DEADLOCK],
         "query-failed",
         "The database stopped this query to let another one go on that waited for the same rows. Run it again.",
       ],
@@ -195,6 +198,10 @@ function cleaned(error: NoviError, secrets: readonly (string | undefined)[]): No
   const { code, details } = error;
   return new NoviError(code, message, details === undefined ? {} : { details });
 }
+
+/** Whether `error`, as `failureOf` gives it, is of a statement the server ended to let another go on. */
+export const endedForAnother = (error: unknown): boolean =>
+  error instanceof NoviError && error.details?.databaseCode === String(DEADLOCK);
 
 /**
  * The error a person reads for one `tedious` or SQL Server gave, without
