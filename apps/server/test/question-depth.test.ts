@@ -2,15 +2,18 @@ import {
   call,
   col,
   questionRoutes,
+  ROOT_COLLECTION_ID,
   runRoutes,
   type StructuredQuery,
   searchRoutes,
 } from "@novi/core";
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { queueDueReads } from "../src/content/reads.ts";
 import { rowsOf } from "../src/db/database.ts";
-import { fillQuestionDepths } from "../src/db/question-reads.ts";
+import { embeddedDatabase } from "../src/db/embedded.ts";
+import { fillQuestionDepths, writeDepths } from "../src/db/question-reads.ts";
+import { plainPglite } from "./support/embedded.ts";
 import { runError } from "./support/sample-world.ts";
 import type { TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
@@ -179,4 +182,33 @@ describe("the depth of a question built on others", () => {
     expect(await depths(ids)).toEqual([0, 1, 2]);
     expect(await found(world.viewer, "Filled")).toEqual(["Filled 0", "Filled 1", "Filled 2"]);
   });
+});
+
+it("is worked out for one of thousands of questions in little memory", async () => {
+  const client = await plainPglite();
+  onTestFinished(() => client.close());
+  const { db } = embeddedDatabase(client);
+  const id = (n: string) =>
+    sql.raw(`('00000000-0000-7000-9000-' || lpad((${n})::text, 12, '0'))::uuid`);
+  // Each odd one is built on the one before it.
+  await db.execute(sql`
+    insert into questions (id, collection_id, name, sort_key, query_type, query, read_tables, built_on,
+      visualization, result_columns, created_at, updated_at)
+    select ${id("n")}, ${ROOT_COLLECTION_ID}::uuid, 'Q' || n, 'q' || n, 'structured', '{}', '[]',
+      case when n % 2 = 1 then array[${id("n - 1")}] end, '{}', '[]', now(), now()
+    from generate_series(0, 3999) as n`);
+  // The engine's memory ends in zeros, after the last place it has given out: what it took it keeps.
+  const reached = () => {
+    const words = new Uint32Array(client.Module.HEAPU8.buffer);
+    let end = words.length;
+    while (end > 0 && words[end - 1] === 0) end--;
+    return end * 4;
+  };
+  const before = reached();
+  await writeDepths(db, "00000000-0000-7000-9000-000000000000");
+  expect(reached() - before).toBeLessThan(4 * 1024 ** 2);
+  const rows = await db.execute(
+    sql`select depth from questions where depth is not null order by id`,
+  );
+  expect(rowsOf(rows).map((row) => row.depth)).toEqual([0, 1]);
 });

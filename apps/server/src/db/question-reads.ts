@@ -131,13 +131,17 @@ export function readsDue(q: ReadsColumns): SQL {
  * its rows say now: the longest chain under it through `built_on`, walked
  * down without the depths kept, so it is right whatever they hold. A
  * question gone counts as one in the chain, as one built on none.
+ *
+ * The roots are given as a list: PostgreSQL then plans for the few they
+ * mostly are. For a statement it plans for as many as there are questions,
+ * and gives the walk's table of rows seen as much memory as it allows.
  */
 function workedOutDepths(roots: SQL): SQL {
   return sql`
     with recursive down(root, id, n) as (
       select r.id, b.id, 1
       from questions r cross join lateral unnest(r.built_on) as b(id)
-      where r.id in (${roots})
+      where r.id = any(array(${roots}))
       union
       select d.root, b.id, d.n + 1
       from down d join questions q on q.id = d.id cross join lateral unnest(q.built_on) as b(id)
@@ -145,7 +149,7 @@ function workedOutDepths(roots: SQL): SQL {
     )
     select r.id, coalesce(max(d.n), 0) as depth
     from questions r left join down d on d.root = r.id
-    where r.id in (${roots})
+    where r.id = any(array(${roots}))
     group by r.id`;
 }
 
