@@ -16,9 +16,11 @@ import {
   resultRows,
   runEventSchema,
   runRoutes,
+  type TableView,
+  type ViewWindow,
 } from "@novi/core";
-import { and, eq } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
+import { and, eq, sql } from "drizzle-orm";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { dataSources, storedResults } from "../src/db/schema.ts";
 import { type EngineDefinition, syncedEngine } from "../src/engines.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
@@ -121,6 +123,7 @@ function countedLedger(): EngineDefinition {
 let cluster: Cluster | null = null;
 let syncDir: string | null = null;
 afterEach(async () => {
+  vi.restoreAllMocks();
   await cluster?.stop();
   cluster = null;
   if (syncDir) rmSync(syncDir, { recursive: true, force: true });
@@ -191,6 +194,35 @@ async function withLedger(options: {
   return { on, id: source.id, sync, syncAgain, copy, ask, native };
 }
 
+/** Reads windows of the table of `query`, SQL written by hand, on `server` as the administrator. */
+async function tableOn(on: Cluster, server: number, query: Query) {
+  const limits = on.servers[server]?.novi.services.pipeline.limits;
+  if (limits === undefined) throw new Error("No such server.");
+  // Cut by the row limit, the answer carries its columns sealed, so its table reads on.
+  const maxRows = limits.maxRows;
+  limits.maxRows = 1;
+  const ran = await run(on, server, "admin", query).finally(() => {
+    limits.maxRows = maxRows;
+  });
+  const columns = ran.result?.sealedColumns;
+  if (columns === undefined) throw new Error(JSON.stringify(ran));
+  const view: TableView = {
+    version: 1,
+    sort: [{ column: "id", direction: "asc" }],
+    totals: [{ name: "n", of: { kind: "rows" } }],
+  };
+  return async (window: ViewWindow, reading: string | null): Promise<RunEvent[]> => {
+    const response = await on.client(server, "admin").call(runRoutes.queryWindow, {
+      body: { query, columns, view, window, reading },
+    });
+    if (typeof response.body !== "string") throw new Error(JSON.stringify(response.body));
+    return response.body
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => runEventSchema.parse(JSON.parse(line)) as RunEvent);
+  };
+}
+
 for (const database of CLUSTER_DATABASES) {
   describe(`a synced source on two servers sharing its copies, on ${database}`, () => {
     it("holds its statement limit on each server, which reads the copy on its own disk", async () => {
@@ -240,34 +272,9 @@ for (const database of CLUSTER_DATABASES) {
 
     it("ends a window's reading on a copy published while the window waited, before its statement runs", async () => {
       const { on, id, native, syncAgain, ask } = await withLedger({ database, statementLimit: 1 });
-      const client = on.client(1, "admin");
-      const query = native("SELECT id, amount FROM entries");
-      const limits = on.servers[1]?.novi.services.pipeline.limits;
-      if (limits === undefined) throw new Error("No server 1.");
-      // Cut by the row limit, the answer carries its columns sealed, so its table reads on.
-      const maxRows = limits.maxRows;
-      limits.maxRows = 1;
-      const ran = await run(on, 1, "admin", query).finally(() => {
-        limits.maxRows = maxRows;
-      });
-      const columns = ran.result?.sealedColumns;
-      if (columns === undefined) throw new Error(JSON.stringify(ran));
-      const window = async (after: string | null, reading: string | null) => {
-        const response = await client.call(runRoutes.queryWindow, {
-          body: {
-            query,
-            columns,
-            view: { version: 1, sort: [{ column: "id", direction: "asc" }] },
-            window: { part: "rows", parent: [], after, skip: 0, limit: 1 },
-            reading,
-          },
-        });
-        if (typeof response.body !== "string") throw new Error(JSON.stringify(response.body));
-        return response.body
-          .split("\n")
-          .filter((line) => line.trim() !== "")
-          .map((line) => runEventSchema.parse(JSON.parse(line)) as RunEvent);
-      };
+      const table = await tableOn(on, 1, native("SELECT id, amount FROM entries"));
+      const window = (after: string | null, reading: string | null) =>
+        table({ part: "rows", parent: [], after, skip: 0, limit: 1 }, reading);
       const first = (await window(null, null)).find((event) => event.type === "window");
       if (first?.type !== "window" || first.next === null) throw new Error("No first window.");
       // Server 1's one place is held, so the next window waits for it, its reading already checked.
@@ -290,6 +297,44 @@ for (const database of CLUSTER_DATABASES) {
       });
       // Its statement never reached the copy.
       expect(statements.started).toBe(before);
+    });
+
+    it("reads a table on past the source's lifetime, its windows and totals asked again, not as kept", async () => {
+      const { on, native } = await withLedger({
+        database,
+        statementLimit: 4,
+        cacheTtlSeconds: 600,
+      });
+      const table = await tableOn(on, 1, native("SELECT id, amount FROM entries"));
+      const rows = (after: string | null): ViewWindow => ({
+        part: "rows",
+        parent: [],
+        after,
+        skip: 0,
+        limit: 1,
+      });
+      const first = (await table(rows(null), null)).find((event) => event.type === "window");
+      if (first?.type !== "window" || first.next === null) throw new Error("No first window.");
+      const later: ViewWindow[] = [rows(first.next), { part: "totals" }];
+      const read = async (window: ViewWindow) => {
+        const events = await table(window, first.reading.token);
+        const answer = events.find((event) => event.type === "result");
+        if (answer?.type !== "result") throw new Error(JSON.stringify(events));
+        const { fromCache, computedAt } = answer.result;
+        return { fromCache, computedAt };
+      };
+      for (const window of later) {
+        const { computedAt } = await read(window);
+        expect(await read(window)).toEqual({ fromCache: true, computedAt });
+      }
+      // The lifetime passes: by the database's clock what it keeps, by the servers' what they hold.
+      const then = Date.now() + 601_000;
+      await on.db.update(storedResults).set({ expiresAt: sql`now()` });
+      for (const { novi } of on.servers) {
+        vi.spyOn(novi.services.clock, "now").mockImplementation(() => new Date(then));
+      }
+      const asked = { fromCache: false, computedAt: new Date(then).toISOString() };
+      for (const window of later) expect(await read(window)).toEqual(asked);
     });
 
     it("answers a run that waited through a publish from the copy it read, and keeps it for no copy", async () => {

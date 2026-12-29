@@ -80,6 +80,8 @@ interface RemoteGridViewProps {
 /** What the line under the table follows: the model's state, and the reading's. */
 interface LineState {
   reading: ViewReading | null;
+  /** When the oldest of what it read was computed, where that was before it began. */
+  oldest: string | null;
   stop: string | null;
   total: number | null;
   estimate: number | null;
@@ -417,6 +419,7 @@ export function useLine(
   return useMemo(
     () => ({
       reading: reading?.reading ?? null,
+      oldest: reading?.oldest ?? null,
       stop: reading?.stop ?? null,
       total: status.total,
       estimate:

@@ -388,6 +388,8 @@ export interface RunDatasource {
   engine: string;
   timeZone: string | null;
   cacheTtlSeconds: number | null;
+  /** `ResultStore.forgotten` before this was read: another since, and the lifetime may have changed. */
+  forgotten: number;
   settingsVersion: number;
   /** Raised when its tables or fields change; part of every cache key. */
   metadataGeneration: number;
@@ -1107,6 +1109,7 @@ async function load(context: RunContext): Promise<void> {
         )
       : unseenSource();
   }
+  const forgotten = services.pipeline.cache.forgotten(query.datasourceId);
   const [source] = await services.db
     .select({
       id: dataSources.id,
@@ -1125,6 +1128,7 @@ async function load(context: RunContext): Promise<void> {
   const driver = engine?.driver;
   context.datasource = {
     ...source,
+    forgotten,
     statementLimit:
       source.statementLimit ?? driver?.defaultStatementLimit ?? DEFAULT_STATEMENT_LIMIT,
     limitPerServer: driver?.statementLimitPerServer === true,
@@ -2354,8 +2358,10 @@ async function keep(
     settingsVersion: source.settingsVersion,
     metadataGeneration: source.metadataGeneration,
   };
-  const ttl = cacheable(context);
   const publicLifetime = invocationLifetime(context);
+  // Its source's lifetime changed as it ran, and what was kept by the one before went then.
+  const outlived = publicLifetime === undefined && source.forgotten !== cache.forgotten(source.id);
+  const ttl = outlived ? 0 : cacheable(context);
   const spread = publicLifetime ? 1 : expirySpread();
   try {
     if (ttl > 0) {

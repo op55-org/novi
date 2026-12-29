@@ -376,22 +376,21 @@ export const READING_CLOCK_SKEW_MS = 60 * 1000;
 
 /**
  * Whether a reading no longer stands for its source as it is: its
- * settings or metadata changed, its cache lifetime (seconds; null or 0
- * when the source keeps nothing) has passed since the reading began, it
- * is older than `READING_MAX_AGE_MS`, or it began further ahead of `now`
- * than `READING_CLOCK_SKEW_MS`.
+ * settings or metadata changed, it is older than `READING_MAX_AGE_MS`, or
+ * it began further ahead of `now` than `READING_CLOCK_SKEW_MS`. The source's
+ * cache lifetime ends the answers kept for its windows, not the reading: a
+ * window asked after it reads the source again, as each does where nothing
+ * is kept.
  */
 export function readingExpired(
   reading: Reading,
-  source: { settingsVersion: number; metadataGeneration: number; cacheTtlSeconds: number | null },
+  source: { settingsVersion: number; metadataGeneration: number },
   now: number,
 ): boolean {
   if (reading.settingsVersion !== source.settingsVersion) return true;
   if (reading.metadataGeneration !== source.metadataGeneration) return true;
   const age = now - reading.startedAt;
-  if (age > READING_MAX_AGE_MS || age < -READING_CLOCK_SKEW_MS) return true;
-  const ttl = source.cacheTtlSeconds ?? 0;
-  return ttl > 0 && age > ttl * 1000;
+  return age > READING_MAX_AGE_MS || age < -READING_CLOCK_SKEW_MS;
 }
 
 /** A reading as an answer carries it, with the most rows a window may skip (`maxSkipRows`). */

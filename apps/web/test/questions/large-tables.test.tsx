@@ -172,9 +172,12 @@ describe("a table the row limit cut", () => {
       readsOn: true,
     });
     const windows = new WindowsFixture({ columns, rows, estimate: ROWS });
+    // Kept from an hour before the table was opened, which its line says.
+    windows.computedAt = "2025-12-31T23:00:00.000Z";
     api.windows = windows;
     openQuestion(api, `/question/${ID}`);
     await idsShown();
+    await lineSays(/Opened .+, computed since /);
     // 1 + 2 + … + 3,000 over every order, where the 2,000 the run kept add up to 2,001,000.
     const answer = await answerRegion();
     await waitFor(() => expect(answer.textContent).toContain("4,501,500"));

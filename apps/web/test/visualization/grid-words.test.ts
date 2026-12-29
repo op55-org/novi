@@ -3,7 +3,10 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { GridMessages } from "herceg/grid/remote";
 import { describe, expect, it } from "vitest";
-import { gridMessages } from "../../src/features/visualization/drawing/readingWords.ts";
+import {
+  gridMessages,
+  readingLine,
+} from "../../src/features/visualization/drawing/readingWords.ts";
 
 /**
  * Every table Novi draws takes Novi's words for what Herceg's grid writes
@@ -20,6 +23,24 @@ function hercegKeys(): string[] {
   // The interface's own members; the parts its functions take are indented further.
   return [...body.matchAll(/^ {4}readonly (\w+)\?:/gm)].map((match) => match[1] ?? "");
 }
+
+it("says when a table was opened, and when the oldest of it was computed where it was kept", () => {
+  const when = (oldest: string | null, asOf?: string) => {
+    const startedAt = "2026-03-02T17:41:20.000Z";
+    const reading = { token: "", startedAt, estimate: null, maxSkip: 0, ...(asOf ? { asOf } : {}) };
+    return readingLine({ reading, oldest, total: null, estimate: null }, "UTC").when;
+  };
+  expect(when(null)).toMatch(/^Opened \S.*5:41\sPM$/);
+  // In the same minute, it says nothing more.
+  expect(when("2026-03-02T17:41:05.000Z")).toBe(when(null));
+  expect(when("2026-03-02T17:37:00.000Z")).toMatch(
+    /^Opened .*5:41\sPM, computed since .*5:37\sPM$/,
+  );
+  // Of a copy, its age is the copy's, whenever the answer was computed.
+  expect(when("2026-03-02T17:37:00.000Z", "2026-03-02T09:00:00.000Z")).toMatch(
+    /^Data as of .*9:00\sAM$/,
+  );
+});
 
 describe("the words of Novi's grids", () => {
   it("sets every word Herceg's grids write", () => {

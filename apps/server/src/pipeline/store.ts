@@ -539,6 +539,10 @@ export class DatabaseResultStore implements ResultStore {
     return Number(row?.kept ?? 0);
   }
 
+  forgotten(): number {
+    return 0;
+  }
+
   /** Nothing to do: an entry's row goes with its question's (`stored_results.question_id`). */
   forgetQuestions(): void {}
 
@@ -653,14 +657,18 @@ export class TieredResultStore implements ResultStore {
     return this.#database.handed(id, key);
   }
 
-  async forget(datasourceId: string): Promise<void> {
-    await this.#memory.forget(datasourceId);
+  async forget(datasourceId: string, gone?: boolean): Promise<void> {
+    await this.#memory.forget(datasourceId, gone);
     await this.#database.forget(datasourceId);
   }
 
   /** What it holds in memory are copies of what the database keeps. */
   keptFor(questionIds: readonly string[], now: number, executor: Executor): Promise<number> {
     return this.#database.keptFor(questionIds, now, executor);
+  }
+
+  forgotten(): number {
+    return 0;
   }
 
   forgetQuestions(ids: readonly string[]): void {

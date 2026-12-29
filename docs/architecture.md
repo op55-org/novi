@@ -5369,9 +5369,11 @@ view; the database does the work.
 - Read in one line under the table how many rows it shows ("300,000
   rows" or "About 300 thousand rows" where the number is an estimate,
   Counting below), when the table was opened on a database ("Opened
-  5:41 PM") or when a synced source's copy was taken ("Data as of
-  5:41 PM"), and Refresh. Where a list cannot be read on past a row,
-  the line says why, and the rows read stay.
+  5:41 PM", with ", computed since 5:37 PM" where a window or the
+  totals came from the cache and were computed before that) or when a
+  synced source's copy was taken ("Data as of 5:41 PM"), and Refresh.
+  Where a list cannot be read on past a row, the line says why, and the
+  rows read stay.
 - Refresh as opening the page does: the page reads what the table shows
   again (the question, or the dashboard and its card, as they are now)
   and runs it past the cache. An answer with the same columns keeps its
@@ -5762,6 +5764,7 @@ row is read. That place held 82 values, 1,479 bytes as JSON.
   while totals are on and stopped when they are turned off or the person
   leaves. Their count of rows is never given to the grid as a list's
   length: on a live source it can differ from what the windows find.
+  They are kept as any window is, for the source's cache lifetime at most.
 
 **What a snapshot is**
 
@@ -5770,9 +5773,8 @@ windows. A reading is Novi's, and it claims only what Novi holds.
 
 | Source | A reading's rows are | It expires when | The line says |
 | --- | --- | --- | --- |
-| Synced | The copy it read, exactly | A sync replaces the copy | "Data as of 5:41 PM" |
-| A database with a cache lifetime | Each window as it was read, the same while its cache entry lives (a window read again is the same statement) | The lifetime or a day has passed since the reading began, or the source's settings or metadata change | "Opened 5:41 PM", and Refresh |
-| A database without one | Each window as the database was when it was read | A day has passed since the reading began, or the source's settings or metadata change | "Opened 5:41 PM", and Refresh |
+| Synced | The copy it read, exactly | A sync replaces the copy, a day has passed since the reading began, or the source's settings or metadata change | "Data as of 5:41 PM" |
+| A database | Each window as the database was when it was read. Where the source has a cache lifetime, a window read again within it is the answer kept (it is the same statement) | A day has passed since the reading began, or the source's settings or metadata change | "Opened 5:41 PM", and Refresh |
 
 A live database is read over the minutes a person scrolls, so the line
 says when the table was opened, never one instant for every row. A

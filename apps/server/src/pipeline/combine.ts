@@ -220,6 +220,7 @@ export function sourceOptions(
 /** The data source of an input, as the pipeline needs it, with its driver and dialect. */
 async function inputSource(context: RunContext, datasourceId: string) {
   const { services } = context.env;
+  const forgotten = services.pipeline.cache.forgotten(datasourceId);
   const [row] = await services.db
     .select({
       id: dataSources.id,
@@ -240,6 +241,7 @@ async function inputSource(context: RunContext, datasourceId: string) {
   if (!driver.capabilities.structured || !driver.capabilities.binds) return null;
   const datasource: RunDatasource = {
     ...row,
+    forgotten,
     statementLimit: row.statementLimit ?? driver.defaultStatementLimit ?? DEFAULT_STATEMENT_LIMIT,
     limitPerServer: driver.statementLimitPerServer === true,
   };

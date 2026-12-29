@@ -1309,6 +1309,61 @@ it("hands a page a stop cut short to its own block across, not to another", asyn
   ]);
 });
 
+it("says when its totals were computed after a sort too, which reads its rows alone again", async () => {
+  const { columns } = makeResult([down, across, amount], []);
+  const server = new WindowsFixture({ columns, rows });
+  // Both kept from before the pivot was opened, until its rows are read again.
+  const kept: Record<string, string> = {
+    totals: "2000-01-02T00:00:00.000Z",
+    pivot: "2000-01-01T00:00:00.000Z",
+  };
+  let oldest: string | undefined;
+  const source = tableSource({
+    columns,
+    onReading: (state) => {
+      oldest = state.oldest;
+    },
+    read: async (ask) => {
+      const answer = server.answer(ask);
+      const computedAt = kept[ask.window.part] ?? answer.reading.startedAt;
+      return { ...answer, result: { ...answer.result, computedAt } };
+    },
+  });
+  const read = (sort: readonly GridPivotSort[]) =>
+    source.pivotBlock(
+      {
+        ...blockAcross(null),
+        snapshot: null,
+        offset: 0,
+        limit: 1,
+        revision: 1,
+        schemaVersion: source.schema.version,
+        query: {
+          version: 1,
+          source: "answer",
+          pivot: {
+            by: ["down"],
+            across: "across",
+            aggregate: [{ op: "sum", field: "amount", as: "amount" }],
+            totals: true,
+            maxKeys: 100,
+            sort,
+          },
+        },
+      },
+      new AbortController().signal,
+    );
+  await read([]);
+  expect(oldest).toBe(kept.pivot);
+  const totals = kept.totals;
+  delete kept.pivot;
+  for (const order of ["descending", "ascending"] as const) {
+    await read([{ field: "down", order }]);
+    expect(oldest).toBe(totals);
+  }
+  expect(server.asked.filter((asked) => asked.window.part === "totals")).toHaveLength(1);
+});
+
 it("keeps a short page that stops inside a later block, with the same totals and reason", async () => {
   const { columns } = makeResult([down, across, amount], []);
   const server = new WindowsFixture({

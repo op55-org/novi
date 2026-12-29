@@ -438,6 +438,31 @@ describe("a table's source", () => {
     expect(server.asked.length).toBe(asked);
   });
 
+  it("says when the oldest of what it read was computed, where a kept answer is older than it", async () => {
+    const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
+    const states: (string | undefined)[] = [];
+    // The rows are computed after the reading began, the totals were before it, and are kept.
+    const kept = "2000-01-01T00:00:00.000Z";
+    const source = tableSource({
+      columns: COLUMNS,
+      read: async (ask, signal) => {
+        const answer = await server.read(ask, signal);
+        const computedAt = ask.window.part === "totals" ? kept : answer.reading.startedAt;
+        return { ...answer, result: { ...answer.result, computedAt } };
+      },
+      onReading: (state) => states.push(state.oldest),
+    });
+    const { snapshot } = await source.rows(request({ limit: 5 }), signal());
+    expect(states).toEqual([undefined]);
+    const aggregate = [{ op: "sum" as const, field: "amount", as: "total" }];
+    await source.totals?.(
+      { schemaVersion: source.schema.version, revision: 1, query: QUERY, snapshot, aggregate },
+      signal(),
+    );
+    await source.rows(request({ snapshot, offset: 5, limit: 5 }), signal());
+    expect(states).toEqual([undefined, kept, kept]);
+  });
+
   it("reads groups level by level, a group's rows by its path, and totals over every row", async () => {
     const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
     const states: string[] = [];

@@ -1393,7 +1393,73 @@ describe("a reading and its places", () => {
     );
   });
 
-  it("ends when its source's metadata or settings change, its cache lifetime passes, or a day", async () => {
+  /** What `read` comes to where `meanwhile` happens after it read its source, whose one place is taken. */
+  async function asItWaits<T>(read: () => Promise<T>, meanwhile: () => Promise<unknown>) {
+    const { gate } = world.server.services.pipeline;
+    const { source } = world.ids;
+    const release = await gate.enter(
+      { source: { id: source, limit: 1 }, userId: "another", workClass: "question" },
+      { signal: new AbortController().signal },
+    );
+    const waiting = read();
+    try {
+      await waitFor(() => gate.waiting(`source:${source}`) === 1);
+      await meanwhile();
+    } finally {
+      release();
+    }
+    return await waiting;
+  }
+
+  it("gives no window kept past a lifetime shortened as the window was read", async () => {
+    const { admin, viewer } = world.clients;
+    const { source } = world.ids;
+    await changeSource(admin, source, { cacheTtlSeconds: 600, statementLimit: 1 });
+    try {
+      const { table, token, place } = await begun("viewer");
+      const next = async () =>
+        answerOf(await table.window(viewer, BY_CUSTOMER, rowsAfter(place, 10), token)).result;
+      await asItWaits(next, () => changeSource(admin, source, { cacheTtlSeconds: 60 }));
+      world.server.clock.advance(61_000);
+      expect((await next()).fromCache).toBe(false);
+      expect((await next()).fromCache).toBe(true);
+    } finally {
+      await changeSource(admin, source, { cacheTtlSeconds: null, statementLimit: null });
+    }
+  });
+
+  it("gives the next to ask what Refresh read, also where another source's lifetime changed meanwhile", async () => {
+    const { admin, viewer } = world.clients;
+    const { source } = world.ids;
+    const other = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name: "Other",
+        engine: "sqlite",
+        settings: { path: world.samplePath },
+        access: "none",
+      },
+    });
+    await changeSource(admin, source, { cacheTtlSeconds: 600, statementLimit: 1 });
+    try {
+      const { table, token, place } = await begun("viewer");
+      const next = async (fresh = false) =>
+        answerOf(await table.window(viewer, BY_CUSTOMER, rowsAfter(place, 10), token, { fresh }))
+          .result;
+      const { computedAt: before } = await next();
+      world.server.clock.advance(1000);
+      const { computedAt } = await asItWaits(
+        () => next(true),
+        () => changeSource(admin, other.id, { cacheTtlSeconds: 60 }),
+      );
+      expect(computedAt).not.toBe(before);
+      expect(await next()).toMatchObject({ fromCache: true, computedAt });
+    } finally {
+      await changeSource(admin, source, { cacheTtlSeconds: null, statementLimit: null });
+      await admin.ok(datasourceRoutes.delete, { params: { id: other.id } });
+    }
+  });
+
+  it("ends when its source's metadata or settings change, or after a day, not with the cache lifetime", async () => {
     // Metadata: a field renamed.
     let { table, token, place } = await begun("viewer");
     const status = world.ids.fields["orders.status"] ?? "";
@@ -1438,29 +1504,36 @@ describe("a reading and its places", () => {
     expect(
       refusalOf(await table.window(world.clients.viewer, BY_CUSTOMER, rowsAfter(place, 10), token)),
     ).toMatchObject({ code: "conflict", details: { reading: "expired" } });
-    // The cache lifetime: a reading of kept results lasts as long as they do.
+    // A day, so that its relative periods are not held in the past for good. Not the source's cache
+    // lifetime: that ends what is kept of its windows and totals, which are asked of the source again.
     await changeSource(world.clients.admin, world.ids.source, { cacheTtlSeconds: 60 });
     try {
       ({ table, token, place } = await begun("viewer"));
+      const view: TableView = { ...BY_CUSTOMER, totals: [{ name: "n", of: { kind: "rows" } }] };
+      const next = () => table.window(world.clients.viewer, view, rowsAfter(place, 10), token);
+      const totals = () => table.window(world.clients.viewer, view, { part: "totals" }, token);
+      const opened = world.server.clock.now().toISOString();
+      for (const read of [next, totals]) answerOf(await read());
       world.server.clock.advance(30_000);
-      answerOf(await table.window(world.clients.viewer, BY_CUSTOMER, rowsAfter(place, 10), token));
+      for (const read of [next, totals]) {
+        const kept = { fromCache: true, computedAt: opened };
+        expect(answerOf(await read()).result).toMatchObject(kept);
+      }
       world.server.clock.advance(31_000);
-      expect(
-        refusalOf(
-          await table.window(world.clients.viewer, BY_CUSTOMER, rowsAfter(place, 10), token),
-        ),
-      ).toMatchObject({ code: "conflict", details: { reading: "expired" } });
+      for (const read of [next, totals]) {
+        const asked = { fromCache: false, computedAt: world.server.clock.now().toISOString() };
+        expect(answerOf(await read()).result).toMatchObject(asked);
+      }
+      world.server.clock.advance(23 * 60 * 60 * 1000);
+      answerOf(await next());
+      world.server.clock.advance(60 * 60 * 1000);
+      expect(refusalOf(await next())).toMatchObject({
+        code: "conflict",
+        details: { reading: "expired" },
+      });
     } finally {
       await changeSource(world.clients.admin, world.ids.source, { cacheTtlSeconds: null });
     }
-    // Where the source keeps nothing, a day: its relative periods are not held in the past for good.
-    ({ table, token, place } = await begun("viewer"));
-    world.server.clock.advance(23 * 60 * 60 * 1000);
-    answerOf(await table.window(world.clients.viewer, BY_CUSTOMER, rowsAfter(place, 10), token));
-    world.server.clock.advance(61 * 60 * 1000);
-    expect(
-      refusalOf(await table.window(world.clients.viewer, BY_CUSTOMER, rowsAfter(place, 10), token)),
-    ).toMatchObject({ code: "conflict", details: { reading: "expired" } });
     // A clock moved back: a reading begun a moment ahead, as on another server, stands; one begun
     // further ahead would otherwise never age.
     ({ table, token, place } = await begun("viewer"));

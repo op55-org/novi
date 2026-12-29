@@ -668,7 +668,7 @@ export async function deleteDatasource(
   services.pipeline.gate.forget(id);
   await services.connections.forget(id);
   // Its kept results went with it in the database; this server's copies go too.
-  await services.pipeline.cache.forget(id);
+  await services.pipeline.cache.forget(id, true);
 }
 
 /** How long a connection test may take, and what is done with the connection afterwards. */

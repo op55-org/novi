@@ -106,6 +106,8 @@ export class WindowsFixture {
   columns: readonly ResultColumn[];
   rows: FixtureRow[];
   readonly asked: AskedWindow[] = [];
+  /** When its answers say they were computed: as its readings begin, unless a test keeps older ones. */
+  computedAt = new Date(Date.UTC(2026, 0, 1)).toISOString();
   maxSkip: number;
   cut: number | undefined;
   estimate: number | null;
@@ -634,7 +636,7 @@ export class WindowsFixture {
       rowCount: rows.length,
       truncated,
       durationMs: 1,
-      computedAt: new Date(Date.UTC(2026, 0, 1)).toISOString(),
+      computedAt: this.computedAt,
       fromCache: false,
     };
   }

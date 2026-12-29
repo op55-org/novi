@@ -181,8 +181,15 @@ export interface ResultStore {
    * of the statement whose cache key is `key`.
    */
   handed(id: string, key: string): Promise<StoredEntry | null>;
-  /** Removes every entry of a data source. */
-  forget(datasourceId: string): Promise<void>;
+  /** Removes every entry of a data source; `gone`: the source was deleted, so no run asks for one again. */
+  forget(datasourceId: string, gone?: boolean): Promise<void>;
+  /**
+   * How often this server's memory was told to forget a source that is
+   * there. A run that read its source before the latest keeps nothing by the
+   * cache lifetime it read then, which may have changed since. 0 where the
+   * database says the lifetime as an entry is written.
+   */
+  forgotten(datasourceId: string): number;
   /**
    * How many results it keeps for these questions and would serve: not
    * expired at `now` (epoch milliseconds), or by the database's clock where
@@ -220,6 +227,8 @@ export class MemoryResultStore implements ResultStore {
   readonly #largestBytes: number;
   readonly #entries = new Map<string, MemoryEntry>();
   #bytes = 0;
+  /** By source, for those forgotten since this server started; one deleted leaves it. */
+  readonly #forgotten = new Map<string, number>();
 
   /** `maxBytes`: what it holds at most; `largestBytes`: the largest entry it keeps (a quarter by default). */
   constructor(maxBytes: number, largestBytes = maxBytes / 4) {
@@ -229,6 +238,10 @@ export class MemoryResultStore implements ResultStore {
 
   get memoryBytes(): number {
     return this.#bytes;
+  }
+
+  forgotten(datasourceId: string): number {
+    return this.#forgotten.get(datasourceId) ?? 0;
   }
 
   async find(key: string, now: number): Promise<StoredEntry | null> {
@@ -301,7 +314,9 @@ export class MemoryResultStore implements ResultStore {
     this.#bytes -= prior.bytes;
   }
 
-  async forget(datasourceId: string): Promise<void> {
+  async forget(datasourceId: string, gone = false): Promise<void> {
+    if (gone) this.#forgotten.delete(datasourceId);
+    else this.#forgotten.set(datasourceId, this.forgotten(datasourceId) + 1);
     for (const [key, held] of this.#entries) {
       if (held.entry.datasourceId === datasourceId) this.delete(key);
     }

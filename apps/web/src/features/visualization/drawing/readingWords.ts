@@ -21,14 +21,21 @@ export interface ReadingLine {
 /**
  * The line under a table that reads on. A live database is read over the
  * minutes the person scrolls, so the line says since when, never one
- * instant for every row.
+ * instant for every row; and where rows or totals came from the cache, when
+ * the oldest of them was computed.
  */
 export function readingLine(
   {
     reading,
+    oldest,
     total,
     estimate,
-  }: { reading: ViewReading | null; total: number | null; estimate: number | null },
+  }: {
+    reading: ViewReading | null;
+    oldest: string | null;
+    total: number | null;
+    estimate: number | null;
+  },
   timeZone: string,
 ): ReadingLine {
   let rows: string | null = null;
@@ -36,10 +43,11 @@ export function readingLine(
   else if (estimate !== null) rows = aboutRows(estimate);
   let when: string | null = null;
   if (reading !== null) {
-    when =
-      reading.asOf !== undefined
-        ? dataAsOf({ asOf: reading.asOf, timeZone })
-        : t("Opened {when}", { when: formatAsOf(reading.startedAt, { timeZone }) });
+    const opened = formatAsOf(reading.startedAt, { timeZone });
+    const computed = oldest === null ? opened : formatAsOf(oldest, { timeZone });
+    if (reading.asOf !== undefined) when = dataAsOf({ asOf: reading.asOf, timeZone });
+    else if (computed === opened) when = t("Opened {when}", { when: opened });
+    else when = t("Opened {when}, computed since {computed}", { when: opened, computed });
   }
   return { rows, when };
 }

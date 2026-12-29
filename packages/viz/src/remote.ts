@@ -125,6 +125,11 @@ export interface ReadingState {
   reading: ViewReading;
   /** Why the table cannot be read on past where it stopped, in the server's words; absent while it can. */
   stop?: string | undefined;
+  /**
+   * When the oldest of its windows, totals among them, was computed, where an
+   * answer kept from before the reading began gave one.
+   */
+  oldest?: string | undefined;
 }
 
 export interface TableSourceOptions {
@@ -419,6 +424,10 @@ interface Reading {
   /** The last block while the grid takes a shorter length after a stop. */
   tail?: PivotBlock;
   stop?: string;
+  /** When the oldest answer kept from before it began was computed (`ReadingState.oldest`). */
+  oldest?: string | undefined;
+  /** The same of a pivot's headings and totals alone, which it keeps when it is sorted. */
+  oldestOpened?: string | undefined;
 }
 
 /**
@@ -591,6 +600,8 @@ export function tableSource(options: TableSourceOptions): TableSource {
         reading.fresh = latest.fresh;
         reading.maxSkip = latest.maxSkip;
         reading.estimate = latest.estimate;
+        reading.oldestOpened = latest.oldestOpened;
+        reading.oldest = latest.oldestOpened;
         reading.pivot = {
           ...prior,
           pivot,
@@ -642,10 +653,15 @@ export function tableSource(options: TableSourceOptions): TableSource {
     reading.estimate = answer.reading.estimate;
     reading.maxSkip = answer.reading.maxSkip;
     const stop = answer.stop ?? reading.stop;
+    const { computedAt } = answer.result;
+    if (Date.parse(computedAt) < Date.parse(reading.oldest ?? answer.reading.startedAt)) {
+      reading.oldest = computedAt;
+    }
     if (reading === latest)
       options.onReading?.({
         reading: answer.reading,
         ...(stop === undefined ? {} : { stop }),
+        ...(reading.oldest === undefined ? {} : { oldest: reading.oldest }),
       });
     return answer;
   };
@@ -837,12 +853,16 @@ export function tableSource(options: TableSourceOptions): TableSource {
       if (!view.pivot) throw refuse("invalid-query", "Choose a pivot.");
       const [snapshot, reading] = opened(request.snapshot, view.pivot);
       if (request.snapshot === null) started = snapshot;
-      reading.pivot ??= await openPivot(
-        view.pivot,
-        schema,
-        (column) => byName.get(column)?.baseType,
-        (window) => ask(reading, view, window, signal),
-      );
+      if (reading.pivot === undefined) {
+        const { pivot } = view;
+        reading.pivot = await openPivot(
+          pivot,
+          schema,
+          (column) => byName.get(column)?.baseType,
+          (window) => ask(reading, view, window, signal),
+        );
+        reading.oldestOpened = reading.oldest;
+      }
       const held = reading.pivot;
       const across = acrossOf(held, request);
       const block = (rows: PivotRows, cells: PivotCells) =>

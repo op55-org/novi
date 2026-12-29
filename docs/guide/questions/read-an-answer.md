@@ -43,8 +43,9 @@ A table, and a pivot, read on as you scroll, past the rows the answer came
 with. A pivot reads on sideways too: "…" stands in a cell until its number
 comes. Sorting by a heading and **Totals row** then work over every row, in
 the database. The line under it, "Opened" and a time, says when you began to
-read. **Refresh** starts again, with rows added since and new columns
-across.
+read. Where rows or totals were kept from before, it adds "computed since"
+and the time of the oldest. **Refresh** starts again, with rows added since
+and new columns across.
 
 Reading on needs an order to follow, so some tables stop, and say why:
 
