@@ -1,5 +1,6 @@
 import { NoviError } from "@novi/core/engine";
-import { rowBytes } from "../batch-bytes.ts";
+import { batchBytes, rowBytes } from "../batch-bytes.ts";
+import { BatchStream } from "../run-control.ts";
 import type {
   ConnectContext,
   Connection,
@@ -19,6 +20,8 @@ interface Operation {
   iterator?: AsyncIterator<unknown>;
   /** Rows of the driver's last batch that the server's run had no room for yet. */
   kept?: DriverValue[][] | undefined;
+  /** The bytes `kept` counts for (`batchBytes`). */
+  bytes: number;
 }
 
 /**
@@ -37,7 +40,7 @@ function fitting(rows: DriverValue[][], room: number, granted: boolean): NextRow
     count++;
   }
   if (count === 0) return { wants: rowBytes(rows[0] as DriverValue[]) };
-  return { rows: count === rows.length ? rows : rows.splice(0, count) };
+  return { rows: count === rows.length ? rows : rows.splice(0, count), bytes };
 }
 
 /**
@@ -53,7 +56,7 @@ export function serveStatements(
 ): Statements {
   return {
     async run(id, request, options) {
-      const op: Operation = { controller: new AbortController(), stops: [] };
+      const op: Operation = { controller: new AbortController(), stops: [], bytes: 0 };
       operations.set(id, op);
       try {
         const opening = run(request, {
@@ -86,9 +89,16 @@ export function serveStatements(
             return { end: result.value };
           }
           op.kept = result.value;
+          op.bytes =
+            op.iterator instanceof BatchStream ? op.iterator.lastBytes : batchBytes(result.value);
         }
-        const next = fitting(op.kept, room, granted);
-        if ("rows" in next && next.rows === op.kept) op.kept = undefined;
+        const { kept } = op;
+        const next =
+          op.bytes <= room ? { rows: kept, bytes: op.bytes } : fitting(kept, room, granted);
+        if ("rows" in next) {
+          if (next.rows === kept) op.kept = undefined;
+          op.bytes -= next.bytes;
+        }
         return next;
       } catch (error) {
         operations.delete(id);
@@ -146,7 +156,7 @@ export function serveDriver(factory: (settings: unknown) => Pick<Driver, "connec
           const iterator = connection
             .introspect({ ...options, signal: controller.signal })
             [Symbol.asyncIterator]();
-          op = { controller, iterator, stops: [] };
+          op = { controller, iterator, stops: [], bytes: 0 };
           operations.set(id, op);
         }
         const iterator = op.iterator as AsyncIterator<IntrospectedTable[]>;

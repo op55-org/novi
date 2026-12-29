@@ -333,19 +333,20 @@ function open(path: string, context: ConnectContext): Connection {
           cursor.return?.();
           throw error;
         }
+        const control = new RunControl(options);
         const batches = new BatchStream(
           {
             async read() {
               const rows = read();
               check(columns, rows);
-              return rows.length ? rows : COMPLETE;
+              return rows.length ? control.counted(rows, meter.batchBytes) : COMPLETE;
             },
             async release() {
               cursor.return?.();
             },
             translate,
           },
-          new RunControl(options),
+          control,
           first,
         );
         // A batch is read from SQLite when it is asked for.

@@ -97,6 +97,8 @@ export async function runHosted(
             // granted only as far as its result's limit: a row it cannot
             // take at once is dropped, and the rows end there.
             const { rows } = next;
+            // Counted once, by the host: row by row only where the room cannot take them all.
+            if (room.take(next.bytes)) return control.counted(rows, next.bytes);
             let taken = 0;
             for (let r = 0; r < rows.length; r++) {
               const row = rows[r] as DriverValue[];

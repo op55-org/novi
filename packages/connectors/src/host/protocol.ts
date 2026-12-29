@@ -29,11 +29,14 @@ export interface Session {
 }
 
 /**
- * What a host answers when asked for a run's next rows: rows, the bytes
- * its next row needs (`rowBytes`) where the room it was told has not got
- * them, or how the rows ended.
+ * What a host answers when asked for a run's next rows: rows and the bytes
+ * they count for (`batchBytes`), the bytes its next row needs (`rowBytes`)
+ * where the room it was told has not got them, or how the rows ended.
  */
-export type NextRows = { rows: DriverValue[][] } | { wants: number } | { end: RunEnd };
+export type NextRows =
+  | { rows: DriverValue[][]; bytes: number }
+  | { wants: number }
+  | { end: RunEnd };
 
 /** One cursor per id. Only next() asks the driver for a batch. */
 export interface Statements {

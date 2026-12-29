@@ -495,7 +495,7 @@ export async function streamStatement(
   const open = result;
   const source: BatchSource = {
     async read() {
-      if (chunk !== null) return fromChunk(chunk);
+      if (chunk !== null) return control.counted(fromChunk(chunk), meter.batchBytes);
       if (done) return COMPLETE;
       const fetched = await open.fetchChunk();
       // An empty chunk is DuckDB's end of the result.
@@ -505,7 +505,7 @@ export async function streamStatement(
       }
       chunk = fetched;
       next = 0;
-      return fromChunk(fetched);
+      return control.counted(fromChunk(fetched), meter.batchBytes);
     },
     async release() {
       end();

@@ -352,6 +352,8 @@ export class BatchStream implements AsyncIterator<DriverValue[][], RunEnd> {
   /** How the rows ended once they have; `STOPPED` when the caller stopped them. */
   #end: RunEnd | null = null;
   #queue: Promise<unknown> = Promise.resolve();
+  /** The bytes the batch handed over last counts for (`batchBytes`), for a reader that counts it too. */
+  lastBytes = 0;
 
   constructor(source: BatchSource, control: RunControl, first: DriverValue[][] | null) {
     this.#source = source;
@@ -449,7 +451,8 @@ export class BatchStream implements AsyncIterator<DriverValue[][], RunEnd> {
    * value too large to hand over ends the rows after it.
    */
   #deliver(batch: DriverValue[][]): IteratorResult<DriverValue[][], RunEnd> {
-    this.#control.room.take(-this.#control.countedBytes(batch));
+    this.lastBytes = this.#control.countedBytes(batch);
+    this.#control.room.take(-this.lastBytes);
     if (endsOversize(batch)) {
       this.#ended = true;
       this.#end = cutBy("bytes");
