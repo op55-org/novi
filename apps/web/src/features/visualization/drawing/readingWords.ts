@@ -43,11 +43,10 @@ export function readingLine(
   else if (estimate !== null) rows = aboutRows(estimate);
   let when: string | null = null;
   if (reading !== null) {
-    const opened = formatAsOf(reading.startedAt, { timeZone });
-    const computed = oldest === null ? opened : formatAsOf(oldest, { timeZone });
     if (reading.asOf !== undefined) when = dataAsOf({ asOf: reading.asOf, timeZone });
-    else if (computed === opened) when = t("Opened {when}", { when: opened });
-    else when = t("Opened {when}, computed since {computed}", { when: opened, computed });
+    else if (oldest !== null)
+      when = t("From the cache, computed {when}", { when: formatAsOf(oldest, { timeZone }) });
+    else when = t("Opened {when}", { when: formatAsOf(reading.startedAt, { timeZone }) });
   }
   return { rows, when };
 }

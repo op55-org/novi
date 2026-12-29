@@ -101,17 +101,22 @@ const EVERY: FixtureTarget = { key: "", keeps: () => true };
 /** What the fixture does with the next window asked: hold it until released, or fail it. */
 type Hold = { kind: "hold"; release: Promise<void> } | { kind: "fail"; error: unknown };
 
+/** The one time there is: when its readings begin, and what it reads then is computed. */
+const NOW = new Date(Date.UTC(2026, 0, 1)).toISOString();
+
 export class WindowsFixture {
   /** The answer's columns, which a test changes as hiding a field changes them. */
   columns: readonly ResultColumn[];
   rows: FixtureRow[];
   readonly asked: AskedWindow[] = [];
   /** When its answers say they were computed: as its readings begin, unless a test keeps older ones. */
-  computedAt = new Date(Date.UTC(2026, 0, 1)).toISOString();
+  computedAt = NOW;
   maxSkip: number;
   cut: number | undefined;
   estimate: number | null;
   cells: number | undefined;
+  /** When its windows were read, where they are kept from before: until one is asked afresh. */
+  kept: string | null = null;
   #readings = new Map<string, { expired: boolean; startedAt: string; target: string }>();
   /** The keys across each reading gave out, and where their list goes on from, as the server seals them. */
   #pivots = new Map<string, { shape: string; keys: Value[]; next: string | null; more: boolean }>();
@@ -160,7 +165,9 @@ export class WindowsFixture {
       if (hold?.kind === "fail") throw hold.error;
       if (hold?.kind === "hold") await hold.release;
       if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
-      return this.answer(ask, target);
+      const answer = this.answer(ask, target);
+      if (this.kept === null || ask.fresh) return answer;
+      return { ...answer, result: { ...answer.result, computedAt: this.kept, fromCache: true } };
     };
   }
 
@@ -474,7 +481,7 @@ export class WindowsFixture {
       const id = `r${this.#made}`;
       this.#readings.set(id, {
         expired: false,
-        startedAt: new Date(Date.UTC(2026, 0, 1)).toISOString(),
+        startedAt: NOW,
         target,
       });
       return id;
@@ -637,7 +644,7 @@ export class WindowsFixture {
       truncated,
       durationMs: 1,
       computedAt: this.computedAt,
-      fromCache: false,
+      fromCache: this.computedAt !== NOW,
     };
   }
 }

@@ -102,6 +102,8 @@ export interface CardAnswer {
    * in words (`dataAsOf`); null otherwise, and for an answer out of date.
    */
   dataAsOf: string | null;
+  /** When its answer was computed, where it is one kept from before; null otherwise, and for an answer out of date. */
+  kept: string | null;
 }
 
 /**
@@ -145,7 +147,20 @@ export function cardAnswer(
       failure.details?.parameterId === undefined,
     failure,
     dataAsOf: result === undefined || outOfDate ? null : dataAsOf(result),
+    kept: result?.fromCache && !outOfDate ? result.computedAt : null,
   };
+}
+
+/** In a card's header, beside an answer kept from before (`CardAnswer.kept`): when from, and Refresh. */
+export function KeptAnswer({ from, onRefresh }: { from: string; onRefresh: () => void }) {
+  return (
+    <IconButton
+      size="compact"
+      label={t("Computed {when}. Refresh", { when: formatRelative(from) })}
+      icon={<History />}
+      onClick={onRefresh}
+    />
+  );
 }
 
 /** A card's run as it goes, and what a click on its drawing does, for the card and its expanded view. */
@@ -229,7 +244,6 @@ export const QuestionCard = memo(function QuestionCard({
   const answer = cardAnswer(card, state, planned, registry);
   if (!answer) return null;
   const { title, visualization, run, type, outOfDate, refused, failure } = answer;
-  const result = run.status === "failed" ? undefined : run.result;
   // The page says once that the cards' streams failed; this card stays quiet.
   const quiet = failure !== undefined && shared !== null && state.failedWithStream;
 
@@ -303,16 +317,10 @@ export const QuestionCard = memo(function QuestionCard({
     );
   }
 
-  const cached = result?.fromCache ? result.computedAt : null;
   const headerActions =
-    !editing && cached ? (
-      <IconButton
-        size="compact"
-        label={t("Computed {when}. Refresh", { when: formatRelative(cached) })}
-        icon={<History />}
-        onClick={() => runner.refreshCard(card.id)}
-      />
-    ) : null;
+    answer.kept === null ? null : (
+      <KeptAnswer from={answer.kept} onRefresh={() => runner.refreshCard(card.id)} />
+    );
 
   let body: ReactNode;
   if (missing) {

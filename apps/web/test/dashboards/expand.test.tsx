@@ -227,6 +227,26 @@ describe("expanding a card on a phone", () => {
 describe("a card on a source Novi copies", () => {
   useBoxes(1200, 800);
 
+  it("says when its answer was kept from before, on the card and when expanded, and refreshes it", async () => {
+    const api = shop();
+    const computedAt = new Date(Date.now() - 3 * 60_000).toISOString();
+    api.answer = () => ({
+      ...QUESTIONS.byStatus.answer(),
+      computedAt,
+      fromCache: !api.runs.at(-1)?.fresh,
+    });
+    openDashboard(api, `/dashboard/${DASHBOARD_ID}`);
+    const user = userEvent.setup();
+    const card = await screen.findByRole("region", { name: "Orders by status" });
+    await within(card).findByRole("button", { name: "Computed 3 minutes ago. Refresh" });
+    const dialog = await expand(user);
+    within(dialog).getByText("From the cache, computed 3 minutes ago");
+    await user.click(within(dialog).getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(within(dialog).queryByText(/^From the cache/)).toBeNull());
+    expect(api.runs.at(-1)).toMatchObject({ cardIds: [CARD], fresh: true });
+    expect(within(card).queryByRole("button", { name: /^Computed/, hidden: true })).toBeNull();
+  });
+
   it("says how old its data is in its menu and when expanded, in the zone of the answer's times", async () => {
     const api = shop();
     // The copy was taken at 23:30 UTC on 9 December: 13:30 on the 10th in Kiritimati.

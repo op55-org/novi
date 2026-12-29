@@ -653,8 +653,13 @@ export function tableSource(options: TableSourceOptions): TableSource {
     reading.estimate = answer.reading.estimate;
     reading.maxSkip = answer.reading.maxSkip;
     const stop = answer.stop ?? reading.stop;
-    const { computedAt } = answer.result;
-    if (Date.parse(computedAt) < Date.parse(reading.oldest ?? answer.reading.startedAt)) {
+    const { fromCache, computedAt } = answer.result;
+    // One read now is never older, though another server's clock may say it is; and one kept
+    // since the reading began is as new as the line under the table says already.
+    if (
+      fromCache &&
+      Date.parse(computedAt) < Date.parse(reading.oldest ?? answer.reading.startedAt)
+    ) {
       reading.oldest = computedAt;
     }
     if (reading === latest)

@@ -441,14 +441,17 @@ describe("a table's source", () => {
   it("says when the oldest of what it read was computed, where a kept answer is older than it", async () => {
     const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
     const states: (string | undefined)[] = [];
-    // The rows are computed after the reading began, the totals were before it, and are kept.
+    // The totals were computed before the reading began, and are kept. The rows are read now, by a
+    // server whose clock is behind that of the one the reading began on.
     const kept = "2000-01-01T00:00:00.000Z";
+    const behind = "2025-12-31T23:59:58.000Z";
     const source = tableSource({
       columns: COLUMNS,
       read: async (ask, signal) => {
         const answer = await server.read(ask, signal);
-        const computedAt = ask.window.part === "totals" ? kept : answer.reading.startedAt;
-        return { ...answer, result: { ...answer.result, computedAt } };
+        const fromCache = ask.window.part === "totals";
+        const computedAt = fromCache ? kept : behind;
+        return { ...answer, result: { ...answer.result, computedAt, fromCache } };
       },
       onReading: (state) => states.push(state.oldest),
     });

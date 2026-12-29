@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { t } from "../../i18n/index.ts";
 import { VersionFilters } from "../history/VersionFilters.tsx";
 import { Visualization } from "../visualization/index.ts";
+import { ResultFooter } from "./result/ResultArea.tsx";
 import { answersRequest, type RunRequest, useQuestionRun } from "./runs.ts";
 import { tagParameter, valuesFor } from "./sql/tags.ts";
 
@@ -56,9 +57,12 @@ export function PastQuestion({
           {...visualization}
           run={run ?? { status: "waiting" }}
           label={name}
-          onRetry={() => runner.run(request)}
+          onRetry={() => runner.retry()}
         />
       </div>
+      {run?.status === "done" ? (
+        <ResultFooter result={run.result} onRefresh={() => runner.retry(true)} />
+      ) : null}
     </>
   );
 }

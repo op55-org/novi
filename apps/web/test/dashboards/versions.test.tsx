@@ -64,6 +64,23 @@ describe("a past dashboard", () => {
     expect(api.saves).toEqual([]);
     expect(api.board.parameters).toEqual([]);
   });
+  it("says when a card's answer was kept from before, and reads it again on Refresh", async () => {
+    const { api, history, user } = shop();
+    const answered = api.answerQuery;
+    api.answerQuery = (query) => ({
+      ...answered(query),
+      computedAt: new Date(Date.now() - 3 * 60_000).toISOString(),
+      fromCache: !api.runs.at(-1)?.fresh,
+    });
+    const card = await within(await history()).findByRole("region", { name: "First card" });
+    const refresh = { name: "Computed 3 minutes ago. Refresh" };
+    await user.click(await within(card).findByRole("button", refresh));
+    await waitFor(() => expect(within(card).queryByRole("button", refresh)).toBeNull());
+    expect(api.runs.at(-1)).toMatchObject({
+      fresh: true,
+      draft: { cards: [{ id: expect.any(String) }] },
+    });
+  });
   it("confirms replacing an edit and restores the missing card through a single save", async () => {
     const { api, history, user, click } = shop();
     await click("Edit");

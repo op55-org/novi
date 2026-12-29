@@ -670,6 +670,10 @@
 
 /* How old a copied source's data is: a fact at the bar's end, not an action. */
 .dash-expanded__as-of {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
   margin-left: auto;
   color: var(--ink-2);
   font: var(--text-small);

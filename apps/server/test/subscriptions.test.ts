@@ -4,6 +4,7 @@ import {
   questionRoutes,
   REPORT_LIMITS,
   subscriptionRoutes as routes,
+  runRoutes,
   type SubscriptionSpec,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
@@ -13,6 +14,7 @@ import { maySubscribe, reportSubject } from "../src/access/subscriptions.ts";
 import { emailMessage } from "../src/channels/email-message.ts";
 import {
   auditEvents,
+  dataSources,
   deliveries,
   memberships,
   queryExecutions,
@@ -28,6 +30,7 @@ import { reportMessage } from "../src/subscriptions/message.ts";
 import { Pictures } from "../src/subscriptions/pictures.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { sampleWorld } from "./support/sample-copies.ts";
+import { runEvents } from "./support/sample-world.ts";
 import { PATIENT_DRAWING } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
 import { confirmed } from "./support/subscribing.ts";
@@ -103,6 +106,20 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops by
     const { id } = await admin.ok(routes.save, await confirmed(admin, null, spec));
     const action = { params: { id }, body: { action: "send" as const, revision: 1 } };
     expect((await viewer.call(routes.change, action)).status).toBe(404);
+    // A page shown moments before keeps the answers the email is about.
+    await services.db
+      .update(dataSources)
+      .set({ cacheTtlSeconds: 300 })
+      .where(eq(dataSources.id, ids.source));
+    const open = () =>
+      runEvents(admin, runRoutes.dashboard, {
+        params: { id: ids.dashboard },
+        body: { cardIds: [ids.cards.byStatus], parameters: spec.parameters },
+      });
+    await open();
+    expect((await open()).find((event) => event.type === "result")).toMatchObject({
+      result: { fromCache: true },
+    });
     await admin.ok(routes.change, action);
     await services.jobs.runDue();
     const [row] = (await admin.ok(routes.list, { query: {} })).subscriptions;
@@ -173,6 +190,12 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops by
       .from(queryExecutions)
       .where(eq(queryExecutions.context, "subscription"));
     expect(runs.some((r) => r.cacheHit)).toBe(true);
+    // The recipients share a sending's answers, and none a page kept: the first asked the source.
+    const own = runs.filter(
+      (r) =>
+        r.questionId === ids.questions.byStatus && [people[0], people[2]].includes(r.userId ?? ""),
+    );
+    expect(own.filter((r) => !r.cacheHit)).not.toHaveLength(0);
     expect(runs.some((r) => r.userId === people[1])).toBe(true);
     server.clock.advance(5 * 60_000);
     await dueSubscriptions(services);

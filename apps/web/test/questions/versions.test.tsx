@@ -54,6 +54,20 @@ describe("a past version over the question", () => {
     expect(api.callsTo("POST", restore)).toHaveLength(0);
     expect(api.questions.get(id)?.name).toBe("Second");
   });
+  it("says when its answer was kept from before, and reads the data again on Refresh", async () => {
+    const { first, api, user } = setup();
+    const answered = api.answer;
+    api.answer = (run) => {
+      const result = answered(run);
+      const computedAt = new Date(Date.now() - 3 * 60_000).toISOString();
+      return "code" in result ? result : { ...result, computedAt, fromCache: !run.fresh };
+    };
+    const dialog = await first();
+    await within(dialog).findByText("From the cache, computed 3 minutes ago");
+    await user.click(within(dialog).getByRole("button", { name: "Refresh" }));
+    await within(dialog).findByText("Ran 3 minutes ago");
+    expect(api.runs.at(-1)).toMatchObject({ questionId: null, fresh: true });
+  });
   it("preserves SQL blanks, marks the differing span and shows a draft refusal on losing SQL access", async () => {
     const api = new FakeQuestionApi();
     const sql = {

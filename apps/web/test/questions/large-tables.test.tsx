@@ -1,4 +1,4 @@
-import { call, col, lit, NoviError, type ResultColumn } from "@novi/core";
+import { call, col, lit, NoviError, type ResultColumn, type ResultSet } from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -143,6 +143,22 @@ describe("a table the row limit cut", () => {
     const answer = await answerRegion();
     expect(within(answer).queryByText(/^Showing the first/)).toBeNull();
     expect(within(answer).queryByText(/^Ran /)).toBeNull();
+  });
+
+  it("says how old its oldest rows are where they were kept from before, until they are read again", async () => {
+    const { api, windows } = shop();
+    const answered = api.answer;
+    const kept = new Date(Date.now() - 4 * 60_000);
+    api.answer = (run) =>
+      ({ ...answered(run), computedAt: kept.toISOString(), fromCache: !run.fresh }) as ResultSet;
+    windows.kept = kept.toISOString();
+    openQuestion(api, `/question/${ID}`);
+    const line = await lineSays(/rows · From the cache, computed /);
+    expect(line.textContent).not.toContain("Opened");
+    const footer = line.closest<HTMLElement>("[role=note]");
+    if (footer === null) throw new Error("No line under the table.");
+    fireEvent.click(within(footer).getByRole("button", { name: "Refresh" }));
+    await lineSays(/rows · Opened/);
   });
 
   it("totals every row in the database, not the rows the run kept", async () => {

@@ -1,6 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { ChartColumnBig, Download, ExternalLink, Table2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -66,7 +67,7 @@ export function ExpandedCard({
   }, [runner, card.id]);
   const answer = cardAnswer(card, state, planned, registry);
   if (!answer) return null;
-  const { title, visualization, run, type, outOfDate, refused, dataAsOf } = answer;
+  const { title, visualization, run, type, outOfDate, refused, dataAsOf, kept } = answer;
   const downloads = saved && !outOfDate;
   const running = state.startedAt !== null && run.status === "running";
   const offers: MenuEntry[] = [
@@ -129,9 +130,26 @@ export function ExpandedCard({
           {running && state.startedAt !== null ? (
             <RunStatus startedAt={state.startedAt} phase={state.phase} />
           ) : null}
-          {/* A card on a source Novi copies: how old its copy is, as the card's menu says. */}
-          {dataAsOf !== null && !running ? (
-            <span className="dash-expanded__as-of">{dataAsOf}</span>
+          {/* How old the answer is: its copy, on a source Novi copies, as the card's menu says, and
+              when it was computed where it was kept from before, as the card's header says. */}
+          {(dataAsOf !== null || kept !== null) && !running ? (
+            <span className="dash-expanded__as-of">
+              {dataAsOf !== null ? <span>{dataAsOf}</span> : null}
+              {kept !== null ? (
+                <>
+                  <span>
+                    {t("From the cache, computed {when}", { when: formatRelative(kept) })}
+                  </span>
+                  <Button
+                    size="compact"
+                    variant="quiet"
+                    onClick={() => runner.refreshCard(card.id)}
+                  >
+                    {t("Refresh")}
+                  </Button>
+                </>
+              ) : null}
+            </span>
           ) : null}
         </div>
         <div className="dash-expanded__answer" data-stale={outOfDate ? "" : undefined}>

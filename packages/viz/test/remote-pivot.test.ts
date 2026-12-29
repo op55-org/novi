@@ -1326,7 +1326,8 @@ it("says when its totals were computed after a sort too, which reads its rows al
     read: async (ask) => {
       const answer = server.answer(ask);
       const computedAt = kept[ask.window.part] ?? answer.reading.startedAt;
-      return { ...answer, result: { ...answer.result, computedAt } };
+      const fromCache = ask.window.part in kept;
+      return { ...answer, result: { ...answer.result, computedAt, fromCache } };
     },
   });
   const read = (sort: readonly GridPivotSort[]) =>

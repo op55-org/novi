@@ -31,11 +31,9 @@ it("says when a table was opened, and when the oldest of it was computed where i
     return readingLine({ reading, oldest, total: null, estimate: null }, "UTC").when;
   };
   expect(when(null)).toMatch(/^Opened \S.*5:41\sPM$/);
-  // In the same minute, it says nothing more.
-  expect(when("2026-03-02T17:41:05.000Z")).toBe(when(null));
-  expect(when("2026-03-02T17:37:00.000Z")).toMatch(
-    /^Opened .*5:41\sPM, computed since .*5:37\sPM$/,
-  );
+  // Kept is kept, in the same minute too, or an hour before where the clocks went back between.
+  expect(when("2026-03-02T17:41:05.000Z")).toMatch(/^From the cache, computed .*5:41\sPM$/);
+  expect(when("2026-03-02T17:37:00.000Z")).toMatch(/^From the cache, computed .*5:37\sPM$/);
   // Of a copy, its age is the copy's, whenever the answer was computed.
   expect(when("2026-03-02T17:37:00.000Z", "2026-03-02T09:00:00.000Z")).toMatch(
     /^Data as of .*9:00\sAM$/,

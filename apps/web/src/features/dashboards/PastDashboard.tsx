@@ -4,7 +4,7 @@ import { t } from "../../i18n/index.ts";
 import { NoAccess } from "../../ui/index.ts";
 import { VersionFilters } from "../history/VersionFilters.tsx";
 import { useVisualizationRegistry, Visualization } from "../visualization/index.ts";
-import { cardAnswer } from "./cards/QuestionCard.tsx";
+import { cardAnswer, KeptAnswer } from "./cards/QuestionCard.tsx";
 import { VisibilityTracker } from "./context.ts";
 import { DashboardTabs } from "./DashboardTabs.tsx";
 import { cardsOn, currentTab, type QuestionCard } from "./document.ts";
@@ -170,6 +170,11 @@ function Answer({
     <section className="dash-card" ref={element} aria-label={answer.title}>
       <header className="dash-card__header">
         <h3 className="dash-card__title">{answer.title}</h3>
+        {answer.kept === null ? null : (
+          <div className="dash-card__actions">
+            <KeptAnswer from={answer.kept} onRefresh={() => runner.refreshCard(card.id)} />
+          </div>
+        )}
       </header>
       <div className="dash-card__body">
         {!planned ? (
