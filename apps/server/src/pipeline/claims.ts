@@ -170,6 +170,8 @@ export class Claims {
   readonly #logger: Logger;
   /** Keys this server waits on, by stored key. */
   readonly #watched = new Map<string, Watched>();
+  /** How many runs of this server wait on each key, each from before that is recorded until it leaves. */
+  readonly #waits = new Map<string, number>();
   /** Claims this server holds, by stored key. */
   readonly #held = new Map<string, Held>();
   /** Runners waiting to hear that waiters elsewhere changed, by stored key. */
@@ -456,16 +458,16 @@ export class Claims {
   async wait(key: string, waiter: RemoteWaiter): Promise<Outcome> {
     const stored = this.#stored(key);
     if (waiter.signal.aborted) throw stoppedError("cancelled");
+    this.#waits.set(stored, (this.#waits.get(stored) ?? 0) + 1);
     try {
-      await this.#db
-        .insert(executionWaiters)
-        .values({ key: stored, serverId: this.#membership.id, since: sql`now()` })
-        .onConflictDoNothing();
+      await this.#record(stored);
     } catch (error) {
       // Unseen by the runner, which may then stop: the claim is then given up, and taken here.
       this.#logger.warn("Recording runs waiting on another server failed.", { error });
     }
     try {
+      // It may have left meanwhile, and a newer run of this server be waiting in its place.
+      if (waiter.signal.aborted) throw stoppedError("cancelled");
       return await new Promise<Outcome>((resolve, reject) => {
         let deadline = waiter.deadline;
         let timer: NodeJS.Timeout | undefined;
@@ -517,26 +519,46 @@ export class Claims {
         this.#schedulePoll();
       });
     } finally {
-      try {
-        await this.#db
-          .delete(executionWaiters)
-          .where(
-            and(
-              eq(executionWaiters.key, stored),
-              eq(executionWaiters.serverId, this.#membership.id),
-            ),
-          );
-      } catch (error) {
-        this.#logger.warn("Removing runs waiting on another server failed.", { error });
+      const others = (this.#waits.get(stored) ?? 1) - 1;
+      if (others > 0) this.#waits.set(stored, others);
+      else {
+        this.#waits.delete(stored);
+        try {
+          // Until the row says what is so: a run that begins to wait as it is removed finds it
+          // there still, and one it was written again for can have left.
+          for (let there = true; there !== this.#waits.has(stored); there = !there) {
+            await (there ? this.#unrecord(stored) : this.#record(stored));
+          }
+        } catch (error) {
+          this.#logger.warn("Removing runs waiting on another server failed.", { error });
+        }
       }
       // The runner may be waiting to hear that no one waits any more.
       await this.#signals.publish("novi_executions", stored);
     }
   }
 
+  /** Tells the runner of a key that runs of this server wait on it. */
+  async #record(stored: string): Promise<void> {
+    await this.#db
+      .insert(executionWaiters)
+      .values({ key: stored, serverId: this.#membership.id, since: sql`now()` })
+      .onConflictDoNothing();
+  }
+
+  async #unrecord(stored: string): Promise<void> {
+    await this.#db
+      .delete(executionWaiters)
+      .where(
+        and(eq(executionWaiters.key, stored), eq(executionWaiters.serverId, this.#membership.id)),
+      );
+  }
+
   /** Looks at the claims of watched keys and settles those with an outcome. */
   async #check(keys: string[]): Promise<void> {
     if (keys.length === 0) return;
+    // Those waiting now: what is read can be from before a run that begins to wait meanwhile.
+    const watching = keys.map((key) => [key, this.#watched.get(key)] as const);
     let rows: {
       key: string;
       status: string;
@@ -566,9 +588,8 @@ export class Claims {
       return;
     }
     const found = new Map(rows.map((row) => [row.key, row]));
-    for (const key of keys) {
-      const watched = this.#watched.get(key);
-      if (!watched) continue;
+    for (const [key, watched] of watching) {
+      if (!watched || this.#watched.get(key) !== watched) continue;
       const row = found.get(key);
       if (!row) {
         watched.resolve({ type: "free" });

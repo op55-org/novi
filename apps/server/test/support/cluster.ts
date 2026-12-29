@@ -186,7 +186,9 @@ function reachOf(
   const send = async <T>(text: string, work: () => Promise<T>): Promise<T> => {
     await stage.before(text, () => "");
     if (cut) return gone();
-    return work();
+    const answer = await work();
+    await stage.after(text);
+    return answer;
   };
   type Query = (text: string, params?: unknown[], options?: unknown) => Promise<unknown>;
   /** A transaction's statements, each passing the stage. */
@@ -299,13 +301,12 @@ export async function pgliteDatabase(
   };
 }
 
-const noStage: Stage = {
-  hold() {
-    throw new Error(
-      "Statements are held on PGlite only; a PostgreSQL server interleaves them itself.",
-    );
-  },
+const notHeld = (): never => {
+  throw new Error(
+    "Statements are held on PGlite only; a PostgreSQL server interleaves them itself.",
+  );
 };
+const noStage: Stage = { hold: notHeld, holdAnswer: notHeld };
 
 /**
  * A database of its own on the PostgreSQL server at `url`, dropped when the

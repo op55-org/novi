@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { executionWaiters, sharedExecutions } from "../src/db/schema.ts";
-import { type Cluster, startCluster } from "./support/cluster.ts";
+import { type Cluster, type ClusterServer, startCluster } from "./support/cluster.ts";
 import { nearExpiry, open, run } from "./support/cluster-runs.ts";
 import { opening, soon, waitFor } from "./support/waiting.ts";
 
@@ -20,6 +20,8 @@ afterEach(async () => {
 });
 
 const claiming = (text: string) => text.startsWith('insert into "shared_executions"');
+const looksAtClaims = (text: string) =>
+  text.startsWith("select") && text.includes('from "shared_executions"');
 const waiting = async (on: Cluster) => (await on.db.select().from(executionWaiters)).length;
 
 it("leaves no claim that nobody runs where a refresh meets an execution its server's runs have left", async () => {
@@ -123,4 +125,130 @@ it("keeps what was learned of a statement's memory where a run finds its result 
   expect((await ordinary).result?.computedAt).toBe(kept.result?.computedAt);
   const [claim] = await on.db.select().from(sharedExecutions);
   expect([claim?.status, claim?.reserved]).toEqual(["abandoned", true]);
+});
+
+const WAITING = { servers: 2, statementLimit: 5, delayMs: 1 };
+
+/** From now on: resolves once a run of `server` that left has told the others so, its last step. */
+function cleanedUp(server: ClusterServer): () => Promise<void> {
+  const told = vi.spyOn(server.signals, "publish");
+  const done = () => told.mock.calls.some(([channel]) => channel === "novi_executions");
+  return () => soon(waitFor(done), "the end of the run that left");
+}
+
+it("answers a run that waits on another server where the one before it left as it began to wait", async () => {
+  cluster = await startCluster({ ...WAITING, signals: "bus" });
+  const on = cluster;
+  const second = on.servers[1];
+  if (!second) throw new Error("No server.");
+  const { executions } = second.novi.services.pipeline;
+  const query = on.byRegion();
+  const gate = opening();
+  on.source.hold = () => gate.promise;
+  try {
+    const runner = run(on, 0, "analyst", query);
+    await waitFor(() => on.source.running === 1);
+    const writing = second.stage.hold((text) => text.startsWith('insert into "execution_waiters"'));
+    const reader = await open(on, 1, "analyst", query);
+    await writing.reached;
+    await reader.cancel();
+    await waitFor(() => executions.waiters === 0);
+    const newer = run(on, 1, "admin", query);
+    await waitFor(async () => (await waiting(on)) === 1);
+    const gone = cleanedUp(second);
+    writing.release();
+    await gone();
+    expect(await waiting(on)).toBe(1);
+    gate.open();
+    expect((await runner).error).toBeNull();
+    expect((await soon(newer, "the answer of the run that waits")).error).toBeNull();
+    expect(on.source.received).toHaveLength(1);
+  } finally {
+    gate.open();
+  }
+});
+
+it("tells the runner of a run that began to wait as the row of the one before it was removed", async () => {
+  cluster = await startCluster({ ...WAITING, signals: "bus" });
+  const on = cluster;
+  const second = on.servers[1];
+  if (!second) throw new Error("No server.");
+  const query = on.byRegion();
+  const gate = opening();
+  on.source.hold = () => gate.promise;
+  try {
+    const runner = run(on, 0, "analyst", query);
+    await waitFor(() => on.source.running === 1);
+    const reader = await open(on, 1, "analyst", query);
+    await waitFor(async () => (await waiting(on)) === 1);
+    const removing = second.stage.hold((text) =>
+      text.startsWith('delete from "execution_waiters"'),
+    );
+    const gone = cleanedUp(second);
+    await reader.cancel();
+    await removing.reached;
+    // The newer run finds the row there, and looks at the claim once it waits.
+    const look = second.stage.hold(looksAtClaims);
+    const newer = run(on, 1, "admin", query);
+    await look.reached;
+    look.release();
+    removing.release();
+    await gone();
+    expect(await waiting(on)).toBe(1);
+    gate.open();
+    expect((await runner).error).toBeNull();
+    expect((await soon(newer, "the answer of the run that waits")).error).toBeNull();
+    // The last to leave takes the row along.
+    await waitFor(async () => (await waiting(on)) === 0);
+  } finally {
+    gate.open();
+  }
+});
+
+it("gives a run no outcome read before it began to wait", async () => {
+  cluster = await startCluster(WAITING);
+  const on = cluster;
+  const second = on.servers[1];
+  if (!second) throw new Error("No server.");
+  const { executions } = second.novi.services.pipeline;
+  const query = on.byRegion();
+  const before = opening();
+  const after = opening();
+  on.source.hold = () => before.promise;
+  // The run that waits looks as it begins to, which is held throughout, and then at intervals.
+  const begins = second.stage.hold(looksAtClaims);
+  const looks = second.stage.hold(looksAtClaims);
+  try {
+    const earlier = run(on, 0, "analyst", query);
+    await waitFor(() => on.source.running === 1);
+    const reader = await open(on, 1, "analyst", query);
+    await begins.reached;
+    await looks.reached;
+    before.open();
+    const ended = await earlier;
+    expect(ended.error).toBeNull();
+    // It reads how that ended, and leaves before it hears of it.
+    const answer = second.stage.holdAnswer(looksAtClaims);
+    looks.release();
+    await answer.reached;
+    await reader.cancel();
+    await waitFor(async () => executions.waiters === 0 && (await waiting(on)) === 0);
+    on.source.hold = () => after.promise;
+    const runner = run(on, 0, "analyst", query);
+    await waitFor(() => on.source.running === 1);
+    const newer = run(on, 1, "admin", query);
+    await waitFor(async () => (await waiting(on)) === 1);
+    answer.release();
+    await waiting(on);
+    after.open();
+    const { result } = await runner;
+    const given = await soon(newer, "the answer of the run that waits");
+    expect(result?.computedAt).not.toBe(ended.result?.computedAt);
+    expect(given.result?.computedAt).toBe(result?.computedAt);
+    expect(on.source.received).toHaveLength(2);
+  } finally {
+    begins.release();
+    before.open();
+    after.open();
+  }
 });
