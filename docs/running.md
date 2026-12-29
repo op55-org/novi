@@ -607,8 +607,8 @@ DuckDB hands over up to 2,048 rows at a time, and for a moment a host
 holds them twice. An answer of 62 MiB in 2,000 rows takes it from 75 to
 230 MB on Linux, and four at once to 650. Soon after the last row is
 read it is back to 100, or 140 after those four. What it read of the
-file stays in DuckDB's memory, within the source's memory limit, until
-the host exits.
+file stays in DuckDB's memory, within the source's memory limit, until a
+query needs the room or the host exits.
 
 A watchdog checks resident memory every 100 ms and ends a host over
 its threshold. Usage can overshoot between checks. Leave headroom for
