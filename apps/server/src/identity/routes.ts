@@ -13,6 +13,7 @@ import { renamePersonalCollection } from "../content/personal.ts";
 import { OLDER_SERVER_MESSAGE, type Readiness } from "../db/database.ts";
 import { users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
+import { whileWaited } from "../db/waited.ts";
 import type { Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
 import { readInstanceSettings, readSignInRequired } from "../services/settings.ts";
@@ -246,7 +247,9 @@ export function registerIdentityRoutes(router: Router, services: Services): void
 
   // -- People (administrators) ------------------------------------------------
 
-  router.route(userRoutes.list, async ({ query, subject }) => listUsers(services, subject, query));
+  router.route(userRoutes.list, async ({ query, subject, c }) =>
+    listUsers(whileWaited(services, c.req.raw.signal), subject, query),
+  );
   router.route(userRoutes.attributes, async () => ({ names: await attributeNames(services) }));
   router.route(userRoutes.get, async ({ params }) => getUser(services, services.db, params.id));
   router.route(userRoutes.create, async ({ body, actor }) => inviteUser(services, actor, body));

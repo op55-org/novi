@@ -1,6 +1,7 @@
 import { datasourceRoutes, metadataRoutes, searchRoutes } from "@novi/core";
 import { accessFor } from "../access/checker.ts";
 import { questionSources } from "../content/sources.ts";
+import { whileWaited } from "../db/waited.ts";
 import type { Router } from "../http/router.ts";
 import type { Services } from "../services.ts";
 import { countFormRequest, listFormChoices } from "./choices.ts";
@@ -75,15 +76,18 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
     return { ok: true as const };
   });
 
-  router.route(metadataRoutes.tableList, async ({ subject, params, query }) =>
-    tableList(services, accessFor(services, subject), params.id, query),
-  );
-  router.route(searchRoutes.tables, async ({ subject, query }) =>
-    searchTables(services, accessFor(services, subject), query),
-  );
-  router.route(metadataRoutes.questions, async ({ subject, params, query }) =>
-    questionSources(services, accessFor(services, subject), params.id, query),
-  );
+  router.route(metadataRoutes.tableList, async ({ subject, params, query, c }) => {
+    const waited = whileWaited(services, c.req.raw.signal);
+    return tableList(waited, accessFor(waited, subject), params.id, query);
+  });
+  router.route(searchRoutes.tables, async ({ subject, query, c }) => {
+    const waited = whileWaited(services, c.req.raw.signal);
+    return searchTables(waited, accessFor(waited, subject), query);
+  });
+  router.route(metadataRoutes.questions, async ({ subject, params, query, c }) => {
+    const waited = whileWaited(services, c.req.raw.signal);
+    return questionSources(waited, accessFor(waited, subject), params.id, query);
+  });
   router.route(metadataRoutes.table, async ({ subject, params }) =>
     tableWithFields(services, accessFor(services, subject), params.id),
   );

@@ -1,4 +1,5 @@
 import { activityRoutes, permissionRoutes, userRoutes } from "@novi/core";
+import { whileWaited } from "../db/waited.ts";
 import type { Router } from "../http/router.ts";
 import { policyProblems } from "../pipeline/policies.ts";
 import type { Services } from "../services.ts";
@@ -23,9 +24,10 @@ export function registerAccessRoutes(router: Router, services: Services): void {
   router.route(permissionRoutes.data, async ({ subject, params }) =>
     readDataPermissions(services.db, accessFor(services, subject), params.id),
   );
-  router.route(permissionRoutes.dataSchemas, async ({ subject, params, query }) =>
-    listDataSchemas(services, accessFor(services, subject), params.id, query),
-  );
+  router.route(permissionRoutes.dataSchemas, async ({ subject, params, query, c }) => {
+    const waited = whileWaited(services, c.req.raw.signal);
+    return listDataSchemas(waited, accessFor(waited, subject), params.id, query);
+  });
   router.route(permissionRoutes.replaceData, async ({ subject, params, body, actor }) =>
     replaceDataGrants(services, accessFor(services, subject), actor, params.id, body),
   );

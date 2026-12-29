@@ -3077,6 +3077,12 @@ The engine declares whether names are exact, bare names fold to lower
 case, or all names ignore ASCII case, including quoted ones. A partial search cannot establish that an unqualified
 name is unique.
 
+The server reads no further for a search nobody waits for: the routes of
+the searches, and of the lists people search, look before each statement
+whether the request was given up (`whileWaited`, `db/waited.ts`). So on a
+server that is slow to answer, the words typed last do not wait behind
+those before them.
+
 A choice keeps its identity apart from its wording. Groups are keyed by
 purpose and source. A table label includes enough of its qualified name
 to distinguish even a display name that looks qualified. The closed

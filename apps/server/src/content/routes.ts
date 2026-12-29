@@ -12,6 +12,7 @@ import { accessFor } from "../access/checker.ts";
 import { finishedByPage } from "../agents/drafts.ts";
 import { RELEASE } from "../db/database.ts";
 import { transaction } from "../db/transactions.ts";
+import { whileWaited } from "../db/waited.ts";
 import type { Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
 import { readBaseMap, readSettings, updateSettings } from "../services/settings.ts";
@@ -213,11 +214,13 @@ export function registerContentRoutes(router: Router, services: Services): void 
     ),
   );
 
-  router.route(searchRoutes.search, async ({ subject, query }) =>
-    search(services, accessFor(services, subject), query),
-  );
-  router.route(searchRoutes.collections, async ({ subject, query }) => {
-    const part = await searchCollections(services, accessFor(services, subject), query);
+  router.route(searchRoutes.search, async ({ subject, query, c }) => {
+    const waited = whileWaited(services, c.req.raw.signal);
+    return search(waited, accessFor(waited, subject), query);
+  });
+  router.route(searchRoutes.collections, async ({ subject, query, c }) => {
+    const waited = whileWaited(services, c.req.raw.signal);
+    const part = await searchCollections(waited, accessFor(waited, subject), query);
     return { collections: part.items, nextCursor: part.nextCursor };
   });
   router.route(searchRoutes.recents, async ({ subject }) => ({

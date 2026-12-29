@@ -217,6 +217,8 @@ export interface CallOptions {
   /** Leave out `X-Novi-Request`. */
   withoutRequestHeader?: boolean;
   headers?: Record<string, string>;
+  /** Aborts when the browser gives the request up. */
+  signal?: AbortSignal;
 }
 
 export interface CallResult {
@@ -271,6 +273,7 @@ export class TestClient {
         method: route.method,
         headers,
         ...(input.body !== undefined ? { body: JSON.stringify(input.body) } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
       },
       { incoming: { socket: { remoteAddress: this.#options.ip ?? "203.0.113.5" } } },
     );
