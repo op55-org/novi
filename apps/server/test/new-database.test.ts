@@ -2,12 +2,14 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
 import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { startParams } from "../src/db/buffers.ts";
 import { rowsOf } from "../src/db/database.ts";
-import { openEmbeddedDatabase } from "../src/db/embedded.ts";
+import { embeddedDatabase, openEmbeddedDatabase } from "../src/db/embedded.ts";
+import { keepingStatements } from "../src/db/kept-statements.ts";
 import { ensureDatabase } from "../src/db/new-database.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { openRuntime } from "../src/runtime.ts";
@@ -63,13 +65,14 @@ describe("a new database", () => {
       ),
     );
     expect(modes.filter((mode) => (mode & 0o077) !== 0)).toEqual([]);
+    // What a server of this machine's memory starts it with: less than PostgreSQL's own default.
+    const given = (await startParams(path)).at(-1);
     const database = await openEmbeddedDatabase(path);
     try {
       expect(await database.ready()).toEqual({ ok: true });
-      // PostgreSQL's own default is eight times that, held from the start.
-      expect(rowsOf(await database.db.execute(sql`show shared_buffers`))).toEqual([
-        { shared_buffers: "16MB" },
-      ]);
+      const [row] = rowsOf(await database.db.execute(sql`show shared_buffers`));
+      expect(`shared_buffers=${row?.shared_buffers}`).toBe(given);
+      expect(row?.shared_buffers).not.toBe("128MB");
     } finally {
       await database.close();
     }
@@ -142,8 +145,11 @@ describe("a container's memory", () => {
 });
 
 describe("an embedded database's room in memory", () => {
-  /** What a database whose files are of `sizes` MB is started with, PostgreSQL's templates beside it. */
-  async function room(sizes: number[]): Promise<string | undefined> {
+  /**
+   * What a database whose files are of `sizes` MB, PostgreSQL's templates
+   * beside it, is started with by a server of `memory` MB.
+   */
+  async function room(sizes: number[], memory: number): Promise<string | undefined> {
     for (const [name, files] of [
       ["1", [3, 4]],
       ["4", [3, 4]],
@@ -157,21 +163,35 @@ describe("an embedded database's room in memory", () => {
         await truncate(join(at, String(file)), size * 1024 ** 2);
       }
     }
-    return (await startParams(folder)).at(-1);
+    return (await startParams(folder, memory * 1024 ** 2)).at(-1);
   }
 
   it.each([
-    ["the least for a small one", [3, 4, 4], 16],
-    ["all of one of small tables", Array.from({ length: 10 }, () => 6), 64],
-    ["no more than PostgreSQL's default", [200, 300], 128],
-  ])("holds %s", async (_, sizes, buffers) => {
-    expect(await room(sizes)).toBe(`shared_buffers=${buffers}MB`);
+    ["the least for a small one", [3, 4, 4], 8192, 16],
+    ["all of one of small tables", Array.from({ length: 10 }, () => 6), 8192, 64],
+    ["no more than PostgreSQL's default", [200, 300], 8192, 128],
+    ["no more than its share of the server's memory", [200, 300], 256, 8],
+  ])("holds %s", async (_, sizes, memory, buffers) => {
+    expect(await room(sizes, memory)).toBe(`shared_buffers=${buffers}MB`);
+  });
+
+  it("has a statement take as many locks as PostgreSQL's own settings make room for", async () => {
+    const { db, close } = await openEmbeddedDatabase(join(folder, "database"));
+    try {
+      const locks = sql`select count(pg_advisory_lock_shared(n)) as taken from generate_series(1, 128 * 128) n`;
+      expect(rowsOf(await db.execute(locks)).map((row) => Number(row.taken))).toEqual([16_384]);
+    } finally {
+      await close();
+    }
   });
 
   it("is enough for a second reading of the largest table to read no file", async () => {
     const path = join(folder, "database");
+    // Of which its share is all that PostgreSQL would take by itself.
+    const FOUR_GB = 4 * 1024 ** 3;
     const reads = async (fill: boolean): Promise<unknown> => {
-      const { db, close } = await openEmbeddedDatabase(path);
+      const client = await PGlite.create(path, { startParams: await startParams(path, FOUR_GB) });
+      const { db, close } = embeddedDatabase(await keepingStatements(client));
       try {
         if (fill) {
           await db.execute(sql`create table large as

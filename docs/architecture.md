@@ -10064,11 +10064,16 @@ startup.
   each start sets it to the size of the database's files, or to four times
   its largest table where that is more, since PostgreSQL keeps no more than a
   part of a larger one: 16 MB for a new one, up to PostgreSQL's default of
-  128 MB. A statement over the whole of a database then reads no file twice
-  where the default would not. One that grows
-  past its room before the next start reads some again: with 32 MB for
-  tables of 63 MB, a question's row and its owner's took 3 reads of 8 kB
-  from the system's cache, and none with 64 MB.
+  128 MB, and never more than a thirty-second part of the memory the server
+  may use (8 MB of 256, 128 of 4 GB). Where that is room enough, a statement
+  over the whole of a database reads no file twice. Where it is not, on a
+  small server or once the database has grown past it, some is read again,
+  mostly from the system's cache: with 32 MB for tables of 63 MB, a
+  question's row and its owner's took 3 reads of 8 kB, and none with 64 MB;
+  with 8 MB for a database of 98 MB, three minutes of one person's work read
+  140 MB, and 5 with 16 MB. PostgreSQL makes room for the sessions it may
+  have too, and PGlite is one: it is told of 13 in place of 128, with the
+  same locks in all.
 - **An embedded database keeps its statements**
   (`db/kept-statements.ts`). PGlite's own `query` parses and plans each
   statement from nothing, in six trips into the engine, and copies its few

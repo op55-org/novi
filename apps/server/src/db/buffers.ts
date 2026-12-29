@@ -1,6 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { memoryLimit } from "@novi/connectors";
 
 const MB = 1024 ** 2;
 /**
@@ -9,6 +10,27 @@ const MB = 1024 ** 2;
  * default. PGlite holds all of it from its start until it closes.
  */
 const BUFFERS = { least: 16, most: 128, step: 16 };
+
+/**
+ * The part of the memory this server may use that they take at most, over
+ * all of the above: 8 MB of 256, and PostgreSQL's default from 4 GB on.
+ */
+const SHARE = 1 / 32;
+
+/**
+ * PGlite is one session. By its own settings PostgreSQL 19 makes room at
+ * its start for 128, helpers and copies included, and for 128 locks each; by
+ * these for 13, and for as many locks in all. The room for predicate locks
+ * is a tenth of its own: only serializable transactions take those, and
+ * Novi has none.
+ */
+const ONE_SESSION = {
+  max_connections: 10,
+  autovacuum_worker_slots: 1,
+  max_wal_senders: 0,
+  max_replication_slots: 0,
+  max_locks_per_transaction: 1280,
+};
 
 /**
  * How many times a table these buffers must be for PostgreSQL to keep the
@@ -29,12 +51,13 @@ async function sizesIn(folder: string): Promise<number[]> {
 
 /**
  * How PGlite is to start on the database in `dataDir`: with room in memory
- * for all of it as it is now, up to PostgreSQL's default, so a statement
- * over the whole of it reads no file twice. One that grows past that room
- * before the next start reads some again. A folder with no database in it
- * yet gets the least.
+ * for all of it as it is now, up to PostgreSQL's default and to its share of
+ * the `memory` (bytes) this server may use, so a statement over the whole of
+ * it reads no file twice where that is room enough. One that grows past that
+ * room before the next start reads some again. A folder with no database in
+ * it yet gets the least.
  */
-export async function startParams(dataDir: string): Promise<string[]> {
+export async function startParams(dataDir: string, memory = memoryLimit()): Promise<string[]> {
   const databases = join(dataDir, "base");
   // Beside the one Novi uses are PostgreSQL's two templates, which nothing reads: the smaller ones.
   const names = await readdir(databases).catch(() => []);
@@ -46,6 +69,11 @@ export async function startParams(dataDir: string): Promise<string[]> {
   });
   const { least, most, step } = BUFFERS;
   const needed = Math.ceil(Math.max(0, ...(await Promise.all(rooms))) / MB / step) * step;
-  const buffers = Math.min(Math.max(needed, least), most);
-  return [...PGlite.defaultStartParams, "-c", `shared_buffers=${buffers}MB`];
+  const share = Math.max(1, Math.floor((memory * SHARE) / MB));
+  const buffers = Math.min(Math.max(needed, least), most, share);
+  const settings = { ...ONE_SESSION, shared_buffers: `${buffers}MB` };
+  return [
+    ...PGlite.defaultStartParams,
+    ...Object.entries(settings).flatMap(([name, value]) => ["-c", `${name}=${value}`]),
+  ];
 }

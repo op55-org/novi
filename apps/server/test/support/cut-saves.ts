@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { amcheck } from "@electric-sql/pglite/contrib/amcheck";
 import { sql } from "drizzle-orm";
+import { startParams } from "../../src/db/buffers.ts";
 import { rowsOf } from "../../src/db/database.ts";
 import { waitingDisk } from "../../src/db/disk.ts";
 import { embeddedDatabase } from "../../src/db/embedded.ts";
@@ -109,12 +110,12 @@ export async function work(
   });
   // As a server opens it, but for its room in memory: with so little, it writes and reads its
   // tables' files all the time, as one much larger does.
-  const startParams = [
-    ...PGlite.defaultStartParams,
+  const params = [
+    ...(await startParams(folder)),
     ...["-c", `shared_buffers=${BUFFERS}`],
     ...disk.startParams,
   ];
-  const client = await PGlite.create({ ...disk.options, startParams });
+  const client = await PGlite.create({ ...disk.options, startParams: params });
   await disk.check(client);
   const { db, close } = embeddedDatabase(await keepingStatements(client, { saved: disk.saved }));
   const last = async () => {

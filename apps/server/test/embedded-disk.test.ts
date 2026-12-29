@@ -19,6 +19,7 @@ import {
   vi,
 } from "vitest";
 import { loadConfig } from "../src/config.ts";
+import { startParams } from "../src/db/buffers.ts";
 import { rowsOf } from "../src/db/database.ts";
 import { waitingDisk } from "../src/db/disk.ts";
 import { openEmbeddedDatabase } from "../src/db/embedded.ts";
@@ -401,7 +402,7 @@ describe("the log", () => {
     disk = waitingDisk(path, { heldNow: () => asked(), onFailure: () => {} });
     client = await PGlite.create({
       ...disk.options,
-      startParams: [...PGlite.defaultStartParams, ...disk.startParams],
+      startParams: [...(await startParams(path)), ...disk.startParams],
     });
     await disk.check(client);
     files = client.Module.FS as unknown as Files;

@@ -37,7 +37,7 @@ docker run --name novi -p 127.0.0.1:3000:3000 -v novi:/data novi
 `-p 127.0.0.1:3000:3000` publishes Novi to this machine only. Without the
 address, Docker publishes it on every network the machine is on. To keep
 the data in a folder instead of a volume, make the folder writable by user
-1000, which is who Novi runs as in the image. Give the container 320 MB of
+1000, which is who Novi runs as in the image. Give the container 384 MB of
 memory or more: that is [enough for a small team](#how-small-a-server-can-be),
 and 256 MB for light use.
 [Questions on much data need more](#statements-at-once-and-memory).
@@ -300,7 +300,8 @@ own allowances.
 ### How small a server can be
 
 The least the image was measured to do a small team's day on, on Linux with
-the container held to these limits: opening and refreshing a dashboard of
+the container held to these limits, on a new installation, each thing once
+and one after another: opening and refreshing a dashboard of
 eight cards, ten people at once, questions of 50,000 rows, a sync, a copy of
 a synced source, an upload, a report with seven pictures, and a million rows
 as a file.
@@ -316,15 +317,25 @@ as a file.
 
 - With less memory than this, processes are ended for want of it: at 160 MB
   with PostgreSQL, and at 224 MB embedded, not every step was done.
-- **An embedded server of 256 MB is for light use: a few people, now and
-  then.** The table is of each thing done once, one after another. Where
-  people open and refresh dashboards all day, give it 320 MB. Such use of
-  SQLite data sources, the sample's kind, ended nothing with 320 MB. With 256,
-  cards were refused for want of memory within minutes, and the server ended
-  in 2 of 248 reports sent one after another, and in 6 of 64 sent while ten
-  people refreshed dashboards. Novi is then away until it is started again,
-  so have the container do that by itself (Docker's
-  `--restart unless-stopped`, as the compose file has).
+- **Where people open and refresh dashboards all day, give an embedded server
+  384 MB.** That was measured on a database of 96 MB, with 4,000 questions and
+  the record of 150,000 runs. For eight minutes ten people refreshed two
+  dashboards of eight cards, one on the sample and one on an uploaded table,
+  with one person's questions, lists, and saves in between. With 384 MB
+  nothing ended, and all 18,800 cards of two such runs were answered.
+- **With 320 MB the same use fills the memory within minutes.** Engine
+  processes then ended in both of two runs, and in one of them 189 of 12,000
+  cards were refused. The server itself went on.
+- **An embedded server of 256 MB is for light use: one person at a time.** On
+  that database one person's work was all answered, with another saving beside
+  it and ten people refreshing one dashboard now and then. Ten people on both
+  dashboards had a third or more of their cards refused, from the first minute
+  on, and the server ended in one run of two. On a small database it ended in 2
+  of 248 reports sent one after another, and in 6 of 64 sent while ten people
+  refreshed dashboards.
+- A server that ended is away until it is started again, so have the container
+  do that by itself (Docker's `--restart unless-stopped`, as the compose file
+  has).
 - A quarter of a processor is the least on which all of it was done, each step
   within a minute, which is as long as was waited. With 0.1 the million rows
   as a file mostly take longer, and an embedded server of 256 MB refused the
