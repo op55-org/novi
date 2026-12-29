@@ -374,11 +374,12 @@ for (const { kind, title } of ON) {
         expect(on.source.received).toHaveLength(2);
       });
 
-      // A lifetime of ten minutes is recomputed in its last minute; one of nine seconds in its
-      // last second, though a tenth of it is less.
+      // A lifetime of ten minutes is recomputed in its last minute; one of seven seconds in
+      // its last second, though a tenth of it is less. What is left lies well between the two: a
+      // server counts it from when its write was committed, which can take a busy machine a while.
       it.each([
         { cacheTtlSeconds: 600, leftMs: 30_000 },
-        { cacheTtlSeconds: 9, leftMs: 950 },
+        { cacheTtlSeconds: 7, leftMs: 750 },
       ])(
         "are computed again once, by one server, while still served when about to expire, kept for $cacheTtlSeconds s",
         async ({ cacheTtlSeconds, leftMs }) => {
