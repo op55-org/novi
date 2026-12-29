@@ -825,6 +825,8 @@ describe("with the server's own limits", () => {
 
   describe("profiling after a sync", () => {
     it("fills each field's fingerprint from a sample, through the pipeline", async () => {
+      // The source is read again after a change to its connection, which a test above makes.
+      await world.server.services.jobs.runDue();
       const tables = await tablesWithFields(world.clients.admin, world.ids.source);
       const field = (table: string, name: string) =>
         tables.find((t) => t.name === table)?.fields.find((f) => f.name === name)?.fingerprint;

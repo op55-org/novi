@@ -2981,7 +2981,9 @@ After a source is added, and on a schedule, Novi:
      hold is not rounded. A profile is stamped with when its sample was
      computed (for a cached sample, when it was cached).
    - A sync that gives a field another type drops its profile, in the
-     transaction that changes the type. What a profile read of a table is
+     transaction that changes the type, and a change to the source's
+     connection drops all of them: they tell of the database it named
+     before. What a profile read of a table is
      kept only while no sync has begun or ended since it read the table's
      fields; else the next pass reads that table again.
    - Each pass profiles at most 200 tables within 10 minutes, the least

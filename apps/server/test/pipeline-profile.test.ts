@@ -1,5 +1,6 @@
+import { copyFileSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { call, col, metadataRoutes, runRoutes } from "@novi/core";
+import { call, col, datasourceRoutes, metadataRoutes, runRoutes } from "@novi/core";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { queueSync } from "../src/datasources/sync.ts";
@@ -93,6 +94,38 @@ describe("a profile", () => {
       .update(dataSources)
       .set({ cacheTtlSeconds: null })
       .where(eq(dataSources.id, world.ids.source));
+  });
+
+  it("goes with the connection it was read over, so a list shows the new database's values", async () => {
+    const { admin, builder } = world.clients;
+    const other = `${world.samplePath}.other`;
+    copyFileSync(world.samplePath, other);
+    const writer = new DatabaseSync(other);
+    writer.exec("UPDATE products SET category = 'Elsewhere'");
+    writer.close();
+    const params = { id: world.ids.source };
+    const connectTo = async (path: string, profiling: boolean) => {
+      const { settingsVersion } = await admin.ok(datasourceRoutes.get, { params });
+      await changeSource(admin, params.id, { settingsVersion, settings: { path }, profiling });
+    };
+    const categories = async () => {
+      const id = world.ids.fields["products.category"] as string;
+      const { values } = await builder.ok(runRoutes.fieldValues, { params: { id }, query: {} });
+      return values.map(({ value }) => value);
+    };
+    expect((await categories()).length).toBeGreaterThan(1);
+    try {
+      // No sample of the new database will replace the old one's.
+      await connectTo(other, false);
+      expect(await categories()).toEqual(["Elsewhere"]);
+      await world.server.services.jobs.runDue();
+      expect(await categories()).toEqual(["Elsewhere"]);
+    } finally {
+      await connectTo(world.samplePath, true);
+      await world.server.services.jobs.runDue();
+      rmSync(other);
+    }
+    expect(await fingerprintOf("products", "category")).toMatchObject({ complete: true });
   });
 });
 

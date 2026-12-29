@@ -15,13 +15,13 @@ import {
   type SyncRequest,
   type SyncState,
 } from "@novi/core";
-import { and, asc, count, eq, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { writeInitialGrant } from "../access/grants.ts";
 import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
-import { dataSources, jobs, storedResults, tables } from "../db/schema.ts";
+import { dataSources, fields as fieldRows, jobs, storedResults, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { type EngineDefinition, engineLanguages } from "../engines.ts";
 import { functionsOf } from "../pipeline/pipeline.ts";
@@ -607,6 +607,15 @@ export async function updateDatasource(
     } catch (error) {
       if (isUniqueViolation(error) && fields.name !== undefined) throw nameTaken(fields.name);
       throw error;
+    }
+    // What samples said of the fields' values, they said of the database read before. One still
+    // being read writes nothing: the round it began in has ended.
+    if (changesConnection) {
+      const own = tx.select({ id: tables.id }).from(tables).where(eq(tables.datasourceId, id));
+      await tx
+        .update(fieldRows)
+        .set({ fingerprint: null })
+        .where(and(isNotNull(fieldRows.fingerprint), inArray(fieldRows.tableId, own)));
     }
     if (changesConnection || schemasChanged) await queueSync(services, tx, id, { sooner: true });
     // Results kept under the old lifetime would be served by it: they go with it.
