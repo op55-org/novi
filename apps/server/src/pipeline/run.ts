@@ -2492,7 +2492,7 @@ function refreshAhead(context: RunContext, entry: StoredEntry): void {
   if (ttl <= 0 || key === null || pipeline.lifetime.aborted) return;
   if (entry.expiresAt - services.clock.now().getTime() > refreshWindowMs(ttl)) return;
   const keys = pipeline.refreshing;
-  if (keys.has(key) || pipeline.executions.waiting(key) > 0) return;
+  if (keys.has(key) || pipeline.executions.has(key)) return;
   keys.add(key);
   const limit = pipeline.limits.timeoutMs;
   const refresh: RunContext = {
@@ -2535,8 +2535,8 @@ function refreshAhead(context: RunContext, entry: StoredEntry): void {
         }
         // Another server computes it.
         if (claim === null) return;
-        // A run here began executing it meanwhile: it has the claim instead.
-        if (pipeline.executions.waiting(key) > 0) {
+        // This server executes it meanwhile: joined, it would never run under this claim.
+        if (pipeline.executions.has(key)) {
           await claim.abandon();
           return;
         }

@@ -69,7 +69,13 @@ export function answerLarge(on: Cluster, answers: Record<string, LargeAnswer>): 
 }
 
 /** Starts an ad-hoc run and reads its stream by hand, so the test can close it. */
-export async function open(on: Cluster, server: number, person: Person, query: Query) {
+export async function open(
+  on: Cluster,
+  server: number,
+  person: Person,
+  query: Query,
+  fresh = false,
+) {
   const client = on.client(server, person);
   const novi = on.servers[server]?.novi;
   if (!novi) throw new Error("No such server.");
@@ -83,7 +89,7 @@ export async function open(on: Cluster, server: number, person: Person, query: Q
         "content-type": "application/json",
         cookie: client.cookie ?? "",
       },
-      body: JSON.stringify({ query }),
+      body: JSON.stringify({ query, ...(fresh ? { fresh: true } : {}) }),
     },
     { incoming: { socket: { remoteAddress: "203.0.113.5" } } },
   );

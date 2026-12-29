@@ -235,9 +235,12 @@ export class Executions {
     this.#maxWaiters = maxWaiters;
   }
 
-  /** How many runs wait on the execution of `key`; 0 when none runs. */
-  waiting(key: string): number {
-    return this.#entries.get(key)?.waiters.size ?? 0;
+  /**
+   * Whether a run of `key` would join an execution under way (`join`): one
+   * every run here has left counts too, while it goes on for other servers'.
+   */
+  has(key: string): boolean {
+    return this.#entries.get(key)?.controller.signal.aborted === false;
   }
 
   /** How many executions are running. */
