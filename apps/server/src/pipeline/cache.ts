@@ -164,9 +164,11 @@ export interface ResultStore {
   /**
    * Keeps a result for `key`, replacing the cached one (for `kind: "cache"`).
    * Returns the entry, or null when it was not kept (too large, or the store
-   * failed). With `claim`, the result is kept only while the claim holds,
-   * in one transaction with ending the claim; when it no longer holds,
-   * nothing is kept and `ClaimLost` is thrown.
+   * failed): the cached one is dropped then too, so that no later run is
+   * answered with rows older than this one's. With `claim`, the result is
+   * kept only while the claim holds, in one transaction with ending the
+   * claim; when it no longer holds, nothing is kept and `ClaimLost` is
+   * thrown.
    */
   write(
     key: string,
@@ -263,9 +265,10 @@ export class MemoryResultStore implements ResultStore {
     result: CachedResult,
     meta: Pick<StoredEntry, "id" | "datasourceId" | "expiresAt"> & Pick<EntryMeta, "questionId">,
   ): StoredEntry | null {
+    // Kept or not, it is the newer: an older one under its key is never read again.
+    this.delete(key);
     const bytes = resultBytes(result) + key.length + 256;
     if (bytes > this.#largestBytes || this.#maxBytes <= 0) return null;
-    this.delete(key);
     const entry: StoredEntry = {
       id: meta.id,
       key,

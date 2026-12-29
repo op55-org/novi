@@ -3,8 +3,15 @@ import { questionRoutes, ROOT_COLLECTION_ID, runRoutes } from "@novi/core";
 import { type Dialect, postgres } from "@novi/sql";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { type Database, rowsOf } from "../src/db/database.ts";
-import { type CachedResult, type EntryMeta, expiryOf } from "../src/pipeline/cache.ts";
+import { type Database, type Executor, rowsOf } from "../src/db/database.ts";
+import { sharedExecutions } from "../src/db/schema.ts";
+import {
+  type CachedResult,
+  type EntryMeta,
+  expiryOf,
+  MemoryResultStore,
+} from "../src/pipeline/cache.ts";
+import { type ClaimedWrite, ClaimLost } from "../src/pipeline/claims.ts";
 import { DatabaseResultStore, tidyStoredResults } from "../src/pipeline/store.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
@@ -212,6 +219,73 @@ describe("the shared result store", () => {
     expect(handed && (await store.read(handed))).not.toBeNull();
     // A cached result larger than a quarter of the bound is not kept.
     expect(await store.write("too large", resultOf(noise(3_000_000)), await metaOf(on))).toBeNull();
+  });
+
+  /** `claim`, whose first look at whether it holds fails as the database going away does. */
+  const failingOnce = (claim?: ClaimedWrite): ClaimedWrite => {
+    let failed = false;
+    return {
+      ...claim,
+      holds: async (tx: Executor) => {
+        if (failed) return claim === undefined || claim.holds(tx);
+        failed = true;
+        throw new Error("the database went away");
+      },
+    } as ClaimedWrite;
+  };
+
+  it("drops the older result of a statement whose newer one it does not keep: too large, or failed", async () => {
+    const { store } = storeOn(on, { maxBytes: 1024 * 1024 });
+    for (const [text, claim] of [
+      [noise(3_000_000), undefined],
+      ["newer", failingOnce()],
+    ] as const) {
+      expect(await store.write("a", resultOf("older"), await metaOf(on))).not.toBeNull();
+      expect(await store.write("a", resultOf(text), await metaOf(on), claim)).toBeNull();
+      expect(await store.find("a")).toBeNull();
+    }
+    // A run that ends late, its result too large, leaves one computed after it.
+    const newer = await store.write("a", resultOf("newer"), await metaOf(on));
+    const late = resultOf(noise(3_000_000), Date.now() - 60_000);
+    expect(await store.write("a", late, await metaOf(on))).toBeNull();
+    expect((await store.find("a"))?.id).toBe(newer?.id);
+  });
+
+  it("leaves the result of the run that took a claim over, when the first run's is too large, or failed", async () => {
+    const { store } = storeOn(on, { maxBytes: 1024 * 1024 });
+    const claims = on.servers[0]?.novi.services.pipeline.claims;
+    if (!claims) throw new Error("No claims on a server of a cluster.");
+    const claimed = async (key: string) => {
+      const claim = await claims.claim(key, on.datasourceId, Date.now() + 60_000);
+      if (claim === null) throw new Error("Not claimed.");
+      return claim.write;
+    };
+    for (const how of ["too large", "failed"]) {
+      const first = await claimed(how);
+      // Its server is suspended: the lease ends, and another run takes the statement over.
+      await on.db
+        .update(sharedExecutions)
+        .set({ leaseExpiresAt: sql`now() - interval '1 second'` });
+      const second = await claimed(how);
+      const kept = await store.write(how, resultOf("taken over"), await metaOf(on), second);
+      expect(kept).not.toBeNull();
+      const late =
+        how === "failed"
+          ? store.write(how, resultOf("late"), await metaOf(on), failingOnce(first))
+          : store.write(how, resultOf(noise(3_000_000)), await metaOf(on), first);
+      if (how === "failed") expect(await late).toBeNull();
+      else await expect(late).rejects.toThrow(ClaimLost);
+      expect((await store.find(how))?.id).toBe(kept?.id);
+    }
+  });
+
+  it("drops the older result from a server's memory when the newer is too large for it", async () => {
+    const store = new MemoryResultStore(100_000);
+    const meta = await metaOf(on);
+    expect(await store.write("a", resultOf("older"), meta)).not.toBeNull();
+    expect(await store.write("a", resultOf(noise(100_000)), meta)).toBeNull();
+    expect(await store.find("a", 0)).toBeNull();
+    expect(store.memoryBytes).toBe(0);
   });
 
   it("gives one execution to three servers waiting when the store is smaller than the result", async () => {

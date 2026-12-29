@@ -4077,6 +4077,11 @@ changes a reading leaves the answers saved before it to expire unread.
   It claims the statement before any run can join it: a refresh that does
   not get the claim does nothing, so a run that joins one is never failed
   by it.
+- A result that is not kept (it is too large, or the store failed) still
+  drops the older entry under its key, so that no later run is answered
+  with older rows, while its run holds the statement's claim. An entry the
+  database could not drop, and another server's own copy while that server
+  cannot reach the database, are served until their lifetime ends.
 - In the database, cached entries are bounded in total (least recently
   used go first; one larger than a quarter of the bound is not kept). A
   result handed to runs waiting on another server is kept for them for a

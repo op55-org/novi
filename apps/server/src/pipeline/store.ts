@@ -3,7 +3,7 @@ import { deserialize, serialize } from "node:v8";
 import { deflateRaw, inflateRaw } from "node:zlib";
 import type { CollectedColumn } from "@novi/connectors";
 import { newId, typeFamily } from "@novi/core";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lte, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import { type Database, type Executor, rowsOf } from "../db/database.ts";
 import { dataSources, storedResultChunks, storedResults } from "../db/schema.ts";
@@ -331,7 +331,10 @@ export class DatabaseResultStore implements ResultStore {
         this.#secrets.sealBytes(await encodeResult(result), binding(id, storedKey)),
       );
       // A result waiters need is handed over however large; one only cached keeps within a quarter.
-      if (meta.kind === "cache" && sealed.length > this.#maxBytes / 4) return null;
+      if (meta.kind === "cache" && sealed.length > this.#maxBytes / 4) {
+        await this.#dropOlder(storedKey, result, claim);
+        return null;
+      }
       const chunks: { resultId: string; seq: number; data: Buffer }[] = [];
       for (let at = 0, seq = 0; at < sealed.length; at += CHUNK_BYTES, seq++) {
         chunks.push({ resultId: id, seq, data: sealed.subarray(at, at + CHUNK_BYTES) });
@@ -347,9 +350,7 @@ export class DatabaseResultStore implements ResultStore {
           await tx.execute(
             sql`select 1 from ${dataSources} where ${dataSources.id} = ${meta.datasourceId} for key share`,
           );
-          await tx
-            .delete(storedResults)
-            .where(and(eq(storedResults.key, storedKey), eq(storedResults.kind, "cache")));
+          await this.#dropCached(tx, storedKey);
         }
         const inserted = await this.#insert(tx, {
           id,
@@ -387,10 +388,37 @@ export class DatabaseResultStore implements ResultStore {
         datasourceId: meta.datasourceId,
         error,
       });
+      // Where the database takes nothing at all, the older one goes with its lifetime.
+      if (meta.kind === "cache") await this.#dropOlder(storedKey, result, claim).catch(() => {});
       return null;
     }
     this.#scheduleTidy();
     return written;
+  }
+
+  /**
+   * Drops the cached result that `result`, which is not kept, would have
+   * replaced: only while its claim holds, else that of the run that took it
+   * over would go. Without a claim, none computed after it.
+   */
+  async #dropOlder(storedKey: string, result: CachedResult, claim?: ClaimedWrite): Promise<void> {
+    await transaction(this.#db, async (tx) => {
+      if (claim && !(await claim.holds(tx))) throw new ClaimLost();
+      await this.#dropCached(tx, storedKey, claim ? undefined : new Date(result.computedAt));
+    });
+  }
+
+  /** Drops a statement's cached result, where it was computed by `until` when that is given. */
+  async #dropCached(on: Executor, storedKey: string, until?: Date): Promise<void> {
+    await on
+      .delete(storedResults)
+      .where(
+        and(
+          eq(storedResults.key, storedKey),
+          eq(storedResults.kind, "cache"),
+          until && lte(storedResults.computedAt, until),
+        ),
+      );
   }
 
   /**
