@@ -341,6 +341,13 @@ export class WirePool {
           return unavailable(
             "The database server is starting up or shutting down. Try again in a moment.",
           );
+        // Said before the connection closes: by a server that stops or restarts, that ends its
+        // sessions after another of them crashed, or whose administrator ended this one.
+        case "57P01":
+        case "57P02":
+          return unavailable(
+            "The database server ended the connection. It may be restarting: try again in a moment.",
+          );
         case "25006":
           return notReadOnly();
         case "57014":

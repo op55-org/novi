@@ -588,6 +588,34 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
       expect(await value("SELECT 1")).toBe(1);
     });
 
+    it.runIf(server)(
+      "says the server ended the connection, not that the query failed",
+      async () => {
+        const single = await postgresDriver().connect(
+          { ...fixture.settings(), maxConnections: 1 },
+          contextFor("postgres"),
+        );
+        onTestFinished(() => single.close());
+        const pid = await value("SELECT pg_backend_pid()", single);
+        // Nothing of its answer is on its way: the server's last word is read before the connection closes.
+        const work = value("SELECT pg_sleep(3600)", single);
+        work.catch(() => undefined);
+        await until(
+          async () =>
+            (await value(
+              `SELECT count(*)::int FROM pg_stat_activity WHERE pid = ${pid} AND wait_event = 'PgSleep'`,
+            )) === 1,
+          "the statement runs",
+        );
+        expect(await value(`SELECT pg_terminate_backend(${pid})`)).toBe(true);
+        await expect(work).rejects.toMatchObject({
+          code: "datasource-unavailable",
+          message: expect.stringContaining("ended the connection"),
+        });
+        expect(await value("SELECT 1", single)).toBe(1);
+      },
+    );
+
     it.runIf(server)("ends a statement whose client died, not at its own end", async () => {
       // How many statements of the dead client are running, as the server lists them.
       const running = async () =>
