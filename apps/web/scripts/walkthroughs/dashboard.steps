@@ -1,7 +1,8 @@
 # Building a dashboard from nothing on the sample data, in a browser: nine
 # questions, a heading, a text, three filters wired to the questions, a
 # card dragged, then viewing, filtering, clicking, and a save that someone
-# else's save got ahead of. Each state is shot.
+# else's save got ahead of. Each state is shot. Then it is opened again, its
+# cards kept from before, and refreshed.
 #
 # Prepare the server with dashboard-prepare.mjs (it saves the questions),
 # then, signed in as an administrator (see the header of screenshot.mjs):
@@ -124,3 +125,14 @@
   click=role=button[name="Save" s]
   expect=role=button[name="Edit"]
   shot=16-saved-again
+  # Opened again, its cards come from what was kept moments ago, and say so. Refresh asks the data
+  # past that: it is busy while the cards are on their way, and free once they came, none of them kept.
+  eval=(() => { window.openedBefore = true; location.reload(); })()
+  until=(() => { if (window.openedBefore) throw new Error("The page has not opened again."); })()
+  expect=role=region[name="Revenue" s] >> role=button[name=/^Computed .*Refresh$/]
+  api-hold=**/api/v1/dashboards/*/run
+  click=css=.dash__actions >> role=button[name="Refresh" s]
+  expect=css=.dash__actions button[aria-label="Refresh"][aria-busy="true"]
+  online=**/api/v1/dashboards/*/run
+  expect-none=role=region[name="Revenue" s] >> role=button[name=/^Computed/]
+  expect=css=.dash__actions button[aria-label="Refresh"]:not([aria-busy])
