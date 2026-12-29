@@ -65,6 +65,23 @@ export class Lines {
   refused = false;
 
   /**
+   * The next line where all of it has arrived, starts as `start` does, and
+   * is within `limit`; null, with nothing read, for any other: `line` says
+   * what that one is. It waits for nothing: most lines cost no promise.
+   * Called between lines only, as `line` is.
+   */
+  arrived(start: Uint8Array, limit: number): string | null {
+    const piece = this.#piece;
+    if (piece === null) return null;
+    const from = this.#offset;
+    for (let i = 0; i < start.length; i++) if (piece[from + i] !== start[i]) return null;
+    const newline = piece.indexOf(NEWLINE, from);
+    if (newline < 0 || newline - from > limit) return null;
+    this.#offset = newline + 1;
+    return piece.toString("utf8", from, newline);
+  }
+
+  /**
    * The next line without its newline; null once the stream has ended;
    * `TOO_LONG` for a line of more than `limit` bytes, after which nothing
    * more is read; `NO_ROOM` for one the room could not take, after which

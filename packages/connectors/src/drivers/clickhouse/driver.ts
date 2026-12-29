@@ -959,6 +959,13 @@ class ClickHouseConnection implements Connection {
     const source: BatchSource = {
       read: lineRows(
         {
+          arrived: () => {
+            const row = lines.arrived(meter.rowLimit);
+            if (row === null) return null;
+            rows++;
+            for (let c = 0; c < row.length; c++) row[c] = (readers[c] ?? valueReaderOf)(row[c]);
+            return row as DriverValue[];
+          },
           next: async () => {
             const message = await lines.next(meter.rowLimit);
             if (message === null || message === TOO_LONG || message === NO_ROOM) return message;
@@ -1209,6 +1216,9 @@ interface Message {
   progress?: { read_rows: string; read_bytes: string };
 }
 
+/** How a line that holds a row begins. */
+const ROW_START = new Uint8Array(Buffer.from('{"row":'));
+
 /**
  * The response's lines, as messages. An error is read from the protocol's
  * own framing, never from what a row holds: the format's top-level
@@ -1238,6 +1248,15 @@ class LineReader {
   /** Bytes of the line `NO_ROOM` was given for. */
   get dropped(): number {
     return this.#lines.dropped;
+  }
+
+  /** The next row's values where its line has arrived whole; null for `next` to say what comes. */
+  arrived(limit: number): unknown[] | null {
+    const line = this.#lines.arrived(ROW_START, limit);
+    if (line === null) return null;
+    const { row } = parse(line);
+    if (!Array.isArray(row)) throw serverError(line);
+    return row;
   }
 
   /**

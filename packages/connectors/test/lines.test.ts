@@ -54,6 +54,23 @@ it("still refuses a row's line past its limit", async () => {
   expect(await lines.line(100)).toBe(TOO_LONG);
 });
 
+it("gives a line at once only where all of it is there, begins as asked, and is within the limit", async () => {
+  const start = Buffer.from('{"row":');
+  const row = '{"row":["é"]}';
+  const whole = new Lines(pieces(`${row}\n${row}\n{"progress":1}\n${row}`, 64));
+  // Nothing is there before the first piece is waited for.
+  expect(whole.arrived(start, 100)).toBeNull();
+  await whole.peek(1);
+  expect(whole.arrived(start, 13)).toBeNull();
+  expect(whole.arrived(start, 14)).toBe(row);
+  expect(whole.arrived(start, 14)).toBe(row);
+  expect(whole.arrived(start, 100)).toBeNull();
+  expect(await whole.line(100)).toBe('{"progress":1}');
+  // The last has no end yet, as far as anyone can tell.
+  expect(whole.arrived(start, 100)).toBeNull();
+  expect(await whole.line(100)).toBe(row);
+});
+
 it("counts nothing in its run's room to look at a line, however its pieces fall", async () => {
   for (const size of [1, 2, 5, 64]) {
     const room = new RecordingRoom(0);

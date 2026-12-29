@@ -12,6 +12,8 @@ export interface LineRowSource {
    * answer has ended; `TOO_LONG` or `NO_ROOM` as `Lines.line` gives them.
    */
   next(): Promise<DriverValue[] | undefined | null | typeof TOO_LONG | typeof NO_ROOM>;
+  /** The next line's row where it has arrived whole; null for `next` to say. */
+  arrived?(): DriverValue[] | null;
   /** How many values a row has. */
   columns: number;
   /** Bytes of the line `NO_ROOM` was given for. */
@@ -39,7 +41,7 @@ export function lineRows(
     const batch: DriverValue[][] = [];
     meter.begin();
     while (batch.length < ROWS_PER_BATCH) {
-      const row = await source.next();
+      const row = source.arrived?.() ?? (await source.next());
       if (row === undefined) continue;
       if (row === null) {
         end = source.ended();
