@@ -24,6 +24,7 @@ import type {
 } from "../../contracts.ts";
 import {
   amountsOf,
+  aRoundingApart,
   carriedAsDigits,
   changeBetween,
   compareDigits,
@@ -358,6 +359,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
         // An end on the least or the most value stands clear of the names and the edge.
         nice: true,
         padding: { px: head / 2 },
+        ...exactEnds(drawn, starts, seen),
         ...title,
         ...formatted(valueAxisFormat(compared.measures, settings.columns, stats)),
         ...(near ? { tooltipFormat: near.tooltipFormat } : {}),
@@ -446,6 +448,22 @@ function seenEnds(
     if (direction === "same") return end;
     return direction === "rise" ? Math.max(end, start + least) : Math.min(end, start - least);
   });
+}
+
+/**
+ * The axis' ends where the numbers are so near that Herceg would show them
+ * as one, while some went from one to another: by their digits, so exactly.
+ */
+function exactEnds(
+  moves: readonly Move[],
+  starts: Float64Array,
+  seen: Float64Array,
+): { domain?: [number, number] } {
+  if (moves.every(({ direction }) => direction === "same")) return {};
+  const places = [...starts, ...seen];
+  const low = places.reduce((a, b) => Math.min(a, b));
+  const high = places.reduce((a, b) => Math.max(a, b));
+  return aRoundingApart(low, high) ? { domain: [low, high] } : {};
 }
 
 /** The least and the most place of the arrows that point each way. */

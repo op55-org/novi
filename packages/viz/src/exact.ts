@@ -255,6 +255,16 @@ export function difference(a: string, b: string): string {
 const ROUNDING = 1e-10;
 
 /**
+ * Whether two doubles are near enough to be one number that was rounded, so
+ * that an axis Herceg fits to them shows one place. Whole numbers a double
+ * holds are exact.
+ */
+export function aRoundingApart(a: number, b: number): boolean {
+  if (Number.isSafeInteger(a) && Number.isSafeInteger(b)) return false;
+  return Math.abs(b - a) <= ROUNDING * Math.max(Math.abs(a), Math.abs(b));
+}
+
+/**
  * How far a number went, by its digits before and after: none where only
  * rounding tells the two apart, as it does averages of equal numbers over
  * groups of different sizes. `columns` are those the two are of: numbers of
@@ -265,12 +275,10 @@ export function changeBetween(
   after: string,
   columns: readonly Pick<ResultColumn, "baseType">[],
 ): string {
-  const change = difference(after, before);
-  if (!columns.some(({ baseType }) => baseType === "float")) return change;
-  const [from, to] = [Number(before), Number(after)];
-  if (Number.isSafeInteger(from) && Number.isSafeInteger(to)) return change;
-  const rounded = Math.abs(to - from) <= ROUNDING * Math.max(Math.abs(from), Math.abs(to));
-  return rounded ? "0" : change;
+  const reckoned = columns.some(({ baseType }) => baseType === "float");
+  return reckoned && aRoundingApart(Number(before), Number(after))
+    ? "0"
+    : difference(after, before);
 }
 
 /**
