@@ -2615,6 +2615,12 @@ the signal and clock, and counts the stop until it is confirmed.
 
 - SQLite has one process per open pool member. A cancellation or time
   limit kills just that member. Its exit confirms the stop.
+  With one processor or less (`oneProcessor`: the machine's, or the share
+  its container is held to by control groups version 2) a member's process
+  starts once no other of the pool is starting (`inTurn`), so that the
+  first card of a dashboard does not wait for two starts. A run cancelled
+  as it waits leaves at once. One whose turn comes as a start has failed is
+  refused, as any run is while the source's starts back off (below).
 - DuckDB ordinarily shares one instance and process across a pool's
   connections. A stop interrupts just that connection. If its driver fails
   to confirm within two seconds the server kills the host. Other

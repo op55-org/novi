@@ -1,13 +1,13 @@
 import { channel } from "node:diagnostics_channel";
 import { getEventListeners } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { createConnectContext } from "../src/context.ts";
 import { IdleHosts } from "../src/host/idle.ts";
-import { endedForMemory, freeMemory } from "../src/host/memory.ts";
+import { endedForMemory, freeMemory, oneProcessor } from "../src/host/memory.ts";
 import { type Connection, hostedDriver, sqliteDriver } from "../src/index.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
@@ -191,7 +191,8 @@ it("leaves nothing listening to the signal of a start that had its room", async 
   expect(getEventListeners(signal, "abort")).toEqual([]);
 });
 
-it("reads what a container has left from its own group's files, without what is only cache", () => {
+/** A folder that stands in for the system's files. */
+function system() {
   const root = mkdtempSync(join(tmpdir(), "novi-memory-"));
   const write = (files: Record<string, string>) => {
     rmSync(root, { recursive: true, force: true });
@@ -200,6 +201,33 @@ it("reads what a container has left from its own group's files, without what is 
       writeFileSync(join(root, path), text);
     }
   };
+  return { root, write };
+}
+
+it("knows a container held to one processor or a share of one", () => {
+  const { root, write } = system();
+  const held = (max: string, around = "max 100000") => {
+    write({
+      "proc/self/cgroup": "0::/system.slice/novi.service\n",
+      "sys/fs/cgroup/system.slice/novi.service/cpu.max": `${max}\n`,
+      "sys/fs/cgroup/system.slice/cpu.max": `${around}\n`,
+    });
+    return oneProcessor(root);
+  };
+  const machine = availableParallelism() === 1;
+  try {
+    expect(held("25000 100000")).toBe(true);
+    expect(held("100000 100000")).toBe(true);
+    expect(held("max 100000", "50000 100000")).toBe(true);
+    expect(held("150000 100000")).toBe(machine);
+    expect(held("max 100000")).toBe(machine);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("reads what a container has left from its own group's files, without what is only cache", () => {
+  const { root, write } = system();
   const v2 = `anon ${200 * MB}\ninactive_file ${50 * MB}\nactive_file ${30 * MB}\nslab_reclaimable ${20 * MB}\n`;
   const v1 = `inactive_file 1\ntotal_inactive_file ${60 * MB}\ntotal_active_file ${40 * MB}\n`;
   const group = (at: string, max: number | "max", current: number, stat?: string) => ({

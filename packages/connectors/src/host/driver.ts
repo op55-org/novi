@@ -12,10 +12,11 @@ import type {
 } from "../types.ts";
 import { restarted } from "./channel.ts";
 import { type IdleHosts, idleHosts } from "./idle.ts";
+import { oneProcessor } from "./memory.ts";
 import { type EngineHost, GRACE_MS, HostLauncher, IDLE_MS } from "./process.ts";
 import type { ServerCalls, Session, Source } from "./protocol.ts";
 import { runHosted, type StatementLease, stopStream } from "./run.ts";
-import { HostGroup, type Rest, type SharedPool, Slot, type Start } from "./slots.ts";
+import { HostGroup, inTurn, type Rest, type SharedPool, Slot, type Start } from "./slots.ts";
 
 /** One pool per data source. Exclusive hosts run a single operation at a time. */
 export interface Hosting {
@@ -123,11 +124,13 @@ class HostedConnection implements Connection {
         rest,
         context,
       };
-    } else
+    } else {
+      const next = oneProcessor() ? inTurn(start) : start;
       this.#pool = new ResourcePool(exclusive, {
-        create: async () => new Slot(start, rest),
+        create: async () => new Slot(next, rest),
         destroy: (slot) => slot.close(true),
       });
+    }
   }
 
   // Watch the run across all its leases, including waits for its first room.

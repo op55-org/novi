@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { freemem, totalmem } from "node:os";
+import { availableParallelism, freemem, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 
 /** A file of the system's own; null where this system has none. */
@@ -72,6 +72,15 @@ export function endedForMemory(root = "/"): number {
     if (ended !== undefined) return Number(ended);
   }
   return Number(count.exec(read(join(root, "/proc/vmstat")) ?? "")?.[1] ?? 0);
+}
+
+/** Whether one processor or less is all there is here. Node counts a share below one as no limit. */
+export function oneProcessor(root = "/"): boolean {
+  for (const { folder } of groups(root)) {
+    const [, quota, period] = /^(\d+) (\d+)/.exec(read(join(folder, "cpu.max")) ?? "") ?? [];
+    if (Number(quota) <= Number(period)) return true;
+  }
+  return availableParallelism() === 1;
 }
 
 /** Bytes of memory this process and those it starts may use: its container's limit, or the machine's all. */

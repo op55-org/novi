@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { NoviError } from "@novi/core/engine";
 import { type RunControl, stoppedError } from "../run-control.ts";
 import type { ConnectContext, ReadReport, StatementPlace } from "../types.ts";
@@ -9,6 +10,21 @@ export type Start = (slot: Slot, signal: AbortSignal) => Promise<EngineHost<Sour
 
 /** Has an idle process closed in time (`IdleHosts.rest`); what it returns keeps the process. */
 export type Rest = (close: () => Promise<void>) => () => void;
+
+/** Starts one process after another: on one processor, two at once are both as late as the second. */
+export function inTurn(start: Start): Start {
+  let last: Promise<unknown> = Promise.resolve();
+  return (slot, signal) => {
+    const before = last;
+    const started = Promise.race([before, once(signal, "abort")]).then(() => {
+      signal.throwIfAborted();
+      return start(slot, signal);
+    });
+    // One given up while it waits lets the next past itself, not past those before it.
+    last = Promise.allSettled([started]).then(() => before);
+    return started;
+  };
+}
 
 /** A slot can outlive several processes. Never give an old operation a replacement process. */
 export class Slot {
