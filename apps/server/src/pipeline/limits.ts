@@ -325,6 +325,10 @@ export class RunGate {
     this.#places = places;
     this.#ownPlaces = new LocalPlaces(limits.maintenancePerSource);
     places.onChange((id) => this.#pumpSource(id));
+    places.onLost?.((id, limit, revision) => {
+      this.#saved.delete(id);
+      this.saved(id, limit, revision);
+    });
   }
 
   /**
@@ -543,6 +547,7 @@ export class RunGate {
     return {
       id: source.id,
       limit: source.limit,
+      revision: this.#saved.get(source.id)?.revision,
       running: { ...source.running },
       waiting,
       waitingSince,

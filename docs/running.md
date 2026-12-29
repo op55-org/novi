@@ -145,8 +145,16 @@ the application database and, for synced sources, the sync folder.
 | --- | --- |
 | A row per server, renewed every 2 seconds | Each knows which servers are up. One that stops is forgotten at once; one that dies, within 10 seconds. |
 | Each data source's statement limit | The servers divide it among them. For a synced source each server has the limit for its own copy. Statements already running when the limit falls or a server loses its lease can finish. |
-| Statements running | A statement asked for on several servers at once runs once; the others wait for it. |
+| Statements running | A statement asked for on several servers at once runs once, and the others wait for it. It may run again where it ends just as another server asks for it, or where its server dies or loses the database. |
 | Cached results, sealed with `NOVI_SECRET_KEY` | A result computed on one server is served by all of them, up to `NOVI_QUERY_SHARED_CACHE_MB` (1 GB by default) in the database: tidied back to it every 10 seconds, or sooner when a server wrote a quarter of it, so between tidies it may hold about a quarter more per server. |
+
+After a failover to a standby that was behind, restart the servers one
+after another. Until then a data source may run more than its limit, or
+keep places nobody uses, and a question may wait for a statement nobody
+runs ([what differs, and for how long](architecture.md#several-servers)).
+A restart does not bring back what people saved in the moments the standby
+lacks, and an older kept result may be shown until it expires or somebody
+presses Refresh.
 
 Servers share results and statements only with servers whose first
 `NOVI_SECRET_KEY` is the same: the stored keys of both are digests made

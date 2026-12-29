@@ -4581,6 +4581,9 @@ that waits longer is given up and tried again a poll interval later.
   at that source, including unused grants. Statements already sent
   finish. A reader whose grant needs checking takes its original
   position again. A raise wakes the readers that can use it.
+  A round that began after the server was told of a saved revision and
+  reads an earlier one shows that the database lost it: the server goes
+  by what the database says.
 - **Saving across servers.** A pending limit has its own key in
   `settings` (`source-limit-change/` and an id). Every live server
   pauses that source before acknowledging, including for a copy
@@ -4629,8 +4632,9 @@ that waits longer is given up and tried again a poll interval later.
   exceed its limit, except (a) statements of a server whose row lapsed
   (it died, was suspended, lost the database, or could not use its pool,
   for 10 seconds), which are
-  no longer counted and may run on in the engine until it notices; and
-  (b) after an administrator lowers the limit, statements already running.
+  no longer counted and may run on in the engine until it notices;
+  (b) after an administrator lowers the limit, statements already running;
+  and (c) after the database loses its last moments (below).
   A server starts nothing once its last good heartbeat was sent 6 seconds
   ago, by either clock. A server frozen inside a rebalance holds the
   source's lock until the database ends its idle transaction (5 seconds,
@@ -4693,6 +4697,31 @@ again is removed after an hour.
   seconds); then a waiting server claims the statement and runs it again.
 - A run that begins waiting in the moment an execution ends, when the
   source does not cache, may run the statement again.
+
+**A database that lost its last moments.** A standby that took over while
+it was behind lacks the last transactions the servers were told are
+saved, while the servers live on. What they hold and what the database
+says then differ. Restarting the servers one after another ends every
+case but the last, which ends by itself:
+
+| Lost | What can happen | Without a restart |
+| --- | --- | --- |
+| That a server took places | Others take them too: up to twice the limit runs on the source | New statements keep to the limit again within a few rounds of the servers there; those running go on to their end |
+| That a server gave places back | They are kept from the others | Until that server uses the source again |
+| A new statement limit | Statements started by it are more than the database's limit allows, or fewer | The next round goes by what the database says. What a server refuses before it asks for a place (upkeep at a limit of one, a queue that is full), and a synced copy's places, may go by the lost limit on |
+| A new statement limit, and another saved since | Both have the same revision, so a server that knew the first passes over the second there | As the line above |
+| A claim | Another server runs the same statement beside the first, whose result goes to its own runs and is not kept | Until the statement ends |
+| The claim a run waits for | The run may be given how an earlier one ended, its result or its error, even after a Refresh | The next run asks anew |
+| How a claim ended | Runs that ask for the statement wait for one nobody runs | Until a lease (10 seconds) after its run's time is up, or after the server that made it last held any claim: it renews every open claim in its name. One whose run waited there with its clock stopped has only the second end |
+| That a run stopped waiting for another server's statement | The statement is not stopped when nobody waits for it any more | Until that server waits for the same statement again |
+| A result that was kept | The one before it is served again, with the time it was computed | Until it expires, or somebody presses Refresh |
+
+A server makes a round of each source it uses after a heartbeat (every 2
+seconds), once the work after the one before has ended.
+
+What people saved in those moments is lost with them. A standby PostgreSQL
+waits for (`synchronous_standby_names`, with `synchronous_commit` on, its
+default) lacks none of it, if it is the one that takes over.
 
 **Staleness.** A result is served from where it is kept until its
 expiry, never after it; an entry in demand is recomputed in the last

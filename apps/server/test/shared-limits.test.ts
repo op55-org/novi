@@ -674,3 +674,40 @@ describe("a server letting go of a source as its next run arrives", () => {
     expect(on.source.peak).toBe(1);
   });
 });
+
+it("goes by the limit the database has where it lost the one saved last", async () => {
+  cluster = await startCluster({ servers: 1, statementLimit: 5 });
+  const on = cluster;
+  const [server] = on.servers;
+  const gate = server?.novi.services.pipeline.gate;
+  const [before] = await on.db.select().from(dataSources);
+  if (!server || !gate || !before) throw new Error("No source.");
+  const id = on.datasourceId;
+  const { signal } = new AbortController();
+  const enter = (revision: number, limit: number) =>
+    gate.enter({ source: { id, limit, revision }, userId: "q", workClass: "question" }, { signal });
+  const first = await enter(before.revision, 5);
+  // Told of a limit of one, which the database lost before a round read it.
+  let rounds = 0;
+  server.stage.hold((text) => {
+    if (text.includes("pg_advisory_xact_lock")) rounds++;
+    return false;
+  });
+  gate.saved(id, 1, before.revision + 1);
+  const second = await enter(before.revision, 5);
+  const settled = rounds;
+  // The gate goes by it too: a limit of one lets no upkeep in.
+  const upkeep = { source: { id, limit: 5, revision: before.revision }, userId: null };
+  (await gate.enter({ ...upkeep, workClass: "maintenance" }, { signal }))();
+  // The next save has the number of the one that was lost, and is no older one.
+  await on.db.update(dataSources).set({ statementLimit: 1, revision: before.revision + 1 });
+  const third = enter(before.revision + 1, 1);
+  await waitFor(() => gate.waiting(`source:${id}`) === 1);
+  const refused = gate.enter({ ...upkeep, workClass: "maintenance" }, { signal });
+  await expect(refused).rejects.toMatchObject({ code: "unsupported" });
+  first();
+  second();
+  (await third)();
+  // As many as what changed asks for, and not one after another for as long as it runs.
+  expect(settled).toBeLessThan(10);
+});

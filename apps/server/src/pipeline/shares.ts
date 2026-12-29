@@ -225,6 +225,8 @@ export interface SourceDemand {
   id: string;
   /** The source's statement limit, as the run read it. */
   limit: number;
+  /** The source's revision that limit is of, where the gate knows it. */
+  revision?: number | undefined;
   running: ByClass;
   waiting: ByClass;
   /** When the longest-waiting run of each class began to wait, as `performance.now()`; null when none waits. */
@@ -242,6 +244,8 @@ export interface Places {
   held(demand: SourceDemand): ByClass;
   /** An older division cannot be used for new work after a limit change. */
   revised?(id: string, revision: number): void;
+  /** Called where the database no longer has a revision it was told of, with what it has. */
+  onLost?(listener: (datasourceId: string, limit: number, revision: number) => void): void;
   /** Sets what is called with a source's id when what this server holds there changed. */
   onChange(listener: (datasourceId: string) => void): void;
   /**
@@ -414,6 +418,7 @@ export class SharedPlaces implements Places {
   readonly #limitOf: (engine: string, statementLimit: number | null) => number;
   readonly #sources = new Map<string, SharedSource>();
   #listener: (datasourceId: string) => void = () => {};
+  #lostListener: (datasourceId: string, limit: number, revision: number) => void = () => {};
   #poll: NodeJS.Timeout | null = null;
   #stopped = false;
   readonly #unsubscribe: () => void;
@@ -458,7 +463,7 @@ export class SharedPlaces implements Places {
       if (total(demand.running) === 0 && total(demand.waiting) === 0) return noneByClass();
       source = {
         revision: 0,
-        required: 0,
+        required: demand.revision ?? 0,
         demand,
         held: noneByClass(),
         target: noneByClass(),
@@ -500,6 +505,10 @@ export class SharedPlaces implements Places {
 
   onChange(listener: (datasourceId: string) => void): void {
     this.#listener = listener;
+  }
+
+  onLost(listener: (datasourceId: string, limit: number, revision: number) => void): void {
+    this.#lostListener = listener;
   }
 
   async stop(drainMs = 3_000): Promise<void> {
@@ -664,6 +673,7 @@ export class SharedPlaces implements Places {
     const before = { ...source.held };
     const publishedBefore = source.published;
     const headsBefore = source.heads;
+    const required = source.required;
     const owner = {};
     const lift = () => {
       if (source.capOwner !== owner) return;
@@ -671,7 +681,13 @@ export class SharedPlaces implements Places {
       source.capOwner = null;
     };
     let written: ByClass | null = null;
-    let outcome: { revision: number; held: ByClass; target: ByClass; wanted: ByClass } | null;
+    let outcome: {
+      revision: number;
+      limit: number;
+      held: ByClass;
+      target: ByClass;
+      wanted: ByClass;
+    } | null;
     try {
       outcome = await this.#db.transaction(
         async (tx) => {
@@ -805,7 +821,7 @@ export class SharedPlaces implements Places {
                 });
             }
           }
-          return { revision: row.revision, held, target, wanted: wantedOf(demand) };
+          return { revision: row.revision, limit, held, target, wanted: wantedOf(demand) };
         },
         // What it reads after taking the lock is what is committed then, whatever the
         // database's default isolation is.
@@ -829,7 +845,11 @@ export class SharedPlaces implements Places {
       return;
     }
     source.revision = outcome.revision;
-    if (source.revision < source.required) source.again = true;
+    // A revision is told once it is committed, so a round that began after it was told and reads
+    // one from before it reads a database that lost it: what the database says holds.
+    const lost = source.revision < source.required && source.required === required;
+    if (lost) source.required = source.revision;
+    else if (source.revision < source.required) source.again = true;
     source.held = outcome.held;
     source.target = outcome.target;
     source.published = outcome.wanted;
@@ -842,6 +862,7 @@ export class SharedPlaces implements Places {
       );
     const wantsLess =
       publishedBefore !== null && WORK_CLASSES.some((c) => outcome.wanted[c] < publishedBefore[c]);
+    if (lost) this.#lostListener(id, outcome.limit, outcome.revision);
     this.#tell(id, source);
     // Others act on what changed: places given back; a want this server holds too little for,
     // which a server holding places must know of even when the division owes this one
