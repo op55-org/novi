@@ -282,6 +282,8 @@ async function sample(
     origin: "composed",
     source: { type: "query", query },
     timeoutMs: QUERY_TIMEOUT_MS,
+    // It stands until the next sync: an answer kept from the one before would outlive its lifetime.
+    fresh: true,
   });
   const rows = exact(result, "rows") ?? 0;
   const complete = rows < SAMPLE_ROWS;
@@ -352,6 +354,7 @@ async function listValues(
     choices: true,
     rowLimit: LISTED_VALUES,
     timeoutMs: QUERY_TIMEOUT_MS,
+    fresh: true,
   });
   if (result.truncated) return null;
   const listed = valuesOf(result).map((value) => value.value);

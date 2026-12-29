@@ -62,7 +62,7 @@ describe("a profile", () => {
     expect(status?.values).toBeUndefined();
   });
 
-  it("leaves out extremes a double cannot hold, and keeps when a cached sample was computed", async () => {
+  it("leaves out extremes a double cannot hold, and is never of a sample kept from before", async () => {
     const writer = new DatabaseSync(world.samplePath);
     try {
       writer.exec(
@@ -88,8 +88,9 @@ describe("a profile", () => {
     world.server.clock.advance(60_000);
     await unprofile();
     await profileDatasource(world.server.services, world.ids.source);
-    // The second pass read the cache: the profile says when it was computed.
-    expect((await fingerprintOf("ledger", "id"))?.sampledAt).toBe(first?.sampledAt);
+    // It stands until the next sync, so what was kept of the table does not answer it.
+    const again = await fingerprintOf("ledger", "id");
+    expect(Date.parse(again?.sampledAt ?? "") - Date.parse(first?.sampledAt ?? "")).toBe(60_000);
     await world.server.services.db
       .update(dataSources)
       .set({ cacheTtlSeconds: null })
