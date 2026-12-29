@@ -161,7 +161,8 @@ async function withLedger(options: {
       access: "none",
       profiling: false,
       statementLimit: options.statementLimit,
-      ...(options.cacheTtlSeconds ? { cacheTtlSeconds: options.cacheTtlSeconds } : {}),
+      // Kept only where a test says for how long.
+      cacheTtlSeconds: options.cacheTtlSeconds ?? null,
     },
   });
   /** Runs `server`'s due jobs (the source's sync among them) until none is left. */

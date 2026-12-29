@@ -60,7 +60,15 @@ export async function activityWorld(only?: readonly ActivityEngine[]) {
   async function create(engine: string, settings: FormValue, name = engine) {
     return (
       await admin.ok(datasourceRoutes.create, {
-        body: { name, engine, settings, profiling: false, access: "none" },
+        // Off: the rows change under the questions, as another program changes them.
+        body: {
+          name,
+          engine,
+          settings,
+          profiling: false,
+          access: "none",
+          cacheTtlSeconds: null,
+        },
       })
     ).id;
   }

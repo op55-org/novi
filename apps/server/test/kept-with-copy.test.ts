@@ -122,6 +122,8 @@ async function start(env: Record<string, string> = {}) {
       settings: { book: "main", key: KEY },
       access: "query",
       profiling: false,
+      // What is kept here is kept with its copy alone.
+      cacheTtlSeconds: null,
     },
   });
   source = created.id;

@@ -327,6 +327,7 @@ beforeAll(async () => {
         settings: store.settings,
         timeZone: null,
         access: "none",
+        cacheTtlSeconds: null,
       } as never,
     });
     stores.set(engine, { ...store, id: made.id });
@@ -908,7 +909,13 @@ describe("the headings' window", () => {
     try {
       const reader = await small.setupAdmin();
       const { id } = await reader.ok(datasourceRoutes.create, {
-        body: { name: "Small", engine: "sqlite", settings: { path }, access: "none" },
+        body: {
+          name: "Small",
+          engine: "sqlite",
+          settings: { path },
+          access: "none",
+          cacheTtlSeconds: null,
+        },
       });
       await small.services.jobs.runDue();
       const query = { ...tableOf("sqlite", "changing"), datasourceId: id };
@@ -980,6 +987,7 @@ describe.skipIf(!HERE.clickhouse)("a pivot of yes or no under 64 headings on cli
         settings: store.settings,
         timeZone: null,
         access: "none",
+        cacheTtlSeconds: null,
       } as never,
     });
     datasourceId = made.id;

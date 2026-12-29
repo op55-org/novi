@@ -281,6 +281,7 @@ export async function openWalker({ server, installation, out }) {
       };
     } finally {
       await browsing.close();
+      await scene.after?.(context);
     }
   }
 

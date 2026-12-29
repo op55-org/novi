@@ -138,6 +138,8 @@ export async function addPostgres(client: TestClient, address: string, name: str
           tls: "disable",
         },
         timeZone: null,
+        // Off: what a test asks reaches the engine.
+        cacheTtlSeconds: null,
         access: "none",
         profiling: false,
       },

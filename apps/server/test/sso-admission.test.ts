@@ -393,7 +393,13 @@ describe("attributes a provider gives", () => {
     });
     source = (
       await attributes.admin.ok(datasourceRoutes.create, {
-        body: { name: "Shop", engine: "sqlite", settings: { path }, access: "none" },
+        body: {
+          name: "Shop",
+          engine: "sqlite",
+          settings: { path },
+          access: "none",
+          cacheTtlSeconds: null,
+        },
       })
     ).id;
     await attributes.server.services.jobs.runDue();

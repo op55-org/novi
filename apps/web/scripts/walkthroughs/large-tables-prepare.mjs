@@ -166,6 +166,8 @@ async function main() {
         engine: "sqlite",
         settings: { path },
         access: "query",
+        // Off: what the walkthrough reads is read then, and says when the table was opened.
+        cacheTtlSeconds: null,
       }),
       `Adding ${SOURCE}`,
     );

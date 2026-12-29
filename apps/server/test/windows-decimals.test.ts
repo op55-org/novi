@@ -41,7 +41,13 @@ beforeAll(async () => {
   admin = await server.setupAdmin();
   source = (
     await admin.ok(datasourceRoutes.create, {
-      body: { name: "Decimals", engine: "duckdb", settings: { dataFiles: file }, access: "query" },
+      body: {
+        name: "Decimals",
+        engine: "duckdb",
+        settings: { dataFiles: file },
+        access: "query",
+        cacheTtlSeconds: null,
+      },
     })
   ).id;
   await server.services.jobs.runDue();

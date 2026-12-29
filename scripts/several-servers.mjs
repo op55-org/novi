@@ -258,9 +258,15 @@ async function installation(url, name) {
         .map((cookie) => cookie.split(";")[0])
         .join("; ");
     },
-    /** Adds a data source with `body` as the first administrator; it is the one checks run on. */
+    /**
+     * Adds a data source with `body` as the first administrator; it is the one checks run on.
+     * What a check counts is asked of it: its results are kept only where `body` says so.
+     */
     async addSource(body) {
-      const created = await self.request(0, "POST", "/api/v1/datasources", body);
+      const created = await self.request(0, "POST", "/api/v1/datasources", {
+        cacheTtlSeconds: null,
+        ...body,
+      });
       const answer = await created.json();
       if (created.status !== 200) {
         throw new Error(
@@ -327,6 +333,7 @@ async function installation(url, name) {
         settings: self.sourceSettings(),
         profiling: false,
         access: "query",
+        cacheTtlSeconds: null,
         ...settings,
       });
       const body = await created.json();

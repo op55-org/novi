@@ -119,9 +119,13 @@ const query = (datasourceId, stage, table = "orders", schema = "public") => ({
   stages: [stage],
 });
 
-/** Adds a data source and waits for its first sync. */
+/**
+ * Adds a data source and waits for its first sync. Its results are not kept,
+ * so each pass of a scene asks its engine; the scenes that show what keeping
+ * them is worth set it themselves.
+ */
 async function addSource(admin, body) {
-  const source = await admin("POST", "datasources", body);
+  const source = await admin("POST", "datasources", { ...body, cacheTtlSeconds: null });
   const deadline = Date.now() + SYNC_TIMEOUT_MS;
   for (;;) {
     const { sync } = await admin("GET", `datasources/${source.id}`);

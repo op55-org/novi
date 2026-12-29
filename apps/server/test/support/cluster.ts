@@ -566,7 +566,8 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       access: "none",
       profiling: false,
       statementLimit: options.statementLimit,
-      ...(options.cacheTtlSeconds ? { cacheTtlSeconds: options.cacheTtlSeconds } : {}),
+      // Kept only where a test says for how long.
+      cacheTtlSeconds: options.cacheTtlSeconds ?? null,
     },
   });
   await first.novi.services.jobs.runDue();

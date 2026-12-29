@@ -135,6 +135,7 @@ INSERT INTO notes VALUES (1, 'first'), (2, 'second');
 /** How a combined world is built. */
 export interface CombinedWorldOptions {
   runLimits?: Partial<RunLimits>;
+  /** How long its sources' results are kept; not at all unless it is said. */
   cacheTtlSeconds?: number;
   /** Where its engines' statements, loads, and combining steps can be held. */
   holds?: Holds;
@@ -199,12 +200,17 @@ async function buildIn(dir: string, options: CombinedWorldOptions): Promise<Comb
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
   });
   const admin = await server.setupAdmin();
-  const cache =
-    options.cacheTtlSeconds === undefined ? {} : { cacheTtlSeconds: options.cacheTtlSeconds };
   const create = async (name: string, engine: string, path: string, timeZone: string | null) =>
     (
       await admin.ok(datasourceRoutes.create, {
-        body: { name, engine, settings: { path }, timeZone, access: "none", ...cache },
+        body: {
+          name,
+          engine,
+          settings: { path },
+          timeZone,
+          access: "none",
+          cacheTtlSeconds: options.cacheTtlSeconds ?? null,
+        },
       })
     ).id;
   const ids = {

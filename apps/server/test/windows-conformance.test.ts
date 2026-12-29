@@ -131,7 +131,13 @@ beforeAll(async () => {
   server = await createTestServer({ engines: [{ driver: sqliteDriver(), dialect: sqlite }] });
   admin = await server.setupAdmin();
   const source = await admin.ok(datasourceRoutes.create, {
-    body: { name: "Fixtures", engine: "sqlite", settings: { path }, access: "none" },
+    body: {
+      name: "Fixtures",
+      engine: "sqlite",
+      settings: { path },
+      access: "none",
+      cacheTtlSeconds: null,
+    },
   });
   datasourceId = source.id;
   await server.services.jobs.runDue();
@@ -221,7 +227,13 @@ for (const database of ["PGlite", "PostgreSQL"] as const) {
         const id = secondServer
           ? (
               await reader.ok(datasourceRoutes.create, {
-                body: { name: "Pivot", engine: "sqlite", settings: { path }, access: "none" },
+                body: {
+                  name: "Pivot",
+                  engine: "sqlite",
+                  settings: { path },
+                  access: "none",
+                  cacheTtlSeconds: null,
+                },
               })
             ).id
           : datasourceId;

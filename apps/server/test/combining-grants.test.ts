@@ -150,7 +150,13 @@ beforeAll(async () => {
   admin = await server.setupAdmin();
   sourceId = (
     await admin.ok(datasourceRoutes.create, {
-      body: { name: "Shop", engine: "sqlite", settings: { path }, access: "none" },
+      body: {
+        name: "Shop",
+        engine: "sqlite",
+        settings: { path },
+        access: "none",
+        cacheTtlSeconds: null,
+      },
     })
   ).id;
   await server.services.jobs.runDue();

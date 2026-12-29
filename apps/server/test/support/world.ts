@@ -247,6 +247,8 @@ export async function buildWorld(options: WorldOptions = {}): Promise<World> {
       engine: "fake",
       settings: { host: "shop", database: "shop", password: "right" },
       access: "view",
+      // Off: what a test asks reaches the engine. One about the cache sets a lifetime.
+      cacheTtlSeconds: null,
     },
   });
   await server.services.jobs.runDue();

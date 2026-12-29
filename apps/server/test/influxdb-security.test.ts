@@ -68,6 +68,7 @@ describe.skipIf(influxdb.url === null)(
             tls: "disable",
           },
           access: "query",
+          cacheTtlSeconds: null,
           profiling: false,
         },
       });

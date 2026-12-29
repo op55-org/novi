@@ -173,6 +173,8 @@ export function ledgerServer() {
         engine: "ledger",
         settings: { book: `book ${sources}`, key: KEY },
         access: "query",
+        // Off: what a test asks reaches the copy.
+        cacheTtlSeconds: null,
       },
     });
     return created.id;

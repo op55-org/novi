@@ -404,6 +404,7 @@ beforeAll(async () => {
         },
         timeZone: null,
         access: "none",
+        cacheTtlSeconds: null,
       },
     })
   ).id;
@@ -418,6 +419,7 @@ beforeAll(async () => {
           settings,
           timeZone: pair.timeZone,
           access: "none",
+          cacheTtlSeconds: null,
         },
       })
     ).id;
@@ -429,6 +431,7 @@ beforeAll(async () => {
           settings,
           timeZone: pair.timeZone,
           access: "none",
+          cacheTtlSeconds: null,
         },
       })
     ).id;
@@ -716,6 +719,7 @@ describe.skipIf(clickhouse.url === null)(
               },
               timeZone: null,
               access: "none",
+              cacheTtlSeconds: null,
             },
           })
         ).id;

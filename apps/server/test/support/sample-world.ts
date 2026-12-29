@@ -153,7 +153,14 @@ export async function buildSampleWorld(
   const admin = await server.setupAdmin();
 
   const source = await admin.ok(datasourceRoutes.create, {
-    body: { name: "Shop", engine: "sqlite", settings: { path }, access: "none" },
+    // Off: what a test asks reaches the engine. One about the cache sets a lifetime.
+    body: {
+      name: "Shop",
+      engine: "sqlite",
+      settings: { path },
+      access: "none",
+      cacheTtlSeconds: null,
+    },
   });
   await server.services.jobs.runDue();
   const tables = await tablesWithFields(admin, source.id);

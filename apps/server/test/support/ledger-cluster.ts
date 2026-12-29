@@ -139,7 +139,14 @@ export async function ledgerWorld(
     }
   }
   const created = await on.client(0, "admin").ok(datasourceRoutes.create, {
-    body: { name: "Ledger", engine: "ledger", settings: { book: "main" }, access: "query" },
+    // Off: what a test asks reaches the copy.
+    body: {
+      name: "Ledger",
+      engine: "ledger",
+      settings: { book: "main" },
+      access: "query",
+      cacheTtlSeconds: null,
+    },
   });
   const jobs = on.servers[0]?.novi.services.jobs;
   while (await jobs?.runNext()) {

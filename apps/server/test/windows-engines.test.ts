@@ -281,7 +281,14 @@ const keyed = (kind: Kind) => kind.values.map((value, i) => `(${i + 1}, ${value}
 
 async function addSource(engine: string, settings: Record<string, unknown>, schema: string | null) {
   const made = await admin.ok(datasourceRoutes.create, {
-    body: { name: engine, engine, settings, timeZone: null, access: "none" } as never,
+    body: {
+      name: engine,
+      engine,
+      settings,
+      timeZone: null,
+      access: "none",
+      cacheTtlSeconds: null,
+    } as never,
   });
   sources[engine] = made.id;
   schemas[engine] = schema;

@@ -5,8 +5,10 @@
 // order: `content`, the first sign of what was asked for; `usable`, when
 // the next thing can be done; `answer`, when what was asked for is shown.
 // Where a scene opens an address, `content` is the browser's own first
-// contentful paint. `part` finds what the screen is made of, whose renders
+// contentful paint. `after`, where there is one, puts back what `before`
+// changed in the installation. `part` finds what the screen is made of, whose renders
 // are counted. A scene without a browser measures itself (`measure`).
+import { DEFAULT_CACHE_TTL_SECONDS } from "../../packages/core/src/index.ts";
 import { LEDGER } from "./data.mjs";
 import { serverCounts, until } from "./walker.mjs";
 
@@ -41,6 +43,12 @@ async function groupByAccount(given) {
   await page.getByRole("option", { name: "Account ID" }).first().waitFor();
 }
 
+/** Has the results of `source` kept for `seconds`; null for not at all, as the installation has it. */
+async function keepResults(admin, source, seconds) {
+  const { revision } = await admin("GET", `datasources/${source}`);
+  await admin("PATCH", `datasources/${source}`, { revision, cacheTtlSeconds: seconds });
+}
+
 const dashboard = (engine, said) => {
   const address = ({ dashboards }) => `/dashboard/${dashboards[engine]}`;
   const shown = {
@@ -50,6 +58,20 @@ const dashboard = (engine, said) => {
       window.__measure.cards().length >= 6 &&
       window.__measure.cards().every((card) => window.__measure.drawn(card)),
   };
+  const again = {
+    as: "mia",
+    async before({ page, installation, settled }) {
+      await page.goto(address(installation));
+      await cardsAnswered(page);
+      await settled();
+      await page.getByRole("link", { name: "Our analytics" }).first().click();
+      await page.getByRole("link", { name: `Shop overview, ${said}` }).waitFor();
+    },
+    act: ({ page }) => page.getByRole("link", { name: `Shop overview, ${said}` }).click(),
+    marks: shown,
+    part: ".dash-card",
+  };
+  const source = ({ installation }) => installation.sources[engine];
   return [
     {
       name: `dashboard-${engine}`,
@@ -60,20 +82,25 @@ const dashboard = (engine, said) => {
       part: ".dash-card",
     },
     {
+      ...again,
       name: `dashboard-again-${engine}`,
       says: "The same dashboard, gone back to from its collection",
-      as: "mia",
-      async before({ page, installation, settled }) {
-        await page.goto(address(installation));
-        await cardsAnswered(page);
-        await settled();
-        await page.getByRole("link", { name: "Our analytics" }).first().click();
-        await page.getByRole("link", { name: `Shop overview, ${said}` }).waitFor();
-      },
-      act: ({ page }) => page.getByRole("link", { name: `Shop overview, ${said}` }).click(),
-      marks: shown,
-      part: ".dash-card",
     },
+    // On one engine: what is kept is read from Novi, whatever the source is.
+    ...(engine === "postgres"
+      ? [
+          {
+            ...again,
+            name: `dashboard-kept-${engine}`,
+            says: "The same, with its results kept for as long as a new data source keeps them",
+            async before(given) {
+              await keepResults(given.people.admin, source(given), DEFAULT_CACHE_TTL_SECONDS);
+              await again.before(given);
+            },
+            after: (given) => keepResults(given.people.admin, source(given), null),
+          },
+        ]
+      : []),
     {
       name: `dashboard-filter-${engine}`,
       says: "One of its filters changed: every card is wired to it",

@@ -1741,7 +1741,13 @@ describe("rows the database finds alike that are not the same", () => {
     }
     db.close();
     const created = await world.clients.admin.ok(datasourceRoutes.create, {
-      body: { name: "Alike", engine: "sqlite", settings: { path }, access: "none" },
+      body: {
+        name: "Alike",
+        engine: "sqlite",
+        settings: { path },
+        access: "none",
+        cacheTtlSeconds: null,
+      },
     });
     source = created.id;
     await world.server.services.jobs.runDue();
@@ -1958,7 +1964,13 @@ describe("a question in SQL whose columns changed since its run", () => {
     for (let id = 1; id <= 30; id++) insert.run(id, `s${id % 4}`, id * 1.5);
     db.close();
     const created = await world.clients.admin.ok(datasourceRoutes.create, {
-      body: { name: "Changed", engine: "sqlite", settings: { path }, access: "none" },
+      body: {
+        name: "Changed",
+        engine: "sqlite",
+        settings: { path },
+        access: "none",
+        cacheTtlSeconds: null,
+      },
     });
     source = created.id;
     await world.server.services.jobs.runDue();
