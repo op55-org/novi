@@ -4275,16 +4275,22 @@ as running the same question, card, or query is. Most stream directly
 from the driver; rows from an engine host arrive already written
 ([Engine hosts](#engine-hosts)), but for the JSON lines of SQL, whose keys
 are its columns' names, known once it runs, and for a file whose columns
-are checked first. When a final SQL column check is needed, batches wait
-encrypted in a private temporary file, unlinked before its first write.
-If unlinking fails, the download is refused before writing any values
-and the server tries to remove the empty file again after closing it.
-Each batch is bound to the download and its place in the file. Only
-after the check passes are the batches read back, one at a time. The
-download holds its place until the file closes, including on refusal,
-cancellation or shutdown. The driver byte budget and a hard limit of
-1 GiB on the sealed file both apply. Exceeding either refuses the
-checked download before the first byte. See
+are checked first. The PostgreSQL driver writes a CSV's rows from the
+bytes the server sends (`postgres/csv-rows.ts`), once its first read has
+told the columns' types: numbers, booleans, dates, and text that needs
+no quotes are written as they come, and any other row from its values; a
+file most of whose rows are such goes on by values. Lines of JSON, a
+file with a column of any other type, and the drivers that only share
+PostgreSQL's protocol go by values throughout. When a final SQL column
+check is needed, batches wait encrypted in a private temporary file,
+unlinked before its first write. If unlinking fails, the download is
+refused before writing any values and the server tries to remove the
+empty file again after closing it. Each batch is bound to the download
+and its place in the file. Only after the check passes are the batches
+read back, one at a time. The download holds its place until the file
+closes, including on refusal, cancellation or shutdown. The driver byte
+budget and a hard limit of 1 GiB on the sealed file both apply.
+Exceeding either refuses the checked download before the first byte. See
 [temporary storage for downloads](running.md#temporary-storage-for-downloads).
 In the web app a
 dashboard's card and the question page offer the same menu (CSV, JSON

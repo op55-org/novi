@@ -14,6 +14,7 @@ import {
 import { readServerSettings, type ServerFormOptions, serverForm } from "../server-settings.ts";
 import {
   postgresBaseType,
+  postgresCsv,
   postgresTemporalStorage,
   postgresTypeName,
   postgresTypeParser,
@@ -83,7 +84,11 @@ export function postgresDriver(): Driver {
     },
     async connect(config, context) {
       return new PostgresConnection(
-        new WirePool(readServerSettings(config, FORM_OPTIONS), context, POSTGRES_WIRE),
+        new WirePool(readServerSettings(config, FORM_OPTIONS), context, {
+          ...POSTGRES_WIRE,
+          // Here alone, so that an engine made from `POSTGRES_WIRE` with a text of its own has none of it.
+          csv: postgresCsv,
+        }),
       );
     },
   };

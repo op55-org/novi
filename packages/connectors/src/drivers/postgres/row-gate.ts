@@ -2,6 +2,7 @@ import type pg from "pg";
 import { BATCH_BYTES } from "../../batch-bytes.ts";
 import { MESSAGE_BYTES } from "../../message.ts";
 import type { RunRoom } from "../../room.ts";
+import type { CsvRows } from "./csv-rows.ts";
 import { Report, unreadable } from "./report.ts";
 
 /**
@@ -11,7 +12,8 @@ import { Report, unreadable } from "./report.ts";
  * The gate sits between the client's connection and its parser, sees each
  * message the server sends by its header (a type byte and a length), and
  * checks it before passing it on as it arrives, holding at most the seven
- * bytes of a header and, while it waits, the rest of the socket's read.
+ * bytes of a header, a short row that is to be written (below), and, while
+ * it waits, the rest of the socket's read.
  * Errors and notices are bounded separately (`Report`), and a message no
  * server sends (an impossible length, one far larger than its kind is)
  * ends the connection (`unreadable`).
@@ -41,6 +43,10 @@ import { Report, unreadable } from "./report.ts";
  *   its part, is passed on as a row of missing values instead, and its bytes
  *   are dropped as they arrive; its place and size are kept, for the driver
  *   to hand that row over as an `OversizeValue`. The protocol stays whole.
+ * - **A part's rows may be written as a CSV's text** (`Watch.csv`) and
+ *   never reach the client. Each is given to it whole, put together first
+ *   where it arrives in pieces. One it does not take begins the next part,
+ *   which is the client's: no part has rows of both.
  *
  * A watch lasts as long as the read it was begun for: a run can be stopped
  * while the rows of its last read are still on their way, and those are
@@ -94,6 +100,8 @@ export interface Watch {
    * `watch` (or `drain`).
    */
   parted(): void;
+  /** Writes the part's rows in the client's place, where it takes the first; none unless given. */
+  csv?: CsvRows | null;
 }
 
 /** How the gate reaches the socket it reads: to stop and go on reading it, and to end it. */
@@ -130,6 +138,10 @@ export class RowGate {
   #reading = false;
   /** Whether to stop watching once it has arrived. */
   #unwatching = false;
+  /** What writes the part's rows, if anything does. */
+  #csv: CsvRows | null = null;
+  /** A row for `#csv` that has not arrived whole, header and all, and how much of it has. */
+  #partial: { row: Buffer; have: number } | null = null;
   /** While a row waits, for room or for its part: what arrived from its header on, not yet passed on. */
   #waiting: Buffer[] | null = null;
   /** Whether the next row is the one that waited, its room granted. */
@@ -168,6 +180,7 @@ export class RowGate {
     this.#room = watch.room;
     this.#blocked = watch.blocked;
     this.#parted = watch.parted;
+    this.#csv = watch.csv ?? null;
     this.#rows = 0;
     this.#passed = 0;
     this.#oversize = [];
@@ -200,6 +213,7 @@ export class RowGate {
     this.#room = null;
     this.#blocked = ignore;
     this.#parted = ignore;
+    this.#csv = null;
     this.#oversize = [];
     this.#granted = false;
   }
@@ -276,6 +290,16 @@ export class RowGate {
    * may see. Throws (`unreadable`) for a message no server sends.
    */
   feed(chunk: Buffer): void {
+    const partial = this.#partial;
+    if (partial !== null) {
+      const taken = chunk.copy(partial.row, partial.have);
+      partial.have += taken;
+      if (partial.have < partial.row.length) return;
+      this.#partial = null;
+      this.feed(partial.row);
+      if (taken < chunk.length) this.feed(chunk.subarray(taken));
+      return;
+    }
     if (this.#waiting !== null) {
       this.#waiting.push(chunk);
       return;
@@ -335,7 +359,14 @@ export class RowGate {
         if (fields < 0 || values < 0) throw unreadable();
         // The first of a part may be as large as the run may take; the others, as the part has left.
         const part = this.#rows > 0 ? PART_BYTES - this.#passed : Number.POSITIVE_INFINITY;
-        const waits = !this.#draining && this.#rows > 0 && values > Math.min(this.#left, part);
+        /** The values as they are sent, their lengths with them. */
+        const size = length - 6;
+        const written = this.#csv?.takes(size) ?? false;
+        const waits =
+          !this.#draining &&
+          this.#rows > 0 &&
+          (values > Math.min(this.#left, part) || (this.#csv !== null && !written));
+        if (!waits && !written) this.#csv = null;
         if (!waits && (this.#draining || values > this.#left)) {
           // Kept out: a row of as many missing values passes in its place.
           this.#rows++;
@@ -346,6 +377,14 @@ export class RowGate {
           this.#drop = length + 1 - read;
           from = i;
           continue;
+        }
+        if (!waits && this.#csv !== null && chunk.length - i < size) {
+          if (start > from) deliver(chunk.subarray(from, start));
+          const row = Buffer.allocUnsafe(read + size);
+          this.#header.copy(row);
+          this.#partial = { row, have: read + chunk.copy(row, read, i) };
+          this.#reset();
+          return;
         }
         const bytes = values + ROW_VALUE_BYTES * fields;
         const room = this.#room;
@@ -364,6 +403,14 @@ export class RowGate {
         this.#counted += bytes;
         this.#passed += values;
         this.#left -= values;
+        if (this.#csv !== null) {
+          if (start > from) deliver(chunk.subarray(from, start));
+          this.#csv.add(chunk, i, size);
+          this.#reset();
+          i += size;
+          from = i;
+          continue;
+        }
       } else if (ENDS_READ.has(kind)) {
         // The read's answer ends with this message; what follows it belongs to other work.
         this.#reading = false;

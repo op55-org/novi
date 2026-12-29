@@ -335,6 +335,50 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
       expect(await value("SELECT 1", single)).toBe(1);
     });
 
+    // The driver's own count: on one engine.
+    if (!server)
+      it("drops a read of a CSV's rows its room has no place for once they are measured", async () => {
+        const rows: number[] = [];
+        for (const file of [{ decoding: null, maxRows: 9000 }, undefined]) {
+          const room = new RecordingRoom(BATCH_BYTES, { grant: "refuse" });
+          const handle = await connection.run(
+            {
+              kind: "sql",
+              // Counted for 1,500 bytes as they pass, and every other for six times that once measured.
+              text: "SELECT repeat(CASE WHEN i > 64 AND i % 2 = 0 THEN chr(1) ELSE 'x' END, 1500) FROM generate_series(1, 9000) i",
+              params: [],
+            },
+            {
+              runId: TEST_RUN,
+              signal: new AbortController().signal,
+              timeoutMs: 30_000,
+              file,
+              room,
+            },
+          );
+          let whole = 0;
+          for await (const batch of handle.batches)
+            whole +=
+              (batch.fileText?.rows ?? 0) + batch.filter((row) => !row.some(isOversize)).length;
+          rows.push(whole, room.taken);
+        }
+        expect(rows).toEqual([64, 0, 64, 0]);
+      });
+
+    it("writes no more of a CSV once most of its rows cannot be copied", async () => {
+      const text =
+        "SELECT CASE WHEN i > 500 THEN 'a, b' ELSE 'c' END FROM generate_series(1, 9000) i";
+      const file = { decoding: null, maxRows: 9000 };
+      const handle = await connection.run({ kind: "sql", text, params: [] }, running({ file }));
+      let [written, handed] = [0, 0];
+      for await (const batch of handle.batches) {
+        written += batch.fileText?.rows ?? 0;
+        handed += batch.length;
+      }
+      // The 436 copied after the first read's 64, and as many read and one: then none again.
+      expect([written, handed]).toEqual([873, 9000 - 873]);
+    });
+
     it("replaces a connection whose row parser threw and keeps the next run usable", async () => {
       let broken = true;
       const pool = new WirePool(

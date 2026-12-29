@@ -151,6 +151,11 @@ export class ByteMeter {
     this.#room = room ?? null;
   }
 
+  /** Counts `bytes` of a row written as a file's text, which is handed over with a batch and not added to it. */
+  countWritten(bytes: number): void {
+    this.#remaining -= bytes;
+  }
+
   /** Starts a new batch. */
   begin(): void {
     this.#batch = 0;

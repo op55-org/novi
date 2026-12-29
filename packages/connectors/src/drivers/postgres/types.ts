@@ -1,4 +1,5 @@
 import type { BaseType, TemporalStorage } from "@novi/core";
+import type { CsvKind } from "./csv-rows.ts";
 
 /**
  * PostgreSQL's built-in types by OID: their names and base types. Values are
@@ -85,6 +86,33 @@ function bytes(value: string): { byteLength: number } {
  * nothing.
  */
 const float32 = (value: string): number => Math.fround(Number(value));
+
+/**
+ * What the text of a value of type `oid` is in a CSV, for the types most
+ * files hold: whole numbers and `float8`, `numeric`, booleans, text, dates,
+ * and timestamps. A `real` is left out: it is not written as it is sent.
+ */
+export function postgresCsv(oid: number): CsvKind | undefined {
+  switch (oid) {
+    case 21:
+    case 23:
+    case 701:
+      return "number";
+    case 20:
+    case 1700:
+      return "digits";
+    case 16:
+      return "boolean";
+    case 25:
+    case 1043:
+    case 1082:
+    case 1114:
+    case 1184:
+      return "text";
+    default:
+      return undefined;
+  }
+}
 
 /**
  * The parser for a value of type `oid` in text format: booleans, small

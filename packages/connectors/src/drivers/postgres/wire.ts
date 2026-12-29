@@ -14,6 +14,7 @@ import {
   tlsMessage,
   unavailable,
 } from "../../errors.ts";
+import { fileColumn } from "../../file-text.ts";
 import { checkedSocket, connectChecked } from "../../net.ts";
 import {
   type BatchSource,
@@ -31,6 +32,7 @@ import { checkStatement, checkWholeText } from "../../statement-gate.ts";
 import type {
   ConnectContext,
   DriverValue,
+  FileRows,
   RunColumn,
   RunHandle,
   RunOptions,
@@ -40,6 +42,7 @@ import type {
   StopOutcome,
 } from "../../types.ts";
 import { type ServerSettings, tlsOptions } from "../server-settings.ts";
+import { type CsvColumn, type CsvKind, CsvRows, type WrittenRows } from "./csv-rows.ts";
 import { type OversizeRow, type RowGate, rowGate } from "./row-gate.ts";
 
 /**
@@ -92,6 +95,13 @@ export interface WireEngine {
   reads: ReadonlySet<string>;
   /** The parser for a value of type `oid` in text format. */
   parser(oid: number): (value: string) => unknown;
+  /**
+   * What the text of a value of type `oid` is in a CSV (`CsvRows`), or
+   * undefined where only the value read from it says. Absent for an engine
+   * whose text for these types is not PostgreSQL's: its rows are always
+   * read as values.
+   */
+  csv?: ((oid: number) => CsvKind | undefined) | undefined;
   /** A result column's type, by its type's OID. */
   column(oid: number): Pick<RunColumn, "databaseType" | "baseType">;
   /**
@@ -155,6 +165,8 @@ function readCursor(cursor: Cursor, rows: number): Promise<Rows> {
 interface Rows {
   rows: unknown[][];
   fields: pg.FieldDef[];
+  /** Those written as a CSV's text in their place, none among `rows` then. */
+  written?: WrittenRows | undefined;
 }
 
 /**
@@ -614,29 +626,32 @@ export class WirePool {
       pendingBytes -= meter.batchBytes;
       return control.counted(batch, meter.batchBytes);
     };
+    /** How many values a row has, once the first read has told; the read itself is not kept for it. */
+    let width = 0;
     /**
-     * Counts a read's rows exactly, in place of what the gate counted as
-     * they passed. Past what the room can give at once, the read's rows are
-     * dropped: the first stands for them, and the rows end there.
+     * Counts the rows of a read, or of a part of it, exactly, in place of
+     * what the gate counted as they passed. Past what the room can give at
+     * once, they are dropped: the first stands for them, and the rows end
+     * there. False where they were.
      */
-    const counted = (rows: unknown[][]): void => {
+    const counted = ({ rows, written }: Rows): boolean => {
       const read = rows as DriverValue[][];
       const each = read.map(rowBytes);
-      let exact = 0;
+      let exact = written?.bytes ?? 0;
       for (const bytes of each) exact += bytes;
       const gated = lease.gate.settle();
       if (room.take(exact - gated)) {
         pending.push(...read);
         pendingSizes.push(...each);
-        pendingBytes += exact;
-        return;
+        if (written === undefined) pendingBytes += exact;
+        return true;
       }
       room.take(-gated);
-      const head = read[0];
-      if (head === undefined) return;
+      const head = read[0] ?? Array<DriverValue>(width).fill(null);
       droppedRow(head, exact);
       pending.push(head);
       pendingSizes.push(0);
+      return false;
     };
     /** Rows a read may bring by the bound of the columns' types; set once they are known. */
     let byTypes = BATCH_SIZE;
@@ -652,9 +667,10 @@ export class WirePool {
       return Math.min(byAverage, byTypes, byRoom);
     };
     // A row the room has no space for waits at the server while the run asks for it.
-    const watch = (parted: () => void) =>
+    const watch = (parted: () => void, csv: CsvRows | null) =>
       lease.gate.watch({
         parted,
+        csv,
         limit: meter.rowLimit,
         room,
         blocked: (bytes) => {
@@ -673,16 +689,21 @@ export class WirePool {
     let read: { rows: Promise<Rows>; left: number } | null = null;
     /**
      * The rows of a read of up to `count`, or the next part of the one in
-     * flight; a refusal of room for a row that waited ends it.
+     * flight, written by `csv` where it takes them; a refusal of room for a
+     * row that waited ends it.
      */
-    const readOnce = async (cursor: Cursor, count: number): Promise<Rows> => {
+    const readOnce = async (
+      cursor: Cursor,
+      count: number,
+      csv: CsvRows | null = null,
+    ): Promise<Rows> => {
       // The read, and the gate, outlast a part of it: they reach its rows through `hand`, let go below.
       let hand: { take(rows: Rows): void; fail(error: unknown): void } | null = null;
       const part = new Promise<Rows>((take, fail) => {
         hand = { take, fail };
       });
       lease.refuse = (error) => hand?.fail(error);
-      watch(() => hand?.take(rowsSoFar(cursor)));
+      watch(() => hand?.take(rowsSoFar(cursor)), csv);
       read ??= { rows: readCursor(cursor, count), left: count };
       const reading = read;
       lease.reading = reading.rows;
@@ -695,13 +716,15 @@ export class WirePool {
       );
       try {
         const got = await untilStopped(part, control);
-        reading.left -= got.rows.length;
+        const text = csv?.end();
+        const written = text?.rows ? text : undefined;
+        reading.left -= got.rows.length + (written?.rows ?? 0);
         if (read === null) {
           lease.reading = null;
           // A read of fewer rows than asked for reached the portal's end.
           lease.complete = reading.left > 0;
         }
-        return got;
+        return { ...got, written };
       } finally {
         hand = null;
         lease.refuse = null;
@@ -725,8 +748,9 @@ export class WirePool {
       // The engine's limit counts from the statement's start, a little after this.
       lease.deadline = Date.now() + limit;
       first = await readOnce(cursor, firstRead);
+      width = first.fields.length;
       markOversize(first.rows, lease.gate.take());
-      counted(first.rows);
+      counted(first);
       const bound = engine.rowBytes?.(first.fields);
       if (bound !== undefined) {
         byTypes = Math.max(1, Math.min(BATCH_SIZE, Math.floor(FETCH_BYTES / Math.max(1, bound))));
@@ -744,16 +768,32 @@ export class WirePool {
       name: field.name,
       ...engine.column(field.dataTypeID),
     }));
+    const { file } = options;
+    let csvOf = file === undefined ? null : csvColumns(engine, first.fields, columns, file);
+    /** Writes the next part's rows where the run's go into a CSV, for as many as it still takes. */
+    const nextCsv = (): CsvRows | null =>
+      file === undefined || csvOf === null
+        ? null
+        : new CsvRows(csvOf, meter, Math.max(0, file.maxRows - sizes.rows));
     const source: BatchSource = {
       read: async () => {
         if (pending.length > 0) return toBatch();
         if (lease.complete || lease.cursor === null) return COMPLETE;
         const size = readSize();
+        const csv = nextCsv();
         try {
-          const next = await readOnce(lease.cursor, size);
+          const next = await readOnce(lease.cursor, size, csv);
+          // The file's other rows are likely as these: they are handed over as rows.
+          if (csv?.useless) csvOf = null;
           markOversize(next.rows, lease.gate.take());
-          counted(next.rows);
-          return next.rows.length === 0 ? COMPLETE : toBatch();
+          const kept = counted(next);
+          if (next.written !== undefined && kept) {
+            const { bytes, ...fileText } = next.written;
+            sizes.rows += fileText.rows;
+            sizes.bytes += bytes;
+            return control.counted(Object.assign([], { fileText }), bytes);
+          }
+          return pending.length === 0 ? COMPLETE : toBatch();
         } catch (error) {
           // The read in flight stays for the release to wait on.
           if (control.reason === null && !lease.refused) lease.failed = true;
@@ -826,6 +866,29 @@ export class WirePool {
     }
     await withTimeout(this.#pool.end(), 5000).catch(ignore);
   }
+}
+
+/**
+ * How `file`'s columns are written from what the server sends; null for a
+ * file that is no CSV, and for one with a column that must be read first:
+ * of a type `engine.csv` says nothing of, or a number that is a time.
+ */
+function csvColumns(
+  engine: WireEngine,
+  fields: readonly pg.FieldDef[],
+  columns: readonly RunColumn[],
+  file: FileRows,
+): CsvColumn[] | null {
+  if (file.keys !== undefined) return null;
+  const written: CsvColumn[] = [];
+  for (const [c, column] of columns.entries()) {
+    const oid = (fields[c] as pg.FieldDef).dataTypeID;
+    const kind = engine.csv?.(oid);
+    const as = fileColumn(column, file.decoding?.[c]);
+    if (kind === undefined || (kind === "number" && as.time !== null)) return null;
+    written.push({ file: as, kind, parse: engine.parser(oid) });
+  }
+  return written;
 }
 
 /**

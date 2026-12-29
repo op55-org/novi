@@ -1,6 +1,8 @@
 import { PassThrough } from "node:stream";
 import type pg from "pg";
 import { describe, expect, it } from "vitest";
+import { ByteMeter } from "../src/batch-bytes.ts";
+import { CsvRows } from "../src/drivers/postgres/csv-rows.ts";
 import { ROW_VALUE_BYTES, RowGate, rowGate } from "../src/drivers/postgres/row-gate.ts";
 import type { RunRoom } from "../src/room.ts";
 import { splits } from "./support/random.ts";
@@ -75,8 +77,12 @@ function gated() {
   };
   const gate = new RowGate(socket, (piece) => out.push(Buffer.from(piece)));
   const asked: number[] = [];
-  const watch = (limit: number, room: RunRoom | null = null, parted = () => {}) =>
-    gate.watch({ limit, room, blocked: (bytes) => asked.push(bytes), parted });
+  const watch = (
+    limit: number,
+    room: RunRoom | null = null,
+    parted = () => {},
+    csv: CsvRows | null = null,
+  ) => gate.watch({ limit, room, blocked: (bytes) => asked.push(bytes), parted, csv });
   const passed = () => {
     const all = Buffer.concat(out);
     out.length = 0;
@@ -84,6 +90,18 @@ function gated() {
   };
   return { gate, socket, asked, watch, passed };
 }
+
+/** What writes a read's rows of texts, one unless `columns` says, as a CSV's, `most` of them. */
+const csvOf = (most: number, columns = 1) =>
+  new CsvRows(
+    Array(columns).fill({
+      file: { baseType: "string", time: null },
+      kind: "text",
+      parse: (text: string) => text,
+    }),
+    new ByteMeter(undefined),
+    most,
+  );
 
 /** A room of `held` bytes that counts what is taken and can be given more. */
 function room(held: number): RunRoom & { held: number; taken: number } {
@@ -194,6 +212,68 @@ describe("the PostgreSQL row gate", () => {
     parts.push(valuesIn(passed()));
     expect(parts.map((bytes) => bytes / 1024 / 1024)).toEqual([6, 4, 5, 20, 1]);
     expect(socket.paused).toBe(false);
+  });
+
+  it("gives a CSV's rows to be written, each whole, and a part to those from the first it leaves", () => {
+    for (let seed = 1; seed < 200; seed++) {
+      const next = splits(seed);
+      const { gate, watch, passed } = gated();
+      const csv = csvOf(4);
+      const rows = Array.from({ length: 7 }, (_, n) => [`${n}é`.repeat(Math.floor(next() * 90))]);
+      const [taken, left] = [rows.slice(0, 4), rows.slice(4)];
+      const [head, end] = [message("T", Buffer.from("columns")), SUSPENDED];
+      let first = -1;
+      const parted = () => {
+        first = gate.settle();
+        expect(passed().equals(head)).toBe(true);
+        watch(Number.MAX_SAFE_INTEGER, null);
+      };
+      watch(Number.MAX_SAFE_INTEGER, null, parted, csv);
+      feed(gate, Buffer.concat([head, ...rows.map(dataRow), end]), next);
+      const text = taken.map((row) => `${row[0]}\r\n`).join("");
+      expect({ seed, text: csv.end().text }).toEqual({ seed, text });
+      const same = passed().equals(Buffer.concat([...left.map(dataRow), end]));
+      expect({ seed, same }).toEqual({ seed, same: true });
+      const counts = [taken, left].map((part) => part.reduce((sum, row) => sum + counted(row), 0));
+      expect([first, gate.counted]).toEqual(counts);
+    }
+  });
+
+  // A row of two columns whose first value is copied, and one whose first is read, as are those after it.
+  describe.each(["a", '"'])("ends the connection at a CSV's row that begins %s and", (first) => {
+    it.each<[string, number, string[]]>([
+      ["says a value is one byte longer than its row", 1, ["b"]],
+      ["says a value is far longer than its row", 2 ** 31 - 2, ["b"]],
+      ["says a value is shorter than its row's", -1, ["bb"]],
+      ["says a value is of less than no bytes", -2, [""]],
+      ["has too few values", 0, []],
+      ["has too many values", 0, ["b", "c"]],
+    ])("%s", (_, more, rest) => {
+      const { gate, socket, watch, passed } = gated();
+      const csv = csvOf(9, 2);
+      watch(Number.MAX_SAFE_INTEGER, null, () => {}, csv);
+      const row = dataRow([first, ...rest]);
+      if (more !== 0) row.writeInt32BE((rest[0]?.length ?? 0) + more, 12);
+      gate.receive(Buffer.concat([row, dataRow(["another's", "x".repeat(200)])]));
+      expect(socket.ended).toEqual([expect.objectContaining({ code: "datasource-unavailable" })]);
+      expect([csv.end().rows, passed().length]).toEqual([0, 0]);
+    });
+  });
+
+  it("lets a row for a CSV go as missing values when it is drained with the row half arrived", () => {
+    const { gate, watch, passed } = gated();
+    const csv = csvOf(9);
+    watch(Number.MAX_SAFE_INTEGER, null, () => {}, csv);
+    const row = dataRow(["x".repeat(500)]);
+    gate.feed(Buffer.concat([row, row.subarray(0, 100)]));
+    gate.drain();
+    gate.unwatch();
+    gate.feed(Buffer.concat([row.subarray(100), row, SUSPENDED]));
+    expect(passed().equals(Buffer.concat([missing(1), missing(1), SUSPENDED]))).toBe(true);
+    // The read has ended: what the connection does next is another's.
+    gate.feed(row);
+    expect(passed().equals(row)).toBe(true);
+    expect(csv.end().rows).toBe(1);
   });
 
   it("lets the rest of a read go where nobody waits for its next part", () => {

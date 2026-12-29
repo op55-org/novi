@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,11 +14,14 @@ import {
   type Connection,
   type DriverValue,
   duckdbDriver,
+  postgresDriver,
   type RunEnd,
   type RunOptions,
   sqliteDriver,
 } from "../src/index.ts";
+import { settings } from "./engines/postgres.ts";
 import { contextFor } from "./support/languages.ts";
+import { startPglite } from "./support/pglite.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
@@ -28,13 +32,40 @@ import { TEST_RUN } from "./support/run-id.ts";
  */
 
 const folder = realpathSync(mkdtempSync(join(tmpdir(), "novi-file-text-")));
-afterAll(() => rmSync(folder, { recursive: true, force: true }));
+/** Servers started here. */
+const children: ChildProcess[] = [];
+afterAll(() => {
+  for (const child of children) child.kill("SIGTERM");
+  rmSync(folder, { recursive: true, force: true });
+});
 
-/** How each engine is opened, and the doubles only it can say. */
-const ENGINES: { id: string; open(): Promise<Connection>; doubles: string[] }[] = [
+interface TestEngine {
+  id: string;
+  open(): Promise<Connection>;
+  /** The doubles only it can say. */
+  doubles: string[];
+  /** Its columns of `DECODING`'s times, and any after them. */
+  times: string;
+  /** Which of the `REPEATS` hold the longest text. */
+  longest: string;
+  /**
+   * The least rows of a CSV that arrive written where no limit is near, for
+   * an engine that writes some, and no lines of JSON; all rows of both
+   * without it.
+   */
+  least?: number;
+}
+
+/** Numbers that are times, as engines without a type for them keep them. */
+const NUMBERS = `CASE WHEN k % 5 > 0 THEN CAST(1700000000000 AS FLOAT8) + n * 1001 END AS at,
+      CAST(86400000 AS FLOAT8) * n AS day`;
+
+const ENGINES: TestEngine[] = [
   {
     id: "sqlite",
     doubles: ["9e999", "-9e999"],
+    times: NUMBERS,
+    longest: "n % 2 = 0",
     open: () => {
       const path = join(folder, "empty.db");
       new DatabaseSync(path).close();
@@ -44,10 +75,28 @@ const ENGINES: { id: string; open(): Promise<Connection>; doubles: string[] }[] 
   {
     id: "duckdb",
     doubles: ["'NaN'", "'Infinity'", "'-Infinity'", "'-0'"],
+    times: NUMBERS,
+    longest: "n % 2 = 0",
     open: async () => {
       const path = join(folder, "empty.duckdb");
       (await DuckDBInstance.create(path)).closeSync();
       return duckdbDriver().connect({ path }, contextFor("duckdb", { fileRoots: [folder] }));
+    },
+  },
+  {
+    id: "postgres",
+    doubles: ["'NaN'", "'Infinity'", "'-Infinity'", "'-0'"],
+    times: `CASE WHEN k % 5 > 0 THEN TIMESTAMPTZ '2023-11-14 22:13:20+00' + n * INTERVAL '1001 ms' END AS at,
+      CASE WHEN n = 7 THEN DATE '-infinity' ELSE DATE '0044-03-15' + n END AS day,
+      CAST(CASE k % 20 WHEN 0 THEN 'NaN' WHEN 1 THEN '-0.50' WHEN 2 THEN '12345678901234567890.1200' END AS NUMERIC) AS amount`,
+    // One this long begins a part of a read that is not written: here in the reads after the second.
+    longest: "n > 60",
+    // The first read's rows arrive before its columns are known, and are not written.
+    least: 1800,
+    open: async () => {
+      const { port, child } = await startPglite("");
+      children.push(child);
+      return postgresDriver().connect(settings(port), contextFor("postgres"));
     },
   },
 ];
@@ -56,6 +105,8 @@ const TEXTS = [
   ...["", " ", "plain", "=1+1", "+a", "-", "@x", "-5", "+3.2e5", ".5", "0012", "NaN", "-0"],
   ...["\tx", "\rx", "a\rb", "a\nb", "\r\n", "a,b", 'a "b"', '"', "\\n", "\u0001", "\u007f"],
   ...["é,", "日本語", "😀", "\ufeffx", "\u2028", `=${"y".repeat(40)}`, "long, ".repeat(200)],
+  // Most rows are plain, so that an engine that writes only while they are goes on.
+  ...Array.from({ length: 80 }, (_, n) => `plain ${n}`),
   // Longer than a piece of a file, a pipe's read, or a turn's text, and none of its characters is one byte.
   '日"😀'.repeat(25_000),
 ];
@@ -68,7 +119,7 @@ const WHOLE = ["0", "-1", "9007199254740991", "9007199254740993", "9223372036854
 const REPEATS = 80;
 
 /** Every text, beside numbers, a number that is a time, and one that is a day. */
-function statement(doubles: readonly string[]): string {
+function statement({ doubles, times, longest }: TestEngine): string {
   const all = [...DOUBLES, ...doubles];
   const values = TEXTS.map((text, k) => `(${k}, '${text.replaceAll("'", "''")}')`);
   const pick = (of: readonly string[], as: string) =>
@@ -78,9 +129,8 @@ function statement(doubles: readonly string[]): string {
   return `WITH v(k, t) AS (VALUES ${values.join(", ")}),
     r(n) AS (VALUES ${Array.from({ length: REPEATS }, (_, n) => `(${n})`).join(", ")})
     SELECT t, ${pick(all, "FLOAT8")} AS f, ${pick(WHOLE, "BIGINT")} AS i, n % 2 = 0 AS b,
-      CASE WHEN k % 5 > 0 THEN CAST(1700000000000 AS FLOAT8) + n * 1001 END AS at,
-      CAST(86400000 AS FLOAT8) * n AS day
-    FROM v, r WHERE k < ${TEXTS.length - 1} OR n % 2 = 0 ORDER BY n, k`;
+      ${times}
+    FROM v, r WHERE k < ${TEXTS.length - 1} OR ${longest} ORDER BY n, k * 45 % ${TEXTS.length}`;
 }
 const DECODING: ColumnDecoding[] = [
   { baseType: "string" },
@@ -158,15 +208,18 @@ function parting(one: string, other: string): string[] | null {
 }
 
 /** The keys of a file of JSON lines; none for a CSV. */
-const FORMATS = { CSV: undefined, "JSON lines": DECODING.map((_, c) => `"a \\"key\\" ${c}"`) };
+const FORMATS = {
+  CSV: undefined,
+  "JSON lines": [...DECODING, null].map((_, c) => `"a \\"key\\" ${c}"`),
+};
 
-describe.each(ENGINES)("$id", ({ open, doubles }) => {
+describe.each(ENGINES)("$id", (engine) => {
   it.each(Object.entries(FORMATS))(
     "%s: the same where its rows arrive as from their values, to each limit's edge",
     async (_, keys) => {
-      const connection = await open();
+      const connection = await engine.open();
       try {
-        const sql = statement(doubles);
+        const sql = statement(engine);
         const sizes: number[] = [];
         const plain = await connection.run({ kind: "sql", text: sql, params: [] }, options({}));
         for await (const batch of plain.batches) {
@@ -181,6 +234,7 @@ describe.each(ENGINES)("$id", ({ open, doubles }) => {
         const limits: [Limits, number][] = [
           [{ maxRows: sizes.length }, sizes.length],
           [{ maxRows: sizes.length - 1 }, sizes.length - 1],
+          [{ maxRows: 1500 }, 1500],
           [{ maxRows: 1 }, 1],
           [{ maxBytes: upTo(700) }, 700],
           [{ maxBytes: upTo(700) - 1 }, 699],
@@ -198,8 +252,21 @@ describe.each(ENGINES)("$id", ({ open, doubles }) => {
           const said = JSON.stringify(limit);
           expect(parting(text, values.text), said).toBeNull();
           expect({ ...rest, text: "", arrived: 0 }, said).toEqual({ ...values, text: "" });
-          expect({ rows: rest.rows, left: room.taken }, said).toEqual({ rows, left: 0 });
-          expect(arrived, said).toBe(rows);
+          if (engine.least === undefined) {
+            expect({ rows: rest.rows, left: room.taken, arrived }, said).toEqual({
+              rows,
+              left: 0,
+              arrived: rows,
+            });
+            continue;
+          }
+          expect(rest.rows, said).toBe(rows);
+          // What it read ahead of a cut is given back with its room.
+          if (rest.cutBy === null) {
+            expect(room.taken, said).toBe(0);
+            expect(arrived, said).toBeGreaterThanOrEqual(keys === undefined ? engine.least : 0);
+          }
+          if (keys !== undefined) expect(arrived, said).toBe(0);
         }
       } finally {
         await connection.close();
