@@ -303,7 +303,10 @@ function open(path: string, context: ConnectContext): Connection {
             for (let i = 0; i < row.length; i++) {
               const value = row[i];
               if (select !== null && typeof value === "string") {
-                const decoded: unknown = JSON.parse(value);
+                // As its JSON says where something is escaped, else what is within its quotes.
+                const decoded: unknown = value.includes("\\")
+                  ? JSON.parse(value)
+                  : value.slice(1, -1);
                 if (typeof decoded !== "string")
                   throw queryFailed("SQLite returned unreadable text.");
                 row[i] = decoded;
