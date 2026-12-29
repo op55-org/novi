@@ -803,6 +803,13 @@ describe("counting rows in the run's room as they are taken in", () => {
     expect(state.released).toBe(true);
   });
 
+  it("holds no row of a batch once it is taken: only the columns stay beside the next", async () => {
+    const batch: DriverValue[][] = [["a"], ["b"]];
+    const { handle } = fakeHandle([column("string")], [batch]);
+    expect(values((await collect(handle, defaults)).columns[0]?.data ?? [], 2)).toEqual(["a", "b"]);
+    expect(batch).toEqual([[], []]);
+  });
+
   it("counts only the rows taken before a limit ends them", async () => {
     const { handle } = fakeHandle(columns, [batch(0, 3), batch(3, 3)]);
     const room = new RecordingRoom(1_000);

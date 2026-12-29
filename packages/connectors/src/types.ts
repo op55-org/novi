@@ -704,7 +704,9 @@ export interface RunHandle {
   columns: RunColumn[];
   /**
    * Rows in order, each an array in the columns' order. They end with how
-   * they ended (`RunEnd`), or with an error.
+   * they ended (`RunEnd`), or with an error. A batch and its rows are the
+   * reader's once handed over, which may empty them: a driver neither hands
+   * them over again nor reads them after.
    */
   batches: AsyncIterable<DriverValue[][], RunEnd>;
   /**

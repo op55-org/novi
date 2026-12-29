@@ -190,6 +190,8 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
       for (let r = 0; r < taken; r++) {
         const row = rows[r] as DriverValue[];
         for (let c = 0; c < builders.length; c++) builders[c]?.add(row[c] ?? null);
+        // Let go as it is taken: beside the next batch, only what the columns hold is in memory.
+        rows[r] = NO_ROW;
       }
       rowCount += taken;
       bytes += batchBytes;
@@ -208,6 +210,8 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
     bytes,
   };
 }
+
+const NO_ROW: DriverValue[] = [];
 
 interface Zones {
   report: string;

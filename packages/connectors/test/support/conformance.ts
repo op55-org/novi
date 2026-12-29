@@ -641,12 +641,14 @@ export function describeConformance(
       expect(values[1]).toBeNull();
     });
 
-    it("ends a batch at about BATCH_BYTES, whatever its row count", async () => {
+    it("ends a batch at about BATCH_BYTES, whatever its row count, and hands none over twice", async () => {
       const handle = await run(connection, engine.wideRows(3000, 4000));
       const sizes: number[] = [];
       let rows = 0;
+      const given = new Set<unknown>();
       for await (const batch of handle.batches) {
         rows += batch.length;
+        for (const each of [batch, ...batch]) given.add(each);
         let size = 0;
         for (const row of batch) for (const value of row) size += valueBytes(value);
         sizes.push(size);
@@ -655,6 +657,7 @@ export function describeConformance(
       // Twelve megabytes in all: at least three batches, none much past the size.
       expect(sizes.length).toBeGreaterThanOrEqual(3);
       for (const size of sizes) expect(size).toBeLessThanOrEqual(BATCH_BYTES + 4100);
+      expect(given.size).toBe(sizes.length + rows);
     });
 
     it("does not hand over a value larger than what the run may still read", async () => {
