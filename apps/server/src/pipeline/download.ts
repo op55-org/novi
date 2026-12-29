@@ -91,6 +91,8 @@ const PLAIN_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i;
 /** What makes a spreadsheet read a cell as a formula. */
 const FORMULA_START = /^[=+\-@\t\r]/;
+/** What a CSV cell may not hold, or not begin with, to be written as it is. */
+const CSV_MARKS = /^[=+\-@\t]|[",\r\n]/;
 
 /**
  * A value as text, exactly as the data source gave it. `bare` when JSON
@@ -123,16 +125,32 @@ function exact(value: DriverValue, column: DownloadColumn): { text: string; bare
 /** One CSV cell: escaped against formulas, quoted when it must be. */
 function csvCell(text: string | null): string {
   if (text === null) return "";
+  if (!CSV_MARKS.test(text)) return text;
   const safe = FORMULA_START.test(text) && !PLAIN_NUMBER.test(text) ? `'${text}` : text;
-  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+  // Split and joined, for one string of a long text: replaced, it stays a chain of its pieces.
+  return /[",\r\n]/.test(safe) ? `"${safe.split('"').join('""')}"` : safe;
 }
+
+/** Whether `value` is a number a CSV holds as its digits: finite, and no time. */
+const isPlainNumber = (value: DriverValue, column: DownloadColumn): value is number | bigint =>
+  typeof value === "bigint" ||
+  (typeof value === "number" && column.time === null && Number.isFinite(value));
 
 const CSV: FileFormat = {
   extension: "csv",
   contentType: "text/csv; charset=utf-8",
   head: (columns) => `﻿${fileColumnNames(columns, csvCell).join(",")}\r\n`,
-  row: (values, columns) =>
-    `${columns.map((column, index) => csvCell(exact(values[index] ?? null, column)?.text ?? null)).join(",")}\r\n`,
+  row: (values, columns) => {
+    let line = "";
+    for (const [index, column] of columns.entries()) {
+      const value = values[index] ?? null;
+      if (index > 0) line += ",";
+      if (typeof value === "string") line += csvCell(value);
+      else if (isPlainNumber(value, column)) line += value;
+      else line += csvCell(exact(value, column)?.text ?? null);
+    }
+    return `${line}\r\n`;
+  },
 };
 
 function jsonLines(): FileFormat {
