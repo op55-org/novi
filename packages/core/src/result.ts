@@ -260,7 +260,8 @@ export const resultSetSchema = z.object({
   computedAt: z.string(),
   /**
    * Whether the rows were kept from an earlier execution (the cache) and may
-   * be older than their data. False where they were read now, and for an
+   * be older than their data; over several data sources, whether any input's
+   * were, and `computedAt` is then the oldest's. False where they were read now, and for an
    * answer kept with the copy it was read from (`asOf`), which that copy
    * would give again.
    */

@@ -13,7 +13,7 @@ import {
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { queryExecutionInputs } from "../src/db/schema.ts";
+import { queryExecutionInputs, queryExecutions } from "../src/db/schema.ts";
 import {
   buildCombinedWorld,
   type CombinedWorld,
@@ -309,8 +309,21 @@ describe("kept inputs, zones, and downloads", () => {
     expect(await hits(first.runId)).toEqual([false, false, false]);
     expect(await hits(second.runId)).toEqual([true, true, true]);
     // Another person's row policy is another input: nothing of the builder's is read by it.
+    world.server.clock.advance(60_000);
     const regional = await runResult(world.clients.regional, runRoutes.adHoc, { body: { query } });
     expect(await hits(regional.runId)).toEqual([false, true, true]);
+    // One input kept makes the answer a kept one, as old as its oldest input.
+    expect(regional).toMatchObject({ fromCache: true, computedAt: first.computedAt });
+    // The record says what the cache answered whole.
+    const recorded = async (runId: string) =>
+      (
+        await world.server.services.db
+          .select({ cacheHit: queryExecutions.cacheHit })
+          .from(queryExecutions)
+          .where(eq(queryExecutions.id, runId))
+      )[0]?.cacheHit;
+    expect(await recorded(second.runId)).toBe(true);
+    expect(await recorded(regional.runId)).toBe(false);
   });
 
   it("past the cache joins no run that read its inputs there", async () => {

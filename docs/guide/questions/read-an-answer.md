@@ -9,7 +9,7 @@ worked out.
 | "Showing the first 2,000 rows", or "2,000 of about 30,000 rows, in no particular order" | There are more. A [table](#large-tables) usually reads on, and a [download](download.md) holds many more, up to a limit of its own. Better: summarize or filter. |
 | **Ran 5 minutes ago** | The database answered this then. |
 | **From the cache, computed 3 minutes ago** | Someone asked the same shortly before, and this is that answer. [How old a number may be](#how-old-a-number-may-be) says more. **Refresh** asks the database again. |
-| Data as of a time | The data is a copy, taken then. [Synced sources](../admin/data-sources.md#synced-sources) work so. |
+| Data as of a time | The data is a copy, taken then: uploaded files and [synced sources](../admin/data-sources.md#synced-sources) work so. When the question ran makes no difference, so it is not said. |
 | **Stopped: this answer is from before your last change.** | You stopped the run. The older answer is dimmed and takes no clicks. **Run** starts it again. |
 
 ## How old a number may be
@@ -20,7 +20,7 @@ you get it depends on where the data is:
 
 | The data is | An answer is |
 | --- | --- |
-| In your database | At most 5 minutes old, unless an administrator chose otherwise. |
+| In your database, or in the sample that comes with Novi | At most 5 minutes old, unless an administrator chose otherwise. |
 | A copy: uploaded files, and [synced sources](../admin/data-sources.md#synced-sources) | Exactly what the copy holds, and as old as the copy. It is kept until the next one. |
 | A copy, asked in SQL, or with the time now in the question | Worked out at most 5 minutes ago, as for a database, unless an administrator chose otherwise; its data is as old as the copy. |
 
@@ -30,6 +30,8 @@ Novi can let an answer go earlier. Then it is worked out again.
   the corner of a dashboard's card as you point at it, under a table. One
   from a copy says when the copy was taken: "Data as of". A question asked
   in SQL, or with the time now in it, says both where its answer was kept.
+- A question over several data sources is as old as its oldest part, and says
+  so where any part was kept.
 - A page left open grows older. It asks again when you do, or when a
   dashboard [refreshes by itself](../dashboards/read.md#keep-it-current).
 - To see the data as it is now, choose **Refresh** there or on the

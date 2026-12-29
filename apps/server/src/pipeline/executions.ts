@@ -75,7 +75,10 @@ export interface Executed {
   result: CachedResult;
   /** Released once every waiter has given back its share; absent when nothing is held (a cache hit). */
   hold?: MemoryHold | undefined;
-  /** Whether the result was read from where results are kept rather than computed for it. */
+  /**
+   * Whether the result was read from where results are kept rather than
+   * computed for it; for a combined one, whether any of its inputs was.
+   */
   fromCache?: boolean | undefined;
 }
 
@@ -83,7 +86,7 @@ export interface Executed {
 export interface Joined {
   result: CachedResult;
   joined: boolean;
-  /** Whether the result was read from where results are kept rather than computed for it. */
+  /** As the execution said it (`Executed.fromCache`). */
   fromCache: boolean;
   /** Gives back this waiter's share of the result's memory, once it has been written. */
   release(): void;

@@ -2119,7 +2119,9 @@ export async function execute(context: RunContext): Promise<void> {
     );
     context.executed = joined.result;
     context.release = joined.release;
-    context.cacheHit = joined.joined || joined.fromCache;
+    // Recorded as answered by the cache only where it answered every input; the answer is as old
+    // as its oldest input, and says so where any was kept.
+    context.cacheHit = joined.joined || context.inputs?.every((input) => input.fromCache) === true;
     context.fromCache = joined.fromCache;
     return;
   }

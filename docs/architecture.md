@@ -5051,10 +5051,14 @@ beside 8 MB held.
   input is the same statement, whichever question it is for, on this
   server or another (claimed as any statement is).
 - The combined answer is not kept: a run combines again over its inputs,
-  most of them from the cache, so it is never older than its
-  shortest-lived input, and nothing of it outlives a change of any of
-  its sources. Its key holds the rest's statement and values, the
-  combining limits, and each input's key in order: identical combined
+  most of them from the cache, each within its own source's lifetime, and
+  nothing of it outlives a change of any of its sources. It is as old as
+  its oldest input, which may stand beside one read now: `computedAt` is
+  that input's, and `fromCache` says that any was kept, so a person and an
+  agent are told as of a kept answer. Its run is recorded with
+  `cache_hit` where the cache answered every input, or where it joined
+  another run's execution, as any run is. Its key holds the rest's
+  statement and values, the combining limits, and each input's key in order: identical combined
   runs on one server share one execution, and one person's goes to
   another only where every input's statement and bound values are the
   same for both, row policies included.

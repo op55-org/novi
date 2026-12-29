@@ -684,7 +684,7 @@ export const overCap = (): NoviError =>
 interface ReadInputs {
   kept: Kept[];
   children: RunContext[];
-  /** Whether every input's rows were kept from an earlier execution. */
+  /** Whether any input's rows were kept from an earlier execution: the answer is as old as they are. */
   fromCache: boolean;
   /** Gives back what the inputs hold of the server's result memory; once loaded, or on failure. */
   release(): void;
@@ -815,7 +815,7 @@ async function readInputs(
   return {
     kept: kept as Kept[],
     children: started,
-    fromCache: started.every((child) => child.fromCache),
+    fromCache: started.some((child) => child.fromCache),
     release,
   };
 }
