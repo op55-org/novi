@@ -3373,7 +3373,7 @@ packages:
     resolution: {integrity: sha512-1ALZXSmCGmW3h8AMz4R4+QKSKFi7sNgXLVwmwB8FYVtl1CwQ3WDkSAEY/d5tp1g/vbQgq2s1WlHgfO3jbw1TsA==}
 
   herceg@file:vendor/herceg-0.1.0.tgz:
-    resolution: {integrity: sha512-JMCO2A1cOgfi8syhB4EFzYPoPOS4YqIozNdaFruRqdgRqU0Dt1EfsozPBTsux1EERzmxlAaKq9Tlgzv89fsu6Q==, tarball: file:vendor/herceg-0.1.0.tgz}
+    resolution: {integrity: sha512-Z3RcPymo/C8UWEF/f3jwfmJpMCDf3r+d5idbjrzK7jmk7WWrKfIN5CtVdlfJ+Udy+ldUVMx+Y/PERPIbe0B/dQ==, tarball: file:vendor/herceg-0.1.0.tgz}
     version: 0.1.0
     engines: {node: '>=20'}
 
