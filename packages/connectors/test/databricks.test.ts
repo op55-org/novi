@@ -40,7 +40,7 @@ import {
   WORKSPACE,
 } from "./support/databricks-standin.ts";
 import { contextFor } from "./support/languages.ts";
-import { pauses, shortMargin, waits } from "./support/quick-pauses.ts";
+import { pauses, putAway, shortMargin, waits } from "./support/quick-pauses.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { written } from "./support/written.ts";
 
@@ -65,7 +65,7 @@ beforeAll(async () => {
 });
 beforeEach(() => standin.reset());
 afterEach(async () => {
-  await Promise.all(connections.map((connection) => connection.close()));
+  await putAway(connections);
   connections = [];
   expect(standin.broken).toEqual([]);
 });

@@ -48,7 +48,7 @@ import {
 } from "../src/index.ts";
 import { checkCapabilities } from "./support/conformance.ts";
 import { contextFor } from "./support/languages.ts";
-import { MARGIN_MS, pauses, shortMargin, waits } from "./support/quick-pauses.ts";
+import { MARGIN_MS, pauses, putAway, shortMargin, waits } from "./support/quick-pauses.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
@@ -82,7 +82,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers();
-  await Promise.all(opened.splice(0).map((connection) => connection.close()));
+  await putAway(opened.splice(0));
   await service.stop();
 });
 

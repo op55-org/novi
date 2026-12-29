@@ -43,7 +43,23 @@ export const quickTimers = (real: typeof import("node:timers/promises")) => {
 /** How long a driver being closed waits for its stops, in milliseconds: nothing else is waited for as long. */
 const CLOSE_MS = 5000;
 
-/** A driver's own `pause` made quick, and what a close waits for stops nobody confirms. */
+let puttingAway = false;
+
+/**
+ * Closes what a test opened, once it is over: stops that nobody confirms are waited for a
+ * twentieth as long. A test that closes a connection itself has the whole time, for on a
+ * busy machine a stop may take longer than that twentieth to be sent.
+ */
+export async function putAway(connections: readonly { close(): Promise<void> }[]): Promise<void> {
+  puttingAway = true;
+  try {
+    await Promise.all(connections.map((connection) => connection.close()));
+  } finally {
+    puttingAway = false;
+  }
+}
+
+/** A driver's own `pause` made quick, and what a close waits for where a test's connections are put away. */
 export const quickPauses = <
   Module extends {
     pause: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -54,7 +70,8 @@ export const quickPauses = <
 ): Module => ({
   ...real,
   pause: (ms, signal) => real.pause(quick(ms), signal),
-  atMost: (ms, work, signal) => real.atMost(ms === CLOSE_MS ? ms * PACE : ms, work, signal),
+  atMost: (ms, work, signal) =>
+    real.atMost(puttingAway && ms === CLOSE_MS ? ms * PACE : ms, work, signal),
 });
 
 /** How much longer than a run's own limit its engine's is after `shortMargin`, in milliseconds. */
