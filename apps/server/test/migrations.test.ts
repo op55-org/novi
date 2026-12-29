@@ -1323,3 +1323,32 @@ describe("events recorded before Activity's filters had indexes", () => {
     expect(rows).toHaveLength(2 * details.length);
   });
 });
+
+describe("the index of what questions are built on, saved into since it was last vacuumed", () => {
+  it("holds them all from the upgrade on, with none waiting beside it for each lookup to read", async () => {
+    const { query, database } = await releaseBefore("0051_built_on_index");
+    // A server's own vacuum would empty the list too.
+    await query("ALTER TABLE questions SET (autovacuum_enabled = off)");
+    const save = () =>
+      query(
+        `INSERT INTO questions (id, collection_id, name, sort_key, query_type, query, built_on,
+           visualization, result_columns, created_at, updated_at)
+         SELECT gen_random_uuid(), $1, 'Q' || n, 'q' || n, 'structured', '{}', array[gen_random_uuid()],
+           '{}', '[]', now(), now()
+         FROM generate_series(1, 100) AS n`,
+        [ROOT_COLLECTION_ID],
+      );
+    // Empties the list, so it can be asked once for each time it is filled.
+    const waiting = async () => {
+      const { rows } = await query(
+        "SELECT gin_clean_pending_list('questions_built_on_idx')::int AS pages",
+      );
+      return rows[0]?.pages;
+    };
+    await save();
+    await database.migrate();
+    expect(await waiting()).toBe(0);
+    await save();
+    expect(await waiting()).toBe(0);
+  });
+});

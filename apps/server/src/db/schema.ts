@@ -924,8 +924,10 @@ export const questions = pgTable(
     index("questions_collection_idx").on(t.collectionId),
     index("questions_dashboard_idx").on(t.dashboardId),
     index("questions_datasource_idx").on(t.datasourceId),
-    // What is built on a question (`dependents`).
-    index("questions_built_on_idx").using("gin", t.builtOn),
+    // What is built on a question (`dependents`). Each row goes into it as it is saved. A GIN index
+    // otherwise keeps rows in a list until that is full or the table is vacuumed, which nothing
+    // does to an embedded database, and every lookup reads the whole list.
+    index("questions_built_on_idx").using("gin", t.builtOn).with({ fastupdate: "off" }),
     // The questions whose tables read through keys may go stale, by data source.
     index("questions_reads_basis_idx").on(t.datasourceId).where(sql`${t.readsBasis} is not null`),
     index("questions_items_name_idx")
