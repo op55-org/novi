@@ -62,6 +62,8 @@ describe("a question in the trash", () => {
     const api = trashed();
     openQuestion(api, `/question/${ID}`);
     const button = within((await notice()) as HTMLElement).getByRole("button", { name: "Restore" });
+    // The page has its answer: one that came later would say the question changed, and be read again.
+    await screen.findByText(/^Ran /);
     // Someone else took it out of the trash meanwhile.
     api.questions.set(ID, {
       ...savedQuestion(ID, "Every order", ordersQuery()),

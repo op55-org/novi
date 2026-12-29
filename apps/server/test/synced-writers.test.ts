@@ -356,16 +356,28 @@ for (const database of CLUSTER_DATABASES) {
       }));
       hooks.failDeclaration = true;
       const db = w.services(0).db;
-      // The database is out of reach as the publish fails: the row cannot be read to decide.
+      // The database is out of reach as the publish fails: the row cannot be read to decide. Every
+      // read of the copies fails, for a server's own may come between.
+      let refused = 0;
+      const select = db.select.bind(db) as (...fields: unknown[]) => ReturnType<typeof db.select>;
       hooks.onFail = () => {
-        vi.spyOn(db, "select").mockImplementationOnce(() => {
-          throw new Error("Connection terminated unexpectedly");
-        });
+        vi.spyOn(db, "select").mockImplementation(((...fields: unknown[]) => {
+          const reading = select(...fields);
+          const from = reading.from.bind(reading);
+          return Object.assign(reading, {
+            from(table: Parameters<typeof from>[0]) {
+              if (table !== syncedCopies) return from(table);
+              refused++;
+              throw new Error("Connection terminated unexpectedly");
+            },
+          });
+        }) as typeof db.select);
       };
       await expect(
         syncCopy(w.services(0), w.id, { jobId: JOB(13), signal: signal() }),
       ).rejects.toThrow(/no space left/);
       vi.restoreAllMocks();
+      expect(refused).toBeGreaterThan(0);
       // Renamed and not put back: nothing is renamed on what the row might say.
       const orphans = listing(w.folder).filter(
         (entry) => entry.startsWith("copy-") && entry.endsWith(".duckdb") && entry !== before.file,

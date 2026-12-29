@@ -1376,8 +1376,18 @@ describe("stopping a Databricks statement", () => {
     const unconfirmed = [{ confirmed: false, reason: expect.stringMatching(/did not confirm/) }];
     standin.answer = () => ({ before: ["RUNNING"], forever: true });
     standin.cancels = false;
+    /** Its outcomes, with twice the time where that passed before its start was answered: there is no name to ask by then. */
+    const outcomesOf = async (on: Connection, text?: string) => {
+      for (let limit = 300; ; limit *= 2) {
+        const { outcomes } = await lingering(on, limit, text);
+        const unnamed = outcomes.some(
+          (each) => !each.confirmed && each.reason.includes("did not say whether it started"),
+        );
+        if (!unnamed || limit > 20_000) return outcomes;
+      }
+    };
     // Received, and ignored: asked for once, and its state again and again.
-    expect((await lingering(connection)).outcomes).toEqual(unconfirmed);
+    expect(await outcomesOf(connection)).toEqual(unconfirmed);
     expect(standin.count("/cancel")).toBe(1);
     const state = (id: string, is: string, more: object = {}) =>
       JSON.stringify({ statement_id: id, status: { state: is, ...more } });
@@ -1413,7 +1423,7 @@ describe("stopping a Databricks statement", () => {
     await Promise.all(
       answers.map(async ([name], at) => {
         const own = await connect();
-        expect((await lingering(own, 300, `SELECT ${at}`)).outcomes, name).toEqual(unconfirmed);
+        expect(await outcomesOf(own, `SELECT ${at}`), name).toEqual(unconfirmed);
         expect(standin.statements.some(({ text }) => text.endsWith(`\nSELECT ${at}`))).toBe(true);
       }),
     );
