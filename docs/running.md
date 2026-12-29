@@ -57,6 +57,11 @@ small team. For anything people depend on, use
 database, and takes about 1.1 GB of memory while it does; later ones take
 half of that.
 
+In embedded mode, a server that is stopped or killed loses nothing that was
+saved. A power cut, or a machine that stops, may lose the last changes or
+damage the database, since the server does not wait for the disk: take
+[backups](#backups), or use PostgreSQL.
+
 ## The first administrator
 
 A new installation prints a setup link in its log:
