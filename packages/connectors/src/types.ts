@@ -554,6 +554,14 @@ export interface StatementPlace {
   take(signal: AbortSignal): void | Promise<void>;
 }
 
+/** What a run whose rows go into a file says of it (`RunOptions.file`). */
+export interface FileRows {
+  /** The statement's decoding of each column, where it has one. */
+  decoding: readonly ColumnDecoding[] | null;
+  /** The most rows the file may hold. */
+  maxRows: number;
+}
+
 export interface RunOptions {
   /** Shared pools give this back when their turn, host or first room is missing. */
   place?: StatementPlace | undefined;
@@ -567,6 +575,12 @@ export interface RunOptions {
   signal: AbortSignal;
   /** Stop after this long, in milliseconds. */
   timeoutMs: number;
+  /**
+   * Given by a reader that writes the rows into a CSV and takes
+   * `RowBatch.fileText`: a driver may then write them where they arrive.
+   * Without it a batch never carries text.
+   */
+  file?: FileRows | undefined;
   /**
    * At most this many rows are wanted; unlimited when absent. Where the
    * engine has a result limit that stops rather than fails, the driver sets
@@ -708,7 +722,7 @@ export interface RunHandle {
    * reader's once handed over, which may empty them: a driver neither hands
    * them over again nor reads them after.
    */
-  batches: AsyncIterable<DriverValue[][], RunEnd>;
+  batches: AsyncIterable<RowBatch, RunEnd>;
   /**
    * What the engine calls the statement (its query id, statement id, or
    * the label it shows); null where it names none.
@@ -721,6 +735,19 @@ export interface RunHandle {
    */
   readAhead: () => ReadAhead;
 }
+
+/** Rows as a file's text, and how many they are. */
+export interface FileText {
+  text: string;
+  rows: number;
+}
+
+/**
+ * Rows, in order. Of a run for a file (`RunOptions.file`) some may have been
+ * written already: `fileText` is theirs, and the array holds the rows that
+ * come after them, if any.
+ */
+export type RowBatch = DriverValue[][] & { fileText?: FileText };
 
 /** Rows a driver has read ahead of its reader: how many, and the bytes it counts for them. */
 export interface ReadAhead {

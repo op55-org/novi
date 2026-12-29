@@ -8,10 +8,13 @@ import {
   type Driver,
   type DriverValue,
   EngineFailure,
+  type FileColumn,
+  fileColumn,
   type HeldData,
   isExhausted,
   type Kept,
   keep as keepValues,
+  type RowBatch,
   type RunColumn,
   type RunEnd,
   type RunHandle,
@@ -28,6 +31,7 @@ import {
   baseTypeSchema,
   type ColumnDecoding,
   type DownloadCut,
+  type DownloadFormat,
   type Expr,
   isNoviError,
   type Json,
@@ -274,6 +278,8 @@ export type RunSource = { type: "question"; questionId: string } | { type: "quer
 
 /** One run, as an operation describes it. */
 export interface RunSpec {
+  /** What a download's file is written as. */
+  format?: DownloadFormat;
   /**
    * For SQL that is read for a saved question without being a run of it (a
    * draft of it, a publication's review): the question whose history names
@@ -778,12 +784,9 @@ export async function checkOnly(env: RunEnvironment, spec: RunSpec): Promise<Sou
   }
 }
 
-/** One column of a download: its heading and how its values are written. */
-export interface DownloadColumn {
+/** One column of a download: its heading, and how its values are written. */
+export interface DownloadColumn extends FileColumn {
   displayName: string;
-  baseType: BaseType;
-  /** For a temporal column, how its numbers are read (`ColumnDecoding.time`); `auto` without one. */
-  time: NonNullable<ColumnDecoding["time"]> | "auto" | null;
 }
 
 /** A download under way: its statement is running, and its rows are read as they are written. */
@@ -795,8 +798,8 @@ export interface OpenDownload {
   columns: DownloadColumn[];
   /** The most rows the file may hold. */
   maxRows: number;
-  /** The rows, a batch at a time, as the driver hands them over, and how they ended. */
-  batches: AsyncIterator<DriverValue[][], RunEnd>;
+  /** The rows, a batch at a time, as the driver hands them over, some written already, and how they ended. */
+  batches: AsyncIterator<RowBatch, RunEnd>;
   /** For a synced source: when the copy the file is read from was taken. Null otherwise. */
   asOf: Date | null;
   /** The zone the run reports times in (the instance's report zone). */
@@ -938,6 +941,10 @@ export async function openDownload(
           maxRows: statement.maxRows + 1,
           maxBytes: limits.downloadMaxBytes,
           maxRowBytes: limits.downloadMaxRowBytes,
+          // Rows that wait for a last check of their columns (`checkedDownload`) wait as rows.
+          ...(spec.format === "csv" && !statement.native?.length
+            ? { file: { decoding: statement.decoding, maxRows: statement.maxRows } }
+            : {}),
           reportRead: readReporter(context),
           lingering: linger,
         });
@@ -957,13 +964,9 @@ export async function openDownload(
     }
     const columns = handle.columns.map((column, index): DownloadColumn => {
       const described = statement.columns?.[index];
-      const decoding = statement.decoding?.[index];
-      const baseType = decoding?.baseType ?? column.baseType;
-      const temporal = baseType === "date" ? "date" : baseType === "datetime" ? "auto" : null;
       return {
         displayName: described?.displayName ?? nativeName(column.name, index),
-        baseType,
-        time: decoding?.time ?? temporal,
+        ...fileColumn(column, statement.decoding?.[index]),
       };
     });
     let finished = false;

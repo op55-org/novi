@@ -2408,6 +2408,10 @@ written in, registered with the server as one entry
   handed over (its size stands in for it, and the rows end there, cut),
   and a binary value is handed over as its length only. Bytes are counted
   one way everywhere: the value's JSON text in UTF-8.
+- A reader that writes the rows into a file says so (`RunOptions.file`). A
+  driver may then write rows where they arrive (`RowBatch.fileText`); a driver that does not know of it hands over rows,
+  and a run that did not ask never gets text. The row that cuts a file is
+  handed over as a row, so the reader alone says what cut it.
 - A run's room bounds what a driver holds while it reads (`RunRoom`,
   [Results held](#running-a-query)): it takes the room's first grant
   together with its connection, or neither, sends its engine nothing
@@ -2582,7 +2586,13 @@ batch that fit and keeps the rest, and where the first does not fit it
 hands over none and says what that row needs, which the run asks for
 before it pulls again. The host gives up each batch as it hands it
 over, including the first rows used to describe columns. The server
-counts each row as it arrives.
+counts a batch as it arrives, by what its driver counted. The rows of a
+run for a file (`RunOptions.file`) the host writes itself, by the function
+the server writes rows with (`file-text.ts`), a part at each pull: 512 K
+characters and what its last row adds. The rest of the batch waits as
+rows, and other statements of the host have their turns between parts.
+Such a run's values cross the pipe only from the row that cuts the file,
+and for a batch the run's room has no place for.
 Advanced serialization preserves bigint and binary lengths. Each side
 can ask the other a question while a call is pending. The server keeps
 the signal and clock, and counts the stop until it is confirmed.
@@ -4251,9 +4261,10 @@ particular order, `someRows` ([Results](#results)).
 
 **Downloads** (`pipeline/download.ts`) are authorized and filtered exactly
 as running the same question, card, or query is. Most stream directly
-from the driver. When a final SQL column check is needed, batches wait
-encrypted in a private temporary file, unlinked before its first write.
-If unlinking fails, the download is refused before writing any values
+from the driver; a CSV's rows from an engine host arrive already written
+([Engine hosts](#engine-hosts)), but for a file whose columns are checked
+first. When a final SQL column check is needed, batches wait encrypted
+in a private temporary file, unlinked before its first write. If unlinking fails, the download is refused before writing any values
 and the server tries to remove the empty file again after closing it.
 Each batch is bound to the download and its place in the file. Only
 after the check passes are the batches read back, one at a time. The

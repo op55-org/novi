@@ -1,5 +1,6 @@
 import { NoviError } from "@novi/core/engine";
 import { batchBytes, rowBytes } from "../batch-bytes.ts";
+import { type FileColumn, fileColumn, fileText } from "../file-text.ts";
 import { BatchStream } from "../run-control.ts";
 import type {
   ConnectContext,
@@ -18,10 +19,12 @@ interface Operation {
   stops: Promise<StopOutcome>[];
   reading?: Promise<unknown>;
   iterator?: AsyncIterator<unknown>;
-  /** Rows of the driver's last batch that the server's run had no room for yet. */
+  /** Rows of the driver's last batch that have not left: the server's run had no room, or they are a file's next part. */
   kept?: DriverValue[][] | undefined;
   /** The bytes `kept` counts for (`batchBytes`). */
   bytes: number;
+  /** For a run whose rows go into a file: how they are written, and how many more the file takes. */
+  file?: { columns: FileColumn[]; rowsLeft: number };
 }
 
 /**
@@ -46,8 +49,9 @@ function fitting(rows: DriverValue[][], room: number, granted: boolean): NextRow
 /**
  * Streams in the host. A stop races both opening and reading. Wait for the
  * driver to finish both before confirming, including any stop it handed on.
- * A batch's rows leave for the server as its run has room for them; the
- * driver is asked for its next batch once none are kept.
+ * A batch's rows leave for the server as its run has room for them, and
+ * those of a file as its text, a part at each call; the driver is asked for
+ * its next batch once none are kept.
  */
 export function serveStatements(
   run: Connection["run"],
@@ -70,6 +74,13 @@ export function serveStatements(
         op.reading = opening;
         const handle = await opening;
         op.iterator = handle.batches[Symbol.asyncIterator]();
+        const { file } = options;
+        if (file !== undefined) {
+          op.file = {
+            columns: handle.columns.map((each, c) => fileColumn(each, file.decoding?.[c])),
+            rowsLeft: file.maxRows,
+          };
+        }
         return { columns: handle.columns, engineId: handle.engineId };
       } catch (error) {
         operations.delete(id);
@@ -92,12 +103,25 @@ export function serveStatements(
           op.bytes =
             op.iterator instanceof BatchStream ? op.iterator.lastBytes : batchBytes(result.value);
         }
-        const { kept } = op;
-        const next =
-          op.bytes <= room ? { rows: kept, bytes: op.bytes } : fitting(kept, room, granted);
+        const { kept, file } = op;
+        const fits = op.bytes <= room;
+        // A batch the room has no place for goes as rows: the server decides on each (`room.take`).
+        if (file !== undefined && fits) {
+          const part = fileText(kept, file.columns, file.rowsLeft);
+          if (part.rows > 0) {
+            const all = part.rows === kept.length;
+            const bytes = all ? op.bytes : batchBytes(kept.splice(0, part.rows));
+            if (all) op.kept = undefined;
+            op.bytes -= bytes;
+            file.rowsLeft -= part.rows;
+            return { rows: Object.assign([], { fileText: part }), bytes };
+          }
+        }
+        const next = fits ? { rows: kept, bytes: op.bytes } : fitting(kept, room, granted);
         if ("rows" in next) {
           if (next.rows === kept) op.kept = undefined;
           op.bytes -= next.bytes;
+          if (file !== undefined) file.rowsLeft = Math.max(0, file.rowsLeft - next.rows.length);
         }
         return next;
       } catch (error) {

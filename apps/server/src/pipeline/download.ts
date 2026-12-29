@@ -1,4 +1,4 @@
-import { binaryText, type DriverValue, valueBytes } from "@novi/connectors";
+import { csvCell, csvRow, type DriverValue, jsonRow, valueBytes } from "@novi/connectors";
 import {
   DOWNLOAD_ID_HEADER,
   type DownloadCut,
@@ -83,74 +83,11 @@ interface FileFormat {
 
 /** The longest name a download's file is given, before its extension. */
 const MAX_NAME = 120;
-/** Epoch milliseconds a `Date` can hold. */
-const EPOCH_LIMIT = 8.64e15;
-/** A plain number as people write one: a spreadsheet reads it as a number, never a formula. */
-const PLAIN_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
-/** A number in JSON's own grammar, which can be written as it is. */
-const JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i;
-/** What makes a spreadsheet read a cell as a formula. */
-const FORMULA_START = /^[=+\-@\t\r]/;
-/** What a CSV cell may not hold, or not begin with, to be written as it is. */
-const CSV_MARKS = /^[=+\-@\t]|[",\r\n]/;
-
-/**
- * A value as text, exactly as the data source gave it. `bare` when JSON
- * may hold it unquoted: a number written as digits, or a boolean. Null
- * stays null.
- */
-function exact(value: DriverValue, column: DownloadColumn): { text: string; bare: boolean } | null {
-  if (value === null) return null;
-  if (typeof value === "string") {
-    const numeric =
-      column.baseType === "integer" || column.baseType === "decimal" || column.baseType === "float";
-    return { text: value, bare: numeric && JSON_NUMBER.test(value) };
-  }
-  if (typeof value === "bigint") return { text: value.toString(), bare: true };
-  if (typeof value === "boolean") return { text: String(value), bare: true };
-  if (typeof value === "number") {
-    if (column.time !== null && Number.isFinite(value) && Math.abs(value) <= EPOCH_LIMIT) {
-      const iso = new Date(value).toISOString();
-      if (column.time === "date") return { text: iso.slice(0, 10), bare: false };
-      if (column.time === "instant" || column.time === "auto") return { text: iso, bare: false };
-      // A local time: the wall clock the number stands for, without a zone.
-      return { text: iso.slice(0, -1), bare: false };
-    }
-    return { text: String(value), bare: Number.isFinite(value) };
-  }
-  if ("byteLength" in value) return { text: binaryText(value.byteLength), bare: false };
-  return { text: "", bare: false };
-}
-
-/** One CSV cell: escaped against formulas, quoted when it must be. */
-function csvCell(text: string | null): string {
-  if (text === null) return "";
-  if (!CSV_MARKS.test(text)) return text;
-  const safe = FORMULA_START.test(text) && !PLAIN_NUMBER.test(text) ? `'${text}` : text;
-  // Split and joined, for one string of a long text: replaced, it stays a chain of its pieces.
-  return /[",\r\n]/.test(safe) ? `"${safe.split('"').join('""')}"` : safe;
-}
-
-/** Whether `value` is a number a CSV holds as its digits: finite, and no time. */
-const isPlainNumber = (value: DriverValue, column: DownloadColumn): value is number | bigint =>
-  typeof value === "bigint" ||
-  (typeof value === "number" && column.time === null && Number.isFinite(value));
-
 const CSV: FileFormat = {
   extension: "csv",
   contentType: "text/csv; charset=utf-8",
   head: (columns) => `﻿${fileColumnNames(columns, csvCell).join(",")}\r\n`,
-  row: (values, columns) => {
-    let line = "";
-    for (const [index, column] of columns.entries()) {
-      const value = values[index] ?? null;
-      if (index > 0) line += ",";
-      if (typeof value === "string") line += csvCell(value);
-      else if (isPlainNumber(value, column)) line += value;
-      else line += csvCell(exact(value, column)?.text ?? null);
-    }
-    return `${line}\r\n`;
-  },
+  row: csvRow,
 };
 
 function jsonLines(): FileFormat {
@@ -162,14 +99,7 @@ function jsonLines(): FileFormat {
       keys = fileColumnNames(columns, (name) => JSON.stringify(name));
       return "";
     },
-    row: (values, columns) => {
-      const parts = columns.map((column, index) => {
-        const value = exact(values[index] ?? null, column);
-        const json = value === null ? "null" : value.bare ? value.text : JSON.stringify(value.text);
-        return `${keys[index]}:${json}`;
-      });
-      return `{${parts.join(",")}}\n`;
-    },
+    row: (values, columns) => jsonRow(values, columns, keys),
   };
 }
 
@@ -345,6 +275,11 @@ function fileResponse(
             const next = await batches.next();
             if (ended) return;
             let text = "";
+            if (!next.done && next.value.fileText !== undefined) {
+              // Written by the engine's process, no further than `maxRows`: they come before its rows, if any.
+              text = next.value.fileText.text;
+              rows += next.value.fileText.rows;
+            }
             if (next.done) {
               // Rows the driver says were cut end the file at a limit, as Novi's own do.
               release(next.value.complete);
@@ -425,7 +360,12 @@ async function download(
   format: DownloadFormat,
   name: string,
 ): Promise<Response> {
-  const open = await openDownload(env, { ...spec, kind: "download", order: orderOf(env, sorted) });
+  const open = await openDownload(env, {
+    ...spec,
+    kind: "download",
+    format,
+    order: orderOf(env, sorted),
+  });
   const named =
     open.asOf === null ? name : `${name} (as of ${wallClock(open.asOf, open.timeZone)})`;
   return fileResponse(env, open, format === "csv" ? CSV : jsonLines(), named);
@@ -496,7 +436,13 @@ export async function subscriptionCsv(
 ) {
   const open = await openDownload(
     env,
-    { kind: "subscription-csv", origin: "saved", source: { type: "question", questionId }, values },
+    {
+      kind: "subscription-csv",
+      format: "csv",
+      origin: "saved",
+      source: { type: "question", questionId },
+      values,
+    },
     files,
   );
   if (Buffer.isBuffer(open)) return open;

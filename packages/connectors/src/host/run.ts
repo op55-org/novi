@@ -59,6 +59,7 @@ export async function runHosted(
         maxRowBytes: options.maxRowBytes,
         maxRows: options.maxRows,
         maxReadBytes: options.maxReadBytes,
+        file: options.file,
       }),
       control,
     );
