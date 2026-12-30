@@ -273,6 +273,21 @@
   color: var(--ink-2);
 }
 
+/* A link and its Copy, one field: the button is as wide with either word. */
+.app-share__link {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.app-share__link > .ui-input {
+  flex: 1;
+}
+
+.app-share__link > .ui-button {
+  flex: none;
+  min-width: 96px;
+}
+
 .app-share__along {
   display: grid;
   gap: var(--space-2);

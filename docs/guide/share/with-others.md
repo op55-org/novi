@@ -3,7 +3,7 @@
 Choose **Share**. The dialog says who can open it now, and who of them can
 also see its data.
 
-- If they can open it, choose **Copy link** and send it.
+- If they can open it, choose **Copy** beside **Link** and send it.
 - If it is in **My items**, where others cannot open it
   ([administrators can](who-sees-what.md#where-you-save-it)), choose a
   collection under **Move it to**. Novi says who can open it there before
@@ -11,7 +11,12 @@ also see its data.
   along. You need a collection you may edit: where you have none, ask an
   administrator.
 
-The link from **Copy link** gives nobody access. Whoever opens it signs in,
+Where you chose filters, or another tab, the dialog says which, and
+**Keep the filters** is checked: the link opens what you see. Clear it for a
+link that opens as the dashboard was saved. The same holds for the values you
+gave a SQL question.
+
+The link gives nobody access. Whoever opens it signs in,
 and sees what [their own access](who-sees-what.md) lets them: the numbers
 can differ from yours.
 

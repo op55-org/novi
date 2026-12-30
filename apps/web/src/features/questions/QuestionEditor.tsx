@@ -89,7 +89,8 @@ import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
 import { CollectionCrumbLink, collectionName, collectionParam } from "../collections/items.tsx";
 import { ShareDialog } from "../collections/ShareDialog.tsx";
 import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
-import { PAGE_KEYS } from "../dashboards/filters.ts";
+import { PAGE_KEYS, readValues } from "../dashboards/filters.ts";
+import { onScreen } from "../dashboards/on-screen.ts";
 import {
   keepStashedEditForSignIn,
   keptUnmade,
@@ -155,6 +156,7 @@ import { useSqlSources } from "./sql/source.ts";
 import { inLanguage, languageOf, languagesOf, sqlOf } from "./sql/syntax.ts";
 import { valuesFor } from "./sql/tags.ts";
 import { DescriptionField, type TextSaved, TitleField, textOf } from "./TitleField.tsx";
+import { addressVariables } from "./variables.ts";
 
 export interface QuestionEditorProps {
   /**
@@ -242,7 +244,7 @@ export function QuestionEditor({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const search = useSearch({ strict: false }) as { "~values"?: ParameterValues };
+  const search = useSearch({ strict: false }) as Record<string, unknown>;
   const keep = useKeptWork();
   const [state, dispatch] = useReducer(editorReducer, initial, initialEditor);
   const present = state.present;
@@ -509,7 +511,10 @@ export function QuestionEditor({
     present.revision === question.revision &&
     sameExpr(query, saved.query);
   // The values of a SQL question's tags: absent takes a tag's default, `null` clears it.
-  const [values, setValues] = useState<ParameterValues>(() => search["~values"] ?? {});
+  // The page opens on those its address names.
+  const [values, setValues] = useState<ParameterValues>(() =>
+    readValues(addressVariables(initial.query), search),
+  );
   const request = useMemo<RunRequest | null>(() => {
     if (strayLanguage) return null;
     if (question !== null && saved !== undefined && asSaved) {
@@ -1592,7 +1597,9 @@ export function QuestionEditor({
           id={question.id}
           name={question.name}
           collectionId={question.collectionId}
-          path={`/question/${question.id}`}
+          shown={
+            timeZone ? onScreen(addressVariables(question.query), values, timeZone) : undefined
+          }
           canMove={question.actions.move}
           move={(to) => moveTo(to)}
           conflict={conflict?.at === "move" ? choiceOf(conflict) : null}

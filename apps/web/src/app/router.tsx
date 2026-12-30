@@ -196,7 +196,10 @@ const newQuestionRoute = createRoute({
 const questionRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "question/$id",
-  validateSearch: (search: { q?: string; "~values"?: unknown } & SearchSchemaInput) => ({
+  validateSearch: (
+    search: { q?: string; "~values"?: unknown } & Record<string, unknown> & SearchSchemaInput,
+  ): { q: string | undefined } & Record<string, unknown> => ({
+    ...filterSearch(search),
     q: draftSearch(search.q),
     "~values": parameterValuesSchema.safeParse(search["~values"]).data,
   }),
@@ -209,11 +212,12 @@ const questionRoute = createRoute({
 });
 
 /**
- * A dashboard's address: its filters by slug, the tab shown, and the
- * auto-refresh interval (see `features/dashboards/filters.ts`). Values are
- * kept as the address has them; the page reads each for its filter.
+ * What an address may hold for the filters of a dashboard, by slug, with the
+ * tab shown and the auto-refresh interval (see `features/dashboards/filters.ts`),
+ * and for the variables of a SQL question. Values are kept as the address
+ * has them; the page reads each for its filter.
  */
-const dashboardSearchValues = (search: Record<string, unknown>): Record<string, unknown> =>
+const filterSearch = (search: Record<string, unknown>): Record<string, unknown> =>
   Object.fromEntries(
     Object.entries(search).filter(
       ([, value]) =>
@@ -230,7 +234,7 @@ const dashboardRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "dashboard/$id",
   validateSearch: (search: Record<string, unknown> & SearchSchemaInput) => ({
-    ...dashboardSearchValues(search),
+    ...filterSearch(search),
     ...(search["~values"]
       ? { "~values": parameterValuesSchema.safeParse(search["~values"]).data }
       : {}),
@@ -244,8 +248,7 @@ const dashboardRoute = createRoute({
 const draftRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "drafts/$id",
-  validateSearch: (search: Record<string, unknown> & SearchSchemaInput) =>
-    dashboardSearchValues(search),
+  validateSearch: (search: Record<string, unknown> & SearchSchemaInput) => filterSearch(search),
   component: lazyRouteComponent(() => import("../features/drafts/DraftPage.tsx"), "DraftPage"),
 });
 

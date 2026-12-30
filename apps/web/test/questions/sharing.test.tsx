@@ -80,7 +80,7 @@ describe("sharing a question", () => {
     // Shared, it offers nothing more to move.
     expect(within(dialog).queryByRole("button", { name: /Move it to/ })).toBeNull();
 
-    await user.click(within(dialog).getByRole("button", { name: "Copy link" }));
+    await user.click(within(dialog).getByRole("button", { name: "Copy" }));
     // (The clipboard user-event gives the page.)
     expect(await navigator.clipboard.readText()).toMatch(new RegExp(`/question/${QUESTION}$`));
     expect(within(dialog).getByRole("button", { name: "Copied" })).toBeTruthy();

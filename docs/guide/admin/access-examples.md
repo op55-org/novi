@@ -45,8 +45,8 @@ in the next question on Orders. Where a manager must see only their own
 orders, give Novi a view of the orders with the country in it, and limit that.
 
 **Do not use a public link for this.** It shows every visitor what you, an
-administrator, see: all countries. Send the link from **Copy link**, which
-asks people to sign in.
+administrator, see: all countries. Send the link Share gives,
+which asks people to sign in.
 
 | If | Check |
 | --- | --- |

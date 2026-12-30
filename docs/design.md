@@ -487,8 +487,8 @@ A question is shown, and edited, as a sentence of parts:
 - **Share** is in the header while viewing, as on a saved question's
   page: who can open it, in one sentence, which also says who of them can
   see its data where some cannot ("Everyone can open this question, but
-  only Analysts and Sales can see its data"); its link to copy; and, where
-  only its owner and administrators can open it, a move to a collection
+  only Analysts and Sales can see its data"); its link, one field with
+  Copy at its end; and, where only its owner and administrators can open it, a move to a collection
   others can open, chosen there. The questions on it that its new readers
   could not open are listed and move with it, in the same act: the
   person's own checked, someone else's unchecked, saying when that person
@@ -499,6 +499,15 @@ A question is shown, and edited, as a sentence of parts:
   collection, Share says to ask an administrator. Move, for one thing,
   says the same of the place chosen: who could see its data there, whose
   items it would leave, and a refusal.
+- **The link in Share opens what is on screen.** Where the page shows other
+  than its defaults (filters, the tab, the values of a SQL question),
+  "Keep the filters" stands above the link, checked, with what they are in
+  the controls' own words: "Status is Completed · Tab: Notes". Unchecked,
+  the link is the bare address. The link is made from the values, never
+  from the page's address, so the auto-refresh, a card expanded, or a
+  question being added never goes along. What would make an address too
+  long is not cut: the link goes without it, and a line says so. The
+  filled button is Move where there is a move to make, and Done otherwise.
 - **Clicking a chart** opens a small menu at the point clicked: filter this
   dashboard by the value first, then, for people who may build questions,
   see the rows, zoom in, or split by another field.

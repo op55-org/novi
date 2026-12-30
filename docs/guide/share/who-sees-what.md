@@ -30,7 +30,7 @@ can open everything and see all rows.
 
 | They get | Whose access counts | So they see |
 | --- | --- | --- |
-| The link from **Copy link** | Their own, after signing in | Nothing, unless they may open the collection. Then the rows they may see. |
+| The link Share gives | Their own, after signing in | Nothing, unless they may open the collection. Then the rows they may see. |
 | An [email on a schedule](../dashboards/subscriptions.md) | Each recipient's, who has an account | Their own rows. Someone who may see none of it gets no email. |
 | A [public link](../../running.md#public-links) | The administrator's who published it | What that administrator sees, of the columns they approved. They need no account, and no limit on rows holds for them. |
 | A [downloaded file](../questions/download.md), a picture, or an email passed on | Nobody's any more | Everything in it. |

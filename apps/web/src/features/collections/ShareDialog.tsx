@@ -19,14 +19,15 @@ import {
   DialogFooter,
   Field,
   SkeletonText,
-  TextField,
 } from "../../ui/index.ts";
+import type { OnScreen } from "../dashboards/on-screen.ts";
 import { isShared, readersSentence } from "./audience.ts";
 import { CollectionPicker, type PickedCollection } from "./CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "./dialogs.tsx";
 import { collectionName, collectionParam } from "./items.tsx";
 import { PublicLinks } from "./PublicLinks.tsx";
 import { askMovePreview, losesWords, ThereLines, useMovePreview } from "./preview.tsx";
+import { SharedLink } from "./SharedLink.tsx";
 
 /** A question moved with a dashboard, at the revision the server's account read it at. */
 export interface MovedAlong {
@@ -43,8 +44,8 @@ export interface ShareDialogProps {
   name: string;
   /** The collection it is in now. */
   collectionId: string;
-  /** Its address in the app, from the root: what Copy link copies. */
-  path: string;
+  /** What the page shows other than its defaults, which its link can keep; undefined until it knows. */
+  shown: OnScreen | null | undefined;
   /** Whether the person may move it (its `actions.move`). */
   canMove: boolean;
   /**
@@ -58,7 +59,8 @@ export interface ShareDialogProps {
 
 /**
  * Share: who can open it now, and, where some of them cannot see its data,
- * who can, in one sentence; its link to copy; and, where only its owner
+ * who can, in one sentence; its link to copy, with what the page shows
+ * (`SharedLink`); and, where only its owner
  * can open it, the act that changes that: moving it to a collection others
  * can open, chosen here. All of it is the server's account of a move
  * (`useMovePreview`): of where it is, and of where it would go, which says
@@ -76,7 +78,7 @@ export function ShareDialog({
   id,
   name,
   collectionId,
-  path,
+  shown,
   canMove,
   move: sendMove,
   conflict = null,
@@ -103,7 +105,6 @@ export function ShareDialog({
   const [target, setTarget] = useState<PickedCollection | null>(null);
   // The person's own choices of the questions to move along; the rest are as the server offers them.
   const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
   const atHere = useMovePreview(kind, id, here, open);
   const atTarget = useMovePreview(kind, id, target?.id ?? null, open);
 
@@ -111,7 +112,6 @@ export function ShareDialog({
     if (open) {
       setTarget(null);
       setChosen(new Map());
-      setCopied(null);
     } else setMovedTo(null);
   }, [open]);
   useEffect(() => {
@@ -121,16 +121,6 @@ export function ShareDialog({
   const close = () => {
     move.end();
     onOpenChange(false);
-  };
-
-  const url = open ? linkTo(path) : "";
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied("copied");
-    } catch {
-      setCopied("failed");
-    }
   };
 
   const audience = place.data?.audience;
@@ -283,44 +273,21 @@ export function ShareDialog({
             ))}
           </fieldset>
         ) : null}
-        <Field label={publicLinks ? t("Link for people with access") : t("Link")}>
-          <TextField
-            readOnly
-            value={url}
-            onFocus={(event) => event.currentTarget.select()}
-            spellCheck={false}
-          />
-        </Field>
-        {copied === "failed" ? (
-          <p className="app-share__line" role="alert">
-            {t("Novi could not copy the link. Select it and copy it.")}
-          </p>
-        ) : null}
+        <SharedLink
+          kind={kind}
+          id={id}
+          label={publicLinks ? t("Link for people with access") : t("Link")}
+          shown={shown}
+        />
         {publicLinks ? <PublicLinks key={id} target={{ kind, id }} /> : null}
         <DialogError error={move.error ? withWhoCanChange(move.error) : null} />
         <DialogFooter>
-          <Button disabled={move.busy} onClick={close}>
+          <Button variant={primary ? "secondary" : "primary"} disabled={move.busy} onClick={close}>
             {t("Done")}
-          </Button>
-          <Button
-            variant={primary ? "secondary" : "primary"}
-            disabled={move.busy}
-            onClick={() => void copy()}
-          >
-            <span aria-live="polite">{copied === "copied" ? t("Copied") : t("Copy link")}</span>
           </Button>
           {primary}
         </DialogFooter>
       </div>
     </SavingDialog>
   );
-}
-
-/** The address of a page of the app, whole, as someone else would open it. */
-function linkTo(path: string): string {
-  try {
-    return new URL(path, window.location.href).toString();
-  } catch {
-    return path;
-  }
 }

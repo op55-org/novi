@@ -54,7 +54,7 @@ export function FilterBar(props: FilterBarProps) {
   const changed = parameters.some(
     (parameter) =>
       Object.hasOwn(values, parameter.id) &&
-      applied(parameter, values[parameter.id] ?? null) !== undefined,
+      chosenValue(parameter, values[parameter.id] ?? null) !== undefined,
   );
   if (parameters.length === 0 && !editing) return null;
 
@@ -141,7 +141,7 @@ function FilterChip({
           timeZone={timeZone}
           onApply={(next) => {
             setOpen(false);
-            onChange(parameter, applied(parameter, next));
+            onChange(parameter, chosenValue(parameter, next));
           }}
         />
       </PopoverContent>
@@ -153,7 +153,10 @@ function FilterChip({
  * What is given for a filter whose control was applied: its default is left
  * out, so a link stays short, and one cleared is always said to be.
  */
-function applied(parameter: Parameter, value: ParameterValue): ParameterValue | undefined {
+export function chosenValue(
+  parameter: Parameter,
+  value: ParameterValue,
+): ParameterValue | undefined {
   if (!hasValue(value)) return null;
   return parameterValuesFor(parameter).same(value, parameter.default ?? null) ? undefined : value;
 }
@@ -189,7 +192,7 @@ function FilterSheet(props: FilterBarProps & { changed: boolean }) {
           source={sourceFor(parameter)}
           timeZone={timeZone}
           onApply={(next) => {
-            onChange(parameter, applied(parameter, next));
+            onChange(parameter, chosenValue(parameter, next));
             setChosen(null);
           }}
         />

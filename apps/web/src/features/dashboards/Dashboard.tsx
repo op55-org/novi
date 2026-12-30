@@ -175,6 +175,7 @@ import { ViewGrid, type ViewGridItem } from "./grid/ViewGrid.tsx";
 import { type Box, DEFAULT_SIZES, keyboardPlace, MIN_SIZES, readingOrder } from "./layout.ts";
 import type { ReplacedThing } from "./merge.ts";
 import { NewDashboardDialog } from "./NewDashboardDialog.tsx";
+import { onScreen } from "./on-screen.ts";
 import { PastDashboard } from "./PastDashboard.tsx";
 import { usePlaceActions } from "./placeActions.tsx";
 import {
@@ -1900,6 +1901,17 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
       }),
     ]);
   };
+  // What the link in Share can keep: the filters chosen, and the tab where it opens on another.
+  const linkKeeps = useMemo(
+    () =>
+      onScreen(
+        draft.parameters,
+        values,
+        timeZone,
+        draft.tabs.find(({ id }, at) => at > 0 && id === tabId),
+      ),
+    [draft.parameters, values, timeZone, draft.tabs, tabId],
+  );
   // Its author is told when its readers would find questions on it they cannot open.
   const unseen =
     dashboard.actions.edit && isShared(dashboard.audience) ? leftBehind(dashboard.audience) : [];
@@ -2608,7 +2620,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
         id={dashboard.id}
         name={dashboard.name}
         collectionId={dashboard.collectionId}
-        path={`/dashboard/${dashboard.id}`}
+        shown={linkKeeps}
         canMove={dashboard.actions.move}
         move={shareTo}
       />
