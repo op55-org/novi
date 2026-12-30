@@ -242,3 +242,27 @@ describe("a filter's column", () => {
     expect(await screen.findByText("No question here has a column to filter.")).toBeDefined();
   });
 });
+
+describe("a link with a value its filter no longer takes", () => {
+  useBoxes(1200, 800);
+
+  it("is refused by the cards it filters, not left out, until the reader clears it", async () => {
+    const total = parameter("Total", "number", { id: "total" });
+    const api = board(
+      [{ ...orders, wiring: [{ parameterId: total.id, target: columnTarget("total") }] }],
+      [total],
+    );
+    const answer = api.answer;
+    api.answer = (id, ...rest) =>
+      id === orders.question.id ? orders.answer(81) : answer(id, ...rest);
+    const values = encodeURIComponent(JSON.stringify({ total: "paid" }));
+    openDashboard(api, `/dashboard/${api.board.id}?~values=${values}`);
+    const card = await screen.findByRole("region", { name: "Orders" });
+    expect(await within(card).findByText(/Total: Expected a number/)).toBeDefined();
+    expect(within(card).queryByText("81")).toBeNull();
+    expect(screen.getByText("The value in this link does not fit Total.")).toBeDefined();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Clear Total" }));
+    expect(await within(card).findByText("81")).toBeDefined();
+    expect(screen.queryByText(/does not fit/)).toBeNull();
+  });
+});

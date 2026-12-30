@@ -448,6 +448,9 @@ A question is shown, and edited, as a sentence of parts:
   card is wired there by hand, to its column, "Not filtered", or "No
   matching column". Where no column leads, **Column** says "Several
   columns".
+- **A value its filter cannot take**, as a report's link holds once the
+  filter is on another kind of column, is never left out: the cards refuse
+  it, and a line above them names the filter and offers to clear it.
 - **A filter's choices**, in its settings, come from the values of its
   columns, from a list of its own, or from whatever is typed (any day, any
   period, yes or no, for the kinds that pick rather than type). The

@@ -158,6 +158,7 @@ import {
 import { AddFilter } from "./filterbar/AddFilter.tsx";
 import { FilterBar } from "./filterbar/FilterBar.tsx";
 import { FilterSettings } from "./filterbar/FilterSettings.tsx";
+import { MisfitNotices } from "./filterbar/MisfitNotices.tsx";
 import { useLateWires } from "./filterbar/useFilterCards.ts";
 import { rangeWords, valueWords } from "./filterbar/words.ts";
 import {
@@ -2338,6 +2339,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
                 setFocusCard(card.id);
               }}
             />
+            <MisfitNotices parameters={draft.parameters} values={values} onChange={setValue} />
             {invalidFilter && panelFilter?.id !== invalidFilter.id ? (
               <Notice role="alert" tone="danger">
                 {parameterIssue(invalidFilter)?.message}

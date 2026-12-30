@@ -129,8 +129,10 @@ describe("filters in the address", () => {
     );
     expect(resetValues(search, parameters)).toEqual({ "~tab": "tab" });
     expect(readValues(parameters, search)).toEqual(values);
-    // One of a filter that has been of another kind since is no value of it.
-    expect(readValues([{ ...status, type: "date-range" }], search)).toEqual({});
+    // One the filter takes no more is sent as it is, for the server to refuse.
+    expect(readValues([{ ...total, id: status.id }], search)).toEqual({
+      [status.id]: values[status.id],
+    });
   });
 
   it("resets every filter and keeps the page's own keys", () => {

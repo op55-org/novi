@@ -45,6 +45,7 @@ import {
 import {
   type FilterTarget,
   filterTargets,
+  parameterFilter,
   requiredMetadata,
   wireRefusal,
   withQuestions,
@@ -690,6 +691,17 @@ export class FakeDashboardApi {
     card?: Extract<Card, { kind: "question" }>,
     filters: readonly Parameter[] = this.board.parameters,
   ): RunEvent {
+    // A value its filter cannot take is refused, as the server refuses it, and never left out.
+    for (const wire of card?.wiring ?? []) {
+      const filter = filters.find((each) => each.id === wire.parameterId);
+      const made = filter && parameterFilter(filter, col("value"), parameters[filter.id]);
+      if (made && "error" in made) {
+        const message = `${filter.name}: ${made.error}`;
+        const details = { parameterId: filter.id };
+        const error = { code: "invalid-query", message, details };
+        return { type: "error", ...(key ? { key } : {}), error };
+      }
+    }
     const answered = this.answer(questionId, parameters, card, filters);
     if ("code" in answered) return { type: "error", ...(key ? { key } : {}), error: answered };
     // A saved question's answer says which revision of it ran, as the server's does.

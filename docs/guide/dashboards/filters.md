@@ -72,6 +72,10 @@ dashboard can clear them.
   end of the list by their names; a field filter counts with its column.
 - **A question built on another keeps what is underneath.** It is filtered
   on its own columns. The filter does not reach into the question below.
+- **A link can hold a value that no longer fits.** Put a filter on another
+  kind of column, and a report sent earlier may open with a value it can't
+  take. Its cards say so and show nothing until you clear the filter, in
+  the line above them.
 - **Two ways to the same column are yours to choose between.** An order's
   billing and shipping address both lead to a city, so that card is not
   filtered until you choose one under **Questions**.

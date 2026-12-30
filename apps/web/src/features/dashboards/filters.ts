@@ -118,10 +118,9 @@ export function readValues(
   const values: ParameterValues = {};
   const report = parameterValuesSchema.safeParse(search["~values"]).data;
   for (const parameter of parameters) {
-    const sent = report && Object.hasOwn(report, parameter.id) ? report[parameter.id] : undefined;
-    // Kept as it is, unless the filter was changed since to one that takes no such value.
-    if (sent === null || (sent !== undefined && decodeValue(parameter, sent) !== undefined))
-      values[parameter.id] = sent;
+    // As it was sent, though the filter takes no such value any more: the run is refused, not unfiltered.
+    if (report && Object.hasOwn(report, parameter.id))
+      values[parameter.id] = report[parameter.id] ?? null;
     if (!Object.hasOwn(search, parameter.slug)) continue;
     const value = decodeValue(parameter, search[parameter.slug]);
     if (value !== undefined) values[parameter.id] = value;

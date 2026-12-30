@@ -1,5 +1,4 @@
 import {
-  col,
   PARAMETER_COMPARISONS,
   type PARAMETER_OPERATORS,
   type Parameter,
@@ -15,7 +14,7 @@ import {
 } from "@novi/core";
 import { listsTargets } from "./inputs.ts";
 import { valueWords } from "./parameter-words.ts";
-import { filterOptions, hasValue, parameterFilter } from "./parameters.ts";
+import { filterOptions, hasValue, valueFits } from "./parameters.ts";
 import { numberLiteral } from "./types.ts";
 
 /** A value a person can type or choose as a single item. */
@@ -194,8 +193,7 @@ export function outsideList(parameter: Parameter, value: ParameterValue | undefi
  * access, whatever a list offers (`outsideList`).
  */
 export function visitorMayAsk(parameter: Parameter, value: ParameterValue): boolean {
-  const filter = parameterFilter(parameter, col("value"), value);
-  if (filter && "error" in filter) return false;
+  if (!valueFits(parameter, value)) return false;
   return (
     !outsideList(parameter, value) || parameterValuesFor(parameter).same(value, parameter.default)
   );

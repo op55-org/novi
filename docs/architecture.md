@@ -7406,7 +7406,9 @@ too, for scheduled reports, and titles a chart's items the same way.
   by its name. The column a filter is on is not stored: it is the one most
   of its cards are wired to, so a filter made through the API or wired by
   hand reads the same way, and putting it on another column is one change
-  of the filter and its wires. A save keeps the wires of a card the person
+  of the filter and its wires. A value from a report's link is sent as it
+  is, and one its filter does not take is refused by the server, never left
+  out. A save keeps the wires of a card the person
   may not see, so the page does not offer that for a stored filter while
   the dashboard has such a card. A
   question added later, or replacing a card's, is fetched with its

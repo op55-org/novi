@@ -16,6 +16,7 @@ import type {
 } from "@novi/core";
 import {
   call,
+  col,
   dateRangeSchema,
   NoviError,
   type ParameterKind,
@@ -549,6 +550,12 @@ export function parameterFilter(
       );
     }
   }
+}
+
+/** Whether a run takes a value for a filter: one its comparison can use, or none. */
+export function valueFits(parameter: ParameterKind, value: ParameterValue | undefined): boolean {
+  const filter = parameterFilter(parameter, col("value"), value);
+  return filter === null || !("error" in filter);
 }
 
 /** A date range parameter's filter: "is within" the absolute range, or "is in" the relative period. */
