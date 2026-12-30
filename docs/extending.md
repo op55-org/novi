@@ -322,6 +322,14 @@ suitability: (columns, stats) =>
   preferring(fits(columns, stats), ["few-names"], columns, stats, 0.95),
 ```
 
+A question written by hand (SQL) says what its columns are called and hold,
+and not which it grouped by. `resultKind` reads that from the rows: text
+and times are groupings and numbers are measures, and the result is the
+kind the same columns are when the builder groups them, where each row has
+a place of its own and its times are the starts of periods. It is `rows`
+where a number is a key by its name (`id`, `customer_id`), where names come
+back or are too many to read, and where two names are each a row's own.
+
 The built-in visualizations ask at `PREFERRED` (0.9) for the kinds they
 are drawn for, one each, and the table at `FALLBACK` for everything, so
 it is drawn where nothing else asks. A visualization added from outside

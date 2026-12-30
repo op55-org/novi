@@ -1,15 +1,18 @@
 import {
   family,
   isBinned,
+  isHandWritten,
   isLatitude,
   isLongitude,
+  isNamedAsKey,
   isNumber,
   isTemporal,
   type VizColumn,
 } from "./columns.ts";
 import type { Suitability } from "./contracts.ts";
-import { type ResultStats, statsOf } from "./stats.ts";
-import { nestedNames, shapeOf } from "./suitability.ts";
+import { ownValue } from "./records.ts";
+import { oneRowAValue, type ResultStats, statsOf } from "./stats.ts";
+import { nestedNames, type Shape, shapeOf } from "./suitability.ts";
 
 /**
  * What the automatic choice reads of a result. A question draws as
@@ -35,6 +38,10 @@ import { nestedNames, shapeOf } from "./suitability.ts";
  * | `many-names` | A grouping of up to 60 names; values within others, up to 60, with one number |
  * | `crosstab` | Two groupings of names otherwise, each value within neither |
  * | `other` | Anything else: three groupings or more, or more names than a chart reads well |
+ *
+ * A query written by hand does not say what it grouped by: whether it
+ * summarized is read from its rows (`writtenSummary`), and a summary it
+ * wrote is then the kind the same columns are when a question groups them.
  */
 export type ResultKind =
   | "rows"
@@ -66,11 +73,64 @@ const NUMBER_BARS = 40;
 /** Rows of bars split by a second grouping, at most. */
 const SPLIT_ROWS = 30;
 
+const MINUTE = 60_000;
+
+/**
+ * Whether the times of a column can be the starts of periods (days, months,
+ * hours) rather than moments things happened: they are days, or the first
+ * and the last are whole minutes. Statistics made without rows know no
+ * time: they can.
+ */
+function startsPeriods(column: VizColumn, stats: ResultStats): boolean {
+  const own = ownValue(stats.columns, column.name);
+  if (column.baseType === "date" || own === undefined) return true;
+  return [own.min, own.max].every((time) => typeof time === "number" && time % MINUTE === 0);
+}
+
+/** What a summary groups by, and what it measures. */
+type Grouped = Pick<Shape, "dimensions" | "measures">;
+
+/**
+ * What the rows of a query written by hand are a summary of, or undefined
+ * where they are rows as they are. Text and times are what it groups by and
+ * numbers what it measures, as long as the rows read so: each has a place of
+ * its own, its times are periods, and there are names enough to read. A
+ * number that is a key says the rows are things rather than groups, as two
+ * names that are each a row's own do. Coordinates place a row.
+ */
+function writtenSummary(columns: readonly VizColumn[], stats: ResultStats): Grouped | undefined {
+  const { dimensions, names, times, measures } = shapeOf(columns, stats);
+  if (columns.some(isNamedAsKey)) return undefined;
+  if (columns.some(isLatitude) && columns.some(isLongitude)) {
+    const places = (column: VizColumn) => isLatitude(column) || isLongitude(column);
+    return {
+      dimensions: [...columns.filter(places), ...dimensions.filter((column) => !places(column))],
+      measures: measures.filter((column) => !places(column)),
+    };
+  }
+  if (dimensions.length === 0) return { dimensions, measures };
+  if (stats.uniqueGroups === false || !times.every((time) => startsPeriods(time, stats))) {
+    return undefined;
+  }
+  if (names.length > 1 && stats.rowCount > 1) {
+    if (names.some((name) => statsOf(stats, name.name).distinct > MANY)) return undefined;
+    if (names.every((name) => oneRowAValue(stats, name.name))) return undefined;
+  }
+  return { dimensions, measures };
+}
+
+/** What a result groups by and measures; undefined for rows that are no summary. */
+function groupedBy(columns: readonly VizColumn[], stats: ResultStats): Grouped | undefined {
+  const shape = shapeOf(columns, stats);
+  if (shape.summary) return shape;
+  return isHandWritten(columns) ? writtenSummary(columns, stats) : undefined;
+}
+
 /** What a result is, as the automatic choice reads it (see `ResultKind`). */
 export function resultKind(columns: readonly VizColumn[], stats: ResultStats): ResultKind {
-  const shape = shapeOf(columns, stats);
-  if (!shape.summary || shape.measures.length === 0) return "rows";
-  const { dimensions, measures } = shape;
+  const grouped = groupedBy(columns, stats);
+  if (grouped === undefined || grouped.measures.length === 0) return "rows";
+  const { dimensions, measures } = grouped;
   if (dimensions.length === 0) {
     return stats.rowCount === 1 && measures.length === 1 ? "one-number" : "numbers";
   }

@@ -15,6 +15,7 @@ interface Encoded {
 export type VizColumn = Pick<
   QueryColumn,
   | "name"
+  | "reportedName"
   | "displayName"
   | "baseType"
   | "semanticType"
@@ -127,6 +128,20 @@ const NOT_ADDITIVE = new Set([
 /** Whether a result summarizes: whether the query grouped its rows or added them up. */
 export const isSummary = (columns: readonly Pick<QueryColumn, "kind">[]): boolean =>
   columns.some((column) => column.kind === "aggregation" || column.kind === "breakout");
+
+/**
+ * Whether a query written by hand made the columns: they come named as the
+ * database reported them, and nothing says which of them it grouped by and
+ * which it added up.
+ */
+export const isHandWritten = (columns: readonly Pick<QueryColumn, "reportedName">[]): boolean =>
+  columns.length > 0 && columns.every((column) => column.reportedName !== undefined);
+
+const KEY = new Set(["id", "ids"]);
+
+/** A number that names a thing rather than measures it, by its name: "id", "customer_id". */
+export const isNamedAsKey = (column: VizColumn): boolean =>
+  isNumber(column) && isNamedBy(column, KEY);
 
 /** A number a summary (`columns`) has for each of its groups, which is no value of a row behind it. */
 export const isSummed = (

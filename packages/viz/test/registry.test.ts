@@ -1,4 +1,4 @@
-import type { ResultSet } from "@novi/core";
+import { type ResultColumn, type ResultSet, typeFamily } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import {
@@ -46,6 +46,77 @@ describe("the automatic choice", () => {
       rows,
     );
     expect(auto(result)).toBe("row");
+  });
+
+  /** The result as a query written by hand gives it: columns that do not say what made them. */
+  const byHand = (result: ResultSet): ResultSet => ({
+    ...result,
+    columns: result.columns.map(
+      ({ name, displayName, baseType, encoding }): ResultColumn => ({
+        name,
+        reportedName: name,
+        displayName,
+        baseType,
+        encoding,
+        kind: "raw",
+        role: typeFamily(baseType) === "number" ? "measure" : "dimension",
+      }),
+    ),
+  });
+
+  it.each([
+    ["one number", fixtures.totalRevenue],
+    ["a number by month", () => fixtures.revenueByMonth()],
+    ["a number by month and category", () => fixtures.revenueByMonthAndCategory()],
+    ["a number by category", fixtures.revenueByCategory],
+    ["products within their categories", fixtures.revenueByProduct],
+    ["places", fixtures.customersByCity],
+    ["two groupings of names and two numbers", fixtures.revenueByCategoryAndStatus],
+  ] as const)("draws %s written by hand as the same columns of a question", (_, make) => {
+    const result = make();
+    expect(auto(byHand(result))).toBe(auto(result));
+  });
+
+  const name = { name: "name", baseType: "string" } as const;
+  const amount = { name: "amount", baseType: "integer" } as const;
+  const rowsOf = (count: number, row: (index: number) => (string | number)[]) =>
+    Array.from({ length: count }, (_, index) => row(index));
+  const SECOND = 1000;
+  it.each([
+    ["more names than a chart reads well", [name, amount], rowsOf(1500, (i) => [`Name ${i}`, i])],
+    [
+      "names that come back together",
+      [name, { name: "team", baseType: "string" }, amount, { name: "goal", baseType: "integer" }],
+      rowsOf(12, (i) => [`Name ${i % 3}`, `Team ${i % 2}`, i, 10]),
+    ],
+    [
+      "things with a key",
+      [{ name: "customer_id", baseType: "integer" }, name, amount],
+      rowsOf(5, (i) => [i, `Name ${i}`, i * 10]),
+    ],
+    [
+      "moments",
+      [{ name: "at", baseType: "datetime" }, amount],
+      rowsOf(20, (i) => [1_700_000_000_000 + i * 7919 * SECOND, i]),
+    ],
+    [
+      "two names that are each a row's own",
+      [name, { name: "email", baseType: "string" }, amount],
+      rowsOf(8, (i) => [`Name ${i}`, `${i}@example.com`, i]),
+    ],
+    [
+      "many names beside another",
+      [name, { name: "team", baseType: "string" }, amount],
+      rowsOf(200, (i) => [`Name ${i % 100}`, `Team ${i < 100 ? 1 : 2}`, i]),
+    ],
+  ] as const)("keeps rows written by hand a table: %s", (_, columns, rows) => {
+    expect(auto(byHand(fixtures.makeResult(columns, rows)))).toBe("table");
+  });
+
+  it("keeps a question's own rows a table, however few and different", () => {
+    const { columns, ...rest } = byHand(fixtures.revenueByCategory());
+    const own = columns.map(({ reportedName: _, ...column }) => column);
+    expect(auto({ ...rest, columns: own })).toBe("table");
   });
 
   it("only chooses what fits", () => {
