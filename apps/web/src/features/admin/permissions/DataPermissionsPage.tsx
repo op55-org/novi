@@ -587,15 +587,22 @@ function GroupGrants({
 
   const { item, removed } = useAfterRemoval(exceptions);
 
-  const setChoice = (next: SourceChoice) =>
-    onChange(
-      withSourceChoice(grants, group.id, source.id, next),
-      t("{group} {level} on {place}. Not saved yet.", {
-        group: group.name,
-        level: sourceChoiceWords(next),
-        place: source.name,
-      }),
-    );
+  const setChoice = (choice: SourceChoice) => {
+    const next = withSourceChoice(grants, group.id, source.id, choice);
+    // Said as the page will: what the choice gives beside the group's other grants.
+    const proposed = new DataGrantIndex([...next.values()]);
+    const grant = proposed.on(source.id, { kind: "source" }).get(group.id);
+    const { level, place } = grant
+      ? grantParts({ ...effects, grants: proposed }, grant)
+      : { level: sourceChoiceWords(choice), place: source.name };
+    const said = t("{group} {level} on {place}. Not saved yet.", {
+      group: group.name,
+      level,
+      place,
+    });
+    const taken = sqlLine(proposed, { group, source, everyone });
+    onChange(next, taken === null ? said : `${said} ${taken}`);
+  };
 
   return (
     <li className="perm-group" ref={item}>

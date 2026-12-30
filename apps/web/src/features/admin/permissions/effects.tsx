@@ -225,9 +225,11 @@ export function changeLine(
     case "own":
       return (
         <>
-          {t("Changes nothing for {group}: its wider grants give the same.", {
-            group: context.groupName(change.groupId),
-          })}
+          {change.scope.kind === "source"
+            ? t("Changes nothing for {group}.", { group: context.groupName(change.groupId) })
+            : t("Changes nothing for {group}: its wider grants give the same.", {
+                group: context.groupName(change.groupId),
+              })}
           {policy}
         </>
       );

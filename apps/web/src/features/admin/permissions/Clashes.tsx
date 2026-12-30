@@ -114,7 +114,11 @@ function sides(said: { mine: ReactNode; theirs: ReactNode; both?: ReactNode }): 
   ];
 }
 
-/** One version of what is chosen together: what people get by it, and the grants that differ, each with where it is. */
+/**
+ * One version of what is chosen together: what people get by it, and the
+ * grants that differ, each with where it is. Beside what people get, a grant
+ * is named as the setting it is: another may take away some of what it gives.
+ */
 function Together<G extends { groupId: string }>({
   clash: { groupIds, grants, reach },
   side,
@@ -138,7 +142,15 @@ function Together<G extends { groupId: string }>({
         const versions: OfEach<G | undefined> = of;
         return at === undefined ? null : (
           <span key={key} className="perm-clashes__line">
-            {words.place(at, only)}: {words.gives(of[side], at, Object.values(versions))}
+            {tRich(
+              reach.length === 0 || of[side] === undefined
+                ? "{place}: {choice}"
+                : "{place}: set to “{choice}”",
+              {
+                place: words.place(at, only),
+                choice: words.gives(of[side], at, Object.values(versions)),
+              },
+            )}
           </span>
         );
       })}

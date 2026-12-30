@@ -187,17 +187,17 @@ it("asks where a group gets more by its grant and Everyone's, and says so again 
   expect(said).toEqual([
     [
       "Support can build questions on Customers, only rows where Country is Spain",
-      "Support on Customers: can build questions, only rows where Country is Spain",
-      "Everyone on Customers: cannot see anything",
+      "Support on Customers: set to “can build questions, only rows where Country is Spain”",
+      "Everyone on Customers: set to “cannot see anything”",
     ],
     [
       "Support can see saved questions on every row of Customers",
-      "Support on Customers: can see saved questions, only rows where Country is Spain",
+      "Support on Customers: set to “can see saved questions, only rows where Country is Spain”",
       "Everyone on Customers: follows the wider grant",
     ],
     [
       "Support can build questions on every row of Customers",
-      "Support on Customers: can build questions, only rows where Country is Spain",
+      "Support on Customers: set to “can build questions, only rows where Country is Spain”",
       "Everyone on Customers: follows the wider grant",
     ],
   ]);
@@ -254,6 +254,58 @@ it("says before saving, once, that a change on a table opens or closes writing S
   await choose(user, "What Support may do on Orders", "can build questions");
   const shown = await review("Save 2 changes?");
   expect(within(shown).getAllByText("Support can write SQL on Warehouse.")).toHaveLength(1);
+});
+
+it("says of a choice to write SQL what it gives, and names it as set beside what people get", async () => {
+  const { user, review, send } = onPage();
+  const { api, support, source, customers } = warehouse();
+  const grant = (scope: DataGrant["scope"], level: DataGrant["level"]): DataGrant => ({
+    groupId: support.id,
+    datasourceId: source.id,
+    scope,
+    level,
+  });
+  const whole = grant({ kind: "source" }, "query");
+  const closed = grant({ kind: "table", tableId: customers }, "none");
+  api.dataGrants.set(source.id, { revision: 1, grants: [whole, closed] });
+  openApp("/admin/permissions", api);
+  await screen.findByRole("list", { name: "Groups on Warehouse" });
+  await choose(user, "What Support may do on Warehouse", "can build questions and write SQL");
+  const taken =
+    "Different access to a table takes away writing SQL and seeing questions written in it.";
+  // As the sentence and its line say it, to whoever hears the page.
+  await screen.findByText(
+    `Support can build questions on the rest of Warehouse. Not saved yet. ${taken}`,
+  );
+  const shown = await review("Save 1 change?");
+  expect(within(shown).getByRole("listitem").textContent).toBe(
+    "Changes nothing for Support.Support cannot see questions written in SQL on Warehouse.",
+  );
+  await user.click(within(shown).getByRole("button", { name: "Cancel" }));
+
+  api.dataGrants.set(source.id, { revision: 2, grants: [whole] });
+  await send("Save 1 change?");
+  const versions = within(await conflict())
+    .getAllByRole("radio")
+    .map((radio) => [...(radio.closest("label")?.querySelectorAll(".perm-clashes__line") ?? [])])
+    .map((lines) => lines.map((line) => line.textContent));
+  expect(versions).toEqual([
+    [
+      "Support cannot see questions written in SQL on Warehouse",
+      "Support on Warehouse: set to “can build questions and write SQL”",
+      "Support on Customers: set to “cannot see anything”",
+    ],
+    [
+      "Support can see questions written in SQL on Warehouse",
+      "Support on Warehouse: set to “can build questions”",
+      "Support on Customers: follows the wider grant",
+    ],
+    [
+      "Support can write SQL on Warehouse",
+      "Support on Warehouse: set to “can build questions and write SQL”",
+      "Support on Customers: follows the wider grant",
+    ],
+  ]);
 });
 
 it("says the same of a grant where it changes and where it is why another changes nothing", async () => {
