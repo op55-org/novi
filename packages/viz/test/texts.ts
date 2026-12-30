@@ -112,7 +112,7 @@ export function names(text: string, name: string): boolean {
   // A name may hold a "…" of its own: any of them can be the cut.
   return [...text.matchAll(/…/g)].some(({ index }) => {
     const [start, end] = [text.slice(0, index), text.slice(index + 1)];
-    return name.length >= start.length + end.length && name.startsWith(start) && name.endsWith(end);
+    return name.length > start.length + end.length && name.startsWith(start) && name.endsWith(end);
   });
 }
 
