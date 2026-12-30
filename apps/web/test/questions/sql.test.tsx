@@ -798,8 +798,14 @@ describe("the values of a SQL question's variables", () => {
   it("open a saved question that has none for one it needs on a quiet line, and nothing runs", async () => {
     const api = shop();
     api.questions.set(ID, savedQuestion(ID, "Orders by status", unset()));
+    // The question is read before its data source, whose language tells what its text needs.
+    const sources = api.wire.hold("GET", /\/datasources$/);
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
+    expect(await screen.findByRole("textbox", { name: "Question name" })).toBeDefined();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+    expect(api.runs).toHaveLength(0);
+    sources.end();
     expect(await within(await answer()).findByText("Status needs a value")).toBeDefined();
     expect(chip("Status").dataset.missing).toBe("");
     expect(screen.queryByRole("alert")).toBeNull();

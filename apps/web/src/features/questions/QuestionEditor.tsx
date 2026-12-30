@@ -27,6 +27,7 @@ import {
   sentence,
   templateFromStatement,
   templateTags,
+  unmetNeed,
 } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
@@ -575,10 +576,19 @@ export function QuestionEditor({
   ]);
   // An answer for another revision than the page shows: the question is read again.
   // One whose variables lack a value they need is not asked: the page says what it waits for.
+  // Until its source has said how its language is read, a saved one goes by the needs it came with.
   const waits =
     native !== null &&
-    language !== undefined &&
-    waitingTags(native.tags, templateTags(native.text, language.syntax).uses, values).length > 0;
+    (language !== undefined
+      ? waitingTags(native.tags, templateTags(native.text, language.syntax).uses, values).length > 0
+      : asSaved &&
+        unmetNeed(
+          (question.needs ?? []).map((need) => ({
+            ...need,
+            filters: [{ id: need.name, name: need.label }],
+          })),
+          values,
+        ) !== null);
   const onOtherRevision = () => {
     if (question) {
       void queryClient.invalidateQueries({
