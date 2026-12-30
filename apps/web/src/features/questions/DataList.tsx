@@ -2,9 +2,10 @@ import { metadataRoutes, type SourceQuestion, type TableSummary } from "@novi/co
 import { tableNames } from "@novi/query";
 import { ChartColumnBig, Table2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { useListsParts } from "../../api/index.ts";
+import { useListsParts, useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { listEnd, Told } from "../../ui/index.ts";
+import { lineUnder } from "../collections/items.tsx";
 import { type Choice, type ChoiceGroup, ChoiceList } from "./sentence/ChoiceList.tsx";
 
 /** Data a question can read: a table, or a saved question, of a data source. */
@@ -59,8 +60,8 @@ const TABLES_PART = 50;
  * source's tables read on at the end of their own group, so a part never
  * arrives above the person's place but in the group they scrolled past.
  * A source that is slow or fails says so in its own group, and the others
- * are usable meanwhile. A question written in SQL whose columns are not
- * known yet is listed with what to do: run it first.
+ * are usable meanwhile. A saved question says where it is; one written in
+ * SQL whose columns are not known yet, also what to do: run it first.
  */
 export function DataList({
   sources,
@@ -73,6 +74,7 @@ export function DataList({
   working,
   className,
 }: DataListProps) {
+  const me = useMe();
   const [search, setSearch] = useState("");
   const tables = useListsParts(
     metadataRoutes.tableList,
@@ -141,15 +143,16 @@ export function DataList({
   });
   for (const [index, source] of sources.entries()) {
     for (const question of saved[index]?.items ?? []) {
+      const first = question.columnsKnown
+        ? undefined
+        : question.native
+          ? t("Written in SQL and not run since it changed. Run it first.")
+          : t("Its column names are used up. Save it as a new question first.");
       add(
         { kind: "question", datasourceId: source.id, question },
         {
           label: question.name,
-          description: question.columnsKnown
-            ? (question.description ?? undefined)
-            : question.native
-              ? t("Written in SQL and not run since it changed. Run it first.")
-              : t("Its column names are used up. Save it as a new question first."),
+          description: [lineUnder(question, me, search), first].filter(Boolean).join(" · "),
           group: savedGroup(source),
           icon: <ChartColumnBig aria-hidden />,
         },

@@ -2,7 +2,7 @@ import { type Item, settingsRoutes, type TrashedItem, trashRoutes } from "@novi/
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { apiQuery, useListParts } from "../../api/index.ts";
+import { apiQuery, useListParts, useMe } from "../../api/index.ts";
 import { useSaveMutation } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { formatRelative } from "../../i18n/format.ts";
@@ -21,7 +21,7 @@ import {
 } from "../../ui/index.ts";
 import { DeleteDialog } from "./DeleteDialog.tsx";
 import { invalidateContent, restoreItem } from "./dialogs.tsx";
-import { itemIcon, itemKind } from "./items.tsx";
+import { itemIcon, itemKind, placeName } from "./items.tsx";
 
 /**
  * What was moved to the trash, the way back, and the way out: deleting for
@@ -29,6 +29,7 @@ import { itemIcon, itemKind } from "./items.tsx";
  * administrator has the trash empty itself, the page says after how long.
  */
 export function TrashPage() {
+  const me = useMe();
   const trash = useListParts(trashRoutes.list, { query: {} }, (answer) => answer.items, {
     keep: true,
   });
@@ -81,8 +82,12 @@ export function TrashPage() {
                       {itemIcon(item.type)}
                       <span>{item.name}</span>
                     </span>
-                    <span className="app-item-description app-trash-when">
-                      {formatRelative(item.archivedAt)}
+                    <span className="app-item-description app-trash-place">
+                      {placeName(item.place, me)}
+                      <span className="app-trash-when">
+                        {" · "}
+                        {formatRelative(item.archivedAt)}
+                      </span>
                     </span>
                   </>
                 ),

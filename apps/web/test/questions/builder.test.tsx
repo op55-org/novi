@@ -242,7 +242,7 @@ describe("data from another table", () => {
     const { api, user } = await onOrders();
     const popover = await add(user, "Data from another table");
     const saved = await within(popover).findByRole("group", { name: "Saved questions" });
-    await user.click(within(saved).getByRole("option", { name: "Big customers" }));
+    await user.click(within(saved).getByRole("option", { name: "Big customers My items" }));
     // Its ID is Customers' ID, which Orders' Customer ID refers to: added at once.
     await screen.findByRole("button", { name: "Data from another table: Big customers" });
     expect(
@@ -324,7 +324,7 @@ describe("the saved questions offered as data", () => {
         .map((call) => call.query?.get("cursor") ?? null);
     // Big customers and the first 49 of 120, by name: one part.
     await waitFor(() => expect(listed()).toHaveLength(50));
-    expect(listed().at(-1)).toBe("Customers 049");
+    expect(listed().at(-1)).toBe("Customers 049My items");
     expect(asked()).toEqual([null]);
 
     // The end of the list comes into view: the next part, then the last.
@@ -332,7 +332,7 @@ describe("the saved questions offered as data", () => {
     await waitFor(() => expect(listed()).toHaveLength(100));
     seen.show(".ui-load-more");
     await waitFor(() => expect(listed()).toHaveLength(121));
-    expect(listed().at(-1)).toBe("Customers 120");
+    expect(listed().at(-1)).toBe("Customers 120My items");
     expect(asked()).toEqual([
       null,
       expect.stringMatching(/@at-50$/),
@@ -351,7 +351,7 @@ describe("the saved questions offered as data", () => {
       ).toBe("Customers 11"),
     );
     await waitFor(() => expect(listed()).toHaveLength(10));
-    expect(listed()[0]).toBe("Customers 110");
+    expect(listed()[0]).toBe("Customers 110My items");
   });
 
   it("are read on past a part that holds none, and say so when the next part fails, with Retry", async () => {
@@ -422,7 +422,7 @@ describe("a saved question as the data", () => {
     openQuestion(api, "/question/new");
     const saved = await screen.findByRole("group", { name: "Saved questions" });
     const user = userEvent.setup();
-    await user.click(within(saved).getByRole("option", { name: "Big customers" }));
+    await user.click(within(saved).getByRole("option", { name: "Big customers My items" }));
     await screen.findByRole("button", { name: "Data: Big customers" });
     await waitFor(() => expect(ran(api).source).toEqual({ type: "question", questionId: BIG }));
   });
@@ -456,7 +456,7 @@ describe("a saved question as the data", () => {
 
     await user.click(screen.getByRole("button", { name: "Data: Orders" }));
     const data = await screen.findByRole("dialog", { name: "Data" });
-    await user.click(await within(data).findByRole("option", { name: "Big customers" }));
+    await user.click(await within(data).findByRole("option", { name: "Big customers My items" }));
     await screen.findByRole("button", { name: "Data: Big customers" });
     await waitFor(() => expect(ran(api).source).toEqual({ type: "question", questionId: BIG }));
     expect(ran(api).stages[0]?.aggregations).toHaveLength(1);

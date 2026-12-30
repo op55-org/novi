@@ -24,7 +24,7 @@ import {
 } from "../../ui/index.ts";
 import { type Audienced, audienceWords, sameAudience } from "./audience.ts";
 import { Branches } from "./branches.tsx";
-import { collectionName } from "./items.tsx";
+import { collectionName, placeName } from "./items.tsx";
 
 /** A collection chosen in the picker: its name, who can open it, and the collections above it. */
 export interface PickedCollection extends Audienced {
@@ -194,7 +194,7 @@ export function CollectionPicker({
                 match,
                 match.path.map((step) => ({
                   id: step.id,
-                  name: step.name ?? t("Restricted collection"),
+                  name: placeName({ type: "collection", ...step }, me) ?? "",
                 })),
                 true,
               )
@@ -282,16 +282,7 @@ function Found({
           <div className="app-tree__row">{choice(match)}</div>
           {match.path.length > 0 ? (
             <span className="app-picker-tree__where">
-              {match.path
-                .map((step) =>
-                  step.name === null
-                    ? t("Restricted collection")
-                    : collectionName(
-                        { id: step.id, name: step.name, personalOwnerId: match.personalOwnerId },
-                        me,
-                      ),
-                )
-                .join(" / ")}
+              {match.path.map((step) => placeName({ type: "collection", ...step }, me)).join(" / ")}
             </span>
           ) : null}
         </li>

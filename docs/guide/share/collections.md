@@ -24,10 +24,16 @@ of seeing it: [Who sees what](who-sees-what.md).
 
 ## Find things
 
+**Home** begins with the dashboards others can open too, the ones you
+opened last first. When there are more than it shows, **All dashboards**
+lists them. Under them is what else you opened recently.
+
 **Search**, at the top of every page, finds questions, dashboards, and
 collections by name. It also takes you to any screen: type "trash" or
-"account". Control+K, or Command+K on a Mac, opens it. **Home** lists what
-you opened recently.
+"account". Control+K, or Command+K on a Mac, opens it.
+
+Two things can have the same name. The line under each says which
+collection it is in, in search, on Home, and wherever you choose one.
 
 ## The trash
 

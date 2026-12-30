@@ -138,7 +138,7 @@
 }
 
 .app-nav__item[data-status="active"],
-.app-nav__item[aria-current="page"] {
+.app-nav__item[aria-current] {
   background: var(--bay-wash);
   color: var(--bay-strong);
   font-weight: 650;
@@ -462,7 +462,7 @@
 }
 
 .app-nav__item[data-status="active"] > svg,
-.app-nav__item[aria-current="page"] > svg {
+.app-nav__item[aria-current] > svg {
   color: var(--bay);
 }
 

@@ -1,4 +1,4 @@
-import type { CollectionCrumb, Item, Me } from "@novi/core";
+import type { CollectionCrumb, Item, Me, Place } from "@novi/core";
 import { ROOT_COLLECTION_ID } from "@novi/core";
 import { ChartColumnBig, Folder, LayoutDashboard, Lock } from "lucide-react";
 import type { ReactNode } from "react";
@@ -6,16 +6,18 @@ import { useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { Link } from "../../ui/index.ts";
 
-/** The icon of a kind of item. */
+const ICONS = { collection: Folder, dashboard: LayoutDashboard, question: ChartColumnBig } as const;
+
+/** The icon of a kind of item, beside words that say the kind. */
 export function itemIcon(type: Item["type"]): ReactNode {
-  switch (type) {
-    case "collection":
-      return <Folder aria-hidden />;
-    case "dashboard":
-      return <LayoutDashboard aria-hidden />;
-    default:
-      return <ChartColumnBig aria-hidden />;
-  }
+  const Icon = ICONS[type];
+  return <Icon aria-hidden />;
+}
+
+/** The icon of a kind of item where nothing else says the kind, so a screen reader says it. */
+export function itemKindIcon(type: Item["type"]): ReactNode {
+  const Icon = ICONS[type];
+  return <Icon role="img" aria-label={itemKind(type)} />;
 }
 
 /** A kind of item, as people say it. */
@@ -34,31 +36,38 @@ export function itemKind(type: Item["type"]): string {
  * A collection's name as this person sees it: their own personal collection
  * is "My items", the root is "Our analytics" as the server names it.
  */
-export function collectionName(
-  collection: {
-    id: string;
-    name: string;
-    personalOwnerId: string | null;
-    parentId?: string | null;
-  },
+export function collectionName(collection: { id: string; name: string }, me: Me): string {
+  return collection.id === me.user.personalCollectionId ? t("My items") : collection.name;
+}
+
+/** Where a thing is, in the words of its place; undefined at the top of a tree. */
+export function placeName(place: Place | null, me: Me): string | undefined {
+  if (place === null) return undefined;
+  return place.name === null
+    ? t("Restricted collection")
+    : collectionName({ id: place.id, name: place.name }, me);
+}
+
+/**
+ * The line under a thing's name in a list of things from many places, which
+ * tells equal names apart: where it is, and, where its description alone
+ * holds the words looked for, that too.
+ */
+export function lineUnder(
+  thing: Pick<Item, "name" | "description"> & { place: Place | null },
   me: Me,
-): string {
-  if (collection.personalOwnerId === me.user.id && collection.id === me.user.personalCollectionId)
-    return t("My items");
-  return collection.name;
+  words = "",
+): string | undefined {
+  const byName = thing.name.toLowerCase().includes(words.trim().toLowerCase());
+  const line = [placeName(thing.place, me), byName ? null : thing.description];
+  return line.filter(Boolean).join(" · ") || undefined;
 }
 
 /**
  * A step of a collection's path in breadcrumbs: a link to it, or, for one
  * the person may not see, a restricted collection, without its name.
  */
-export function CollectionCrumbLink({
-  step,
-  personalOwnerId,
-}: {
-  step: CollectionCrumb;
-  personalOwnerId: string | null;
-}) {
+export function CollectionCrumbLink({ step }: { step: CollectionCrumb }) {
   const me = useMe();
   if (step.name === null) {
     return (
@@ -70,7 +79,7 @@ export function CollectionCrumbLink({
   }
   return (
     <Link to="/collection/$id" params={{ id: collectionParam(step.id) }} data-quiet="">
-      {collectionName({ id: step.id, name: step.name, personalOwnerId }, me)}
+      {collectionName({ id: step.id, name: step.name }, me)}
     </Link>
   );
 }

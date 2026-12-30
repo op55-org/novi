@@ -71,11 +71,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* On a phone a name is read whole, on as many lines as it needs. */
 @media (max-width: 639px) {
   .ui-link-list__link {
     min-height: 48px;
   }
+
+  .ui-link-list__name {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
+
 .ui-link-list__with-action {
   display: flex;
   align-items: center;

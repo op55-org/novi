@@ -27,6 +27,7 @@ import { SignInPage } from "../features/auth/SignInPage.tsx";
 import { CollectionPage } from "../features/collections/CollectionPage.tsx";
 import { TrashPage } from "../features/collections/TrashPage.tsx";
 import { HomePage } from "../features/home/HomePage.tsx";
+import { DashboardsPage } from "../features/home/DashboardsPage.tsx";
 import { AdminHomePage } from "../features/placeholders/Placeholders.tsx";
 import { guardDocument, guardSignedIn, guardSignedOut } from "./guard.ts";
 import type { KeptWork } from "./keep.ts";
@@ -131,6 +132,12 @@ const homeRoute = createRoute({
 });
 
 // The browse and question pages are loaded when first opened: the builder,
+const dashboardsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "dashboards",
+  component: DashboardsPage,
+});
+
 // the query library, and the drawing code are not in the app's first bundle.
 const browseRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -538,6 +545,7 @@ const routeTree = rootRoute.addChildren([
     trashRoute,
     newQuestionRoute,
     questionRoute,
+    dashboardsRoute,
     dashboardRoute,
     draftRoute,
     accountRoute,

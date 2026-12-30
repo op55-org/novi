@@ -2,7 +2,7 @@ import { type Item, searchRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { ChartColumnBig, Check, Search } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
-import { apiQuery, useListParts } from "../../api/index.ts";
+import { apiQuery, useListParts, useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -13,6 +13,7 @@ import {
   SkeletonText,
   useListNavigation,
 } from "../../ui/index.ts";
+import { lineUnder } from "../collections/items.tsx";
 import { VisualizationIcon } from "../visualization/icons.tsx";
 import { useVisualizationRegistry } from "../visualization/index.ts";
 
@@ -28,7 +29,7 @@ export type QuestionChoice =
 /**
  * Choosing saved questions for cards: the ones opened recently first,
  * then the rest the person may see, the most recently changed first, each
- * with the icon of how it is drawn. Typing searches by name, arrow keys
+ * with the icon of how it is drawn and where it is. Typing searches by name, arrow keys
  * move through the list, Enter chooses one, or checks one when several
  * are taken. What is checked stays checked across searches.
  */
@@ -68,7 +69,10 @@ export function QuestionPicker({
     );
   const choose = (item: Item) => ("one" in choice ? choice.one(item) : toggle(item));
 
-  const recents = useQuery({ ...apiQuery(searchRoutes.recents), enabled: open && search === "" });
+  const recents = useQuery({
+    ...apiQuery(searchRoutes.recents, { query: { type: "question" } }),
+    enabled: open && search === "",
+  });
   const found = useListParts(
     searchRoutes.search,
     { query: { type: "question", limit: 50 } },
@@ -77,8 +81,7 @@ export function QuestionPicker({
   );
   const pending = found.isPending || (search === "" && recents.isPending);
   const items = useMemo(() => {
-    const offered = (item: Item) =>
-      item.type === "question" && !item.archived && item.id !== exclude;
+    const offered = (item: Item) => !item.archived && item.id !== exclude;
     const listed = found.items.filter(offered);
     if (search !== "" || found.isPending) return listed;
     // A person's recent questions lead; a list that could not be read is left out.
@@ -133,6 +136,7 @@ export function QuestionPicker({
                 key={item.id}
                 id={`${listId}-${index}`}
                 item={item}
+                words={search}
                 active={index === nav.active}
                 checked={several ? isChecked(item) : undefined}
                 onChoose={() => {
@@ -183,16 +187,20 @@ export function QuestionPicker({
 function PickerRow({
   id,
   item,
+  words,
   active,
   checked,
   onChoose,
 }: {
   id: string;
   item: Item;
+  /** What was looked for, so that a description it was found by is shown. */
+  words: string;
   active: boolean;
   checked: boolean | undefined;
   onChoose: () => void;
 }) {
+  const me = useMe();
   const registry = useVisualizationRegistry();
   const definition =
     item.display && item.display !== "auto" ? registry.get(item.display) : undefined;
@@ -216,7 +224,10 @@ function PickerRow({
       <span className="dash-picker__icon" aria-hidden>
         {definition ? <VisualizationIcon icon={definition.icon} /> : <ChartColumnBig />}
       </span>
-      <span className="ui-item__label">{item.name}</span>
+      <span className="ui-item__label">
+        {item.name}
+        <span className="ui-item__description">{lineUnder(item, me, words)}</span>
+      </span>
       {definition ? <span className="ui-item__end">{definition.name}</span> : null}
     </div>
   );

@@ -177,7 +177,9 @@ describe.each(PLACES)("data chosen %s", (_place, openPlace, made) => {
     expect(within(popover).getByRole("link", { name: "Open “Refunds by hand”" })).toBeTruthy();
     expect(api.callsTo("POST", READ)).toHaveLength(0);
     await user.click(within(popover).getByRole("button", { name: "Back" }));
-    expect(await within(popover).findByRole("option", { name: "Big customers" })).toBeTruthy();
+    expect(
+      await within(popover).findByRole("option", { name: "Big customers My items" }),
+    ).toBeTruthy();
   });
 
   it("that could not be read says so, and may be chosen again", async () => {
@@ -186,13 +188,15 @@ describe.each(PLACES)("data chosen %s", (_place, openPlace, made) => {
       refuse(503, "unavailable", "Novi is restarting."),
     );
     const popover = await openPlace(user);
-    await user.click(await within(popover).findByRole("option", { name: "Big customers" }));
+    await user.click(
+      await within(popover).findByRole("option", { name: "Big customers My items" }),
+    );
     expect((await within(popover).findByRole("alert")).textContent).toBe(
       "Novi could not read “Big customers”. Try again.",
     );
     expect(said(api)).toBe("Orders");
     restore();
-    await user.click(within(popover).getByRole("option", { name: "Big customers" }));
+    await user.click(within(popover).getByRole("option", { name: "Big customers My items" }));
     expect(await screen.findByRole("button", { name: made })).toBeTruthy();
     expect(screen.queryByText(/^Novi could not read/)).toBeNull();
   });
@@ -200,7 +204,7 @@ describe.each(PLACES)("data chosen %s", (_place, openPlace, made) => {
   it("that is gone says what the server says", async () => {
     const { api, user } = await onOrders();
     const popover = await openPlace(user);
-    const option = await within(popover).findByRole("option", { name: "Big customers" });
+    const option = await within(popover).findByRole("option", { name: "Big customers My items" });
     api.questions.delete(BIG);
     await user.click(option);
     expect((await within(popover).findByRole("alert")).textContent).toBe(
@@ -212,7 +216,9 @@ describe.each(PLACES)("data chosen %s", (_place, openPlace, made) => {
     const { api, user } = await onOrders();
     const held = api.wire.hold("POST", READ);
     const popover = await openPlace(user);
-    await user.click(await within(popover).findByRole("option", { name: "Big customers" }));
+    await user.click(
+      await within(popover).findByRole("option", { name: "Big customers My items" }),
+    );
     await waitFor(() => expect(held.count()).toBe(1));
     await user.keyboard("{Escape}");
     await waitFor(() => expect(popover.isConnected).toBe(false));

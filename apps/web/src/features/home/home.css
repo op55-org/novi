@@ -1,14 +1,30 @@
-.home__recents {
+.home {
   display: grid;
+  gap: var(--space-6);
+}
+
+.home__section {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.home__section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   gap: var(--space-3);
 }
 
-.home__section-title {
+.home__section-head h2 {
   font: var(--text-heading);
 }
-.home-actions {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  justify-content: center;
+
+.dashboards {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.dashboards__search {
+  max-width: 320px;
 }

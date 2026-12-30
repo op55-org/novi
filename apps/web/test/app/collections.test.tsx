@@ -28,6 +28,8 @@ function office() {
   const sales = api.addCollection("Sales", ROOT_COLLECTION_ID, "Numbers for the sales team");
   const finance = api.addCollection("Finance", ROOT_COLLECTION_ID);
   api.grant(ana.id, ROOT_COLLECTION_ID, "edit");
+  // Data to ask about, without which no question is offered.
+  api.addSource("Shop data");
   api.signedIn = ana.id;
   return { api, ana, sales, finance };
 }

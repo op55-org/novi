@@ -260,8 +260,6 @@ describe("viewing a dashboard", () => {
     expect(alerts).toHaveLength(1);
     expect(alerts[0]?.textContent).toContain("Novi's server could not be reached.");
     expect(within(orders).queryByRole("button", { name: "Retry" })).toBeNull();
-    // No trail above the title: it would only repeat it.
-    expect(screen.queryByRole("navigation", { name: "Breadcrumbs" })).toBeNull();
 
     const before = api.runs.length;
     const retry = alerts[0] ? within(alerts[0]).getByRole("button", { name: "Retry" }) : null;

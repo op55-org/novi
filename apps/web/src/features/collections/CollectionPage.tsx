@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { allUnread, apiQuery, call, keptRead, useListParts, useMe } from "../../api/index.ts";
+import { useCanBuildQuestions } from "../../app/building.ts";
 import { useSaveMutation } from "../../app/saving.tsx";
 import { useShell } from "../../app/shell/context.ts";
 import { LostPage } from "../../app/shell/LostPage.tsx";
@@ -111,9 +112,7 @@ export function CollectionPage() {
   const data = kept.data;
   const name = collectionName(data, me);
   const crumbs: ReactNode[] = [
-    ...data.path.map((step) => (
-      <CollectionCrumbLink key={step.id} step={step} personalOwnerId={data.personalOwnerId} />
-    )),
+    ...data.path.map((step) => <CollectionCrumbLink key={step.id} step={step} />),
     name,
   ];
 
@@ -170,6 +169,7 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
   const me = useMe();
   const shell = useShell();
   const sql = useCanWriteSql();
+  const builds = useCanBuildQuestions();
   const navigate = useNavigate();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -247,11 +247,15 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
                   </Button>
                 }
                 entries={[
-                  {
-                    label: t("Question"),
-                    icon: <ChartColumnBig aria-hidden />,
-                    onSelect: () => shell.newQuestion({ collectionId: collection.id }),
-                  },
+                  ...(builds
+                    ? [
+                        {
+                          label: t("Question"),
+                          icon: <ChartColumnBig aria-hidden />,
+                          onSelect: () => shell.newQuestion({ collectionId: collection.id }),
+                        },
+                      ]
+                    : []),
                   ...(sql
                     ? [
                         {

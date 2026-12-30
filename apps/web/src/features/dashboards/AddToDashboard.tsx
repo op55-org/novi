@@ -13,13 +13,14 @@ import {
   SkeletonText,
   useListNavigation,
 } from "../../ui/index.ts";
+import { lineUnder } from "../collections/items.tsx";
 import { PAGE_KEYS } from "./filters.ts";
 import { NewDashboardDialog } from "./NewDashboardDialog.tsx";
 
 /**
  * "Add to dashboard" from a saved question: one of the dashboards the
- * person may edit (as the server says, `actions.edit`), searched by name,
- * or a new one. Choosing one opens it in its editor with the question on
+ * person may edit (as the server says, `actions.edit`), each with where it
+ * is, searched by name, or a new one. Choosing one opens it in its editor with the question on
  * a new card, wired to its filters; nothing changes until it is saved.
  */
 export function AddToDashboardDialog({
@@ -125,7 +126,10 @@ export function AddToDashboardDialog({
                   <span className="dash-picker__icon" aria-hidden>
                     <LayoutDashboard />
                   </span>
-                  <span className="ui-item__label">{item.name}</span>
+                  <span className="ui-item__label">
+                    {item.name}
+                    <span className="ui-item__description">{lineUnder(item, me, search)}</span>
+                  </span>
                 </div>
               ))}
               <LoadMore boundary={found.boundary} />

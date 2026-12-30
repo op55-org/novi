@@ -10,17 +10,19 @@ import {
 import { useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { Button, Menu, type MenuEntry, Tooltip } from "../../ui/index.ts";
+import { useCanBuildQuestions } from "../building.ts";
 import { useCanWriteSql } from "../sql.ts";
 import { useShell } from "./context.ts";
 
 /**
- * The one filled button in the sidebar: a question, a SQL query (for
- * someone who may write SQL on a data source), a dashboard, or a
- * collection.
+ * The one filled button in the sidebar: a question (for someone with data
+ * to build one on), a SQL query (for someone who may write SQL on a data
+ * source), a dashboard, or a collection.
  */
 export function NewMenu() {
   const me = useMe();
   const shell = useShell();
+  const builds = useCanBuildQuestions();
   const sql = useCanWriteSql();
   const button = (
     <Button
@@ -46,11 +48,15 @@ export function NewMenu() {
         )
       }
       entries={[
-        {
-          label: t("Question"),
-          icon: <ChartColumnBig aria-hidden />,
-          onSelect: () => shell.newQuestion(),
-        },
+        ...(builds
+          ? [
+              {
+                label: t("Question"),
+                icon: <ChartColumnBig aria-hidden />,
+                onSelect: () => shell.newQuestion(),
+              },
+            ]
+          : []),
         ...(me.can.uploadFiles
           ? [
               {

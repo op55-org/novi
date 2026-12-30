@@ -1,6 +1,5 @@
 import { type CollectionNode, collectionRoutes, ROOT_COLLECTION_ID } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
-import { useMatchRoute } from "@tanstack/react-router";
 import { Folder, FolderOpen, UserRound } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { apiQuery, useMe } from "../../api/index.ts";
@@ -8,11 +7,12 @@ import { t } from "../../i18n/index.ts";
 import { Link, ListFailure, Skeleton } from "../../ui/index.ts";
 import { audienceWords, sameAudience } from "./audience.ts";
 import { Branches } from "./branches.tsx";
-import { collectionIdFromParam, collectionName, collectionParam } from "./items.tsx";
+import { collectionName, collectionParam } from "./items.tsx";
+import { useCollectionOnScreen } from "./trail.tsx";
 
 /**
  * The collections in the sidebar as a tree that opens to the collection
- * being viewed: the root by its name, open to what it holds; then any
+ * being viewed, or the one that what is viewed is in, and marks it: the root by its name, open to what it holds; then any
  * collection whose parent the person may not see (at the top, without the
  * names of what is above it); then "My items" with what it holds. Each says
  * who can open it, and each in it where that changes. Each level is read
@@ -21,25 +21,19 @@ import { collectionIdFromParam, collectionName, collectionParam } from "./items.
 export function CollectionTree() {
   const me = useMe();
   const tops = useQuery(apiQuery(collectionRoutes.tree));
-  const matchRoute = useMatchRoute();
-  const match = matchRoute({ to: "/collection/$id", fuzzy: false });
-  const currentId = match ? collectionIdFromParam(match.id) : null;
-  // The page of the collection being viewed reads it; its path is what opens here.
-  const current = useQuery({
-    ...apiQuery(collectionRoutes.get, { params: { id: currentId ?? "" } }),
-    enabled: false,
-  });
+  const current = useCollectionOnScreen();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set([ROOT_COLLECTION_ID]),
   );
   const ids = useId();
 
-  const path = current.data?.id === currentId ? current.data.path : undefined;
+  const { id: currentId, isPage, path } = current;
   useEffect(() => {
     if (!currentId || !path) return;
-    const opened = [...path.map((step) => step.id), currentId];
+    // What is in it is shown where it is the page; what holds a question or dashboard is found.
+    const opened = [...path.map((step) => step.id), ...(isPage ? [currentId] : [])];
     setExpanded((now) => (opened.every((id) => now.has(id)) ? now : new Set([...now, ...opened])));
-  }, [currentId, path]);
+  }, [currentId, isPage, path]);
 
   if (tops.isPending) {
     return (
@@ -92,6 +86,7 @@ export function CollectionTree() {
           className="app-nav__item"
           data-quiet=""
           activeOptions={{ exact: true }}
+          aria-current={!isPage && node.id === currentId ? "true" : undefined}
           aria-describedby={says ? described : undefined}
         >
           <span className="app-nav__text">{nameOf(node)}</span>

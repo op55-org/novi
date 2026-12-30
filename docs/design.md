@@ -234,19 +234,31 @@ stairs, and Novi turns a cell of a table into a point.
 
 - A sidebar 232 px wide with words beside every icon; it collapses to icons
   on narrow windows and hides on phones behind a menu button.
-- **New** is the one filled button in the sidebar: a question, a SQL query,
-  a dashboard, or a collection. What is made from a collection's page, from
-  there, the sidebar, or the palette, is offered to be saved in it when the
-  person may add to it, and in their own collection otherwise.
+- **New** is the one filled button in the sidebar: a question, a SQL
+  query, a dashboard, or a collection. A question is offered, there and
+  wherever else one is started, only to someone with data to ask it of.
+  What is made from a collection's page, from there, the sidebar, or the
+  palette, is offered to be saved in it when the person may add to it, and
+  in their own collection otherwise.
 - The header holds the trail back (breadcrumbs) and search. A trail shows
   only when it has somewhere to go back to: a page one level down shows
-  none, since its title already says where you are. Page actions sit at
-  the right of the page's own title row, the primary one last.
+  none, since its title already says where you are. A question, a
+  dashboard, and a collection have the same trail: the collections they
+  are in, from the top, each a link. The sidebar marks the collection the
+  page is in, or the nearest one above it that is listed. Page actions sit
+  at the right of the page's own title row, the primary one last.
+- **Home** begins with the dashboards in shared collections, those the
+  person opened first; then what else they opened, or, for someone with
+  nothing there, the questions changed last. Eight dashboards at most,
+  with a quiet "All dashboards" when there are more. A list with nothing
+  in it is not shown. With no data but the sample's, whoever may add a
+  data source has **Connect your data** above them.
 - Search (Ctrl K) finds questions, dashboards, collections, and tables by
   name, beside the places to go and things to create. A table says which
-  data source it is in, and choosing it starts a question on it. The two
-  searches answer apart: one that failed says so, with Retry, under what
-  the other found.
+  data source it is in, and choosing it starts a question on it. Names
+  that match alike come with dashboards before questions, and what others
+  can open before one's own. The two searches answer apart: one that
+  failed says so, with Retry, under what the other found.
 - Content is left-aligned on a 12-column grid with a 1200 px reading
   measure for lists and forms; dashboards and questions use the full width.
 - Every page starts with the same title row: its title, its subject's own
@@ -256,9 +268,16 @@ stairs, and Novi turns a cell of a table into a point.
   there is no description, its menu offers to add one. A question or a
   collection in the trash says so under its title, with Restore for whoever
   may.
-- Places to go (admin's areas, the kinds of database, a source's tables,
-  what was opened recently) are one list in one frame, its rows a table's
-  height and inset. Things to act on are a table.
+- Places to go (the kinds of database, a source's tables, Home's lists)
+  are one list in one frame, its rows a table's height and inset. On a
+  phone a name there has a line of its own, and shows whole. Things to act
+  on are a table.
+- **Equal names are told apart by where things are.** In a list of things
+  from many places (search, Home, the pickers of questions, of dashboards,
+  and of data, the trash) the line under a name is the collection it is in.
+  Its description follows only in search, and only where the words were
+  found in it alone. A person's own collection is "My items" to them
+  wherever it is named.
 - Admin is the same shell with its own sidebar, entered and left through
   one link, so people always know which mode they are in.
 

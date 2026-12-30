@@ -36,6 +36,7 @@ const dashboardItem = (id: string, name: string, edit: boolean): Item => ({
   description: null,
   collectionId: OTHER_COLLECTION_ID,
   dashboardId: null,
+  place: { type: "collection", id: OTHER_COLLECTION_ID, name: "Team" },
   display: null,
   archived: false,
   updatedAt: "2026-12-05T10:00:00.000Z",
@@ -245,7 +246,7 @@ describe("adding a saved question to a dashboard", () => {
     const list = await within(dialog).findByRole("listbox", { name: "Dashboards you can edit" });
     // One the person may only see is not offered.
     expect(within(list).queryByRole("option", { name: "Board pack" })).toBeNull();
-    await user.click(within(list).getByRole("option", { name: "Sales overview" }));
+    await user.click(within(list).getByRole("option", { name: "Sales overview Team" }));
     await waitFor(() =>
       expect(tab.router.state.location.pathname).toBe(
         "/dashboard/0193b000-0000-7000-8000-00000000e001",
@@ -271,6 +272,8 @@ describe("adding a saved question to a dashboard", () => {
     expect(within(dialog).queryByText(/No dashboards/)).toBeNull();
     recover();
     await user.click(within(dialog).getByRole("button", { name: "Retry" }));
-    expect(await within(dialog).findByRole("option", { name: "Sales overview" })).toBeDefined();
+    expect(
+      await within(dialog).findByRole("option", { name: "Sales overview Team" }),
+    ).toBeDefined();
   });
 });

@@ -18,11 +18,17 @@ import {
 } from "lucide-react";
 import { useMemo, useRef } from "react";
 import { call, searchWords, useMe } from "../../api/index.ts";
-import { collectionParam, itemIcon, itemKind } from "../../features/collections/items.tsx";
+import {
+  collectionName,
+  collectionParam,
+  itemKindIcon,
+  lineUnder,
+} from "../../features/collections/items.tsx";
 import { rememberTable } from "../../features/questions/recent.ts";
 import { newQuestionSearch } from "../../features/questions/start.ts";
 import { t } from "../../i18n/index.ts";
 import { type Command, CommandPalette, type CommandSearch } from "../../ui/index.ts";
+import { useCanBuildQuestions } from "../building.ts";
 import { useCanWriteSql } from "../sql.ts";
 import { setThemePreference } from "../theme.ts";
 import { useShell } from "./context.ts";
@@ -60,6 +66,7 @@ export function SearchPalette({
   const navigate = useNavigate();
   const me = useMe();
   const shell = useShell();
+  const builds = useCanBuildQuestions();
   const sql = useCanWriteSql();
 
   const commands = useMemo<Command[]>(() => {
@@ -117,13 +124,17 @@ export function SearchPalette({
       });
     }
     list.push(
-      {
-        id: "new-question",
-        group: create,
-        label: t("New question"),
-        icon: <ChartColumnBig aria-hidden />,
-        run: () => shell.newQuestion(),
-      },
+      ...(builds
+        ? [
+            {
+              id: "new-question",
+              group: create,
+              label: t("New question"),
+              icon: <ChartColumnBig aria-hidden />,
+              run: () => shell.newQuestion(),
+            },
+          ]
+        : []),
       ...(sql
         ? [
             {
@@ -172,7 +183,7 @@ export function SearchPalette({
       },
     );
     return list;
-  }, [navigate, me, shell, sql]);
+  }, [navigate, me, shell, builds, sql]);
 
   // The shell's commands change with the page beneath; the searches stay the same, so what was
   // found is not looked for again.
@@ -192,9 +203,9 @@ export function SearchPalette({
         return items.map((item) => ({
           id: `${item.type}:${item.id}`,
           group: t("Found"),
-          label: item.name,
-          description: item.description ?? itemKind(item.type),
-          icon: itemIcon(item.type),
+          label: item.type === "collection" ? collectionName(item, me) : item.name,
+          description: lineUnder(item, me, text),
+          icon: itemKindIcon(item.type),
           run: () => {
             if (item.type === "collection")
               void navigate({ to: "/collection/$id", params: { id: collectionParam(item.id) } });
@@ -233,7 +244,7 @@ export function SearchPalette({
         }));
       },
     ],
-    [navigate],
+    [navigate, me],
   );
 
   return (

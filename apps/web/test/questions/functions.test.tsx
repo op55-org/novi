@@ -256,7 +256,9 @@ describe("functions of a question that combines data sources", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Data: Orders" }));
     const data = await screen.findByRole("dialog", { name: "Data" });
-    await user.click(await within(data).findByRole("option", { name: "How many of them" }));
+    await user.click(
+      await within(data).findByRole("option", { name: "How many of them My items" }),
+    );
     await screen.findByRole("button", { name: "Data: How many of them" });
 
     await user.click(screen.getByRole("button", { name: "Add another measure" }));

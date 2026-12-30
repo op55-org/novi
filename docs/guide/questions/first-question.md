@@ -31,7 +31,7 @@ ones do not count. With your own data, the steps are the same.
 
 | You see | It means |
 | --- | --- |
-| No data to choose | No data source is connected, or none is open to you. An administrator can [add one](../admin/data-sources.md) or [give you access](../admin/permissions.md). |
+| **New** has no **Question** | No data source is connected, or none is open to you. An administrator can [add one](../admin/data-sources.md) or [give you access](../admin/permissions.md). |
 | A saved question opens, but you cannot change it | You may see answers from this data but not build questions on it, or you may see its collection but not change what is in it. |
 | **No rows match** | The filters leave every row out. The page lists them, each with a button that removes it. |
 

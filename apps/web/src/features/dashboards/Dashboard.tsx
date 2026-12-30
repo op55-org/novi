@@ -104,6 +104,7 @@ import {
 import { isShared, reaches } from "../collections/audience.ts";
 import { invalidateContent } from "../collections/dialogs.tsx";
 import { type MovedAlong, ShareDialog } from "../collections/ShareDialog.tsx";
+import { useTrail } from "../collections/trail.tsx";
 import { DrillMenu, type MenuReturn, menuReturn } from "../drills/index.ts";
 import { useReportZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
@@ -341,6 +342,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   const [history, setHistory] = useState(false);
   const draft = state.present;
   const { creatingIn } = draft;
+  const trail = useTrail(creating ? null : dashboard.collectionId, draft.name);
 
   // -- Questions on their way to the dashboard (`placing.ts`) --
   const named = (key: "add" | "built"): string | null => {
@@ -2240,7 +2242,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   }
 
   return (
-    <Page title={draft.name} width="full" unread={unread} sayIn={saidIn}>
+    <Page title={draft.name} crumbs={trail} width="full" unread={unread} sayIn={saidIn}>
       <DashboardContext.Provider value={environment}>
         <CardOrderContext.Provider value={cardOrder}>
           <div

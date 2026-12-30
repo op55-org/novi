@@ -45,7 +45,7 @@ export const AREAS: Readonly<Record<string, readonly string[]>> = {
   "guide/questions/questions-on-questions.md": ["questions", "query"],
   "guide/questions/read-an-answer.md": [...READING, "runs"],
   "guide/questions/upload-a-file.md": ["uploads", "browse"],
-  "guide/share/collections.md": ["collections", "questions"],
+  "guide/share/collections.md": ["collections", "home", "questions"],
   "guide/share/history.md": ["history", "questions", "dashboards"],
   "guide/share/who-sees-what.md": ["collections", "account"],
   "guide/share/with-others.md": ["collections", "questions", "dashboards"],

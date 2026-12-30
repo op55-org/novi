@@ -475,11 +475,11 @@ describe("a refusal after listing data", () => {
         await add(user, "Data from another table");
       }
       const input = await screen.findByPlaceholderText("Search tables and saved questions");
-      await screen.findByRole("option", { name: "Big customers" });
+      await screen.findByRole("option", { name: "Big customers My items" });
       const held = api.wire.hold("GET", /table-list$/);
       await user.type(input, "customers");
       await waitFor(() => expect(held.count()).toBe(1));
-      const saved = await screen.findByRole("option", { name: "Big customers" });
+      const saved = await screen.findByRole("option", { name: "Big customers My items" });
       api.tables = api.tables.filter((table) => table.name !== "customers");
       await user.click(saved);
       await waitFor(() =>
@@ -524,7 +524,9 @@ describe("a refusal after listing data", () => {
       await waitFor(() => expect(screen.queryByText(/Looking for tables/)).toBeNull());
       await screen.findByRole("option", { name: "Orders" });
       expect(screen.queryByRole("option", { name: /^Customers/ })).toBeNull();
-      expect(!!screen.queryByRole("option", { name: "Big customers" })).toBe(change === "hidden");
+      expect(!!screen.queryByRole("option", { name: "Big customers My items" })).toBe(
+        change === "hidden",
+      );
       expect(asked(api, DATASOURCE).length).toBeGreaterThan(1);
     },
   );

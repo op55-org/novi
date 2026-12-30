@@ -85,7 +85,13 @@
 }
 
 .app-trash-name {
+  padding-top: 6px;
   font-weight: 400;
+}
+
+.app-trash-place {
+  margin-top: 0;
+  padding-bottom: 6px;
 }
 
 /* When it was put there has a column of its own. */
@@ -96,13 +102,15 @@
 /* On a phone it is under the name, and a long name wraps, so both actions are always in sight. */
 @media (max-width: 639px) {
   .app-trash-when {
-    display: block;
-    padding-bottom: 6px;
+    display: inline;
+  }
+
+  .app-trash-place {
+    white-space: normal;
   }
 
   .app-trash-name {
     align-items: flex-start;
-    padding-top: 6px;
   }
 
   /* Level with the first line of the name. */

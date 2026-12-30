@@ -31,6 +31,12 @@
     "page": "questions/first-question"
   },
   {
+    "name": "dashboards",
+    "route": "/dashboards",
+    "page": "share/collections",
+    "anchor": "find-things"
+  },
+  {
     "name": "browse",
     "route": "/browse",
     "page": "questions/build-a-question",

@@ -1,6 +1,5 @@
 import {
   type ChangedQuestion,
-  type Collection,
   collectionRoutes,
   type DownloadFormat,
   isNoviError,
@@ -55,7 +54,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { allUnread, apiKey, apiQuery, call, type ReadAgain, useMe } from "../../api/index.ts";
+import { allUnread, apiKey, apiQuery, call, type ReadAgain } from "../../api/index.ts";
 import { type KeptWork, useKeptWork, useShownKept, useUnkeptWork } from "../../app/keep.ts";
 import {
   type Conflict,
@@ -79,7 +78,6 @@ import {
   ErrorState,
   IconButton,
   isMac,
-  Link,
   Loading,
   Menu,
   type MenuEntry,
@@ -88,8 +86,9 @@ import {
   useToast,
 } from "../../ui/index.ts";
 import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
-import { CollectionCrumbLink, collectionName, collectionParam } from "../collections/items.tsx";
+import { collectionParam } from "../collections/items.tsx";
 import { ShareDialog } from "../collections/ShareDialog.tsx";
+import { useTrail } from "../collections/trail.tsx";
 import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
 import { PAGE_KEYS, readValues } from "../dashboards/filters.ts";
 import { onScreen } from "../dashboards/on-screen.ts";
@@ -996,10 +995,6 @@ export function QuestionEditor({
     });
   };
 
-  const collection = useQuery({
-    ...apiQuery(collectionRoutes.get, { params: { id: question?.collectionId ?? "" } }),
-    enabled: question?.collectionId != null,
-  });
   // The address only names where a new question was started: the server says whether the person
   // may add to it, and anywhere else it is offered to their own.
   const started = useQuery({
@@ -1190,7 +1185,7 @@ export function QuestionEditor({
     </>
   );
 
-  const crumbs = useCrumbs(question, collection.data, name);
+  const crumbs = useTrail(question?.collectionId, name);
 
   // The page's fields stand on both readings, so its line and Retry are about both.
   const behind = allUnread(unread, native ? sql.unread : metadataUnread);
@@ -1717,32 +1712,6 @@ function blockedTable(query: StructuredQuery, metadata: QuestionMetadata): strin
     if (table && table.access.level !== "query") return table.displayName;
   }
   return metadata.datasource?.access.canQuery === false ? metadata.datasource.name : undefined;
-}
-
-/** Where a saved question is: its collection's path, then its name; for a new question, its name. */
-function useCrumbs(
-  question: Question | null,
-  collection: Collection | undefined,
-  name: string,
-): ReactNode[] {
-  const me = useMe();
-  if (question === null) return [t("New question")];
-  if (!question.collectionId || !collection) return [name];
-  const crumbs: ReactNode[] = collection.path.map((crumb) => (
-    <CollectionCrumbLink key={crumb.id} step={crumb} personalOwnerId={collection.personalOwnerId} />
-  ));
-  crumbs.push(
-    <Link
-      key={collection.id}
-      to="/collection/$id"
-      params={{ id: collectionParam(collection.id) }}
-      data-quiet=""
-    >
-      {collectionName(collection, me)}
-    </Link>,
-  );
-  crumbs.push(name);
-  return crumbs;
 }
 
 /** What the last change said: the parts it dropped, with Undo, or why it was not made. */
