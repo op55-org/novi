@@ -1,7 +1,7 @@
 import type { CardInput, CardWiring, Dashboard, Parameter } from "@novi/core";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { useBoxes } from "../visualization/harness.tsx";
 import {
   columnTarget,
@@ -340,6 +340,30 @@ describe("editing a dashboard", () => {
     const options = await screen.findAllByRole("option");
     expect(options[0]?.textContent).toContain("Revenue");
     expect(options.length).toBe(api.questions.size);
+  });
+
+  it("leaves the keyboard in a list opened before a card just added is on the page", async () => {
+    const { user } = await editing(shop());
+    const frames = new Map<number, FrameRequestCallback>();
+    const asked = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frames.set(frames.size + 1, callback);
+      return frames.size;
+    });
+    const taken = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation((id) => void frames.set(id, () => {}));
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Heading" }));
+    await screen.findByRole("textbox", { name: "Heading" });
+    await user.click(screen.getByRole("button", { name: "Add a filter" }));
+    const list = await screen.findByRole("dialog", { name: "Add a filter" });
+    asked.mockRestore();
+    taken.mockRestore();
+    act(() => {
+      for (const frame of frames.values()) frame(performance.now());
+    });
+    expect(list.contains(document.activeElement)).toBe(true);
+    expect(screen.getByRole("dialog", { name: "Add a filter" })).toBe(list);
   });
 
   it("puts the keyboard in the first heading of an empty dashboard, once the editor's grid has it", async () => {

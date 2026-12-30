@@ -678,7 +678,8 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
   const [focusCard, setFocusCard] = useState<string | null>(null);
 
-  // A new card is scrolled to and focused once it is on the page.
+  // A new card is scrolled to and focused once it is on the page, unless the person has gone on by
+  // then: a list they opened meanwhile would lose the keyboard to it, and close.
   useEffect(() => {
     if (!focusCard) return;
     let frame = 0;
@@ -701,7 +702,14 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
       setFocusCard(null);
     };
     frame = requestAnimationFrame(attempt);
-    return () => cancelAnimationFrame(frame);
+    const wentOn = () => setFocusCard(null);
+    document.addEventListener("pointerdown", wentOn, true);
+    document.addEventListener("keydown", wentOn, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("pointerdown", wentOn, true);
+      document.removeEventListener("keydown", wentOn, true);
+    };
   }, [focusCard, editing, phone]);
 
   const questionCards = useMemo(
