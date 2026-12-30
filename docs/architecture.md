@@ -171,6 +171,11 @@ The application database holds:
   sampling, schemas, statement limit, result lifetime) under its
   `revision`. A form sends the revisions of what it changes, so a change
   to the connection does not refuse a rename read before it.
+  The revision of a set of grants is raised too by deleting a group or a
+  collection that some of them were on, and is checked before anything
+  else in a save of them, so whoever still shows those grants meets the
+  conflict. A grant made since for a group or a collection that is gone is
+  refused by its name in `details.missing`.
 - A change to a person is one request in one transaction: their details
   and the groups an administrator chose for them (replacing those, and
   leaving what a sign-in provider gives) succeed or fail together.
@@ -252,6 +257,8 @@ The application database holds:
   the collection tree's lock, then the draft if the save names one,
   then the content grants' revision, then a
   dashboard's row, then its questions' rows, then collections' own rows.
+  Grants, on content as on data: the groups they are given to, then the
+  revision.
   A change waits for the tree's lock at most four seconds
   (`lock_timeout`, which then bounds every lock it takes), and a server
   lets at most four of its changes hold a connection for that lock at

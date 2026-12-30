@@ -12,6 +12,7 @@ import {
   type Expr,
   explainTableAccess,
   type GroupSummary,
+  type MissingPlaces,
   NoviError,
   newId,
   ROOT_COLLECTION_ID,
@@ -61,6 +62,50 @@ async function groupSummaries(executor: Executor, ids?: Iterable<string>): Promi
   return rows.sort((a, b) => order(a.id) - order(b.id));
 }
 
+/** Holds the groups as they are until the replace is done: one being deleted is waited for. */
+async function holdGroups(tx: Executor, ids: Iterable<string>): Promise<void> {
+  const wanted = [...new Set(ids)];
+  if (wanted.length === 0) return;
+  await tx
+    .select({ id: groups.id })
+    .from(groups)
+    .where(inIds(groups.id, wanted))
+    .orderBy(asc(groups.id))
+    .for("key share");
+}
+
+const CHANGED_MEANWHILE =
+  "Someone changed these permissions while you were editing. Reload them and make your changes again.";
+
+/**
+ * Raises the revision of everything a group has grants on, as its deletion
+ * takes them: whoever still shows them meets a conflict, not the refusal of
+ * a group that is gone. Holds the group, so no grant to it comes meanwhile.
+ */
+export async function raiseGroupGrants(tx: Executor, groupId: string, now: Date): Promise<void> {
+  await tx.select({ id: groups.id }).from(groups).where(eq(groups.id, groupId)).for("update");
+  const sources = await tx
+    .selectDistinct({ id: dataGrants.datasourceId })
+    .from(dataGrants)
+    .where(eq(dataGrants.groupId, groupId))
+    .orderBy(asc(dataGrants.datasourceId));
+  for (const { id } of sources) {
+    await tx
+      .update(dataSources)
+      .set({ grantsRevision: sql`${dataSources.grantsRevision} + 1` })
+      .where(eq(dataSources.id, id));
+  }
+  const [content] = await tx
+    .select({ id: contentGrants.collectionId })
+    .from(contentGrants)
+    .where(eq(contentGrants.groupId, groupId))
+    .limit(1);
+  if (!content) return;
+  // Not raised where a replace just raised it: that one names no grant of the group, which is held.
+  const revision = await readCounter(tx, CONTENT_GRANTS_REVISION);
+  await bumpCounter(tx, CONTENT_GRANTS_REVISION, revision, now);
+}
+
 async function requireGroups(executor: Executor, ids: Iterable<string>): Promise<void> {
   const wanted = [...new Set(ids)];
   if (wanted.includes(ADMIN_GROUP_ID)) {
@@ -71,7 +116,14 @@ async function requireGroups(executor: Executor, ids: Iterable<string>): Promise
   }
   const found = await groupSummaries(executor, wanted);
   if (found.length !== wanted.length) {
-    throw new NoviError("invalid-request", "A grant names a group that does not exist.");
+    const there = new Set(found.map((group) => group.id));
+    const missing: MissingPlaces = {
+      groups: wanted.filter((id) => !there.has(id)),
+      collections: [],
+    };
+    throw new NoviError("invalid-request", "A grant names a group that does not exist.", {
+      details: { missing },
+    });
   }
 }
 
@@ -154,29 +206,30 @@ export async function replaceContentGrants(
   // Under the collection tree's lock, so a collection moving into a personal one meanwhile is
   // either seen there and its grant refused, or meets the grant and is refused itself.
   return treeChange(services.db, "shared", async (tx) => {
-    await requireGroups(
-      tx,
-      input.grants.map((grant) => grant.groupId),
-    );
+    const groupIds = input.grants.map((grant) => grant.groupId);
+    await holdGroups(tx, groupIds);
+    // First: what is wrong with grants read before someone's change may be that change.
+    if (!(await bumpCounter(tx, CONTENT_GRANTS_REVISION, input.revision, services.clock.now()))) {
+      throw new NoviError("conflict", CHANGED_MEANWHILE);
+    }
+    await requireGroups(tx, groupIds);
     const collectionIds = [...new Set(input.grants.map((grant) => grant.collectionId))];
     const nodes = await loadCollectionNodes(tx, collectionIds);
+    const gone = collectionIds.filter((id) => pathOf(nodes, id).length === 0);
+    if (gone.length > 0) {
+      const missing: MissingPlaces = { groups: [], collections: gone };
+      throw new NoviError("invalid-request", "A grant names a collection that does not exist.", {
+        details: { missing },
+      });
+    }
     for (const id of collectionIds) {
       const path = pathOf(nodes, id);
-      if (path.length === 0) {
-        throw new NoviError("invalid-request", "A grant names a collection that does not exist.");
-      }
       if (path.at(-1)?.ownerId !== null) {
         throw new NoviError(
           "invalid-request",
           "Personal collections belong to their owner; they take no grants.",
         );
       }
-    }
-    if (!(await bumpCounter(tx, CONTENT_GRANTS_REVISION, input.revision, services.clock.now()))) {
-      throw new NoviError(
-        "conflict",
-        "Someone changed these permissions while you were editing. Reload them and make your changes again.",
-      );
     }
     await tx.delete(contentGrants);
     if (input.grants.length > 0) await tx.insert(contentGrants).values(input.grants);
@@ -457,10 +510,18 @@ export async function replaceDataGrants(
   }
   return transaction(services.db, async (tx) => {
     const source = await requireSource(tx, datasourceId);
-    await requireGroups(
-      tx,
-      input.grants.map((grant) => grant.groupId),
-    );
+    const groupIds = input.grants.map((grant) => grant.groupId);
+    await holdGroups(tx, groupIds);
+    // First: what is wrong with grants read before someone's change may be that change.
+    const bumped = await tx
+      .update(dataSources)
+      .set({ grantsRevision: sql`${dataSources.grantsRevision} + 1` })
+      .where(and(eq(dataSources.id, datasourceId), eq(dataSources.grantsRevision, input.revision)))
+      .returning({ id: dataSources.id });
+    if (bumped.length === 0) {
+      throw new NoviError("conflict", CHANGED_MEANWHILE);
+    }
+    await requireGroups(tx, groupIds);
     const tableIds = [
       ...new Set(
         input.grants.flatMap((grant) =>
@@ -510,17 +571,6 @@ export async function replaceDataGrants(
       );
     }
 
-    const bumped = await tx
-      .update(dataSources)
-      .set({ grantsRevision: sql`${dataSources.grantsRevision} + 1` })
-      .where(and(eq(dataSources.id, datasourceId), eq(dataSources.grantsRevision, input.revision)))
-      .returning({ id: dataSources.id });
-    if (bumped.length === 0) {
-      throw new NoviError(
-        "conflict",
-        "Someone changed these permissions while you were editing. Reload them and make your changes again.",
-      );
-    }
     await tx.delete(dataGrants).where(eq(dataGrants.datasourceId, datasourceId));
     for (let from = 0; from < input.grants.length; from += GRANT_BATCH) {
       await tx.insert(dataGrants).values(

@@ -467,7 +467,7 @@ export const dataSources = pgTable(
     metadataGeneration: integer("metadata_generation").notNull().default(1),
     /** Whether its tables are sampled for field profiles after a sync. */
     profiling: boolean("profiling").notNull().default(true),
-    /** Raised whenever its data grants are replaced. */
+    /** Raised whenever its data grants are replaced, or go with a group that is deleted. */
     grantsRevision: integer("grants_revision").notNull().default(0),
     /** The only schemas sync reads; null for every schema. */
     schemas: document(syncSchemasSchema, "list of schemas")("schemas"),

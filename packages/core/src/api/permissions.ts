@@ -12,9 +12,25 @@ import { tableSummarySchema } from "./metadata.ts";
  * pass every check and need no grants.
  *
  * Replacing sends the `revision` the screen read; a replace over a newer one
- * is refused with `conflict`, so two administrators cannot silently undo each
- * other's changes.
+ * is refused with `conflict`, before anything else is said of it, so two
+ * administrators cannot silently undo each other's changes. Deleting a group
+ * or a collection raises the revision of the grants that go with it.
  */
+
+/**
+ * The groups and collections named by the grants of a replace that are not
+ * there: `details.missing` of its refusal (`invalid-request`). A grant that
+ * was saved goes with its group or collection and raises the revision, so
+ * these are of grants made since the grants were read.
+ */
+const missingSchema = z.object({ groups: z.array(idSchema), collections: z.array(idSchema) });
+export type MissingPlaces = z.infer<typeof missingSchema>;
+
+/** What a refusal's details say is missing; nothing where they say none. */
+export function missingFrom(details: Readonly<Record<string, unknown>> | undefined): MissingPlaces {
+  const read = missingSchema.safeParse(details?.missing);
+  return read.success ? read.data : { groups: [], collections: [] };
+}
 
 /** A collection a grant is on, with the collections above it, to name and place it. */
 export const grantedCollectionSchema = z.strictObject({

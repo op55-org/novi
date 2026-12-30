@@ -8,6 +8,7 @@ import {
 } from "@novi/core";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { raiseGroupGrants } from "../access/grants.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { groups, MANUAL_ORIGIN, memberships, signInProviders, users } from "../db/schema.ts";
@@ -173,6 +174,7 @@ export async function deleteGroup(services: Services, actor: Actor, id: string):
     const memberIds = members.map((row) => row.userId);
     await holdPeople(tx, memberIds);
     await raisePersonRevision(tx, memberIds);
+    await raiseGroupGrants(tx, id, services.clock.now());
     await tx.delete(groups).where(eq(groups.id, id));
     await audit(services, tx, actor, {
       action: "group.delete",
