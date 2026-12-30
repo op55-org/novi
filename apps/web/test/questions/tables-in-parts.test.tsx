@@ -1,9 +1,10 @@
-import { type DatasourceSummary, metadataRoutes, type TableMetadata } from "@novi/core";
+import { call, col, type DatasourceSummary, metadataRoutes, type TableMetadata } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
 import { forgetRecentTables, rememberTable } from "../../src/features/questions/recent.ts";
+import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { observers } from "../observers.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
@@ -302,6 +303,51 @@ describe("a choice that adds a table", () => {
     await screen.findByRole("button", { name: "Data from another table: Customers" });
     // Customers was read with Orders, for the key between them: nothing more is asked for.
     expect(reads()).toBe(before);
+  });
+
+  /** A new question on `table`. */
+  const onTable = async (table: "customers" | "reviews", name: string) => {
+    const api = shop();
+    openQuestion(
+      api,
+      `/question/new?${new URLSearchParams(newQuestionSearch(DATASOURCE, { schema: null, name: table }))}`,
+    );
+    await screen.findByRole("button", { name: `Data: ${name}` });
+    return { api, user: userEvent.setup() };
+  };
+
+  it("joins a table whose own key leads to the question's, known once it is read", async () => {
+    const { api, user } = await onTable("customers", "Customers");
+    const popover = await add(user, "Data from another table");
+    await user.click(await within(popover).findByRole("option", { name: /^Orders/ }));
+    await screen.findByRole("button", { name: "Data from another table: Orders" });
+    await waitFor(() =>
+      expect(ran(api).stages[0]?.joins?.[0]?.on).toEqual(
+        call("=", [col("id"), col("customer_id", { join: "orders" })]),
+      ),
+    );
+  });
+
+  it("joins by the keys of the question as it is by then, not of the one it was chosen for", async () => {
+    const { api, user } = await onTable("reviews", "Reviews");
+    await user.click(screen.getByRole("button", { name: "Data: Reviews" }));
+    const list = await screen.findByRole("listbox", { name: "Data" });
+    await user.click(await within(list).findByRole("option", { name: /^Customers/ }));
+    await waitFor(() => expect(said(api)).toBe("Customers"));
+    const held = api.wire.hold("POST", /\/tables\/fields$/);
+    const popover = await add(user, "Data from another table");
+    await user.click(await within(popover).findByRole("option", { name: /^Orders/ }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    // Taken back while Orders is read: Reviews, which no key links to Orders.
+    within(popover).getByRole("button", { name: "Back" }).focus();
+    await user.keyboard("{Control>}z{/Control}");
+    await screen.findByRole("button", { name: "Data: Reviews" });
+    held.end();
+    await held.landed();
+    // Nothing was added, and other data can be chosen.
+    expect(await within(popover).findByRole("listbox", { name: "Data" })).toBeDefined();
+    await waitFor(() => expect(said(api)).toBe("Reviews"));
+    expect(screen.queryByRole("button", { name: /^Data from another table/ })).toBeNull();
   });
 });
 

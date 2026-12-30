@@ -211,8 +211,8 @@ export function QuestionSentence({
       },
       // One gate for every edit: it is applied when the question it makes reads nothing the
       // page does not hold, made again with each round of tables read until then.
-      apply: async (edit, signal) => {
-        let given = withReadQuestions(queryClient, context);
+      apply: async (edit, signal, prepared) => {
+        let given = prepared ?? withReadQuestions(queryClient, context);
         for (;;) {
           const result = edit(query, given);
           if (result.refused !== undefined) return result;
@@ -432,9 +432,9 @@ function Folded({
 /** Lets the editors in it focus, once an edit is drawn, a phrase of the kind added. */
 function Adding({ onApply, children }: { onApply: () => void; children: ReactNode }) {
   const environment = useSentenceEnvironment();
-  const apply: SentenceEnvironment["apply"] = (edit, signal) => {
+  const apply: SentenceEnvironment["apply"] = (...edit) => {
     onApply();
-    return environment.apply(edit, signal);
+    return environment.apply(...edit);
   };
   return (
     <SentenceEnvironmentProvider value={{ ...environment, apply }}>

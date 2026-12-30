@@ -101,17 +101,21 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
 
   if (at) return <ChangeJoin stage={stage} index={at.index} />;
   if (step.kind === "added") {
-    const index = env.query.stages[stage]?.joins?.findIndex((join) => join.alias === step.alias);
-    return index === undefined || index < 0 ? null : (
-      <>
-        <ChangeJoin stage={stage} index={index} />
-        <div className="question-filter__actions">
-          <Button variant="primary" size="compact" onClick={close}>
-            {t("Done")}
-          </Button>
-        </div>
-      </>
-    );
+    const index =
+      env.query.stages[stage]?.joins?.findIndex((join) => join.alias === step.alias) ?? -1;
+    if (index >= 0) {
+      return (
+        <>
+          <ChangeJoin stage={stage} index={index} />
+          <div className="question-filter__actions">
+            <Button variant="primary" size="compact" onClick={close}>
+              {t("Done")}
+            </Button>
+          </div>
+        </>
+      );
+    }
+    // Taken back, or refused by a question changed meanwhile: data is chosen again, below.
   }
   if (step.kind === "columns-unknown") {
     return <ColumnsUnknown question={step.question} onBack={() => setStep({ kind: "data" })} />;
@@ -167,6 +171,7 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
         const result = await env.apply(
           (query, given) => addJoin(query, stage, { source, strategy: "left" }, given),
           attempt.signal,
+          context,
         );
         if (!attempt.current() || result === undefined) return;
         setWorking(undefined);

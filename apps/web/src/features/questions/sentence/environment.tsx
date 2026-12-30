@@ -26,11 +26,13 @@ export interface SentenceEnvironment {
    * then those tables are read and the edit is made again with them, in
    * the context it is given. Resolves with what the edit gave; undefined
    * when `signal` ended first, and nothing is applied. Without anything to
-   * read it applies at once.
+   * read it applies at once. An edit that is refused is not made again, so
+   * one that needs to know the table it adds is given what `prepare` read.
    */
   apply: (
     edit: (query: StructuredQuery, context: EditContext) => EditResult,
     signal?: AbortSignal,
+    prepared?: EditContext,
   ) => Promise<EditResult | undefined>;
   /**
    * Reads what the question `query` would read that the page does not hold,
