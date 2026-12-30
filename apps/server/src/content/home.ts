@@ -3,8 +3,8 @@ import { and, isNull, type SQL, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { onSteadyAccess } from "../access/steady.ts";
 import { onlySampleData } from "../datasources/sample.ts";
-import { cursorSeal, judgedPart, type KeyPart, type Part } from "../db/pages.ts";
-import { dashboards, questions } from "../db/schema.ts";
+import { type Beside, cursorSeal, judgedPart, type KeyPart, type Part } from "../db/pages.ts";
+import { dashboards, questions, recentViews } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import {
   inSharedTree,
@@ -53,12 +53,14 @@ const firstOf = (
     type: "dashboard" | "question";
     limit: number;
     /** What each source of the list chooses, and the key it is in order of. */
-    sources: readonly { where: SQL | undefined; key: KeyPart[] }[];
+    sources: readonly { where: SQL | undefined; key: KeyPart[]; beside?: Beside }[];
   },
 ): Promise<Part<Item>> =>
   judgedPart({
     parts: input.sources[0]?.key ?? [],
-    sources: input.sources.map(({ where, key }) => listedSource(services, input.type, where, key)),
+    sources: input.sources.map(({ where, key, beside }) =>
+      listedSource(services, input.type, where, key, beside),
+    ),
     cursor: undefined,
     limit: input.limit,
     judge: (rows) => judgeRows(services, checker, rows, (entry) => !entry.item.archived),
@@ -75,9 +77,9 @@ async function sharedDashboards(
   userId: string,
   untrashed: { trashed: readonly string[] },
 ): Promise<Part<Item>> {
-  const openings = (what: SQL) => sql`(select ${what} from recent_views v
-    where v.user_id = ${userId}::uuid and v.entity_type = 'dashboard'
-      and v.entity_id = ${dashboards.id})`;
+  // The person's opening of a dashboard: one at most.
+  const opening = sql`(${recentViews.userId} = ${userId}::uuid
+    and ${recentViews.entityType} = 'dashboard' and ${recentViews.entityId} = ${dashboards.id})`;
   const listed = and(
     isNull(dashboards.archivedAt),
     inSharedTree("dashboard"),
@@ -93,11 +95,12 @@ async function sharedDashboards(
     limit: HOME_DASHBOARDS,
     sources: [
       {
-        where: and(listed, sql`exists ${openings(sql`1`)}`),
-        key: key(0, openings(sql`v.viewed_at`)),
+        where: listed,
+        key: key(0, sql`${recentViews.viewedAt}`),
+        beside: { table: recentViews, on: opening },
       },
       {
-        where: and(listed, sql`not exists ${openings(sql`1`)}`),
+        where: and(listed, sql`not exists (select 1 from ${recentViews} where ${opening})`),
         key: key(1, sql`${dashboards.updatedAt}`),
       },
     ],

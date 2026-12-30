@@ -8600,7 +8600,7 @@ was taken away would show to those who lost it.
 
 | Read | Keeps to it by |
 | --- | --- |
-| Questions, one or several (`readQuestions`); recent items; the data sources | Their order: the things first, where each is after it, then the grants |
+| Questions, one or several (`readQuestions`); the data sources | Their order: the things first, where each is after it, then the grants |
 | Every list, the collection tree, and a dashboard with its cards | One last statement (`AccessChecker.stands`): whether the person, their groups, those groups' grants, and the places of the collections walked are what the answer was decided on |
 | Who can open a collection | One statement that reads its path and the grants on it |
 | A change | Its own transaction, under the locks that hold access still |
@@ -9588,7 +9588,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Area | Route | Purpose |
 | --- | --- | --- |
-| Home | `/` | One answer (`content/home.ts`), no longer than the page shows: the dashboards in shared collections, by when the person last opened them, then the rest by when they changed; what else the person opened at its own page, so not the questions a dashboard's cards or another question read; for someone with nothing there, the shared questions changed last; and whether an administrator has only the sample data (`onlySampleData`: no other data source, no uploaded table). Pinning is planned. |
+| Home | `/` | One answer (`content/home.ts`), no longer than the page shows: the dashboards in shared collections, by when the person last opened them, then the rest by when they changed; what else the person opened at its own page, as far back as it takes to fill the list, so not the questions a dashboard's cards or another question read; for someone with nothing there, the shared questions changed last; and whether an administrator has only the sample data (`onlySampleData`: no other data source, no uploaded table). Pinning is planned. |
 | Dashboards | `/dashboards` | Every dashboard the person may open, the last changed first, or as search finds them. Home links to it when it cannot show them all. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |

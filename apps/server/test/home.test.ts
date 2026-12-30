@@ -4,13 +4,16 @@ import {
   EVERYONE_GROUP_ID,
   HOME_DASHBOARDS,
   metadataRoutes,
+  newId,
   permissionRoutes,
   questionRoutes,
   ROOT_COLLECTION_ID,
   searchRoutes,
   trashRoutes,
 } from "@novi/core";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { dashboards, recentViews } from "../src/db/schema.ts";
 import { type CountedDatabase, openCountedDatabase } from "./support/counted-database.ts";
 import type { TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
@@ -147,6 +150,61 @@ describe("Home", () => {
     expect(many.value.dashboards[0]?.name).toBe(`Board ${HOME_DASHBOARDS + 3}`);
     expect(many.value.moreDashboards).toBe(true);
     expect(many.statements).toBe(few.statements);
+  });
+});
+
+describe("a long past of openings", () => {
+  /** Notes that the person opened each dashboard, all at one instant. */
+  const openedAt = (userId: string, ids: readonly string[], viewedAt: Date) =>
+    world.server.services.db
+      .insert(recentViews)
+      .values(
+        ids.map((entityId) => ({ userId, entityType: "dashboard" as const, entityId, viewedAt })),
+      );
+
+  it("reaches back past whatever is gone since, however much was opened at one time", async () => {
+    const { admin, seller, ids } = world;
+    const mine = await personal(seller);
+    const userId = (await seller.me()).user.id;
+    const kept: string[] = [];
+    const gone: string[] = [];
+    for (let n = 0; n < 60; n++) {
+      if (n % 12 === 0) kept.push(await dashboard(seller, `Kept ${n}`, mine));
+      else gone.push(await dashboard(admin, `Gone ${n}`, ids.salesTeam));
+    }
+    later();
+    await openedAt(userId, [...kept, ...gone], world.server.clock.now());
+    const { revision } = await admin.ok(collectionRoutes.get, { params: { id: ids.salesTeam } });
+    await admin.ok(collectionRoutes.trash, { params: { id: ids.salesTeam }, body: { revision } });
+
+    const opened = (await home(seller)).opened.map((item) => item.id);
+    expect([...opened].sort()).toEqual([...kept].sort());
+    const picked = await seller.ok(searchRoutes.recents, { query: { type: "dashboard" } });
+    expect(picked.items.map((item) => item.id).sort()).toEqual([...kept].sort());
+  });
+
+  it("is joined to the dashboards once, not looked up for each", async () => {
+    const { analyst, ids } = world;
+    const [template] = await world.server.services.db
+      .select()
+      .from(dashboards)
+      .where(eq(dashboards.id, ids.dashboard));
+    if (!template) throw new Error("Nothing to copy.");
+    const many = Array.from({ length: 400 }, (_, n) => ({
+      ...template,
+      id: newId(),
+      name: `Of many ${n}`,
+    }));
+    await world.server.services.db.insert(dashboards).values(many);
+    later();
+    const each = many.map((row) => row.id);
+    await openedAt((await analyst.me()).user.id, each, world.server.clock.now());
+    await counted.client.exec("analyze recent_views; analyze dashboards; analyze collections");
+
+    const read = await counted.measure(() => home(analyst));
+    const list = read.queries.find(({ text }) => /inner join "recent_views"/.test(text));
+    if (!list) throw new Error("The dashboards opened were not read.");
+    expect(await counted.lookUps(list, "recent_views")).toBe(1);
   });
 });
 

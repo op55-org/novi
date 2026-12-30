@@ -40,7 +40,7 @@ import {
 } from "./dashboards.ts";
 import { deleteForGood, previewDeletion } from "./deletion.ts";
 import { homeFor } from "./home.ts";
-import { openedItems, trashItems } from "./items.ts";
+import { recentItems, trashItems } from "./items.ts";
 import { previewMove } from "./moves.ts";
 import {
   createQuestion,
@@ -232,7 +232,7 @@ export function registerContentRoutes(router: Router, services: Services): void 
     return { collections: part.items, nextCursor: part.nextCursor };
   });
   router.route(searchRoutes.recents, async ({ subject, query }) => ({
-    items: await openedItems(services, accessFor(services, subject), subject.userId, {
+    items: await recentItems(services, accessFor(services, subject), subject.userId, {
       ...query,
       limit: RECENTS,
     }),

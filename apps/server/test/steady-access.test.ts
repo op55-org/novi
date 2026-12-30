@@ -19,7 +19,13 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
 import type { DatabaseHandle } from "../src/db/database.ts";
 import { openEmbeddedDatabase } from "../src/db/embedded.ts";
-import { collections, dashboards, subscriptions } from "../src/db/schema.ts";
+import {
+  collections,
+  dashboards,
+  questions,
+  recentViews,
+  subscriptions,
+} from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { scopeFor } from "../src/pipeline/scope.ts";
 import { type Between, betweenStatements } from "./support/between.ts";
@@ -209,6 +215,38 @@ for (const { on, there, open } of DATABASES) {
       } finally {
         await db.delete(subscriptions).where(eq(subscriptions.id, id));
       }
+    });
+
+    it("shows nothing by a name given since among recent items, however far back it is", async () => {
+      const { db } = world.server.services;
+      const userId = (await world.viewer.me()).user.id;
+      const last = await makeQuestion("Opened first");
+      const [row] = await db.select().from(questions).where(eq(questions.id, last.id));
+      if (!row) throw new Error("Nothing to copy.");
+      const archivedAt = world.server.clock.now();
+      const gone = Array.from({ length: 30 }, () => ({
+        ...row,
+        id: newId(),
+        name: "Gone",
+        archivedAt,
+      }));
+      await db.insert(questions).values(gone);
+      const views = [...gone, last].map(({ id }, n) => ({
+        userId,
+        entityType: "question" as const,
+        entityId: id,
+        viewedAt: new Date(world.server.clock.now().getTime() - n * 1000),
+      }));
+      await db.insert(recentViews).values(views);
+      const recent = async () =>
+        (await world.viewer.ok(searchRoutes.recents, {})).items.map((item) => item.name);
+      expect(await recent()).toEqual(["Opened first"]);
+      const change = between(READS_DATA_GRANTS, async () => {
+        await setData(notEveryones(data.grants));
+        await db.update(questions).set({ name: MARKER }).where(eq(questions.id, last.id));
+      });
+      expect(await recent()).toEqual([]);
+      expect(change.made()).toBe(1);
     });
 
     it("shows no collection made since in the tree", async () => {

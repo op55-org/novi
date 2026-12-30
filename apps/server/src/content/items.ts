@@ -1,5 +1,5 @@
 import { type Item, type OpenedItem, type Query, querySchema, type TrashedItem } from "@novi/core";
-import { and, desc, eq, inArray, isNotNull, isNull, notInArray, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notInArray, type SQL, sql } from "drizzle-orm";
 import { actionsOf, type ContentFacts, isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
 import { canSeeData, queryAccess } from "../access/query-access.ts";
@@ -8,6 +8,7 @@ import { onSteadyAccess } from "../access/steady.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import {
+  type Beside,
   type CandidateSource,
   cursorSeal,
   judgedPart,
@@ -15,7 +16,7 @@ import {
   type Part,
   readKeyed,
 } from "../db/pages.ts";
-import { collections, dashboards, questions, recentViews } from "../db/schema.ts";
+import { byBytes, collections, dashboards, questions, recentViews } from "../db/schema.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { givingWay } from "../services/give-way.ts";
 import type { Services } from "../services.ts";
@@ -286,6 +287,7 @@ export function listedSource(
   type: ListedRow["type"],
   where: SQL | undefined,
   parts: readonly KeyPart[],
+  beside?: Beside,
 ): CandidateSource<ListedRow> {
   return async (cursor, limit) => {
     const table =
@@ -298,6 +300,7 @@ export function listedSource(
       where,
       cursor,
       limit,
+      beside,
     );
     return read.map(({ row, key }) => ({ row: { type, row } as ListedRow, key }));
   };
@@ -416,15 +419,15 @@ export async function recordView(
     on conflict (user_id, entity_type, entity_id) do update set viewed_at = excluded.viewed_at`);
 }
 
-/** The openings looked through for those the person may still see. */
-const OPENINGS_READ = 50;
-
 /**
  * The dashboards and questions (or those of one kind) a person opened
- * recently that they may still see, newest first, each with when.
+ * recently that they may still see, newest first, each with when. Their
+ * openings are read in parts, as far back as it takes to find `limit`:
+ * what is gone, in the trash, or no longer theirs to see hides nothing
+ * opened before it.
  */
 export async function openedItems(
-  services: Pick<Services, "db" | "logger">,
+  services: Pick<Services, "db" | "secrets" | "logger">,
   checker: AccessChecker,
   userId: string,
   input: {
@@ -434,18 +437,55 @@ export async function openedItems(
     limit: number;
   },
 ): Promise<OpenedItem[]> {
-  const views = await services.db
-    .select()
-    .from(recentViews)
-    .where(
-      and(
-        eq(recentViews.userId, userId),
-        inArray(recentViews.entityType, input.type ? [input.type] : ["dashboard", "question"]),
-        input.except?.length ? notInArray(recentViews.entityId, [...input.except]) : undefined,
-      ),
-    )
-    .orderBy(desc(recentViews.viewedAt))
-    .limit(OPENINGS_READ);
+  type View = Pick<typeof recentViews.$inferSelect, "entityType" | "entityId" | "viewedAt">;
+  const parts: KeyPart[] = [
+    { expr: sql`${recentViews.viewedAt}`, kind: "instant", direction: "desc" },
+    { expr: byBytes(recentViews.entityType), kind: "text", direction: "desc" },
+    { expr: sql`${recentViews.entityId}`, kind: "text", direction: "desc" },
+  ];
+  const where = and(
+    eq(recentViews.userId, userId),
+    inArray(recentViews.entityType, input.type ? [input.type] : ["dashboard", "question"]),
+    input.except?.length ? notInArray(recentViews.entityId, [...input.except]) : undefined,
+  );
+  const { items } = await judgedPart<View, OpenedItem>({
+    parts,
+    sources: [
+      (cursor, limit) =>
+        readKeyed<View>(
+          services.db,
+          recentViews,
+          {
+            entityType: recentViews.entityType,
+            entityId: recentViews.entityId,
+            viewedAt: recentViews.viewedAt,
+          },
+          parts,
+          where,
+          cursor,
+          limit,
+        ),
+    ],
+    cursor: undefined,
+    limit: input.limit,
+    judge: async (views) => {
+      const byKey = await openedNow(services, checker, views);
+      return views.map((view) => {
+        const item = byKey.get(`${view.entityType}/${view.entityId}`);
+        return item && !item.archived ? { ...item, openedAt: view.viewedAt.toISOString() } : null;
+      });
+    },
+    seal: cursorSeal(services.secrets, checker.subject, `opened:${input.type ?? ""}`),
+  });
+  return items;
+}
+
+/** What was opened, as it is now, by kind and id: what of it the person may see. */
+async function openedNow(
+  services: Pick<Services, "db" | "logger">,
+  checker: AccessChecker,
+  views: readonly { entityType: ItemType; entityId: string }[],
+): Promise<Map<string, Item>> {
   const idsOf = (type: ItemType) =>
     views.filter((view) => view.entityType === type).map((view) => view.entityId);
   const [dashboardRows, questionRows] = await Promise.all([
@@ -466,14 +506,17 @@ export async function openedItems(
     dashboards: dashboardRows,
     questions: questionRows,
   });
-  const byKey = new Map(items.map((item) => [`${item.type}/${item.id}`, item]));
-  return views
-    .flatMap((view) => {
-      const item = byKey.get(`${view.entityType}/${view.entityId}`);
-      return item && !item.archived ? [{ ...item, openedAt: view.viewedAt.toISOString() }] : [];
-    })
-    .slice(0, input.limit);
+  return new Map(items.map((item) => [`${item.type}/${item.id}`, item]));
 }
+
+/** What a picker leads with: what the person opened recently (`openedItems`), on access that stands. */
+export const recentItems = (
+  services: Pick<Services, "db" | "secrets" | "logger">,
+  checker: AccessChecker,
+  userId: string,
+  input: { type?: "dashboard" | "question" | undefined; limit: number },
+): Promise<OpenedItem[]> =>
+  onSteadyAccess(checker, () => openedItems(services, checker, userId, input));
 
 /**
  * Items put in the trash directly that the person may edit, the most

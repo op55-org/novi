@@ -311,7 +311,8 @@ function keyValue(part: KeyPart, value: unknown): KeyValue {
 
 /**
  * Up to `limit` rows of `table` that `where` chooses, after `cursor` in the
- * key's order: the `columns` asked for, and each row's key.
+ * key's order: the `columns` asked for, and each row's key. With `beside`,
+ * only rows that have one there, whose columns the key may name.
  */
 export async function readKeyed<R>(
   executor: Executor,
@@ -320,6 +321,12 @@ export async function readKeyed<R>(
   parts: readonly KeyPart[],
   where: SQL | undefined,
   cursor: readonly KeyValue[] | null,
+/** A table read beside a list's own, one row of it at most for each of the list's. */
+export interface Beside {
+  table: PgTable;
+  on: SQL;
+}
+
   limit: number,
 ): Promise<{ row: R; key: KeyValue[] }[]> {
   const beyond = cursor === null ? null : after(parts, cursor);
@@ -327,11 +334,11 @@ export async function readKeyed<R>(
   for (const [index, part] of parts.entries()) {
     if (part.constant === undefined) keyed[`key${index}`] = selected(part);
   }
-  const rows = (await executor
-    .select(keyed)
-    .from(table)
+  const from = executor.select(keyed).from(table).$dynamic();
+  const rows = (await (beside ? from.innerJoin(beside.table, beside.on) : from)
     .where(and(where, beyond ?? undefined))
     .orderBy(...orderOf(parts))
+  beside?: Beside,
     .limit(limit)) as Record<string, unknown>[];
   return rows.map((read) => {
     const row: Record<string, unknown> = {};

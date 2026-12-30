@@ -27,6 +27,8 @@ export interface CountedDatabase {
   measure<T>(work: () => Promise<T>): Promise<Counted & { value: T }>;
   /** The rows every step of a statement goes over, those it leaves out included, as the database counts them. */
   rowsGoneOver(query: { text: string; params: unknown[] }): Promise<number>;
+  /** How many times a statement goes to a table: once, or once for each row of another. */
+  lookUps(query: { text: string; params: unknown[] }, table: string): Promise<number>;
 }
 
 export async function openCountedDatabase(): Promise<CountedDatabase> {
@@ -63,6 +65,17 @@ export async function openCountedDatabase(): Promise<CountedDatabase> {
         return own;
       },
     });
+  type Step = Record<string, unknown> & { Plans?: Step[] };
+  /** A statement's plan, with what running it once did. */
+  const planOf = async (query: { text: string; params: unknown[] }): Promise<Step> => {
+    const answer = await client.query<{ "QUERY PLAN": { Plan: Step }[] }>(
+      `explain (analyze, format json) ${query.text}`,
+      query.params,
+    );
+    const plan = answer.rows[0]?.["QUERY PLAN"][0]?.Plan;
+    if (!plan) throw new Error("The statement has no plan.");
+    return plan;
+  };
   const counted = counts(client);
   return {
     database: embeddedDatabase(counted),
@@ -79,11 +92,6 @@ export async function openCountedDatabase(): Promise<CountedDatabase> {
       }
     },
     async rowsGoneOver(query) {
-      type Step = Record<string, unknown> & { Plans?: Step[] };
-      const answer = await client.query<{ "QUERY PLAN": { Plan: Step }[] }>(
-        `explain (analyze, format json) ${query.text}`,
-        query.params,
-      );
       const over = (step: Step): number => {
         const count = (name: string) => Number(step[name] ?? 0);
         const rows =
@@ -95,9 +103,15 @@ export async function openCountedDatabase(): Promise<CountedDatabase> {
           rows * count("Actual Loops"),
         );
       };
-      const plan = answer.rows[0]?.["QUERY PLAN"][0]?.Plan;
-      if (!plan) throw new Error("The statement has no plan.");
-      return over(plan);
+      return over(await planOf(query));
+    },
+    async lookUps(query, table) {
+      const to = (step: Step): number =>
+        (step.Plans ?? []).reduce(
+          (sum, each) => sum + to(each),
+          step["Relation Name"] === table ? Number(step["Actual Loops"]) : 0,
+        );
+      return to(await planOf(query));
     },
   };
 }
