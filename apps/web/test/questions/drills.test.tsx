@@ -2,6 +2,7 @@ import { call, col, lit, type ResultColumn } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { draftAddress } from "../../src/features/questions/draft.ts";
 import { resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { ordersQuery } from "./fixtures.tsx";
@@ -144,6 +145,37 @@ describe("a click on an answer of rows", () => {
     expect(api.runs.at(-1)?.query?.stages.at(-1)?.filters).toEqual([
       call("<", [col("count"), lit(7)]),
     ]);
+  });
+
+  it.each([
+    ["a saved question's page", (api: FakeQuestionApi) => openQuestion(api, `/question/${ID}`)],
+    [
+      "one that is not saved, whose address stays",
+      (api: FakeQuestionApi) => {
+        const { query } = api.questions.get(ID) ?? {};
+        if (query?.type !== "structured") throw new Error("No question to drill into.");
+        const draft = { query, visualization: { type: "bar", settings: {} } };
+        return openQuestion(
+          api,
+          (keep) => `/question/new?q=${encodeURIComponent(draftAddress(keep, draft))}`,
+        );
+      },
+    ],
+  ])("a drill on %s leaves the keyboard to the page that comes", async (_, open) => {
+    const api = paid();
+    open(api);
+    const user = userEvent.setup();
+    const chart = await answerChart();
+    chart.focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    await screen.findByRole("menu", { name: "Explore this value" });
+    const given = vi.fn();
+    chart.addEventListener("focus", given);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() => expect(document.activeElement?.id).toBe("main"));
+    expect(given).not.toHaveBeenCalled();
   });
 
   it("opens a drill's choices in the menu's place on a phone, with the way back first", async () => {

@@ -74,6 +74,11 @@ function withoutOpener(): HTMLElement | null {
   return layer instanceof HTMLElement ? layer : null;
 }
 
+/** Puts the focus on the page, for an action that goes to another whose own place is not drawn yet. */
+export function focusPage(): void {
+  withoutOpener()?.focus({ preventScroll: true });
+}
+
 /**
  * Whether focus has gone somewhere since a layer (a dialog, a menu) closed:
  * its content is gone, so focus is on the page's body unless an action put

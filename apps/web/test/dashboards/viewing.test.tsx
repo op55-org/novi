@@ -588,6 +588,8 @@ describe("filtering a dashboard", () => {
     expect(run?.cardIds).toEqual([ORDERS, BY_STATUS].sort());
     expect(run?.parameters).toEqual({ status: ["Paid"] });
     expect(search().status).toEqual(["Paid"]);
+    // The person is still on the dashboard, and on its chart.
+    expect(card.contains(document.activeElement)).toBe(true);
   });
 
   it("asks for a required filter's value on the cards that need it, and runs them once it has one", async () => {

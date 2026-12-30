@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "re
 import { PHONE, useMediaQuery } from "../../app/media.ts";
 import { t } from "../../i18n/index.ts";
 import { useEscape, useFloatingContainer, useItemsLoading } from "../../ui/index.ts";
+import { focusPage, movedOn } from "../../ui/returnFocus.ts";
 import type { ScreenRect } from "../visualization/index.ts";
 
 /**
@@ -15,7 +16,11 @@ import type { ScreenRect } from "../visualization/index.ts";
  */
 export interface MenuReturn {
   element: HTMLElement;
-  /** From the keyboard, focus goes back however the menu closes; from the pointer, on Escape. */
+  /**
+   * From the keyboard, focus goes back however the menu closes; from the
+   * pointer, on Escape and after an action of the page's own. Neither after
+   * a drill, which goes to another question.
+   */
   keyboard: boolean;
 }
 
@@ -201,9 +206,10 @@ function Options({
  * actions, then the drills in the query library's order: the rows, the
  * value in smaller parts, split by another column, filter by the value.
  * Escape closes it and gives the focus back to what had it
- * when the click came (the table's cell, the chart), as any close does
- * after a click from the keyboard; a click elsewhere leaves the focus where
- * it lands.
+ * when the click came (the table's cell, the chart), as an action of the
+ * page's own does, and any close after a click from the keyboard; a click
+ * elsewhere leaves the focus where it lands. A drill goes to another
+ * question, whose page has the focus.
  */
 export function DrillMenu({
   drills,
@@ -224,11 +230,16 @@ export function DrillMenu({
   useEffect(() => {
     if (!open) setEntered(null);
   }, [open]);
+  const drill = (query: StructuredQuery) => {
+    chose.current = "drill";
+    onDrill(query);
+  };
   const shown = listed(drills ?? [], leaves);
   const inside = phone && entered !== null ? shown[entered] : undefined;
   const container = useFloatingContainer();
   const content = useRef<HTMLDivElement>(null);
   const escaped = useRef(false);
+  const chose = useRef<"action" | "drill" | null>(null);
   const menu = useEscape(() => {
     escaped.current = true;
     onClose();
@@ -291,9 +302,15 @@ export function DrillMenu({
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             const to = giveBack.current;
-            const back = to !== null && (to.keyboard || escaped.current);
+            const chosen = chose.current;
+            const back = to !== null && (to.keyboard || escaped.current || chosen === "action");
             escaped.current = false;
+            chose.current = null;
             giveBack.current = null;
+            if (chosen === "drill") {
+              if (!movedOn()) focusPage();
+              return;
+            }
             if (back && to.element.isConnected) to.element.focus({ preventScroll: true });
           }}
         >
@@ -336,7 +353,7 @@ export function DrillMenu({
                 <span className="ui-item__label">{inside.label}</span>
               </DropdownMenu.Item>
               <DropdownMenu.Separator className="ui-floating__separator" />
-              <Options of={inside.options} onDrill={onDrill} />
+              <Options of={inside.options} onDrill={drill} />
             </>
           ) : (
             <>
@@ -344,7 +361,10 @@ export function DrillMenu({
                 <DropdownMenu.Item
                   key={`action-${index}`}
                   className="ui-item"
-                  onSelect={() => action.onSelect()}
+                  onSelect={() => {
+                    chose.current = "action";
+                    action.onSelect();
+                  }}
                 >
                   {action.icon ?? <Filter aria-hidden />}
                   <span className="ui-item__label">{action.label}</span>
@@ -353,13 +373,13 @@ export function DrillMenu({
               {own.length > 0 && shown.length > 0 ? (
                 <DropdownMenu.Separator className="ui-floating__separator" />
               ) : null}
-              {shown.map((drill, index) => {
-                const key = `${drill.kind}-${index}`;
-                const { options, query } = drill;
+              {shown.map((entry, index) => {
+                const key = `${entry.kind}-${index}`;
+                const { options, query } = entry;
                 const words = (
                   <>
-                    {ICONS[drill.kind]}
-                    <span className="ui-item__label">{drill.label}</span>
+                    {ICONS[entry.kind]}
+                    <span className="ui-item__label">{entry.label}</span>
                     {options ? (
                       <span className="ui-item__end">
                         <ChevronRight size={16} aria-hidden />
@@ -391,13 +411,13 @@ export function DrillMenu({
                           sideOffset={2}
                           collisionPadding={8}
                         >
-                          <Options of={options} onDrill={onDrill} />
+                          <Options of={options} onDrill={drill} />
                         </DropdownMenu.SubContent>
                       </DropdownMenu.Portal>
                     </DropdownMenu.Sub>
                   );
                 return query ? (
-                  <DropdownMenu.Item key={key} className="ui-item" onSelect={() => onDrill(query)}>
+                  <DropdownMenu.Item key={key} className="ui-item" onSelect={() => drill(query)}>
                     {words}
                   </DropdownMenu.Item>
                 ) : null;

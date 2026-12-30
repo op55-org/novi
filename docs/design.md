@@ -416,7 +416,9 @@ A question is shown, and edited, as a sentence of parts:
   phone in its place, with the way back first. A comparison that is the only one
   stands by itself in its own words, and so do all of them where a click
   offers nothing else, as on a cell of a table of rows. The order is the
-  query library's, so it is the same wherever a number is clicked.
+  query library's, so it is the same wherever a number is clicked. A choice
+  that goes to another question leaves the keyboard to its page; one that
+  filters the dashboard gives it back to what was clicked.
 - **View the SQL** shows what the sentence compiles to. **Edit as SQL**,
   beside it for whoever may write SQL on that data source, opens a new SQL
   question of the statement; it no longer follows the sentence, and the
