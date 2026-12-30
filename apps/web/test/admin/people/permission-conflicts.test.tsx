@@ -306,7 +306,7 @@ it("keeps one name for each place through any number of Discard and Undo, and no
   for (let time = 0; time < 40; time++) {
     let undo = () => {};
     act(() => {
-      undo = result.current.discard();
+      undo = result.current.discard().undo;
     });
     act(() => undo());
   }

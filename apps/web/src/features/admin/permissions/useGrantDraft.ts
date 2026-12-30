@@ -1,6 +1,14 @@
 import { type GroupSummary, isNoviError, type MissingPlaces, missingFrom } from "@novi/core";
 import { type QueryKey, useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { keepChangesSince, mayMoveTo } from "../../../app/drafts.ts";
 import { useLeaveSignal } from "../../../app/saving.tsx";
 import { useLatest } from "../../../ui/refs.ts";
@@ -86,8 +94,12 @@ export interface GrantDraft<G, R, N> extends DraftHold {
    * `meet` then asks about. Changes made while it was on its way stay changes.
    */
   save: () => Promise<void>;
-  /** Forgets the changes; returns what puts them back, on the revision they were started from. */
-  discard: () => () => void;
+  /**
+   * Forgets the changes. `undo` puts them back, on the revision they were
+   * started from, until `until` ends: with the next change, which is made
+   * to what is held without them, or with the screen.
+   */
+  discard: () => { undo: () => void; until: AbortSignal };
   /** Reads what someone else saved, for the person to choose (`conflict`). */
   meet: () => Promise<void>;
   conflict: GrantConflict<G> | null;
@@ -189,23 +201,27 @@ export function useGrantDraft<G extends { groupId: string }, R extends GrantsRea
     );
   }, [changes, initial.groups, missing, collectionOf]);
 
+  // What offers to put the changes discarded last back.
+  const discarded = useRef<AbortController | null>(null);
+
   // Someone else's save, read as this draft met it.
   const [theirs, setTheirs] = useState<R | null>(null);
   const [choices, setChoices] = useState<ReadonlyMap<string, Side>>(new Map());
-  const versions = (met: R): Merged<G> => {
-    const groups = new Set(met.groups.map((group) => group.id));
+  // Kept between draws: with hundreds of groups and thousands of exceptions it takes a while.
+  const merged = useMemo<Merged<G> | null>(() => {
+    if (theirs === null) return null;
+    const groups = new Set(theirs.groups.map((group) => group.id));
     return merge(
       {
         base,
         mine: state.held,
-        theirs: grantsOf(met),
+        theirs: grantsOf(theirs),
         choices,
         isGone: (groupId) => !groups.has(groupId),
       },
-      new Map([...namesOf(state), ...namesIn(met)]),
+      new Map([...namesOf(state), ...namesIn(theirs)]),
     );
-  };
-  const merged = theirs === null ? null : versions(theirs);
+  }, [theirs, base, state, choices]);
   const settle = (next: Held<G, R, N>) => {
     setState(next);
     setTheirs(null);
@@ -219,7 +235,10 @@ export function useGrantDraft<G extends { groupId: string }, R extends GrantsRea
     holding: held !== null,
     changes,
     gone,
-    change: (next) => setState((current) => on(current.from, next, () => current.names)),
+    change: (next) => {
+      discarded.current?.abort();
+      setState((current) => on(current.from, next, () => current.names));
+    },
     dropGone: () =>
       setState((current) => {
         const before = grantsOf(current.from);
@@ -245,36 +264,22 @@ export function useGrantDraft<G extends { groupId: string }, R extends GrantsRea
       });
       queryClient.setQueryData(queryKey, saved);
       setState((current) => {
-        if (current.from.revision < sent.from.revision) {
-          // Changes made on an older read were put back meanwhile. The answer knows nothing of what
-          // was saved between, so they stay on theirs, what was sent now a part of it.
-          const now = withChanges(
-            grantsOf(current.from),
-            changesBetween(grantsOf(sent.from), sent.held),
-          );
-          return on({ ...current.from, grants: [...now.values()] }, current.held, () =>
-            namesOf(current),
-          );
-        }
         const held = keepChangesSince(sent.held, current.held, grantsOf(saved), sameGrant);
         return on(saved, held, () => namesOf(current));
       });
     },
     discard: () => {
       const dropped = latest.current;
+      const offer = new AbortController();
+      leaving().addEventListener("abort", () => offer.abort(), { once: true });
+      discarded.current = offer;
       setState((current) => asRead(current.from));
-      // Put back on the read they were made on: where someone else saved since, a save of them meets
-      // the conflict instead of replacing theirs. Changes made since stay, on top of the same read.
-      return () =>
-        setState((current) => {
-          const since = changesBetween(grantsOf(current.from), current.held);
-          const put = changesBetween(grantsOf(dropped.from), dropped.held);
-          return {
-            from: dropped.from,
-            held: withChanges(withChanges(grantsOf(dropped.from), since), put),
-            names: new Map([...dropped.names, ...(since.length > 0 ? namesOf(current) : [])]),
-          };
-        });
+      return {
+        // On the read they were made on: where someone else saved since, a save of them meets the
+        // conflict instead of replacing theirs.
+        undo: () => (offer.signal.aborted ? undefined : setState(dropped)),
+        until: offer.signal,
+      };
     },
     meet: async () => {
       const answer = await read(leaving());

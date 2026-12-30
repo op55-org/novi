@@ -1,6 +1,5 @@
 import { ADMIN_GROUP_ID, type GroupSummary } from "@novi/core";
 import { type ReactNode, useMemo, useState } from "react";
-import { useLeaveSignal } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import { LoadMore, matches, useShownPart, useToast } from "../../../ui/index.ts";
@@ -53,7 +52,6 @@ export function GrantsEditor<G extends { groupId: string }, R, N>({
   children: (group: GroupSummary, wanted: WantedGrant | null) => ReactNode;
 }) {
   const toast = useToast();
-  const leaving = useLeaveSignal();
   const [search, setSearch] = useState("");
   const others = useMemo(() => groups.filter((group) => group.id !== ADMIN_GROUP_ID), [groups]);
   const found = useMemo(
@@ -117,10 +115,10 @@ export function GrantsEditor<G extends { groupId: string }, R, N>({
         subject={subject}
         onSave={draft.save}
         onDiscard={() => {
-          const undo = draft.discard();
+          const { undo, until } = draft.discard();
           toast({
             title: t("Discarded"),
-            action: { label: t("Undo"), onAction: undo, until: leaving() },
+            action: { label: t("Undo"), onAction: undo, until },
           });
         }}
         onConflict={draft.meet}

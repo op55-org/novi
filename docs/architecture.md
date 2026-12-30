@@ -9875,6 +9875,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
     [design guide](design.md#accessibility).
   - A toast's action that needs the screen it was offered on, such as Undo
     of a change to the data model, goes when that screen does (`until`).
+    Undo of Discard on permissions goes with the next change too.
   When someone else saved first, the person
   chooses whose changes stay: in a dialog over the page, or, for what is
   saved from a dialog, in that dialog's place (`SavingDialog`), so one

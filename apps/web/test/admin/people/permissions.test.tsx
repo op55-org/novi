@@ -806,7 +806,6 @@ describe("data permissions", () => {
     const conflict = () =>
       screen.findByRole("dialog", { name: "Someone else saved these permissions" });
     return {
-      api,
       theirs,
       saved: () => api.dataGrants.get(source.id)?.grants,
       analystsMay,
@@ -835,20 +834,27 @@ describe("data permissions", () => {
     expect(saved()).toContainEqual({ ...theirs, level: "query" });
   });
 
-  it("asks so too when they are put back while a save of others is on its way", async () => {
+  it("offers to put changes back until something else is changed", async () => {
     const user = userEvent.setup();
-    const { api, theirs, saved, analystsMay, save, conflict } = await discardedBehindTheirs(user);
-    await choose(user, "What Support may do on Warehouse", "can see saved questions");
-    const answer = api.hold("PUT", /permissions\/data/);
-    await save();
-    await waitFor(() => expect(answer.count()).toBe(1));
-    await user.click(screen.getByText("Undo"));
-    await act(async () => answer.end());
-    await screen.findByText("Saved");
-    expect(analystsMay()).toBe("can build questions");
-    await save();
-    await conflict();
-    expect(saved()).toContainEqual(theirs);
+    const { api, support, customers } = warehouse();
+    openApp("/admin/permissions", api);
+    await screen.findByRole("list", { name: "Groups on Warehouse" });
+    await choose(user, "What Support may do on Customers", "cannot see anything");
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByRole("button", { name: "Undo" });
+    await choose(user, "What Support may do on Customers", "can build questions");
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
+    await user.click(within(review).getByRole("button", { name: "Save changes" }));
+    await screen.findByText(/Saved/);
+    expect(grantsSent(api)).toContainEqual(
+      expect.objectContaining({
+        groupId: support.id,
+        scope: { kind: "table", tableId: customers },
+        level: "query",
+      }),
+    );
   });
 
   it("asks before leaving with changes not saved", async () => {
