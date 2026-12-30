@@ -105,21 +105,31 @@ describe("downloading a question's rows", () => {
     expect(api.downloads[0]?.body).toEqual({ format: "xlsx", revision: 1 });
   });
 
-  it("says every limit the server holds downloads to, unless the answer on screen is whole", async () => {
-    const counted = (count: number) =>
-      resultOf([column("count", "Count", "aggregation", "integer")], [[count]]);
-    const api = shop({ ...counted(42), truncated: true, fromCache: true });
-    api.files.limit = 2500;
+  it("says every limit the server holds downloads to, unless a file holds the answer on screen", async () => {
+    const statuses = (...rows: string[]) => ({
+      ...resultOf(
+        [column("status", "Status", "breakout", "string")],
+        rows.map((row) => [row]),
+      ),
+      fromCache: true,
+    });
+    const api = shop({ ...statuses("Paid"), truncated: true });
+    api.files.limit = 2;
     openQuestion(api, `/question/${ID}`);
-    await screen.findByText("42");
     const user = userEvent.setup();
-    const said = "Download up to 2,500 rows, 1 GB (64 MB a row), in 30 min";
+    const said = "Download up to 2 rows, 1 GB (64 MB a row), in 30 min";
+    await screen.findByText("Paid");
     expect(await within(await openMenu(user)).findByText(said)).toBeDefined();
-    await user.keyboard("{Escape}");
-    api.answer = () => counted(43);
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
-    await screen.findByText("43");
-    expect(within(await openMenu(user)).queryByText(said)).toBeNull();
+    const now = async (...rows: string[]) => {
+      await user.keyboard("{Escape}");
+      api.answer = () => statuses(...rows);
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+      await screen.findByText(rows[0] ?? "");
+      return within(await openMenu(user)).queryByText(said);
+    };
+    expect(await now("Shipped", "Lost")).toBeNull();
+    // Whole on screen, and a row more than a file may have.
+    expect(await now("Returned", "Lost", "Paid")).not.toBeNull();
   });
 
   it("names the revision shown, and says so when someone changed the question since", async () => {

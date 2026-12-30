@@ -1,6 +1,7 @@
 import {
   type DownloadFormat,
   type DownloadOutcome,
+  type InstanceLimits,
   NoviError,
   type ResultSet,
   runRoutes,
@@ -42,19 +43,28 @@ export function downloadSortOf(
 /**
  * What a download menu says of what can end the file: every limit the
  * server holds a download to, from the instance's description
- * (`settingsRoutes.get`). Null until that has come, and then the menu says
- * nothing of it.
+ * (`settingsRoutes.get`). Null until that has come, and where `answer`, the
+ * answer on screen to what would be downloaded, is whole and within the
+ * rows of a file: the file then holds what is seen.
  */
-export function useDownloadLimitLabel(): string | null {
+export function useDownloadLimitLabel(): (
+  answer: Pick<ResultSet, "truncated" | "rowCount"> | null,
+) => string | null {
   const limits = useQuery(apiQuery(settingsRoutes.get)).data?.limits;
-  if (limits === undefined) return null;
-  return t("Download up to {count} rows, {size} ({rowSize} a row), in {time}", {
+  return (answer) =>
+    limits === undefined ||
+    (answer !== null && !answer.truncated && answer.rowCount <= limits.downloadRows)
+      ? null
+      : limitsWords(limits);
+}
+
+const limitsWords = (limits: InstanceLimits): string =>
+  t("Download up to {count} rows, {size} ({rowSize} a row), in {time}", {
     count: limits.downloadRows,
     size: uploadSize(limits.downloadBytes),
     rowSize: uploadSize(limits.downloadRowBytes),
     time: formatDuration(limits.downloadMs),
   });
-}
 
 /** A download whose file began, once it has ended or broken. */
 export interface EndedDownload {
