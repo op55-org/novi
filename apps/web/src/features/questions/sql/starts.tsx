@@ -69,19 +69,29 @@ export const takesDefault = (tag: TemplateTag, sent: TemplateTag | undefined): b
 /**
  * The question with each of `starts` as its variable's default: what a save
  * sends. `sent` is the question the starts were worked out for, where
- * `query` may have changed since: a variable takes its default unless it was
- * given another meanwhile, or made one the value does not fit, and keeps
- * whatever else was changed of it (its label, whether it is required).
+ * `query` may have changed since, by way of the questions in `since`: a
+ * variable takes its default unless it was given another at any of them,
+ * though that was cleared again, or made one the value does not fit, and
+ * keeps whatever else was changed of it (its label, whether it is required).
  */
-export function withStarts(query: Query, starts: readonly Start[], sent: Query = query): Query {
+export function withStarts(
+  query: Query,
+  starts: readonly Start[],
+  sent: Query = query,
+  since: readonly Query[] = [],
+): Query {
   if (query.type !== "native" || starts.length === 0) return query;
-  const asSent = new Map(sent.type === "native" ? sent.tags.map((tag) => [tag.name, tag]) : []);
+  const named = (of: Query, name: string) =>
+    of.type === "native" ? of.tags.find((tag) => tag.name === name) : undefined;
   const usual = new Map(starts.map(({ parameter, value }) => [parameter.id, value]));
   const tags = query.tags.map((tag): NativeQuery["tags"][number] => {
     const value = usual.get(tag.name);
-    return value === undefined || !takesDefault(tag, asSent.get(tag.name))
-      ? tag
-      : { ...tag, default: value };
+    const asSent = named(sent, tag.name);
+    const takes = [query, ...since].every((each) => {
+      const then = named(each, tag.name);
+      return then === undefined || takesDefault(then, asSent);
+    });
+    return value === undefined || !takes ? tag : { ...tag, default: value };
   });
   return { ...query, tags };
 }

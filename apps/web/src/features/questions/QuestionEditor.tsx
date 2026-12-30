@@ -176,9 +176,14 @@ import { addressVariables, namesValues, withVariables } from "./variables.ts";
  */
 const startedBy =
   (sent: QuestionDraft, starts: readonly Start[]) =>
-  (draft: QuestionDraft): QuestionDraft => ({
+  (draft: QuestionDraft, since: readonly QuestionDraft[] = [draft]): QuestionDraft => ({
     ...draft,
-    query: withStarts(draft.query, starts, sent.query),
+    query: withStarts(
+      draft.query,
+      starts,
+      sent.query,
+      since.map((each) => each.query),
+    ),
   });
 
 export interface QuestionEditorProps {

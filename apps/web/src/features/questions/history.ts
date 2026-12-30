@@ -61,14 +61,18 @@ export type EditorAction =
    * onto it, keeping what it changed since `sent` (`app/drafts.ts`). Drafts
    * started from another revision keep theirs. `added` puts into a draft
    * what the save added to what was sent, which is no change the person
-   * made: it comes into every draft carried.
+   * made: it comes into every draft carried, told the drafts it was reached
+   * by from the one sent (`since`, itself the last), so that what a person
+   * set and took away again meanwhile stays away.
    */
   | {
       type: "carried";
       from: number;
       sent: QuestionDraft;
       saved: QuestionDraft;
-      added?: ((draft: QuestionDraft) => QuestionDraft) | undefined;
+      added?:
+        | ((draft: QuestionDraft, since: readonly QuestionDraft[]) => QuestionDraft)
+        | undefined;
     }
   /** Clears the notice. */
   | { type: "dismiss" };
@@ -148,10 +152,15 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       return initialEditor(action.draft);
     case "carried": {
       const added = action.added ?? ((draft) => draft);
-      const onto = (draft: QuestionDraft): QuestionDraft =>
-        draft.revision === action.from
-          ? carry(added(action.sent), added(draft), action.saved)
-          : draft;
+      const steps = [...state.past, state.present, ...state.future.toReversed()];
+      const sent = steps.indexOf(action.sent);
+      const started = added(action.sent, [action.sent]);
+      const onto = (draft: QuestionDraft): QuestionDraft => {
+        if (draft.revision !== action.from) return draft;
+        const at = steps.indexOf(draft);
+        const since = sent === -1 || at < sent ? [draft] : steps.slice(sent, at + 1);
+        return carry(started, added(draft, since), action.saved);
+      };
       return {
         ...state,
         past: state.past.map(onto),

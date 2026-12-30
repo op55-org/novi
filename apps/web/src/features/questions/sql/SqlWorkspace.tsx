@@ -208,7 +208,9 @@ export function SqlWorkspace({
   if (known.current !== savedQuery) {
     known.current = savedQuery;
     for (const { default: usual, ...tag } of savedQuery?.type === "native" ? savedQuery.tags : []) {
-      const held = settled.current.get(tag.name);
+      const held = query.tags.some(({ name }) => name === tag.name)
+        ? undefined
+        : settled.current.get(tag.name);
       if (held && hasValue(usual) && takesDefault(held, tag))
         settled.current.set(tag.name, { ...held, default: usual });
     }
