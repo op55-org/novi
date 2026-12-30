@@ -59,7 +59,7 @@ describe("text to be read", () => {
   // What is laid out in one column is as wide as the longest run in it, unless the column may be
   // narrower: the `long-text` walkthrough measures the pages.
   it.each([
-    ["the choices of a list", "question-choices", "features/questions/questions.css"],
+    ["the choices of a list", "question-choices", "features/questions/sentence/ChoiceList.css"],
     ["a dashboard", "dash", "features/dashboards/dashboard.css"],
   ])("does not widen the column of %s", (_what, className, stylesheet) => {
     worn = wearStyles(stylesheet);

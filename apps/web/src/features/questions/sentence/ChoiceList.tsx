@@ -1,3 +1,4 @@
+import "./ChoiceList.css";
 import { Check, Search } from "lucide-react";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";

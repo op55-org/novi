@@ -1,0 +1,76 @@
+/* A searchable list in a popover: a question's parts, the columns of a dashboard's questions. */
+
+.question-choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: calc(var(--space-1) * -1) 0 0;
+}
+
+.question-choices__search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 36px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--ink-2);
+}
+
+.question-choices__search:focus-within {
+  border-color: var(--ink-3);
+  box-shadow: var(--focus-ring);
+}
+
+.question-choices__search svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.question-choices__search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--ink);
+  outline: none;
+}
+
+.question-choices__search input:where(:focus-visible) {
+  box-shadow: none;
+}
+
+.question-choices__search input::placeholder {
+  color: var(--ink-3);
+}
+
+/* The choices scroll here, with what reads more of them at their end. */
+.question-choices__list {
+  max-height: min(320px, calc(var(--radix-popover-content-available-height, 480px) - 140px));
+  margin-top: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* The list keeps the person's place itself when a part arrives above it. */
+  overflow-anchor: none;
+}
+
+.question-choices__list > .ui-listbox {
+  max-height: none;
+  padding: 0;
+  overflow: visible;
+}
+
+.question-choices .ui-item__end {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink-2);
+}
+
+.question-choices .ui-item__end svg {
+  width: 16px;
+  height: 16px;
+}
