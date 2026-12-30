@@ -9,7 +9,7 @@ import {
   userRoutes,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, Unlink, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { allUnread, apiQuery, call, keptRead, useMe } from "../../../api/index.ts";
@@ -19,6 +19,7 @@ import {
   LeaveDialog,
   useFormSave,
   useLeaveSignal,
+  useLeaving,
   useOneAtATime,
 } from "../../../app/saving.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
@@ -423,11 +424,7 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
     void save(base, draft);
   };
 
-  const blocker = useBlocker({
-    shouldBlockFn: () => dirty,
-    enableBeforeUnload: () => dirty,
-    withResolver: true,
-  });
+  const leaving = useLeaving({ unsaved: dirty, sent: saving });
 
   const self = person.id === me.user.id;
   const lastAdmin = isAdministrator(person) && !person.canDeactivate;
@@ -495,9 +492,7 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
         }}
       />
       <LeaveDialog
-        blocker={blocker}
-        sent={saving}
-        unsaved={dirty}
+        {...leaving}
         lost={t("Your changes to {name} will be lost.", { name: person.name })}
         onLeave={leave}
       />

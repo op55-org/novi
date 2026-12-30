@@ -31,12 +31,17 @@ function shop() {
 }
 
 async function editing(api: FakeDashboardApi) {
-  openDashboard(api);
+  await opened(api);
+  return userEvent.setup();
+}
+
+/** Opens the dashboard and begins to edit it. */
+async function opened(api: FakeDashboardApi) {
+  const app = openDashboard(api);
   await screen.findByRole("region", { name: "Orders" });
-  const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Edit" }));
+  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   await screen.findByRole("button", { name: "Save" });
-  return user;
+  return app;
 }
 
 const nameField = () => screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
@@ -75,6 +80,25 @@ describe("a save that answers late", () => {
     expect(api.saves[1]).toMatchObject({ revision: 2, name: "Shop, weekly" });
     expect(await screen.findByText("Saved")).toBeDefined();
     expect(screen.getByRole("heading", { level: 1, name: "Shop, weekly" })).toBeDefined();
+  });
+
+  it("asks before leaving when what was sent was undone since", async () => {
+    const api = shop();
+    const { router } = await opened(api);
+    const user = userEvent.setup();
+    screen.getByRole("region", { name: "Text" }).focus();
+    await user.keyboard("{ArrowDown}");
+    api.savesGate.close();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    void router.navigate({ to: "/account" });
+    await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+
+    // It was saved as it was sent: undoing it is a change, and leaving loses that.
+    api.savesGate.release();
+    await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    expect(api.board.revision).toBe(2);
+    expect(router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
   });
 
   it("keeps a card moved while the save of another change was on its way", async () => {

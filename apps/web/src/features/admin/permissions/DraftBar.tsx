@@ -1,7 +1,6 @@
 import { isNoviError } from "@novi/core";
-import { useBlocker } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
-import { ConflictDialog, LeaveDialog, useFormSave } from "../../../app/saving.tsx";
+import { ConflictDialog, LeaveDialog, useFormSave, useLeaving } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, Dialog, DialogError, DialogFooter, useToast } from "../../../ui/index.ts";
 import { ReviewContext } from "./effects.tsx";
@@ -45,13 +44,12 @@ export function DraftBar({
   const [conflict, setConflict] = useState(false);
   const dirty = changes.length > 0;
 
-  const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) =>
+  const leaving = useLeaving({
+    unsaved: dirty,
+    sent: saving,
+    leaves: ({ current, next }) =>
       current.pathname !== next.pathname ||
       JSON.stringify(current.search) !== JSON.stringify(next.search),
-    disabled: !dirty,
-    enableBeforeUnload: dirty,
-    withResolver: true,
   });
 
   const save = () => {
@@ -122,9 +120,7 @@ export function DraftBar({
         onKeepMine={onKeepMine}
       />
       <LeaveDialog
-        blocker={blocker}
-        sent={saving}
-        unsaved={dirty}
+        {...leaving}
         lost={t("Your changes to {subject} will be lost.", { subject })}
         onLeave={leave}
       />

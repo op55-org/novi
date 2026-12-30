@@ -336,10 +336,11 @@ export function useSaveChanges(
           return call(questionRoutes.update, {
             params: { id: question.id },
             body: { revision, ...body },
-          }).finally(() => setSending(false));
+          });
         },
         input.draft,
-      );
+        // Sent until the page has taken the answer: until then it cannot tell what is unsaved.
+      ).finally(() => setSending(false));
     },
     onSuccess: async () => {
       await invalidateContent(queryClient);

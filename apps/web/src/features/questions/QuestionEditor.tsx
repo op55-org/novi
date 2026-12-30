@@ -29,7 +29,7 @@ import {
   templateTags,
 } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ArrowLeft,
   Code,
@@ -62,8 +62,10 @@ import {
   type ConflictChange,
   ConflictDialog,
   LeaveDialog,
+  otherPage,
   useInTurn,
   useLeaveSignal,
+  useLeaving,
   useSaveMutation,
 } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
@@ -412,19 +414,12 @@ export function QuestionEditor({
     if (next && !sameDraft(next, present)) dispatch({ type: "replace", draft: next });
   }, [place]);
 
-  // -- Leaving a saved question with unsaved changes asks first --
   // Work this browser keeps in memory alone (its storage refused it) is lost by a reload or by
   // closing the tab: the page asks before either, and says so where the save buttons are.
   const unkept = useUnkeptWork([
     keptKeyOf(keep, place),
     forDashboard ? stashedEditKey(forDashboard) : null,
   ]);
-  const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname,
-    disabled: !changed,
-    enableBeforeUnload: changed,
-    withResolver: true,
-  });
   // The draft, and a name or description sent and not saved, are in the tab's store already. When the session
   // ends unasked, so is the dashboard's draft it is built for, for as long as the person takes to
   // sign in again.
@@ -646,7 +641,6 @@ export function QuestionEditor({
   >(null);
   // The saved question a copy is being made of, as the page showed it when it was asked for.
   const [copying, setCopying] = useState<{ question: Question; draft: QuestionDraft } | null>(null);
-  covered.current = dialog !== null || copying !== null || blocker.status === "blocked";
   const leaving = useLeaveSignal();
   // Every save of the question goes in turn (its name or description, Save changes, a move, the
   // trash), each on
@@ -833,6 +827,13 @@ export function QuestionEditor({
       });
     },
   });
+  // Leaving a saved question with unsaved changes, or while they are saved, asks first.
+  const leave = useLeaving({
+    unsaved: changed,
+    sent: saveChanges.isSent,
+    leaves: otherPage,
+  });
+  covered.current = dialog !== null || copying !== null || leave.blocker.status === "blocked";
   // A save that waited for the person's choice when the page was loaded again is asked again,
   // while the draft is still the one on the revision it was sent from and someone else's is newer.
   useEffect(() => {
@@ -1668,9 +1669,7 @@ export function QuestionEditor({
         <ConflictDialog key={conflict.id} open {...choiceOf(conflict)} />
       ) : null}
       <LeaveDialog
-        blocker={blocker}
-        sent={saveChanges.isSent}
-        unsaved={changed}
+        {...leave}
         lost={t("Your changes to “{name}” will be lost.", { name: question?.name ?? name })}
       />
     </Page>

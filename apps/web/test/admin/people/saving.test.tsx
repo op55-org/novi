@@ -453,6 +453,8 @@ describe("leaving while a save is with the server", () => {
     method: string;
     route: RegExp;
     change: (user: User) => Promise<void>;
+    /** Takes the change back by hand. */
+    back: (user: User) => Promise<void>;
     lost: string;
     /** Said on the page they went to, once it ended. */
     saved: string;
@@ -468,6 +470,7 @@ describe("leaving while a save is with the server", () => {
       route: /\/users\//,
       change: async (user) =>
         user.type(await screen.findByRole("textbox", { name: "Name" }), " Novak"),
+      back: async (user) => user.type(field("Name"), "{Backspace>6/}"),
       lost: "Your changes to Mia Horvat will be lost.",
       saved: "Saved Mia Horvat Novak",
       failed: "Novi could not save Mia Horvat",
@@ -480,6 +483,7 @@ describe("leaving while a save is with the server", () => {
       route: /\/settings$/,
       change: async (user) =>
         user.type(await screen.findByRole("textbox", { name: "Site name" }), " BI"),
+      back: async (user) => user.type(field("Site name"), "{Backspace>3/}"),
       lost: "Your changes to the settings will be lost.",
       saved: "Saved the settings",
       failed: "Novi could not save the settings",
@@ -492,6 +496,7 @@ describe("leaving while a save is with the server", () => {
       route: /\/agents\/settings$/,
       change: async (user) =>
         user.click(await screen.findByRole("switch", { name: "Agents may connect" })),
+      back: async (user) => user.click(screen.getByRole("switch", { name: "Agents may connect" })),
       lost: "Your changes to the settings will be lost.",
       saved: "Saved the settings for agents",
       failed: "Novi could not save the settings for agents",
@@ -544,6 +549,27 @@ describe("leaving while a save is with the server", () => {
       // The answer comes while it asks: there is nothing left to lose, and the page goes.
       act(() => held.end());
       await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/groups"));
+    },
+  );
+
+  it.each(saves)(
+    "asks when the change to $what was taken back since it was sent",
+    async ({ path, method, route, change, back }) => {
+      const user = userEvent.setup();
+      const api = new FakePeopleNovi();
+      const app = openApp(path(api), api);
+      await change(user);
+      const held = api.hold(method, route);
+      await user.click(await screen.findByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(held.count()).toBe(1));
+      await back(user);
+      act(() => void app.router.navigate({ to: "/admin/groups" }));
+      await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+
+      // Saved as it was sent: what was taken back since is a change of it, and leaving loses that.
+      act(() => held.end());
+      await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+      expect(app.router.state.location.pathname).not.toBe("/admin/groups");
     },
   );
 

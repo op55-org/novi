@@ -9,11 +9,11 @@ import {
   isNoviError,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { apiKey, apiQuery, call, keptRead, useListParts } from "../../../api/index.ts";
 import { keepFieldChangesSince, mayMoveTo, sameValue } from "../../../app/drafts.ts";
-import { ConflictDialog, LeaveDialog, useFormSave } from "../../../app/saving.tsx";
+import { ConflictDialog, LeaveDialog, useFormSave, useLeaving } from "../../../app/saving.tsx";
 import { useUnread } from "../../../app/shell/Page.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -218,11 +218,7 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
     if (!dirty || !complete(draft) || longest) return;
     void save(base, draft);
   };
-  const blocker = useBlocker({
-    shouldBlockFn: () => dirty,
-    enableBeforeUnload: () => dirty,
-    withResolver: true,
-  });
+  const leaving = useLeaving({ unsaved: dirty, sent: saving });
 
   const budget = (whose: "tokenBudget" | "personBudget", legend: string) => {
     const held = draft[whose];
@@ -399,9 +395,7 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
         }}
       />
       <LeaveDialog
-        blocker={blocker}
-        sent={saving}
-        unsaved={dirty}
+        {...leaving}
         lost={t("Your changes to the settings will be lost.")}
         onLeave={leave}
       />

@@ -28,7 +28,7 @@ import {
   type ParameterWiring,
 } from "@novi/query";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ChartColumnBig,
   Ellipsis,
@@ -77,7 +77,9 @@ import { PHONE, useMediaQuery } from "../../app/media.ts";
 import {
   ConflictDialog,
   LeaveDialog,
+  otherPage,
   useLeaveSignal,
+  useLeaving,
   useSaveMutation,
   useSayEnded,
 } from "../../app/saving.tsx";
@@ -672,13 +674,6 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   const [announcement, setAnnouncement] = useState("");
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
   const [focusCard, setFocusCard] = useState<string | null>(null);
-
-  const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname,
-    disabled: !(editing && dirty),
-    enableBeforeUnload: editing && dirty,
-    withResolver: true,
-  });
 
   // A new card is scrolled to and focused once it is on the page.
   useEffect(() => {
@@ -1327,6 +1322,12 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
         tone: "error",
       });
     },
+  });
+
+  const leave = useLeaving({
+    unsaved: editing && dirty,
+    sent: save.isSent,
+    leaves: otherPage,
   });
 
   // While the first save makes the dashboard, a step to another place waits: only the name and
@@ -2645,9 +2646,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
         }}
       />
       <LeaveDialog
-        blocker={blocker}
-        sent={save.isSent}
-        unsaved={editing && dirty}
+        {...leave}
         lost={t("Your changes to “{name}” will be lost.", { name: draft.name })}
         onLeave={() => {
           save.end();

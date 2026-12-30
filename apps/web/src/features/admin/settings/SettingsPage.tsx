@@ -17,11 +17,11 @@ import {
 } from "@novi/core";
 import { UNIT_WORDS } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useMemo, useState } from "react";
 import { apiQuery, authStatusQuery, call, keptRead } from "../../../api/index.ts";
 import { keepFieldChangesSince, mayMoveTo, sameValue } from "../../../app/drafts.ts";
-import { ConflictDialog, LeaveDialog, useFormSave } from "../../../app/saving.tsx";
+import { ConflictDialog, LeaveDialog, useFormSave, useLeaving } from "../../../app/saving.tsx";
 import { locale, t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -421,11 +421,7 @@ function SettingsForm({ saved }: { saved: SettingsAdministered }) {
       </FieldSet>
     );
   };
-  const blocker = useBlocker({
-    shouldBlockFn: () => dirty,
-    enableBeforeUnload: () => dirty,
-    withResolver: true,
-  });
+  const leaving = useLeaving({ unsaved: dirty, sent: saving });
 
   return (
     <form className="settings-form" onSubmit={submit} noValidate>
@@ -568,9 +564,7 @@ function SettingsForm({ saved }: { saved: SettingsAdministered }) {
         />
       ) : null}
       <LeaveDialog
-        blocker={blocker}
-        sent={saving}
-        unsaved={dirty}
+        {...leaving}
         lost={t("Your changes to the settings will be lost.")}
         onLeave={leave}
       />

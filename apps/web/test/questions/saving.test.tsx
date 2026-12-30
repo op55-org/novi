@@ -505,6 +505,31 @@ describe("a rename and Save changes of one question", () => {
     await waitFor(() => expect(app.router.state.location.pathname).toBe(`/question/${ID}`));
   });
 
+  it("asks when what Save changes sent was undone since, and keeps the undoing as a change", async () => {
+    const { api, counted } = countedShop(ID);
+    const app = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await addLimit(user);
+    const held = api.wire.hold("PATCH", updates);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    void app.router.navigate({ to: "/" });
+    await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+
+    held.end();
+    const asked = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    expect(api.questions.get(ID)).toMatchObject({
+      revision: 2,
+      query: { stages: [{ ...counted.stages[0], limit: 10 }] },
+    });
+    await user.click(within(asked).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.questions.get(ID)).toMatchObject({ query: counted }));
+    expect(app.router.state.location.pathname).toBe(`/question/${ID}`);
+  });
+
   it("go in turn the other way: the rename waits for the save and goes on top of it", async () => {
     const { api } = countedShop(ID);
     openQuestion(api, `/question/${ID}`);

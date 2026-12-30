@@ -1,4 +1,5 @@
 import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
+import { type ShouldBlockFn, useBlocker } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isRefusal, RUN_KEY } from "../api/index.ts";
 import { locale, t } from "../i18n/index.ts";
@@ -819,6 +820,51 @@ interface Blocker {
   proceed: (() => void) | undefined;
   reset: (() => void) | undefined;
 }
+
+/** What leaving a page can lose, for its `LeaveDialog`, and the block that has it asked (see `useLeaving`). */
+export interface Leaving {
+  blocker: Blocker;
+  sent: boolean;
+  unsaved: boolean;
+}
+
+/**
+ * Has leaving a page asked about while it holds a change that is not saved
+ * (`unsaved`), and while a save is with the server (`sent`), whatever the
+ * page holds by then: a change taken back since it was sent looks like none
+ * against what the page last read, and the server saves it all the same.
+ * `leaves` says which addresses are elsewhere; without it, any other is.
+ */
+export function useLeaving({
+  unsaved,
+  sent,
+  leaves = anywhere,
+}: Omit<Leaving, "blocker"> & { leaves?: ShouldBlockFn }): Leaving & {
+  /**
+   * Says whether the page holds an unsaved change once a save's answer is
+   * taken, for a page that goes somewhere before it draws again.
+   */
+  settle: (unsaved: boolean) => void;
+} {
+  const loses = unsaved || sent;
+  const losing = useRef(loses);
+  losing.current = loses;
+  const blocker = useBlocker({
+    shouldBlockFn: (to) => losing.current && leaves(to),
+    disabled: !loses,
+    enableBeforeUnload: () => losing.current,
+    withResolver: true,
+  });
+  const settle = useCallback((left: boolean) => {
+    losing.current = left;
+  }, []);
+  return { blocker, sent, unsaved, settle };
+}
+
+const anywhere: ShouldBlockFn = () => true;
+
+/** Leaves for another page: what changes in the address alone (a tab, a filter) loses nothing. */
+export const otherPage: ShouldBlockFn = ({ current, next }) => current.pathname !== next.pathname;
 
 /**
  * Asked before a page with unsaved changes is left. It says what is true of

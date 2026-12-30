@@ -9,7 +9,7 @@ import {
   signInProviderRoutes,
 } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { call } from "../../../api/index.ts";
 import { mayMoveTo } from "../../../app/drafts.ts";
@@ -20,6 +20,7 @@ import {
   LeaveDialog,
   useAttempts,
   useFormSave,
+  useLeaving,
 } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -261,6 +262,8 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
     const name = snapshot.draft.name.trim();
     const open = (id: string) =>
       void navigate({ to: "/admin/sign-in/$id", params: { id }, search: {} });
+    // Whether changes made since it was sent are left, once it is answered.
+    let unsaved = false;
     await run(
       () =>
         from && sent
@@ -292,10 +295,10 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
           };
           setHeld((current) => ({ base: provider, draft: onto(current.draft) }));
           setTried(false);
-          unsaved.current =
-            Object.keys(changesOf(spec, provider, onto(latest.current.draft))).length > 0;
+          unsaved = Object.keys(changesOf(spec, provider, onto(latest.current.draft))).length > 0;
+          leaving.settle(unsaved);
         },
-        saved: (provider) => onSaved(provider, unsaved.current),
+        saved: (provider) => onSaved(provider, unsaved),
         failed: async (error, signal) => {
           if (from && isUnusable(error)) {
             setUnusable({ sent: snapshot, name: from.name, why: error.message });
@@ -332,14 +335,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
     );
   };
 
-  // Read when someone leaves, which can be before the screen draws again after a save.
-  const unsaved = useRef(false);
-  unsaved.current = dirty;
-  const blocker = useBlocker({
-    shouldBlockFn: () => unsaved.current,
-    enableBeforeUnload: () => unsaved.current,
-    withResolver: true,
-  });
+  const leaving = useLeaving({ unsaved: dirty, sent: saving });
 
   const tools: TrialTools = {
     dirty,
@@ -478,9 +474,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
       />
 
       <LeaveDialog
-        blocker={blocker}
-        sent={saving}
-        unsaved={dirty}
+        {...leaving}
         lost={t("What you typed in this form will be lost.")}
         onLeave={leave}
       />

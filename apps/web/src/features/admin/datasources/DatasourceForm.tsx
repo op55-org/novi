@@ -13,7 +13,7 @@ import {
   STATEMENT_LIMIT_RANGE,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
 import { mayMoveTo } from "../../../app/drafts.ts";
@@ -26,6 +26,7 @@ import {
   shortValues,
   useAttempts,
   useFormSave,
+  useLeaving,
 } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { formControls } from "../../../ui/formValue.ts";
@@ -611,6 +612,8 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     const name = snapshot.draft.name.trim();
     const description = snapshot.draft.description.trim();
     const open = (id: string) => void navigate({ to: "/admin/datasources/$id", params: { id } });
+    // Whether changes made since it was sent are left, once it is answered.
+    let unsaved = false;
     await save.run(
       () =>
         from && body
@@ -646,10 +649,10 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
           setHeld((current) => ({ base: detail, draft: onto(current.draft) }));
           setTried(false);
           setCheck({ state: "idle" });
-          unsaved.current =
-            Object.keys(changesOf(engine, detail, onto(latest.current.draft))).length > 0;
+          unsaved = Object.keys(changesOf(engine, detail, onto(latest.current.draft))).length > 0;
+          leaving.settle(unsaved);
         },
-        saved: (detail) => onSaved(detail, unsaved.current),
+        saved: (detail) => onSaved(detail, unsaved),
         failed: async (error, signal) => {
           if (from && isNoviError(error) && error.code === "conflict") {
             setCheck({ state: "idle" });
@@ -680,14 +683,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     finish();
   };
 
-  // Read when someone leaves, which can be before the screen draws again after a save.
-  const unsaved = useRef(false);
-  unsaved.current = dirty;
-  const blocker = useBlocker({
-    shouldBlockFn: () => unsaved.current,
-    enableBeforeUnload: () => unsaved.current,
-    withResolver: true,
-  });
+  const leaving = useLeaving({ unsaved: dirty, sent: save.saving });
 
   const saving = save.saving || (check.state === "testing" && check.whileSaving);
 
@@ -810,9 +806,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
       />
 
       <LeaveDialog
-        blocker={blocker}
-        sent={save.saving}
-        unsaved={dirty}
+        {...leaving}
         lost={t("What you typed in this form will be lost.")}
         onLeave={() => {
           changed(true);
