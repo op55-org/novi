@@ -255,6 +255,7 @@ export {
   type HercegTable,
   isEmptyKey,
   toHercegTable,
+  visibleKey,
 } from "./table.ts";
 export {
   type Appearance,

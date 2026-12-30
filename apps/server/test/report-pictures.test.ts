@@ -245,6 +245,14 @@ it("sends a chart whose categories hold a NUL as rows that show it", async () =>
   expect(part.html).not.toContain("\u0000");
 });
 
+it("sends it as rows too where the chart would shorten the name before the NUL", async () => {
+  const long = `Household and garden equipment, imported by the wholesale team \u0000 online`;
+  const changed = await barLabelled(long);
+  const part = await answerPart("Long categories", changed, { type: "bar", settings: {} });
+  expect(part.file).toBeUndefined();
+  expect(part.html).toContain("wholesale team \u2400 online");
+});
+
 it("keeps controls out of message fields, alternative text and cells", () => {
   const bad = Array.from({ length: 160 }, (_, i) => i).filter(
     (n) => (n < 32 && n !== 9 && n !== 10 && n !== 13) || n >= 127,
