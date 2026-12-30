@@ -76,6 +76,10 @@ export const en: Catalog = {
     one: "Adding the question. You can save when it is on the dashboard.",
     other: "Adding {count} questions. You can save when they are on the dashboard.",
   },
+  "Connecting {count} questions to the filters. You can save when they are read.": {
+    one: "Connecting a question to the filters. You can save when it is read.",
+    other: "Connecting {count} questions to the filters. You can save when they are read.",
+  },
   "{count} more": { one: "{count} more", other: "{count} more" },
   "Revoke your {count} tokens for agents too": {
     one: "Revoke your token for agents too",

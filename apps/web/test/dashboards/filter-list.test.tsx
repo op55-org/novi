@@ -207,24 +207,45 @@ describe("a filter's column", () => {
     expect(within(drawer).getByText("No longer matches")).toBeDefined();
   });
 
-  it("reaches a question that comes after the choice, in the same step of Undo", async () => {
+  it("reaches a question that comes after every choice, which Save waits for", async () => {
     const api = board([{ question: inSql() }, orders]);
     api.fieldReadsGate.close();
     const { user, save } = await editing(api);
-    const drawer = await addFilter(user, "Status");
-    const toggle = within(drawer).getByRole("button", { name: /^Questions/ });
-    expect(toggle.textContent).toContain("1 of 2");
+    const count = (drawer: HTMLElement) =>
+      within(drawer).getByRole("button", { name: /^Questions/ }).textContent;
+    const first = await addFilter(user, "Status");
+    expect(count(first)).toContain("1 of 2");
+    await user.type(within(first).getByRole("textbox", { name: "Name" }), " now");
+    await user.click(within(first).getByRole("button", { name: "Close" }));
+    const second = await addFilter(user, "Status");
+    const saving = () => screen.getByRole("button", { name: "Save" }).hasAttribute("disabled");
+    expect(saving()).toBe(true);
+    expect(screen.getByText(/^Connecting a question to the filters/)).toBeDefined();
     api.fieldReadsGate.release();
-    await waitFor(() => expect(toggle.textContent).toContain("2 of 2"));
-    await user.click(screen.getByRole("button", { name: "Undo" }));
-    expect(screen.getByRole("button", { name: "Undo" }).hasAttribute("disabled")).toBe(true);
-    await user.click(screen.getByRole("button", { name: "Redo" }));
+    await waitFor(() => expect(count(second)).toContain("2 of 2"));
+    expect(saving()).toBe(false);
+    expect(screen.queryByText(/^Connecting/)).toBeNull();
     await save();
-    const [filter] = api.board.parameters;
-    expect(wiresOf(api)).toEqual([
-      [{ parameterId: filter?.id, target: { type: "tag", name: "state" } }],
-      [{ parameterId: filter?.id, target: columnTarget("status") }],
-    ]);
+    expect(api.board.parameters.map((each) => each.name)).toEqual(["Status now", "Status"]);
+    expect(wiresOf(api).map((wires) => wires.length)).toEqual([2, 2]);
+  });
+
+  it("is saved without a question that cannot be read, which is said and not counted", async () => {
+    const api = board([{ question: inSql() }, orders]);
+    api.fieldReadsGate.close();
+    api.refuseFieldReads = {
+      status: 503,
+      body: { error: { code: "unavailable", message: "The server is restarting." } },
+    };
+    const { save } = await editing(api);
+    const drawer = await addFilter(userEvent.setup(), "Status");
+    api.fieldReadsGate.release();
+    expect(await within(drawer).findByText(/The server is restarting/)).toBeDefined();
+    expect(within(drawer).getByRole("button", { name: /^Questions/ }).textContent).toContain(
+      "1 of 2",
+    );
+    await save();
+    expect(wiresOf(api).map((wires) => wires.length)).toEqual([1, 0]);
   });
 
   it("keeps the wire of a question that cannot be read, whose row says so", async () => {

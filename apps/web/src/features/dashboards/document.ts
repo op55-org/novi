@@ -62,6 +62,14 @@ export interface DashboardDraft {
    */
   setAside?: Record<string, SetAside> | undefined;
   /**
+   * The cards each filter's column was chosen for before their questions
+   * were read, by filter id: each is wired as its question comes, or left
+   * out where it cannot be read. It is of the draft the choice made, so
+   * undoing the choice takes it back whole, and undoing a later edit does
+   * not. Nothing is saved while one waits (`awaitedCards`).
+   */
+  awaited?: Record<string, Awaited> | undefined;
+  /**
    * The collection the first save makes the dashboard in; absent for one
    * there is, which is moved rather than saved elsewhere. The first save
    * sends it with the name, so it changes, is undone and is kept as the
@@ -76,10 +84,34 @@ export interface SetAside extends Pick<Parameter, "values" | "multiple"> {
   list?: Parameter["values"];
 }
 
+/** A column a filter was put on, and the cards still to be wired to it. */
+export interface Awaited {
+  /** What the column is, as `DashboardColumn.is` says it. */
+  is: { id: string; via?: readonly string[] | undefined };
+  cards: readonly { id: string; questionId: string }[];
+}
+
+/**
+ * The cards of a draft that wait to be wired, each with the filter it is
+ * for. One whose card or filter is gone, or whose card shows another
+ * question by now, waits no more.
+ */
+export function awaitedCards(draft: DashboardDraft): { parameterId: string; card: QuestionCard }[] {
+  return Object.entries(draft.awaited ?? {}).flatMap(([parameterId, { cards }]) => {
+    if (!draft.parameters.some((parameter) => parameter.id === parameterId)) return [];
+    return cards.flatMap(({ id, questionId }) => {
+      const card = draft.cards.find((each) => each.id === id);
+      return card?.kind === "question" && card.questionId === questionId && card.question.available
+        ? [{ parameterId, card }]
+        : [];
+    });
+  });
+}
+
 /** The document the editor starts from. A dashboard being made has no revision yet (zero locally). */
 export type DashboardRead = Pick<
   Dashboard,
-  Exclude<keyof DashboardDraft, "setAside" | "creatingIn"> | "revision"
+  Exclude<keyof DashboardDraft, "setAside" | "awaited" | "creatingIn"> | "revision"
 >;
 
 /** The draft of a dashboard as the server sent it: a dashboard, or an agent's draft of one. */
@@ -198,9 +230,11 @@ export function questionsRead(
   return changed;
 }
 
-/** Whether two drafts would save the same document. */
+/** Whether two drafts would save the same document, with the same cards still to be wired. */
 export function sameDraft(a: DashboardDraft, b: DashboardDraft): boolean {
-  return sameExpr(documentOf(a, 1), documentOf(b, 1));
+  const waits = (draft: DashboardDraft) =>
+    awaitedCards(draft).map(({ parameterId, card }) => [parameterId, card.id]);
+  return sameExpr(documentOf(a, 1), documentOf(b, 1)) && sameExpr(waits(a), waits(b));
 }
 
 /** The cards on a tab; every card when the dashboard has no tabs. */

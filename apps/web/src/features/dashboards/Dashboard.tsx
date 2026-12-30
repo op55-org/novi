@@ -10,7 +10,6 @@ import {
   newId,
   type OwnedQuestion,
   type Parameter,
-  type ParameterKind,
   type ParameterValue,
   parameterIssue,
   type Question,
@@ -159,17 +158,14 @@ import { AddFilter } from "./filterbar/AddFilter.tsx";
 import { FilterBar } from "./filterbar/FilterBar.tsx";
 import { FilterSettings } from "./filterbar/FilterSettings.tsx";
 import { MisfitNotices } from "./filterbar/MisfitNotices.tsx";
-import { useLateWires } from "./filterbar/useFilterCards.ts";
+import { useAwaitedWires } from "./filterbar/useFilterCards.ts";
 import { rangeWords, valueWords } from "./filterbar/words.ts";
 import {
   currentValue,
-  kindName,
   needsValue,
   pageValue,
   readValues,
   resetValues,
-  slugFor,
-  uniqueName,
   valuesFor,
   withPageValue,
   writeValue,
@@ -223,13 +219,7 @@ import {
 } from "./stash.ts";
 import { TrashNotice } from "./TrashNotice.tsx";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
-import {
-  clickFilters,
-  stillFits,
-  type TargetChoice,
-  targetsFor,
-  wiringForQuestion,
-} from "./wiring.ts";
+import { clickFilters, stillFits, targetsFor, wiringForQuestion } from "./wiring.ts";
 
 /** The editor's grid, with its library: loaded when Edit is near (hovered or focused), not for viewing. */
 const loadEditGrid = () => import("./grid/EditGrid.tsx");
@@ -725,7 +715,8 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   // Dates and times in the filters are the report's, the zone its answers are in.
   const timeZone = useReportZone(useAnswerZone(runner, questionCards));
 
-  const wireLate = useLateWires(questionCards, cardQuestions, draft.parameters, dispatch);
+  // A filter's column chosen while questions are read reaches them as they come; Save waits for it.
+  const connecting = useAwaitedWires(draft, cardQuestions, dispatch);
 
   /** A saved question as a card shows it. The dashboard's own may be changed by its editors. */
   const shownOf = (question: Question): ShownQuestion => ({
@@ -2054,6 +2045,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
           !!nameProblem ||
           !!invalidDescription ||
           waiting.length > 0 ||
+          connecting > 0 ||
           !!invalidFilter ||
           !!invalidDefault ||
           !!finished
@@ -2298,6 +2290,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
             )}
             <PlacingNotices
               waiting={waiting}
+              connecting={connecting}
               onRetry={placing.retry}
               onTakeBack={placing.takeBack}
             />
@@ -2415,7 +2408,6 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
                     questions={cardQuestions}
                     parameters={draft.parameters}
                     dispatch={dispatch}
-                    onChosen={wireLate}
                     onAdded={(id) => setPanel({ kind: "filter", id })}
                   />
                 ) : undefined
@@ -2462,7 +2454,6 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
               error={saveErrors.get(panelFilter.id)}
               source={sourceFor(panelFilter)}
               dispatch={dispatch}
-              onChosen={wireLate}
               onClose={() => setPanel(null)}
             />
           ) : null}
@@ -2740,10 +2731,13 @@ function RefusedNotice({
  */
 function PlacingNotices({
   waiting,
+  connecting,
   onRetry,
   onTakeBack,
 }: {
   waiting: readonly Waiting[];
+  /** How many questions are being read for a filter to be wired to. */
+  connecting: number;
   onRetry: (id: string) => void;
   onTakeBack: (id: string) => void;
 }) {
@@ -2784,6 +2778,13 @@ function PlacingNotices({
         <Notice role="status">
           {t("Adding {count} questions. You can save when they are on the dashboard.", {
             count: questionsIn(reading),
+          })}
+        </Notice>
+      ) : null}
+      {connecting > 0 ? (
+        <Notice role="status">
+          {t("Connecting {count} questions to the filters. You can save when they are read.", {
+            count: connecting,
           })}
         </Notice>
       ) : null}

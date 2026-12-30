@@ -1,12 +1,12 @@
-import type { ParameterTarget, Question } from "@novi/core";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import type { Question } from "@novi/core";
+import { useEffect, useMemo, useRef } from "react";
 import { errorMessage } from "../../../ui/index.ts";
 import { type QuestionMetadata, useDatasources } from "../../questions/metadata.ts";
-import type { DashboardDraft, QuestionCard } from "../document.ts";
+import { awaitedCards, type DashboardDraft, type QuestionCard } from "../document.ts";
 import type { EditorAction } from "../editor.ts";
 import type { CardQuestions } from "../questions.ts";
-import { cardTargets, sameTarget, type TargetChoice } from "../wiring.ts";
-import { type DashboardColumn, dashboardColumns, type FilterCard, targetOn } from "./columns.ts";
+import { cardTargets, type TargetChoice } from "../wiring.ts";
+import { dashboardColumns, type FilterCard, isLoading } from "./columns.ts";
 
 /** What each question offers a filter, kept while the question and its metadata are the same. */
 type Kept = Map<
@@ -77,63 +77,25 @@ function useSame<T>(list: readonly T[]): readonly T[] {
   return held.current;
 }
 
-/** A filter put on a column while some questions were still on their way. */
-export interface ColumnChosen {
-  parameterId: string;
-  column: DashboardColumn;
-  /** The cards it was wired to at once. */
-  wiring: ReadonlyMap<string, ParameterTarget>;
-  /** The cards whose questions were on their way. */
-  waiting: readonly string[];
-  /** The change's `merge`: what comes later is the same step of undo. */
-  merge: string;
-}
-
 /**
- * Wires a filter just put on a column to the cards whose questions come
- * later, as it was wired to the others, in the same step of undo. A card
- * whose question cannot be read is left out, and so is everything once
- * the filter is gone or on another column.
+ * Wires the filters whose column was chosen before some questions were read
+ * to those cards as each comes, as they were wired to the others
+ * (`DashboardDraft.awaited`). How many cards wait still: Save waits for them.
  */
-export function useLateWires(
-  cards: readonly QuestionCard[],
+export function useAwaitedWires(
+  draft: DashboardDraft,
   questions: CardQuestions,
-  parameters: DashboardDraft["parameters"],
   dispatch: (action: EditorAction) => void,
-): (chosen: ColumnChosen) => void {
-  const pending = useRef<ColumnChosen | null>(null);
+): number {
   const sources = useSourceNames();
+  const waiting = new Map(awaitedCards(draft).map(({ card }) => [card.id, card]));
   useEffect(() => {
-    const chosen = pending.current;
-    if (!chosen) return;
-    const { parameterId, column, wiring, merge } = chosen;
-    const parameter = parameters.find((each) => each.id === parameterId);
-    const wireOf = (card: QuestionCard) =>
-      card.wiring.find((wire) => wire.parameterId === parameterId);
-    const stands =
-      wiring.size === 0 ||
-      cards.some((card) => {
-        const [target, wire] = [wiring.get(card.id), wireOf(card)];
-        return target && wire && sameTarget(target, wire.target);
-      });
-    if (!parameter || !stands) {
-      pending.current = null;
-      return;
-    }
-    const waiting = chosen.waiting.filter((id) => {
-      const card = cards.find((each) => each.id === id);
-      if (!card || questions.failures.has(card.questionId)) return false;
+    for (const card of waiting.values()) {
       const read = filterCard(card, questions, sources, new Map());
-      if (!read.targets) return true;
-      const target = wireOf(card) ? undefined : targetOn(column, read, parameter);
-      if (target) dispatch({ type: "wire", parameterId, cardId: id, target, merge });
-      return false;
-    });
-    pending.current = waiting.length > 0 ? { ...chosen, waiting } : null;
+      if (!isLoading(read)) dispatch({ type: "card-read", card: read });
+    }
   });
-  return useCallback((chosen) => {
-    pending.current = chosen.waiting.length > 0 ? chosen : null;
-  }, []);
+  return waiting.size;
 }
 
 /** What each data source the person may use is called, by id. */

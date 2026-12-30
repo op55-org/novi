@@ -8,8 +8,8 @@ import type { DashboardDraft, QuestionCard } from "../document.ts";
 import type { EditorAction } from "../editor.ts";
 import type { CardQuestions } from "../questions.ts";
 import { ColumnList } from "./ColumnList.tsx";
-import { isLoading, newFilter } from "./columns.ts";
-import { type ColumnChosen, useFilterCards } from "./useFilterCards.ts";
+import { awaitedFor, newFilter } from "./columns.ts";
+import { useFilterCards } from "./useFilterCards.ts";
 
 export interface AddFilterProps {
   /** The question cards, in reading order. */
@@ -17,8 +17,6 @@ export interface AddFilterProps {
   questions: CardQuestions;
   parameters: DashboardDraft["parameters"];
   dispatch: (action: EditorAction) => void;
-  /** Told of the choice, for the cards whose questions come later (`useLateWires`). */
-  onChosen: (chosen: ColumnChosen) => void;
   /** Opens the new filter's settings. */
   onAdded: (id: string) => void;
 }
@@ -49,7 +47,7 @@ export function AddFilter(props: AddFilterProps) {
   );
 }
 
-function NewFilter({ cards, questions, parameters, dispatch, onChosen, onAdded }: AddFilterProps) {
+function NewFilter({ cards, questions, parameters, dispatch, onAdded }: AddFilterProps) {
   const read = useFilterCards(cards, questions);
   return (
     <ColumnList
@@ -58,15 +56,8 @@ function NewFilter({ cards, questions, parameters, dispatch, onChosen, onAdded }
       onChoose={(offer) => {
         const parameter = newFilter(offer, newId(), parameters);
         const { column, wiring } = offer;
-        const merge = `column:${newId()}`;
-        dispatch({ type: "add-parameter", parameter, wiring, merge });
-        onChosen({
-          parameterId: parameter.id,
-          column,
-          wiring,
-          waiting: read.cards.filter(isLoading).map((card) => card.id),
-          merge,
-        });
+        const awaited = awaitedFor(column, read.cards);
+        dispatch({ type: "add-parameter", parameter, wiring, awaited });
         onAdded(parameter.id);
       }}
     />

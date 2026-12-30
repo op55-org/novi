@@ -7406,8 +7406,12 @@ too, for scheduled reports, and titles a chart's items the same way.
   by its name. The column a filter is on is not stored: it is the one most
   of its cards are wired to, so a filter made through the API or wired by
   hand reads the same way, and putting it on another column is one change
-  of the filter and its wires. A value from a report's link is sent as it
-  is, and one its filter does not take is refused by the server, never left
+  of the filter and its wires. A card whose question is still being read
+  as the column is chosen waits in the draft (`DashboardDraft.awaited`),
+  and is wired in every draft of the history that waits for it: Undo of the
+  choice takes the wire, Undo of a later edit does not. Nothing is saved
+  while a card waits. A value from a report's link is sent as it is, and
+  one its filter does not take is refused by the server, never left
   out. A save keeps the wires of a card the person
   may not see, so the page does not offer that for a stored filter while
   the dashboard has such a card. A

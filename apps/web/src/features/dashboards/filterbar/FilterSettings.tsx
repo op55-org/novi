@@ -32,7 +32,7 @@ import { filteredBy } from "./columns.ts";
 import { FilterControl } from "./FilterControl.tsx";
 import { FilterQuestions } from "./FilterQuestions.tsx";
 import { OwnList } from "./OwnList.tsx";
-import { type ColumnChosen, useFilterCards } from "./useFilterCards.ts";
+import { useFilterCards } from "./useFilterCards.ts";
 import { asksSo, conditionsOf, sourcesOf, valueWords } from "./words.ts";
 
 export interface FilterSettingsProps {
@@ -51,8 +51,6 @@ export interface FilterSettingsProps {
   error: string | undefined;
   source: ValuesSource | null;
   dispatch: (action: EditorAction) => void;
-  /** Told of a column chosen, for the cards whose questions come later (`useLateWires`). */
-  onChosen: (chosen: ColumnChosen) => void;
   onClose: () => void;
   /** The report's zone, the one its answers are in: dates and times are written in it. */
   timeZone: string;
@@ -89,7 +87,6 @@ export function FilterSettings({
   error,
   source,
   dispatch,
-  onChosen,
   onClose,
   timeZone,
 }: FilterSettingsProps) {
@@ -204,7 +201,6 @@ export function FilterSettings({
         filtered={filtered}
         onRetry={() => questions.retry()}
         dispatch={dispatch}
-        onChosen={onChosen}
       />
       {conditions.length > 0 ? (
         <Field label={t("Condition")} error={wrong}>

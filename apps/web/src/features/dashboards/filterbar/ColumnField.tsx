@@ -1,5 +1,5 @@
 import "./columns.css";
-import { newId, type Parameter } from "@novi/core";
+import type { Parameter } from "@novi/core";
 import { ChevronsUpDown } from "lucide-react";
 import { useState } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -13,13 +13,13 @@ import {
 import type { EditorAction } from "../editor.ts";
 import { ColumnList } from "./ColumnList.tsx";
 import {
+  awaitedFor,
   type DashboardColumn,
   type FilterCard,
   type Filtered,
   filterMoved,
   isLoading,
 } from "./columns.ts";
-import type { ColumnChosen } from "./useFilterCards.ts";
 
 export interface ColumnFieldProps {
   parameter: Parameter;
@@ -31,7 +31,6 @@ export interface ColumnFieldProps {
   filtered: Filtered;
   onRetry: () => void;
   dispatch: (action: EditorAction) => void;
-  onChosen: (chosen: ColumnChosen) => void;
 }
 
 /**
@@ -61,7 +60,6 @@ function Trigger({
   filtered,
   onRetry,
   dispatch,
-  onChosen,
   fixed,
 }: ColumnFieldProps & { fixed: boolean }) {
   const [open, setOpen] = useState(false);
@@ -117,16 +115,17 @@ function Trigger({
               parameters,
               saved,
             });
-            const { wiring } = offer;
-            const merge = `column:${newId()}`;
+            // On its own column still, what cannot be read is not known to be on another.
+            const unknown = column === offer.column ? cards.filter((card) => !card.targets) : [];
             setOpen(false);
-            dispatch({ type: "filter-column", id: parameter.id, change, wiring, keepsList, merge });
-            onChosen({
-              parameterId: parameter.id,
-              column: offer.column,
-              wiring,
-              waiting: cards.filter(isLoading).map((card) => card.id),
-              merge,
+            dispatch({
+              type: "filter-column",
+              id: parameter.id,
+              change,
+              wiring: offer.wiring,
+              keepsList,
+              awaited: awaitedFor(offer.column, cards),
+              leaves: new Set(unknown.map((card) => card.id)),
             });
           }}
         />

@@ -1,6 +1,7 @@
 import type { Parameter, ParameterKind, ParameterTarget } from "@novi/core";
 import { humanize, sameExpr } from "@novi/query";
 import { t } from "../../../i18n/index.ts";
+import type { Awaited } from "../document.ts";
 import type { FilterChange } from "../editor.ts";
 import { slugFor, uniqueName } from "../filters.ts";
 import { type FilterStart, nearestOf, readsOf, sameTarget, type TargetChoice } from "../wiring.ts";
@@ -45,7 +46,7 @@ export interface DashboardColumn {
   /** What a new filter on it may ask, best first. */
   starts: readonly FilterStart[];
   /** What a card's choice is told by to be this column: what it is, and its path where that is part of it. */
-  is: { id: string; via: readonly string[] | undefined };
+  is: Awaited["is"];
   /** What reads it on each card that has it, by card id: more than one where there are several ways to it. */
   on: ReadonlyMap<string, readonly TargetChoice[]>;
 }
@@ -205,7 +206,7 @@ function tableNames(columns: readonly Gathered[], cards: readonly FilterCard[]) 
 
 /** What a filter that asks this is wired to for a column on a card, one whose question came late included. */
 export function targetOn(
-  { is }: DashboardColumn,
+  { is }: Pick<DashboardColumn, "is">,
   card: FilterCard,
   asks: ParameterKind,
 ): ParameterTarget | undefined {
@@ -376,6 +377,16 @@ export function newFilter(
     parameters.map((each) => each.name),
   );
   return { id, name, slug: slugFor(name, slugsOf(parameters)), ...asks };
+}
+
+/** The cards a filter put on a column waits for: those whose questions are on their way. */
+export function awaitedFor(column: DashboardColumn, cards: readonly FilterCard[]): Awaited {
+  return {
+    is: column.is,
+    cards: cards.flatMap((card) =>
+      isLoading(card) && card.question ? [{ id: card.id, questionId: card.question.id }] : [],
+    ),
+  };
 }
 
 const slugsOf = (parameters: readonly Parameter[]) => parameters.map((each) => each.slug);

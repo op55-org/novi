@@ -6,7 +6,7 @@ A filter sits above the cards and narrows every card it is connected to.
    list has the columns of the dashboard's questions, by table, each with
    how many of the questions it would filter.
 2. Novi names the filter after the column and connects it to each of those
-   questions at once.
+   questions at once. While some are still being read, **Save** waits.
 3. In the panel that opens, change what you need. **Questions** opens to
    the column it filters on each card, or **Not filtered**.
 4. **Save** the dashboard.

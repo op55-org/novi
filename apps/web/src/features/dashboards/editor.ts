@@ -10,6 +10,8 @@ import type {
 import { newId } from "@novi/core";
 import { controlParameter, sameExpr } from "@novi/query";
 import {
+  type Awaited,
+  awaitedCards,
   type DashboardDraft,
   type DashboardRead,
   type DraftCard,
@@ -18,6 +20,7 @@ import {
   type SetAside,
   sameDraft,
 } from "./document.ts";
+import { type FilterCard, targetOn } from "./filterbar/columns.ts";
 import {
   type Box,
   clampBox,
@@ -151,19 +154,20 @@ export type EditorAction =
   | { type: "move-tab"; id: string; to: number }
   /** Removes a tab; its cards go to `destination`, or are removed when it is null. */
   | { type: "remove-tab"; id: string; destination: string | null }
-  /** A filter added, wired to the cards given. */
+  /** A filter added, wired to the cards given, and to those it awaits as they are read. */
   | {
       type: "add-parameter";
       parameter: Parameter;
       wiring: ReadonlyMap<string, ParameterTarget>;
-      merge?: string;
+      awaited?: Awaited;
     }
   | { type: "change-parameter"; id: string; change: FilterChange; merge?: string }
   /**
    * A filter put on another column: `wiring` is all it is wired to, by card
-   * id, and `change` what it asks and is called now. Its own list, left for
-   * another source, is not offered again where `keepsList` is false: its
-   * values were the other column's.
+   * id, with what it `awaited` still, and `change` what it asks and is called
+   * now. Its own list, left for another source, is not offered again where
+   * `keepsList` is false: its values were the other column's. The cards it
+   * `leaves` stay wired as they are.
    */
   | {
       type: "filter-column";
@@ -171,8 +175,15 @@ export type EditorAction =
       change: FilterChange;
       wiring: ReadonlyMap<string, ParameterTarget>;
       keepsList: boolean;
-      merge?: string;
+      awaited?: Awaited;
+      leaves?: ReadonlySet<string>;
     }
+  /**
+   * A card's question was read, or could not be (`targets` absent): every
+   * draft of the history in which a filter waits for it is as if it had
+   * been read when the filter's column was chosen. No step of undo.
+   */
+  | { type: "card-read"; card: FilterCard }
   /**
    * Wires a filter to a card, or unwires it (`target` null): in place of
    * the wire to `from`, or of every wire it has there.
@@ -183,7 +194,6 @@ export type EditorAction =
       cardId: string;
       from?: ParameterTarget;
       target: ParameterTarget | null;
-      merge?: string;
     }
   | { type: "move-parameter"; id: string; to: number }
   | { type: "remove-parameter"; id: string }
@@ -476,7 +486,14 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
       if (!card) return state;
       const box = placed(draft, card.tabId, { w: card.w, h: card.h }, action.at);
       const copy: DraftCard = { ...structuredClone(card), id: action.newId, ...box };
-      return step(state, { ...draft, cards: [...draft.cards, copy] });
+      const next = { ...draft, cards: [...draft.cards, copy] };
+      // What waits to be wired on the card waits on its copy too.
+      const awaited = Object.entries(draft.awaited ?? {}).map(([id, each]) => {
+        const waits = each.cards.find((waiting) => waiting.id === card.id);
+        const cards = waits ? [...each.cards, { ...waits, id: action.newId }] : each.cards;
+        return [id, { ...each, cards }];
+      });
+      return step(state, draft.awaited ? { ...next, awaited: Object.fromEntries(awaited) } : next);
     }
     case "step-card": {
       const card = draft.cards.find((candidate) => candidate.id === action.id);
@@ -573,7 +590,10 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
         return { ...card, wiring: [...card.wiring, { parameterId: action.parameter.id, target }] };
       }).cards;
       const parameters = [...draft.parameters, cleanParameter(action.parameter)];
-      return step(state, { ...draft, parameters, cards }, action.merge);
+      return step(
+        state,
+        awaiting({ ...draft, parameters, cards }, action.parameter.id, action.awaited),
+      );
     }
     case "change-parameter": {
       const next = changeFilter(draft, action.id, action.change);
@@ -592,25 +612,29 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
         aside && !action.keepsList
           ? { setAside: { ...changed.setAside, [action.id]: { ...aside, list: undefined } } }
           : {};
-      const next = mapCards({ ...changed, ...forgotten }, (card) => {
-        if (card.kind !== "question") return card;
-        const target = action.wiring.get(card.id);
-        const wire = target && { parameterId: action.id, target };
-        const at = card.wiring.findIndex((each) => each.parameterId === action.id);
-        if (!wire && at === -1) return card;
-        const wiring = card.wiring.filter((each) => each.parameterId !== action.id);
-        // In the place of the first it had, so a card wired as before is not changed.
-        if (wire) wiring.splice(at === -1 ? wiring.length : at, 0, wire);
-        return { ...card, wiring };
-      });
-      return sameDraft(next, draft) ? state : step(state, next, action.merge);
+      const wired = mapCards({ ...changed, ...forgotten }, (card) =>
+        card.kind !== "question" || action.leaves?.has(card.id)
+          ? card
+          : rewired(card, action.id, action.wiring.get(card.id) ?? null),
+      );
+      const next = awaiting(wired, action.id, action.awaited);
+      return sameDraft(next, draft) ? state : step(state, next);
+    }
+    case "card-read": {
+      const read = (each: DashboardDraft) => arrived(each, action.card);
+      return {
+        ...state,
+        past: state.past.map(read),
+        present: read(state.present),
+        future: state.future.map(read),
+      };
     }
     case "wire": {
       const next = mapCards(draft, (card) => {
         if (card.id !== action.cardId || card.kind !== "question") return card;
         return rewired(card, action.parameterId, action.target, action.from);
       });
-      return sameDraft(next, draft) ? state : step(state, next, action.merge);
+      return sameDraft(next, draft) ? state : step(state, next);
     }
     case "move-parameter":
       return step(state, { ...draft, parameters: moved(draft.parameters, action.id, action.to) });
@@ -710,6 +734,35 @@ function rewired(
   const stays = (wire: CardWiring) => !goes(wire) && !doubles(wire);
   const wire = target === null ? [] : [{ parameterId, target }];
   return { ...card, wiring: [...before.filter(stays), ...wire, ...after.filter(stays)] };
+}
+
+/** The draft with the cards a filter awaits; none takes back what it awaited. */
+function awaiting(draft: DashboardDraft, parameterId: string, awaited?: Awaited): DashboardDraft {
+  const { awaited: before, ...rest } = draft;
+  const { [parameterId]: _own, ...others } = before ?? {};
+  const next = awaited?.cards.length ? { ...others, [parameterId]: awaited } : others;
+  return Object.keys(next).length > 0 ? { ...rest, awaited: next } : rest;
+}
+
+/** The draft with each filter that waits for a card wired there, now that its question is read. */
+function arrived(draft: DashboardDraft, read: FilterCard): DashboardDraft {
+  return awaitedCards(draft)
+    .filter(({ card }) => card.id === read.id && card.questionId === read.question?.id)
+    .reduce((next, { parameterId }) => {
+      const parameter = draft.parameters.find((each) => each.id === parameterId);
+      const awaited = next.awaited?.[parameterId];
+      if (!parameter || !awaited) return next;
+      const target = targetOn(awaited, read, parameter) ?? null;
+      const wired = read.targets
+        ? mapCards(next, (card) =>
+            card.id === read.id && card.kind === "question"
+              ? rewired(card, parameterId, target)
+              : card,
+          )
+        : next;
+      const cards = awaited.cards.filter((each) => each.id !== read.id);
+      return awaiting(wired, parameterId, { ...awaited, cards });
+    }, draft);
 }
 
 /** Whether two drafts of one of the dashboard's own questions are the same, whatever revision each was read at. */

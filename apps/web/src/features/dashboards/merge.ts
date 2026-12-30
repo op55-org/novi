@@ -137,6 +137,7 @@ export function mergeDrafts(
       cards: withoutOverlapsByTab(placed),
       questions,
       ...(mine.setAside ? { setAside: mine.setAside } : {}),
+      ...(mine.awaited ? { awaited: mine.awaited } : {}),
     },
     replaced,
   };

@@ -1,8 +1,8 @@
-import { type Dashboard, dashboardDocumentSchema, type Parameter } from "@novi/core";
+import { type Dashboard, dashboardDocumentSchema, type Parameter, type Question } from "@novi/core";
 import { controlParameter } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { KeptWork } from "../../src/app/keep.ts";
-import { documentOf, draftOf } from "../../src/features/dashboards/document.ts";
+import { awaitedCards, documentOf, draftOf } from "../../src/features/dashboards/document.ts";
 import {
   type EditorAction,
   type EditorState,
@@ -11,7 +11,10 @@ import {
   isDirty,
   restoredEditor,
 } from "../../src/features/dashboards/editor.ts";
+import { dashboardColumns } from "../../src/features/dashboards/filterbar/columns.ts";
 import { peekStashedEdit, stashEdit } from "../../src/features/dashboards/stash.ts";
+import { cardTargets } from "../../src/features/dashboards/wiring.ts";
+import { DATASOURCE } from "../questions/fixtures.tsx";
 import {
   columnTarget,
   dashboard,
@@ -850,5 +853,126 @@ describe("the agent's draft changes were opened from", () => {
     expect(left.fromDraft).toBeNull();
     expect(run(state, { type: "discard" }).fromDraft).toBeNull();
     expect(run(state, { type: "discard", dashboard: board }).fromDraft).toBeNull();
+  });
+});
+
+describe("a filter's column chosen before every question is read", () => {
+  const { board, orders, revenue } = shop();
+  if (orders.kind !== "question" || revenue.kind !== "question") throw new Error("Not questions.");
+  const choice = (question: Question["query"]) => cardTargets({ query: question }, undefined);
+  const tagged = (column: string): Question["query"] => ({
+    type: "native",
+    version: 1,
+    language: "sql",
+    datasourceId: DATASOURCE,
+    text: "select 1 where {{it}}",
+    tags: [
+      {
+        name: "it",
+        type: "text",
+        kind: "field-filter",
+        field: { schema: null, table: "orders", column },
+      },
+    ],
+  });
+  const target = { type: "tag" as const, name: "it" };
+  /** A card's question as it is read; without targets, it could not be. */
+  const readAs = (card: typeof orders, column?: string): EditorAction => ({
+    type: "card-read",
+    card: {
+      id: card.id,
+      wiring: [],
+      question: { id: card.questionId, name: "Read" },
+      ...(column ? { targets: choice(tagged(column)) } : { failure: "Try again." }),
+    },
+  });
+  const columnOf = (column: string) => {
+    const [found] = dashboardColumns([
+      { id: "x", wiring: [], question: { id: "x", name: "X" }, targets: choice(tagged(column)) },
+    ]);
+    if (!found) throw new Error("There is no column.");
+    return found.is;
+  };
+  const cardOf = ({ id, questionId }: typeof orders) => ({ id, questionId });
+  const channel = parameter("Channel", "text");
+  const region = parameter("Region", "text");
+  const add = (filter: Parameter, column: string): EditorAction => ({
+    type: "add-parameter",
+    parameter: filter,
+    wiring: new Map(),
+    awaited: { is: columnOf(column), cards: [cardOf(orders), cardOf(revenue)] },
+  });
+  const wires = (state: EditorState, card = orders) => {
+    const found = state.present.cards.find((each) => each.id === card.id);
+    return found?.kind === "question" ? found.wiring.map((wire) => wire.parameterId) : [];
+  };
+  const waits = (state: EditorState) => awaitedCards(state.present).length;
+  const undo: EditorAction = { type: "undo" };
+
+  it("is wired in the step that chose it, whatever was edited since, however many wait", () => {
+    const chosen = run(initialEditor(board), add(channel, "channel"), add(region, "channel"));
+    const renamed = run(chosen, { type: "rename", name: "Shop, weekly" });
+    expect(waits(renamed)).toBe(4);
+    const read = run(renamed, readAs(orders, "channel"));
+    expect([wires(read), waits(read)]).toEqual([[channel.id, region.id], 2]);
+    const back = run(read, undo);
+    expect(back.present.name).toBe(board.name);
+    expect(wires(back)).toEqual([channel.id, region.id]);
+    expect(wires(run(back, undo))).toEqual([channel.id]);
+    const none = run(back, undo, undo);
+    expect([wires(none), waits(none)]).toEqual([[], 0]);
+    // One that was undone as the question came is wired as it is done again.
+    const later = run(chosen, undo, readAs(orders, "channel"), { type: "redo" });
+    expect([wires(later), waits(later)]).toEqual([[channel.id, region.id], 2]);
+  });
+
+  it("waits no more for what cannot be read, was taken off, or shows another question", () => {
+    const chosen = run(initialEditor(board), add(channel, "channel"), readAs(revenue, "channel"));
+    const failed = run(chosen, readAs(orders));
+    expect([wires(failed), waits(failed)]).toEqual([[], 0]);
+    expect(waits(run(chosen, { type: "remove-card", id: orders.id }))).toBe(0);
+    expect(waits(run(chosen, { type: "remove-parameter", id: channel.id }))).toBe(0);
+    const replaced = run(chosen, {
+      type: "replace-question",
+      id: orders.id,
+      questionId: revenue.questionId,
+      question: shown("Revenue"),
+      wiring: [],
+    });
+    expect(waits(replaced)).toBe(0);
+  });
+
+  it("takes the column it is on by then, and wires a copy of the card too", () => {
+    const chosen = run(initialEditor(board), add(channel, "channel"));
+    const move = (awaited: string[]): EditorAction => ({
+      type: "filter-column",
+      id: channel.id,
+      change: {},
+      wiring: new Map([[revenue.id, target]]),
+      keepsList: true,
+      awaited: { is: columnOf("region"), cards: awaited.map(() => cardOf(orders)) },
+    });
+    // On another column that waits for nothing, what was awaited never comes.
+    expect(wires(run(chosen, move([]), readAs(orders, "channel")))).toEqual([]);
+    expect(wires(run(chosen, move(["orders"]), readAs(orders, "channel")))).toEqual([]);
+    expect(wires(run(chosen, move(["orders"]), readAs(orders, "region")))).toEqual([channel.id]);
+    const copied = run(chosen, { type: "duplicate-card", id: orders.id, newId: "copy" });
+    const copy = { ...orders, id: "copy" };
+    expect(wires(run(copied, readAs(copy, "channel")), copy)).toEqual([channel.id]);
+  });
+
+  it("goes on waiting after a reload and someone else's save", () => {
+    const {
+      present: draft,
+      saved: base,
+      revision,
+    } = run(initialEditor(board), add(channel, "channel"));
+    const keep = new KeptWork();
+    stashEdit(keep, board.id, { revision, base, draft, tabId: null });
+    const kept = peekStashedEdit(keep, board.id);
+    if (!kept) throw new Error("Nothing was kept.");
+    const again = restoredEditor(kept, { ...board, revision: 2, name: "Theirs" });
+    expect(waits(again)).toBe(2);
+    expect(wires(run(again, readAs(orders, "channel")))).toEqual([channel.id]);
   });
 });

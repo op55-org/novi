@@ -282,6 +282,15 @@ const keptDraftSchema = z.object({
         .extend({ list: parameterSchema.shape.values }),
     )
     .optional(),
+  awaited: z
+    .record(
+      z.string(),
+      z.object({
+        is: z.object({ id: z.string(), via: z.array(z.string()).optional() }),
+        cards: z.array(z.object({ id: z.string(), questionId: z.string() })),
+      }),
+    )
+    .optional(),
   creatingIn: idSchema.optional(),
 });
 
