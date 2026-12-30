@@ -143,7 +143,22 @@ describe("the automatic choice", () => {
       [[name, number("lat"), number("lon")], rowsOf(3, (i) => [`City ${i}`, 45 + i, 16 + i])],
     ],
     ["things with a key", [[name, number("customer_id")], rowsOf(5, (i) => [`Name ${i}`, i + 1])]],
+    [
+      "more names than a chart reads well, one of them missing",
+      [[name, amount], rowsOf(61, (i) => [i === 0 ? null : `Name ${i}`, i])],
+    ],
     ["moments", [[at, amount], rowsOf(20, (i) => [1_700_000_000_000 + i * 7_919_000, i])]],
+    [
+      "moments, the first and the last of them whole minutes",
+      [
+        [at, amount],
+        [
+          [0, 1],
+          [31_000, 2],
+          [60_000, 3],
+        ],
+      ],
+    ],
     [
       "a period with no date",
       [

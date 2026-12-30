@@ -76,18 +76,15 @@ const SPLIT_ROWS = 30;
 /** Numbers a chart draws side by side in colors of their own, at most: past the palette's, colors repeat. */
 const TOLD_APART = 8;
 
-const MINUTE = 60_000;
-
 /**
  * Whether the times of a column can be the starts of periods (days, months,
- * hours) rather than moments things happened: they are days, or the first
- * and the last are whole minutes. Statistics made without rows know no
- * time: they can.
+ * hours) rather than moments things happened: they are days, or every one
+ * is a whole minute. Statistics made without rows know no time: they can.
  */
 function startsPeriods(column: VizColumn, stats: ResultStats): boolean {
   const own = ownValue(stats.columns, column.name);
   if (column.baseType === "date" || own === undefined) return true;
-  return [own.min, own.max].every((time) => typeof time === "number" && time % MINUTE === 0);
+  return typeof own.min === "number" && own.withinMinutes === undefined;
 }
 
 /** Whether a column has a value in every row, none of them infinite: a row without one has no mark, or no place. */
@@ -118,6 +115,8 @@ function writtenSummary(
   if (second !== undefined || stats.uniqueGroups === false) return false;
   const time = times.includes(x);
   if (time ? !(holdsEvery(x, stats) && startsPeriods(x, stats)) : !names.includes(x)) return false;
+  // Each row is a name of its own, one with none among them.
+  if (!time && stats.rowCount > MANY) return false;
   if (measures.length === 1) return true;
   // A line gives numbers of a second size an axis of their own; beside other bars they disappear.
   const sizes = bySize(

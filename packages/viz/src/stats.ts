@@ -36,6 +36,8 @@ export interface ColumnStats {
   max: number | string | boolean | null;
   /** Set when one of its numbers has a fraction, whatever type the column is declared. */
   fractions?: true | undefined;
+  /** Set when one of its times is within a minute, not the start of one. */
+  withinMinutes?: true | undefined;
 }
 
 /** What suitability and settings read of a result, so they need not read its rows. */
@@ -80,7 +82,7 @@ export function resultStats(result: ResultSet): ResultStats {
         : carriedAsDigits(column)
           ? // Numbers carried as digits, at the doubles a drawing places them at.
             columnStats(Array.from(exactColumn(data, result.rowCount).values), result.rowCount)
-          : columnStats(data, result.rowCount);
+          : columnStats(data, result.rowCount, typeFamily(column.baseType) === "temporal");
   });
   return {
     rowCount: result.rowCount,
@@ -197,7 +199,9 @@ function emptyStats(rowCount: number): ColumnStats {
   };
 }
 
-function columnStats(data: ColumnData, rowCount: number): ColumnStats {
+const MINUTE = 60_000;
+
+function columnStats(data: ColumnData, rowCount: number, times = false): ColumnStats {
   if (rowCount === 0) return emptyStats(0);
   if (!Array.isArray(data)) {
     // Dictionary codes: distinct codes, and the extremes of the labels used.
@@ -232,6 +236,7 @@ function columnStats(data: ColumnData, rowCount: number): ColumnStats {
   let min: number | string | boolean | null = null;
   let max: number | string | boolean | null = null;
   let fractions = false;
+  let withinMinutes = false;
   for (let row = 0; row < rowCount; row++) {
     const value = data[row];
     if (value === null || value === undefined || Number.isNaN(value)) {
@@ -246,6 +251,7 @@ function columnStats(data: ColumnData, rowCount: number): ColumnStats {
     if (min === null || value < min) min = value;
     if (max === null || value > max) max = value;
     if (!fractions) fractions = Number.isFinite(value) && !Number.isInteger(value);
+    if (times && !withinMinutes) withinMinutes = Number(value) % MINUTE !== 0;
   }
   return {
     distinct: Math.min(seen.size, DISTINCT_CAP),
@@ -258,6 +264,7 @@ function columnStats(data: ColumnData, rowCount: number): ColumnStats {
     min,
     max,
     ...(fractions ? { fractions: true as const } : {}),
+    ...(withinMinutes ? { withinMinutes: true as const } : {}),
   };
 }
 
