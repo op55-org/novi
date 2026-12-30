@@ -13,7 +13,7 @@ import {
   withNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
-import { NAME_FONT, NAME_HEIGHT, plotRoom } from "../../charts/room.ts";
+import { linesNamed, NAME_FONT, plotRoom } from "../../charts/room.ts";
 import { colorScale } from "../../colors.ts";
 import { isDimension, isMeasure, type VizColumn } from "../../columns.ts";
 import type {
@@ -267,7 +267,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
     const title = endsTitle(settings.xTitle ?? compared.title, context);
     // As many lines as fit a name each, so every arrow is named.
     const plot = plotRoom(context, [], title);
-    const drawn = moves.slice(0, Math.max(1, Math.floor(plot.height / NAME_HEIGHT)));
+    const drawn = moves.slice(0, linesNamed(plot.height));
     issues.add(
       "no-room",
       name.name,

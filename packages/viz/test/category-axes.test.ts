@@ -3,7 +3,7 @@ import * as fixtures from "../src/fixtures.ts";
 import { chartToSVG, type StoredSettings } from "../src/index.ts";
 import { readDrawing } from "./drawn.ts";
 import { chartOf, draw, staticContext } from "./helpers.ts";
-import { ticksOf } from "./texts.ts";
+import { names, ticksOf } from "./texts.ts";
 
 /**
  * Every chart along an axis of categories names each of them, at its own
@@ -48,15 +48,13 @@ describe("twelve names on a phone", () => {
   it.each(CHARTS)("are all written by a %s", async (type, settings, rows) => {
     const { drawing } = await draw(type, table(rows), settings, { ...staticContext(), ...PHONE });
     const side = type === "row";
-    const names = ticksOf(readDrawing(chartToSVG(chartOf(drawing), PHONE)), side)
+    const written = ticksOf(readDrawing(chartToSVG(chartOf(drawing), PHONE)), side)
       .sort((one, other) => (side ? one.y - other.y : one.x - other.x))
-      .map(({ text }) => text);
+      .map(({ text }) => text)
+      .slice(0, TWELVE.length);
     // Each at its own band, before what a chart adds after them; a long one may be shortened,
     // never left out.
-    const cut = (text: string, name: string) =>
-      text.endsWith("…") && name.startsWith(text.slice(0, -1));
-    const twelve = names.slice(0, TWELVE.length);
-    expect(twelve.map((text, at) => (cut(text, TWELVE[at] ?? "") ? TWELVE[at] : text))).toEqual(
+    expect(written.map((text, at) => (names(text, TWELVE[at] ?? "") ? TWELVE[at] : text))).toEqual(
       TWELVE,
     );
   });

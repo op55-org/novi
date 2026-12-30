@@ -12,6 +12,8 @@ const LEGEND_GAP = 8;
 export const NAME_FONT = "12px sans-serif";
 /** CSS pixels a name takes down an axis, clear of the next: Herceg names each line as tall. */
 export const NAME_HEIGHT = 14;
+/** The share of a line Herceg leaves between two of an axis' lines, and before the first and after the last. */
+export const BAND_GAP = 0.2;
 
 /** The share of a drawing's width Herceg gives the names beside a plot at most. */
 const NAMES_SHARE = 0.3;
@@ -49,6 +51,13 @@ export function plotRoom(
     height: Math.max(1, height - PADDING - under - above),
   };
 }
+
+/**
+ * How many lines a plot `height` tall by `plotRoom` holds, each tall enough
+ * to be named: the drawing's own plot may be a pixel less.
+ */
+export const linesNamed = (height: number): number =>
+  Math.max(1, Math.floor((height - 1) / NAME_HEIGHT - BAND_GAP));
 
 const widest = (names: readonly string[]): number =>
   names.reduce((most, name) => Math.max(most, estimateText(name, NAME_FONT)), 0);

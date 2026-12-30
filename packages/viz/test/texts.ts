@@ -106,9 +106,16 @@ export function says(written: { value: number; half: number }, value: number): b
   return Math.abs(written.value - value) <= written.half * (1 + 1e-9) + Math.abs(value) * 1e-12;
 }
 
-/** A name written in full, or cut short with "…": whether it is `name`. */
-function names(text: string, name: string): boolean {
-  return text.endsWith("…") ? name.startsWith(text.slice(0, -1)) : text === name;
+/** Whether what is written is `name`: in full, or cut with "…", at its end or in its middle. */
+export function names(text: string, name: string): boolean {
+  if (text === name) return true;
+  const [start = "", end] = text.split("…");
+  return (
+    end !== undefined &&
+    name.length >= start.length + end.length &&
+    name.startsWith(start) &&
+    name.endsWith(end)
+  );
 }
 
 /** The result's column a field of a mark's own holds the keys of, row for row: the names an axis writes shorter. */

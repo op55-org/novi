@@ -11,7 +11,7 @@ import {
   withNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
-import { NAME_FONT, NAME_HEIGHT, plotRoom } from "../../charts/room.ts";
+import { BAND_GAP, NAME_FONT, NAME_HEIGHT, plotRoom } from "../../charts/room.ts";
 import { colorScale, inkOver } from "../../colors.ts";
 import {
   columnNamed,
@@ -441,8 +441,6 @@ const MOST_COLORS = 8;
 
 /** CSS pixels a line of bars takes at least: narrower, a bar is not told from its neighbors. */
 const LINE_HEIGHT = 7;
-/** The share of a band's step Herceg leaves between two bands, and before the first and after the last. */
-const BAND_GAP = 0.2;
 /** CSS pixels a bar is thick at most. */
 const THICKEST = 28;
 /** CSS pixels a bar is long and thick at least, so a moment is seen and can be pointed at. */

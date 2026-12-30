@@ -558,6 +558,18 @@ describe("what before and after says", () => {
     expect(large.notices).toEqual([]);
     expect(large.names).toHaveLength(30);
   });
+
+  it("names every arrow it draws at any height", async () => {
+    const result = teams(Array.from({ length: 30 }, (_, index) => [`Team ${index + 1}`, 1, 4]));
+    const unnamed: string[] = [];
+    // A line more or less, by a pixel.
+    for (let height = 80; height < 200; height++) {
+      const { drawing, names } = await seen(result, {}, { width: 343, height });
+      const drawn = drawing.marks.arrows?.table.length ?? 0;
+      if (names.length !== drawn) unnamed.push(`${height}: ${names.length} of ${drawn}`);
+    }
+    expect(unnamed).toEqual([]);
+  });
 });
 
 /** Revenue by category and a second grouping, each value of it a row of each category. */

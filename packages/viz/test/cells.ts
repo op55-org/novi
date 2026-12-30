@@ -6,7 +6,7 @@ import { dayOf, monthOf, weekdayOf } from "./days.ts";
 import type { DrawingRead, Ramp, Rect } from "./drawn.ts";
 import { drawnAsOne } from "./numbers.ts";
 import { type DataMark, keyOf, type Naming, rowValue } from "./placed.ts";
-import { keysInOrder, says, ticksOf, writtenNumber } from "./texts.ts";
+import { keysInOrder, names, says, ticksOf, writtenNumber } from "./texts.ts";
 
 /**
  * A heatmap's cells, read as bars are: Herceg draws up to 4,096 cells with
@@ -334,10 +334,7 @@ export function cellFaults(
         const at = side ? row(tick.y) : Math.floor((tick.x - plot.x0) / width);
         const key = bands[at];
         const name = key === undefined ? undefined : nameOf(key);
-        const fits =
-          name !== undefined &&
-          (tick.text.endsWith("…") ? name.startsWith(tick.text.slice(0, -1)) : tick.text === name);
-        if (!fits) {
+        if (name === undefined || !names(tick.text, name)) {
           faults.push(`its axis writes “${tick.text}” over the cells of ${name ?? "no band"}`);
         }
       }
