@@ -823,7 +823,8 @@ interface Blocker {
 /**
  * Asked before a page with unsaved changes is left. It says what is true of
  * them as it is read: lost when nothing was sent, perhaps saved when a save
- * is with the server, and saved when the answer came while it was open.
+ * is with the server. Once that save is answered and nothing is left to
+ * lose, there is nothing to ask: the page goes where the person chose.
  */
 export function LeaveDialog({
   blocker,
@@ -839,7 +840,7 @@ export function LeaveDialog({
   unsaved: boolean;
   /** What leaving loses, as a sentence: "Your changes to “Sales” will be lost." */
   lost: string;
-  /** Runs once the person chose to leave, before the page goes. */
+  /** Runs before the page goes, once the person chose to leave or nothing is left to lose. */
   onLeave?: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -850,18 +851,23 @@ export function LeaveDialog({
           "The save you sent may still finish. Any changes made since then will be lost.",
         ),
       }
-    : unsaved
-      ? { title: t("Leave without saving?"), description: lost }
-      : { title: t("Leave this page?"), description: t("Your changes are saved.") };
+    : { title: t("Leave without saving?"), description: lost };
+  const blocked = blocker.status === "blocked";
+  const safe = !sent && !unsaved;
+  useEffect(() => {
+    if (!blocked || !safe) return;
+    onLeave?.();
+    blocker.proceed?.();
+  }, [blocked, safe]);
   return (
     <ConfirmDialog
-      open={blocker.status === "blocked"}
+      open={blocked && !safe}
       onOpenChange={(open) => {
         if (!open) blocker.reset?.();
       }}
       {...words}
       confirmLabel={t("Leave")}
-      tone={sent || unsaved ? "danger" : "default"}
+      tone="danger"
       onConfirm={async () => {
         if (blocker.status !== "blocked") return;
         onLeave?.();

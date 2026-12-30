@@ -376,19 +376,11 @@ describe("leaving with changes", () => {
       title: "Leave while saving?",
       says: "The save you sent may still finish. Any changes made since then will be lost.",
     },
-    {
-      what: "it was saved while asking",
-      sent: false,
-      unsaved: false,
-      title: "Leave this page?",
-      says: "Your changes are saved.",
-    },
   ];
-  it.each(cases)("says what is true when $what", async ({ sent, unsaved, title, says }) => {
-    const user = userEvent.setup();
-    const client = new QueryClient();
-    const did: string[] = [];
-    const dialog = (blocked: boolean) =>
+  /** The dialog as a page draws it, telling `did` what it does. */
+  const asked =
+    (did: string[], client = new QueryClient()) =>
+    (blocked: boolean, { sent, unsaved }: { sent: boolean; unsaved: boolean }) =>
       createElement(
         QueryClientProvider,
         { client },
@@ -406,6 +398,12 @@ describe("leaving with changes", () => {
           onLeave: () => did.push("let go"),
         }),
       );
+
+  it.each(cases)("says what is true when $what", async ({ sent, unsaved, title, says }) => {
+    const user = userEvent.setup();
+    const did: string[] = [];
+    const draw = asked(did);
+    const dialog = (blocked: boolean) => draw(blocked, { sent, unsaved });
     const view = render(dialog(true));
     expect(screen.getByRole("alertdialog", { name: title }).textContent).toContain(says);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -417,5 +415,19 @@ describe("leaving with changes", () => {
     view.rerender(dialog(true));
     await user.click(screen.getByRole("button", { name: "Leave" }));
     await waitFor(() => expect(did.slice(0, 2)).toEqual(["let go", "left"]));
+  });
+
+  it("asks nothing once the save it was asked over is answered, and goes on", async () => {
+    const did: string[] = [];
+    const dialog = asked(did);
+    const view = render(dialog(true, { sent: true, unsaved: true }));
+    expect(screen.getByRole("alertdialog", { name: "Leave while saving?" })).toBeDefined();
+    view.rerender(dialog(true, { sent: false, unsaved: false }));
+    expect(did).toEqual(["let go", "left"]);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // A page nobody is leaving stays.
+    did.length = 0;
+    view.rerender(dialog(false, { sent: false, unsaved: false }));
+    expect(did).toEqual([]);
   });
 });

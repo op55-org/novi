@@ -541,11 +541,8 @@ describe("leaving while a save is with the server", () => {
       expect(during.textContent).toContain("The save you sent may still finish.");
       expect(during.textContent).not.toContain(lost);
 
-      // The answer comes while it asks: there is nothing left to lose, and it says so.
+      // The answer comes while it asks: there is nothing left to lose, and the page goes.
       act(() => held.end());
-      const after = await screen.findByRole("alertdialog", { name: "Leave this page?" });
-      expect(after.textContent).toContain("Your changes are saved.");
-      await user.click(within(after).getByRole("button", { name: "Leave" }));
       await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/groups"));
     },
   );
