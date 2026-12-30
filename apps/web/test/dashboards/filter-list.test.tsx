@@ -227,6 +227,21 @@ describe("a filter's column", () => {
     ]);
   });
 
+  it("keeps the wire of a question that cannot be read, whose row says so", async () => {
+    const api = board([{ ...orders, wiring: wired("status") }], [status]);
+    api.refuseFieldReads = {
+      status: 503,
+      body: { error: { code: "unavailable", message: "The server is restarting." } },
+    };
+    const { user, settings } = await editing(api);
+    const drawer = await settings();
+    const card = await filterQuestions(user, drawer);
+    await waitFor(() => expect(card("Orders").textContent).toContain("Connected"));
+    expect(within(drawer).getByRole("button", { name: /^Questions/ }).textContent).toContain(
+      "0 of 1",
+    );
+  });
+
   it("stays where a saved filter may be on a card the person cannot see", async () => {
     const api = board([{ ...orders, wiring: wired("status") }, "hidden"], [status]);
     const { user, settings, column } = await editing(api);

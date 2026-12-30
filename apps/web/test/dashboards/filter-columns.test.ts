@@ -252,6 +252,14 @@ describe("the column a filter filters", () => {
     expect(kinds(cards)).toEqual({ a: "other", b: "other" });
   });
 
+  it("does not count a card that could not be read, whose wire stands", () => {
+    const read = reading("a", "orders", wiredTo("status"));
+    const { targets: _targets, ...unread } = reading("b", "orders", wiredTo("status"));
+    const cards = [read, { ...unread, failure: "Try again." }];
+    expect(filtered(cards).count).toBe(1);
+    expect(kinds(cards)).toEqual({ b: "unread" });
+  });
+
   it("says of a card that it reaches the column two ways, until one is chosen", () => {
     const own = reading("a", "addresses", wiredTo("country"));
     expect(kinds([own, reading("b", "shipments")])).toEqual({ b: "ways" });

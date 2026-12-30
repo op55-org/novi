@@ -316,7 +316,7 @@ export interface Filtered {
   column: DashboardColumn | undefined;
   /** Every column a card of it is wired to. */
   columns: readonly DashboardColumn[];
-  /** How many cards it filters. */
+  /** How many cards it filters. One that could not be read is not known to be. */
   count: number;
   /** By card id. */
   exceptions: ReadonlyMap<string, Exception>;
@@ -351,7 +351,7 @@ export function filteredBy(
     const fits = (target: ParameterTarget) =>
       card.targets?.some((choice) => sameTarget(choice.target, target) && choice.fits(parameter));
     const lost = card.targets !== undefined && wires.some((wire) => !fits(wire.target));
-    if (wires.length > 0 && !lost) count += 1;
+    if (wires.length > 0 && !lost && card.failure === undefined) count += 1;
     const other = onCard.get(card.id)?.find((each) => each !== column);
     const matching = column?.on.get(card.id)?.filter((choice) => choice.fits(parameter)) ?? [];
     if (card.failure !== undefined) exceptions.set(card.id, { kind: "unread" });

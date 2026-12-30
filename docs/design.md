@@ -446,10 +446,10 @@ A question is shown, and edited, as a sentence of parts:
   many of them it filters. It opens by itself when a card stands out: one
   on another column, which is named with its table; one that reaches the
   column in more than one way, which is not filtered until a way is
-  chosen; one that no longer matches; or one that could not be read. Each
-  card is wired there by hand, to its column, "Not filtered", or "No
-  matching column". Where no column leads, **Column** says "Several
-  columns".
+  chosen; one that no longer matches; or one that could not be read, which
+  is not counted, and whose wire stays and reads "Connected". Each card is
+  wired there by hand, to its column, "Not filtered", or "No matching
+  column". Where no column leads, **Column** says "Several columns".
 - **A value its filter cannot take**, as a report's link holds once the
   filter is on another kind of column, is never left out: the cards refuse
   it, and a line above them names the filter and offers to clear it.

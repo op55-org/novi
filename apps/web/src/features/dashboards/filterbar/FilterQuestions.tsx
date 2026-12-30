@@ -124,7 +124,7 @@ function WireRow({
           value={NOT_FILTERED}
           disabled
           onValueChange={() => {}}
-          options={[{ value: NOT_FILTERED, label: wire ? t("Filtered") : t("Not filtered") }]}
+          options={[{ value: NOT_FILTERED, label: wire ? t("Connected") : t("Not filtered") }]}
         />
       </Field>
     );
