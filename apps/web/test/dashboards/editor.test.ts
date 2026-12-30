@@ -512,6 +512,22 @@ describe("filters", () => {
     ).not.toHaveProperty("multiple");
   });
 
+  it("keeps nothing it asked as it takes another kind of value, there and back", () => {
+    const list = { source: "list" as const, options: [{ value: "last-30-day" }] };
+    const period = parameter("Created at", "date-range", { required: true, values: list });
+    const ask = (type: Parameter["type"]): EditorAction => ({
+      type: "change-parameter",
+      id: period.id,
+      change: { type },
+    });
+    const { id, name, slug, required } = period;
+    const day = run(initialEditor(dashboard({ parameters: [period] })), ask("date"));
+    expect(day.present.parameters).toEqual([{ id, name, slug, required, type: "date" }]);
+    const back = run(day, ask("date-range"));
+    expect(back.present.parameters).toEqual([{ id, name, slug, required, type: "date-range" }]);
+    expect(back.present.setAside).toBeUndefined();
+  });
+
   it("has a filter's choices again after a reload and someone else's save", () => {
     const filter = parameter("Area", "text", { values: { source: "targets" } });
     const board = dashboard({ parameters: [filter] });

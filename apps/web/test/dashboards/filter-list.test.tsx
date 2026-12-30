@@ -114,6 +114,9 @@ describe("a filter's column", () => {
     );
     // Focus is in its settings, and goes back to what adds one.
     await waitFor(() => expect(drawer.contains(document.activeElement)).toBe(true));
+    await waitFor(() => expect(list.isConnected).toBe(false));
+    await user.tab();
+    expect(document.activeElement).toBe(within(drawer).getByRole("textbox", { name: "Name" }));
     await user.keyboard("{Escape}");
     await waitFor(() => expect(document.activeElement).toBe(add));
     await user.click(screen.getByRole("button", { name: "Undo" }));
@@ -190,6 +193,18 @@ describe("a filter's column", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     await choose(drawer, "Country");
     expect(toggle.textContent).toContain("3 of 4");
+  });
+
+  it("opens the questions as one stops matching", async () => {
+    const { user } = await editing(board([{ question: inSql() }]));
+    const drawer = await addFilter(user, "Status");
+    const toggle = within(drawer).getByRole("button", { name: /^Questions/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await user.click(within(drawer).getByRole("combobox", { name: "Condition" }));
+    await user.click(await screen.findByRole("option", { name: "Is not" }));
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toContain("0 of 1");
+    expect(within(drawer).getByText("No longer matches")).toBeDefined();
   });
 
   it("reaches a question that comes after the choice, in the same step of Undo", async () => {

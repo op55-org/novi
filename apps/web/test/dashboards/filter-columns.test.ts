@@ -18,7 +18,14 @@ import { columnTarget, parameter } from "./fixtures.ts";
 /** The columns a dashboard's filters are made from, and the column a filter filters. */
 
 /** Goods sent to one address and paid for from another. */
-const addresses: TableMetadata = { ...customers, name: "addresses", displayName: "Addresses" };
+const addresses: TableMetadata = {
+  ...customers,
+  name: "addresses",
+  displayName: "Addresses",
+  fields: customers.fields.map((field) =>
+    field.name === "country" ? { ...field, semanticType: "country" } : field,
+  ),
+};
 const [, customerKey] = orders.fields;
 if (!customerKey) throw new Error("The orders have no key to their customer.");
 const shipments: TableMetadata = {
@@ -106,6 +113,16 @@ describe("the columns a filter can be put on", () => {
       ["Customers", "Name", 3],
       ["Customers", "Country", 3],
       ["Customers", "ID", 3],
+    ]);
+  });
+
+  it("put a category before what the table has first, and a key after what fewer cards have", () => {
+    const id = { schema: null, table: "addresses", column: "id" };
+    const byId = bySql("b", { kind: "field-filter", type: "number", field: id });
+    expect(listed([byId, reading("a", "addresses")])).toEqual([
+      ["Addresses", "Country", 1],
+      ["Addresses", "Name", 1],
+      ["Addresses", "ID", 2],
     ]);
   });
 

@@ -3,7 +3,7 @@ import { newId } from "@novi/core";
 import { Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Button, movedOn, Popover, PopoverContent, PopoverTrigger } from "../../../ui/index.ts";
+import { Button, Popover, PopoverContent, PopoverTrigger } from "../../../ui/index.ts";
 import type { DashboardDraft, QuestionCard } from "../document.ts";
 import type { EditorAction } from "../editor.ts";
 import type { CardQuestions } from "../questions.ts";
@@ -34,14 +34,7 @@ export function AddFilter(props: AddFilterProps) {
           {t("Add a filter")}
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        className="dash-columns__popover"
-        aria-label={t("Add a filter")}
-        onCloseAutoFocus={(event) => {
-          // The new filter's settings have it.
-          if (movedOn()) event.preventDefault();
-        }}
-      >
+      <PopoverContent className="dash-columns__popover" aria-label={t("Add a filter")}>
         <NewFilter
           {...props}
           onAdded={(id) => {
