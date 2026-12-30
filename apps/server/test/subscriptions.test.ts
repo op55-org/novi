@@ -275,10 +275,21 @@ it("protects headers and markup, escapes formula cells, and never attaches a par
     expect(message?.html).toContain("&lt;img");
     expect(message?.files[0]?.content.toString()).toContain("'=1+1");
     expect(message?.files[0]?.content.toString()).toContain("'=formula");
-    services.pipeline.limits.downloadMaxRows = 1;
-    const limited = await make("select 1 as number union all select 2");
-    expect(limited?.files).toHaveLength(0);
-    expect(limited?.text).toContain("could not be attached");
+    const { limits } = services.pipeline;
+    const before = { ...limits };
+    // Whatever cut a file, a part of it is not attached.
+    for (const limit of [
+      { downloadMaxBytes: 100 },
+      { downloadMaxRowBytes: 50 },
+      { downloadMaxRows: 1 },
+    ]) {
+      Object.assign(limits, before, limit);
+      const limited = await make(
+        "select printf('%030d', 1) as text union all select printf('%090d', 2)",
+      );
+      expect(limited?.files).toHaveLength(0);
+      expect(limited?.text).toContain("could not be attached");
+    }
     const empty = await make("select 1 as number where false");
     expect(empty?.text).toContain("No rows match");
   } finally {
