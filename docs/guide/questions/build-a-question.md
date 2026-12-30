@@ -35,9 +35,9 @@ What counts as large, and the period, are
 
 ## Add to it
 
-Quiet words in the sentence, such as **group by**, add the most common
-parts. **add**, at its end, lists them all. On a phone, all are under
-**add**.
+**add**, at the end of the sentence, lists every part. While a question has
+no name yet, quiet words in it, such as **group by**, add the most common
+ones too, but not on a phone.
 
 | Part | What it does | Example |
 | --- | --- | --- |

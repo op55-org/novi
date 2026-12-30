@@ -88,12 +88,10 @@ async function chooseTable({ user }: Pick<Opened, "user">, name: string) {
   await user.click(table);
 }
 
-/** The page says which of the dashboard's questions Apply changes, and Apply is described by it. */
+/** The page's title is the one of the dashboard's questions that Apply changes. */
 async function saysWhatItChanges() {
-  const said = await screen.findByText("Changes “By status”");
-  expect(said.checkVisibility?.() ?? true).toBe(true);
-  const button = await screen.findByRole("button", { name: "Apply to dashboard" });
-  expect(button.getAttribute("aria-describedby")).toBe(said.id);
+  await screen.findByRole("button", { name: "Apply to dashboard" });
+  expect(screen.getByRole("heading", { level: 1, name: "By status" })).toBeDefined();
 }
 
 /** Starts over from the question's own sentence, and chooses Customers in its place. */
@@ -149,7 +147,7 @@ describe("a question built for a dashboard stays the dashboard's", () => {
     expect(searchOf(opened).dashboard).toBe(DASHBOARD_ID);
     // A new one, not a change of the one the dashboard has.
     expect(searchOf(opened).owned).toBeUndefined();
-    expect(screen.queryByText(/^Changes “/)).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "New question" })).toBeDefined();
     await user.click(await screen.findByRole("button", { name: "Add to dashboard" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Add to dashboard" }));
     await user.clear(dialog.getByRole("textbox", { name: "Name" }));

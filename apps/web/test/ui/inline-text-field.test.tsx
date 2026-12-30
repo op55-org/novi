@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { InlineTextField } from "../../src/ui/InlineTextField.tsx";
 
 /** A name saved as "Orders", edited in place, with a button after it to leave to. */
-function Harness({ saves, multiline = false }: { saves: string[]; multiline?: boolean }) {
+function Harness({ saves, ...kind }: { saves: string[]; multiline?: boolean; wraps?: boolean }) {
   const [saved, setSaved] = useState("Orders");
   const [draft, setDraft] = useState(saved);
   return (
@@ -13,7 +13,7 @@ function Harness({ saves, multiline = false }: { saves: string[]; multiline?: bo
       <InlineTextField
         aria-label="Name"
         value={draft}
-        multiline={multiline}
+        {...kind}
         onChange={setDraft}
         onSave={(text) => {
           saves.push(text);
@@ -206,5 +206,15 @@ describe("InlineTextField", () => {
     await user.keyboard("?");
     expect(screen.queryByText("The server could not be reached.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("holds one line that wraps: Enter saves it, and pasted lines become one", async () => {
+    const user = userEvent.setup();
+    const saves: string[] = [];
+    render(<Harness saves={saves} wraps />);
+    await user.click(screen.getByRole("textbox", { name: "Name" }));
+    await user.paste(" by month\r\nand status");
+    await user.keyboard("{Enter}");
+    expect(saves).toEqual(["Orders by month and status"]);
   });
 });

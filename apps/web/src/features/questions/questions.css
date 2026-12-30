@@ -73,13 +73,6 @@
   margin-left: auto;
 }
 
-/* Which of a dashboard's own questions Apply changes, beside it. */
-.question-page__changes {
-  min-width: 0;
-  color: var(--ink-2);
-  overflow-wrap: anywhere;
-}
-
 /* Work held in memory alone, said at the end of the actions, under the save buttons. */
 .question-page__line {
   flex-basis: 100%;
@@ -89,19 +82,20 @@
   text-align: end;
 }
 
-/* A saved question's name, renamed in place: it reads as the title until focused. */
+/* A question's name, the page's largest text; renamed in place, it reads as the title until focused. */
 .question-title {
   margin: 0;
-  font: var(--text-title);
+  font: var(--text-display);
+}
+
+/* The field stands where the name does, its border over the space around it, so nothing moves. */
+.question-title .ui-inline-wraps {
+  width: calc(100% + 14px);
+  margin: -1px -7px;
 }
 
 /* The design system's text field, drawn as the title it edits. */
 .question-title .question-title__input {
-  width: calc(100% + 12px);
-  max-width: calc(100% + 12px);
-  height: auto;
-  margin: 0 -6px;
-  text-overflow: ellipsis;
   padding: 0 6px;
   background: transparent;
   border-color: transparent;
@@ -116,6 +110,13 @@
 .question-title .question-title__input:focus {
   background: var(--stone-1);
   border-color: var(--line);
+}
+
+/* A phone, a laptop at 200% zoom: the sizes QuestionSentence's COMPACT_SENTENCE sets. */
+@media (max-width: 719px), (max-height: 479px) {
+  .question-title {
+    font: var(--text-title);
+  }
 }
 
 /* -- The sentence -------------------------------------------------------------- */
@@ -142,6 +143,11 @@
 .question-sentence__read {
   color: var(--ink);
   font-weight: 650;
+}
+
+/* Under the question's name, its parts are told by their ink. */
+.ui-sentence:is([data-size="sentence"], [data-size="body"]) .question-sentence__read {
+  font-weight: inherit;
 }
 
 /* Quiet prompts where another part may go, and Add at the end. */

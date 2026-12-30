@@ -95,9 +95,10 @@ is used for SQL only.
 
 | Role | Size / line | Weight | Used for |
 | --- | --- | --- | --- |
-| Display | 28 / 34 | 650 | The question sentence, dashboard titles |
+| Display | 28 / 34 | 650 | A question's name, or the sentence of one with none; dashboard titles |
 | Title | 20 / 28 | 650 | Page titles, dialog titles |
 | Heading | 16 / 24 | 650 | Card titles, section headings |
+| Sentence | 16 / 26 | 400 | What a question asks, under its name |
 | Body | 14 / 20 | 400 | Everything else |
 | Small | 12.5 / 18 | 400 | Captions, metadata, axis-adjacent text |
 | Code | 13 / 20 | 400 (mono) | SQL |
@@ -197,8 +198,10 @@ stairs, and Novi turns a cell of a table into a point.
   and zoom. An action that needs the screen it was offered on goes when
   the person leaves it; what the toast says stays. A toast never says what the page itself shows (no welcome on
   arriving).
-- **A name edited in place** reads as a title: one too long for its line
-  ends in an ellipsis, and shows from its start while nobody types in it.
+- **A name edited in place** reads as a title, at the title's size. A
+  question's takes as many lines as it needs, in the field too; any other
+  too long for its line ends in an ellipsis, and shows from its start while
+  nobody types in it.
 - **The line under an answer** says how many rows and when it ran; how
   long it took only when that was a second or more.
 - **Density**: controls are 32 px tall (28 px in toolbars and tables);
@@ -272,8 +275,14 @@ A question is shown, and edited, as a sentence of parts:
 - Each part (a measure, the table, a grouping, a filter, a sort) is a
   phrase with a mimosa underline. Clicking one opens a popover that edits
   only that part; the rest of the sentence stays put.
-- Prompts are only for the parts that say what a question is: "pick what
-  to measure", "group by", "filter" while there is none, and `+` (another
+- **A question with a name** (a saved one, or a dashboard's own) has it as
+  the page's title, its largest text. The sentence reads under it, smaller
+  and in regular weight, its parts told by their underline: only what the
+  question holds, and Add at its end. The name of a question in SQL is as
+  large.
+- **A question with no name yet is its sentence**, set as the title, with
+  prompts for the parts that say what a question is: "pick what to
+  measure", "group by", "filter" while there is none, and `+` (another
   measure, grouping, or filter) once there is one. Sorts and the row limit
   are offered in Add alone, and show in the sentence once they hold
   something.
@@ -302,8 +311,10 @@ A question is shown, and edited, as a sentence of parts:
   of your own, which columns to show, and, once the question is
   summarized, a filter on the result.
 - Under 720 CSS pixels wide or 480 high (a phone, a laptop at 200% zoom)
-  the prompts fold into Add, the sentence is set at title size, and a
-  sentence longer than three lines shows them, fading, with **Show all**.
+  the prompts fold into Add, the title (the name, or the sentence that
+  stands for one) is set at title size, a sentence under a name at body
+  size, and a sentence longer than three lines shows them, fading, with
+  **Show all**.
 - **Data from another table** is a table or a saved question, of the same
   data source or of another
   ([Questions over several data sources](architecture.md#questions-over-several-data-sources)).
@@ -408,11 +419,11 @@ A question is shown, and edited, as a sentence of parts:
   the menu says so in a line in its place; the rest of the menu is as for
   any card. The entry is there only once the page knows they may: until
   then a line says it is being checked, and where it could not be, a line
-  says that, with **Check again**. It stays the dashboard's through a drill, other data, and SQL,
-  so the builder says which one it changes beside "Apply to dashboard"
-  (Changes “By status”); the SQL editor has its name as the heading.
-  Applying it names the filters that will stop filtering it, because the
-  variable or column they were wired to is gone or is of another type.
+  says that, with **Check again**. It stays the dashboard's through a drill,
+  other data, and SQL, its name still the page's title: it is the one
+  "Apply to dashboard" changes. Applying it names the filters that will stop
+  filtering it, because the variable or column they were wired to is gone or
+  is of another type.
 - **A refused save** is said where it is mended: at the filter's setting
   or the name, and otherwise in a line above the cards that names the card
   or question, says why, and leads there.

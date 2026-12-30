@@ -224,6 +224,7 @@ function TypeSection() {
     ["Display", "var(--text-display)", "Sum of Total from Orders"],
     ["Title", "var(--text-title)", "Sales by region"],
     ["Heading", "var(--text-heading)", "Connection"],
+    ["Sentence", "var(--text-sentence)", "Sum of Total from Orders by Channel"],
     ["Body", "var(--text-body)", "Novi answers questions about the data in your databases."],
     ["Small", "var(--text-small)", "Changed 5 minutes ago"],
     ["Code", "var(--text-code)", "select sum(total) from orders"],
@@ -619,7 +620,7 @@ function SentenceSection() {
         </Sentence>
       </div>
       <div className="gallery__sentence">
-        <Sentence size="title">
+        <Sentence size="sentence">
           <Phrase kind="Measure" editor={PHRASE_PLACEHOLDER("the measure")}>
             Count of rows
           </Phrase>{" "}

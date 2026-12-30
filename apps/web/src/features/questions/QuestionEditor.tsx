@@ -1095,7 +1095,6 @@ export function QuestionEditor({
 
   const dashboardPath = (id: string) => (keptUnmade(keep, id) ? "/drafts/$id" : "/dashboard/$id");
   const undoLabel = isMac() ? "⌘Z" : "Ctrl Z";
-  const changesId = useId();
   const actions = (
     <>
       {forDashboard ? (
@@ -1145,20 +1144,12 @@ export function QuestionEditor({
           entries={moreEntries}
         />
       ) : null}
-      {owned && !native ? (
-        // A drill or other data makes it read as another question: which of the dashboard's
-        // Apply changes is said beside it. The SQL page has its name as its heading.
-        <span className="question-page__changes" id={changesId}>
-          {t("Changes “{name}”", { name: owned.name })}
-        </span>
-      ) : null}
       {question === null ? (
         canQuery && ready ? (
           <Button
             // On a SQL query, Run is the filled button: saving comes after.
             variant={native ? "secondary" : "primary"}
             disabled={broken}
-            aria-describedby={owned && !native ? changesId : undefined}
             onClick={() => setDialog(forDashboard ? "dashboard" : "save")}
           >
             {forDashboard ? (owned ? t("Apply to dashboard") : t("Add to dashboard")) : t("Save")}
@@ -1215,11 +1206,15 @@ export function QuestionEditor({
   }
 
   const sentenceView = native ? null : metadata && structured && timeZone ? (
+  // A question with a name has it as the page's title, and its sentence under it. One of a
+  // dashboard's own keeps it through a drill or other data: it is the one Apply changes.
+  const named = question !== null || owned !== undefined;
     <QuestionSentence
       query={structured}
       metadata={metadata}
       asOpened={present.asOpened}
       timeZone={timeZone}
+      named={named}
       weekStart={weekStart}
       answer={answer}
       problemId={broken ? problemId : undefined}
@@ -1228,7 +1223,7 @@ export function QuestionEditor({
     />
   ) : (
     <Loading label={t("Loading the question")}>
-      <Skeleton width="60%" height={34} />
+      <Skeleton width="60%" height={named ? 26 : 34} />
     </Loading>
   );
 
@@ -1299,16 +1294,19 @@ export function QuestionEditor({
   return (
     <Page title={name} crumbs={crumbs} width="full" unread={behind}>
       <div className="question-page">
-        {question === null && native ? (
-          <header className="question-page__header">
-            <div className="question-page__titles">
-              <h1 className="question-title">{owned?.name ?? newName}</h1>
-            </div>
-            <div className="question-page__actions">{actions}</div>
-          </header>
+        {question === null && (native || named) ? (
+          <>
+            <header className="question-page__header">
+              <div className="question-page__titles">
+                <h1 className="question-title">{owned?.name ?? newName}</h1>
+              </div>
+              <div className="question-page__actions">{actions}</div>
+            </header>
+            {sentenceView}
+          </>
         ) : question === null ? (
           <header className="question-page__header">
-            <h1 className="visually-hidden">{owned?.name ?? t("New question")}</h1>
+            <h1 className="visually-hidden">{t("New question")}</h1>
             {sentenceView}
             <div className="question-page__actions">{actions}</div>
           </header>

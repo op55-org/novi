@@ -173,6 +173,13 @@ try {
     await fits(page, "new-question-search", page.getByText(words("A")).first());
     await page.goto(`/question/${question.id}`);
     await fits(page, "question", page.getByRole("textbox", { name: "Question description" }));
+    const title = page.getByRole("textbox", { name: "Question name" });
+    if ((await lines(title)) < 2) {
+      faults.push(`${viewport.width}: the question's name is cut to one line`);
+    }
+    if (await title.evaluate((each) => each.scrollHeight > each.clientHeight + 1)) {
+      faults.push(`${viewport.width}: the question's name is taller than its field`);
+    }
     await page.goto(`/collection/${shelf.id}`);
     await fits(page, "collection", page.getByRole("heading", { name: name("F") }));
 

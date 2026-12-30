@@ -58,6 +58,12 @@ export interface QuestionSentenceProps {
   metadata: QuestionMetadata;
   /** Whether the question is untouched since it opened (`QuestionDraft.asOpened`). */
   asOpened?: boolean | undefined;
+  /**
+   * Whether the question has a name, under which the sentence stands: it is
+   * then only what the question holds, with Add. Without one the sentence
+   * is the page's title, with its prompts.
+   */
+  named?: boolean | undefined;
   /** Applies one of the query library's edits; absent when the person may not change the question. */
   onEdit?: ((edit: QuestionEdit) => void) | undefined;
   className?: string;
@@ -150,10 +156,10 @@ interface Addition {
 /**
  * The question as a sentence, from `sentence()`: each part a phrase that
  * opens its editor in place, the words between them plain, quiet prompts
- * where the most common parts may go ("pick what to measure", "group by",
- * "filter", "sort", "limit"), and one Add at the end that offers all that
- * may be added. At a phone's width and at 200% zoom the prompts fold into
- * Add, and a sentence longer than a few lines shows its first lines with a
+ * where the most common parts may go while the question has no name ("pick
+ * what to measure", "group by", "filter"), and one Add at the end that
+ * offers all that may be added. At a phone's width and at 200% zoom the
+ * prompts fold into Add, and a sentence longer than a few lines shows its first lines with a
  * way to see it all. A part with a problem is marked and says what is
  * wrong in its editor; it can be removed from there or with Delete.
  * Without `onEdit`, the sentence only reads.
@@ -162,6 +168,7 @@ export function QuestionSentence({
   query,
   metadata,
   asOpened,
+  named = false,
   onEdit,
   className,
   timeZone,
@@ -177,6 +184,7 @@ export function QuestionSentence({
   const narrow = useMediaQuery(COMPACT_SENTENCE[0]);
   const short = useMediaQuery(COMPACT_SENTENCE[1]);
   const compact = narrow || short;
+  const size = named ? (compact ? "body" : "sentence") : compact ? "title" : "display";
   // The kind of phrase to focus once an edit has been drawn, when the one that had focus is gone.
   const focusAfter = useRef<string | null>(null);
 
@@ -269,7 +277,7 @@ export function QuestionSentence({
     return (
       <div className={cx("question-sentence", className)} ref={root}>
         <Folded compact={compact} parts={parts.length}>
-          <Sentence size={compact ? "title" : "display"}>
+          <Sentence size={size}>
             {parts.map((part, index) =>
               part.kind === "text" ? (
                 <span key={index}>{words(part.text)}</span>
@@ -290,8 +298,8 @@ export function QuestionSentence({
     );
   }
 
-  // At compact sizes the prompts fold into Add.
-  const prompts = compact ? new Map<number, Prompt[]>() : promptsFor(query, parts);
+  // Under a name, and at compact sizes, what the prompts offer is in Add alone.
+  const prompts = named || compact ? new Map<number, Prompt[]>() : promptsFor(query, parts);
   const focusKind = (kind: string) => {
     focusAfter.current = kind;
   };
@@ -300,7 +308,7 @@ export function QuestionSentence({
     <SentenceEnvironmentProvider value={environment}>
       <div className={cx("question-sentence", className)} ref={root}>
         <Folded compact={compact} parts={parts.length} after={compact ? add : null}>
-          <Sentence size={compact ? "title" : "display"}>
+          <Sentence size={size}>
             {(prompts.get(-1) ?? []).map((prompt) => (
               <PromptButton key={prompt.kind} prompt={prompt} onApply={focusKind} />
             ))}
@@ -694,7 +702,7 @@ function emptied(
  * the start of the first stage, a grouping after its source and groupings,
  * a filter after its filters, and another filter on the result after
  * those. Sorts and the limit are offered in Add alone (docs/design.md, "The
- * question sentence"). At compact sizes the prompts fold into Add too.
+ * question sentence").
  */
 function promptsFor(query: StructuredQuery, parts: readonly SentencePart[]): Map<number, Prompt[]> {
   const prompts = new Map<number, Prompt[]>();

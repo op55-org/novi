@@ -10,8 +10,12 @@ import { Tooltip } from "./Tooltip.tsx";
 export interface SentenceProps {
   /** Text and phrases, in reading order. */
   children: ReactNode;
-  /** `display` for a question's own page; `title` where there is less room. */
-  size?: "display" | "title";
+  /**
+   * `display` where it is the page's title, `title` for that where there is
+   * less room; `sentence` under a question's name, `body` for that where
+   * there is less room.
+   */
+  size?: "display" | "title" | "sentence" | "body";
   as?: "p" | "div";
 }
 

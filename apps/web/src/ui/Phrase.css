@@ -20,6 +20,15 @@
   font-weight: 400;
 }
 
+/* Under a question's name: read after it, so its parts are told by their line alone. */
+.ui-sentence[data-size="sentence"] {
+  font: var(--text-sentence);
+}
+
+.ui-sentence[data-size="body"] {
+  font: var(--text-body);
+}
+
 .ui-phrase {
   margin: 0 -3px;
   padding: 0 3px;
@@ -129,11 +138,15 @@
   }
 }
 
-.ui-sentence[data-size="title"] .ui-phrase {
+.ui-sentence:not([data-size="display"]) .ui-phrase {
   text-decoration-thickness: 2px;
 }
 
-.ui-sentence[data-size="title"] .ui-phrase-add {
+.ui-sentence:is([data-size="sentence"], [data-size="body"]) .ui-phrase {
+  font-weight: inherit;
+}
+
+.ui-sentence:not([data-size="display"]) .ui-phrase-add {
   top: -0.06em;
   height: 24px;
   min-width: 24px;

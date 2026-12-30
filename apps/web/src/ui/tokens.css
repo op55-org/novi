@@ -49,6 +49,7 @@
   --text-display: 650 28px / 34px var(--font-sans);
   --text-title: 650 20px / 28px var(--font-sans);
   --text-heading: 650 16px / 24px var(--font-sans);
+  --text-sentence: 400 16px / 26px var(--font-sans);
   --text-body: 400 14px / 20px var(--font-sans);
   --text-small: 400 12.5px / 18px var(--font-sans);
   --text-code: 400 13px / 20px var(--font-mono);

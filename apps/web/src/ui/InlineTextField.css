@@ -1,3 +1,37 @@
+/*
+ * A field of one line of text that wraps: a copy of the text (the space
+ * keeps the last line's room while it is empty) sets the height, and the
+ * field lies over it, wrapping as it does.
+ */
+.ui-inline-wraps {
+  display: grid;
+  min-width: 0;
+}
+
+.ui-inline-wraps::after {
+  visibility: hidden;
+  content: attr(data-text) " ";
+}
+
+.ui-inline-wraps::after,
+.ui-inline-wraps > textarea {
+  grid-area: 1 / 1;
+  min-width: 0;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ui-inline-wraps > textarea {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  resize: none;
+}
+
 /* A save of text edited in place that failed: why, and Retry, under the field. */
 .ui-inline-field__error {
   display: flex;

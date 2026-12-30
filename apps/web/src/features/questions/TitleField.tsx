@@ -122,6 +122,7 @@ export function TitleField(props: QuestionTextProps) {
   return (
     <InlineTextField
       {...field}
+      wraps
       className="question-title__input"
       aria-label={t("Question name")}
       maxLength={255}

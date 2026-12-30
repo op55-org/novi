@@ -53,6 +53,11 @@ export interface InlineTextFieldProps {
   resend?: string | undefined;
   /** Several lines: Enter starts a new line. */
   multiline?: boolean;
+  /**
+   * One line of text that takes as many to show as it needs, such as a
+   * long title: Enter saves, and it holds no line breaks.
+   */
+  wraps?: boolean;
   /** Lines shown when `multiline`. */
   rows?: number;
   /**
@@ -93,6 +98,7 @@ export function InlineTextField({
   changed = true,
   resend,
   multiline = false,
+  wraps = false,
   rows = 2,
   size,
   frame,
@@ -189,6 +195,15 @@ export function InlineTextField({
   };
   const field = multiline ? (
     <TextArea {...shared} rows={rows} onChange={(event) => onChange(event.target.value)} />
+  ) : wraps ? (
+    // As tall as its text, whose copy under it takes the room.
+    <span className="ui-inline-wraps" data-text={value}>
+      <TextArea
+        {...shared}
+        rows={1}
+        onChange={(event) => onChange(event.target.value.replace(/\s*[\r\n]+\s*/g, " "))}
+      />
+    </span>
   ) : (
     <TextField
       {...shared}
