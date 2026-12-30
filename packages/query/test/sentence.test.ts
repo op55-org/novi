@@ -4,13 +4,16 @@ import { describe, expect, it } from "vitest";
 import {
   describe as describeColumns,
   drills,
+  filterText,
+  listsApart,
   resolve,
   resolvedSentence,
+  resolveTableExpression,
   type SentenceOptions,
   type SentencePart,
   sentence,
 } from "../src/index.ts";
-import { MISSING_QUESTION, metadata, ordersQuery, sampleQuestions } from "./fixtures.ts";
+import { MISSING_QUESTION, metadata, orders, ordersQuery, sampleQuestions } from "./fixtures.ts";
 
 const text = (query: StructuredQuery) =>
   sentence(query, metadata)
@@ -519,5 +522,39 @@ describe("a time in a filter's words", () => {
       "Created at is on March 5, 2026 at 18:00:01",
       "Created at is on March 5, 2026 at 18:00:01.001",
     ]);
+  });
+});
+
+describe("versions of a filter side by side", () => {
+  const said = (versions: Expr[]) => {
+    const resolved = versions.map((expr) => resolveTableExpression(expr, orders).expr);
+    const lists = listsApart(resolved.map((expr) => [expr]));
+    return resolved.map((expr) => filterText(expr, "UTC", lists));
+  };
+  const statuses = (...values: string[]) =>
+    call("in", [col("status"), ...values.map((value) => lit(value))]);
+  const many = Array.from({ length: 40 }, (_, at) => `s${at + 1}`);
+
+  it("write every value of a list, inside other conditions too", () => {
+    const five = (last: string) => statuses("A", "B", "C", "D", last);
+    const total = call(">", [col("total"), lit(5)]);
+    expect(
+      said([call("not", [five("E")]), call("or", [call("and", [five("F"), total]), total])]),
+    ).toEqual([
+      "not (Status is A, B, C, D, or E)",
+      "(Status is A, B, C, D, or F and Total is more than 5) or Total is more than 5",
+    ]);
+  });
+
+  it("count of a long list only what every version of it has", () => {
+    const first = many.slice(0, 30).join(", ");
+    expect(said([statuses(...many, "Lost"), statuses("Won", ...many)])).toEqual([
+      `Status is ${first}, Lost, or 10 more`,
+      `Status is Won, ${many.slice(0, 29).join(", ")}, or 11 more`,
+    ]);
+    // Alone, or where the other version has no such list, nothing in it is to be told apart.
+    expect(said([statuses(...many), call("is-null", [col("status")])])[0]).toBe(
+      `Status is ${first}, or 10 more`,
+    );
   });
 });

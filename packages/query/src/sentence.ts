@@ -22,7 +22,7 @@ import {
 import type { Clause, PartRef } from "./edits.ts";
 import { relativeText, UNIT_WORDS, unitWord } from "./functions/time.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
-import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
+import type { ResolvedCall, ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
 
 /**
  * The question as a sentence: "Sum of Total from Orders by Created at: Month
@@ -393,6 +393,67 @@ function valueText(
   return exprText(expr, { quote: true, timeZone });
 }
 
+/**
+ * How the values of a list ("is one of") are written: left out, more than
+ * four are said by their count. Given, they are written out, since what is
+ * said stands beside another version of itself and must show how the two
+ * differ. Of a list longer than `LIST_WRITTEN`, those `isApart` says no of
+ * (every version of the list has them) may be counted, never one that it
+ * says yes of.
+ */
+export interface ListsWritten {
+  isApart: (list: ResolvedCall, value: string) => boolean;
+}
+
+/** How many values of a list are written before what all versions share is counted. */
+const LIST_WRITTEN = 30;
+
+/** Whether a condition compares a column with a list of values. */
+const isList = ({ fn }: ResolvedCall): boolean => fn.name === "in" || fn.name === "not-in";
+
+/** A list's column and how it is compared: the same for the same list of two versions. */
+const listKey = (list: ResolvedCall): string =>
+  `${list.fn.name} ${list.args[0] ? exprText(list.args[0]) : ""}`;
+
+const listValues = (list: ResolvedCall, timeZone: string): string[] => {
+  const [subject, ...values] = list.args;
+  const unit = subject ? bucketUnit(subject) : undefined;
+  return values.map((value) => valueText(value, unit, timeZone));
+};
+
+/**
+ * How to write the lists of several versions of one filter, each given as
+ * its conditions, so that every value not in all of them is written. A
+ * version without the list at all says so by itself.
+ */
+export function listsApart(
+  versions: readonly (readonly ResolvedExpr[])[],
+  timeZone = "UTC",
+): ListsWritten {
+  const held = new Map<string, Set<string>[]>();
+  const visit = (expr: ResolvedExpr): void => {
+    if (expr.kind !== "call") return;
+    if (!isList(expr)) {
+      expr.args.forEach(visit);
+      return;
+    }
+    const key = listKey(expr);
+    held.set(key, [...(held.get(key) ?? []), new Set(listValues(expr, timeZone))]);
+  };
+  versions.flat().forEach(visit);
+  return {
+    isApart: (list, value) => (held.get(listKey(list)) ?? []).some((values) => !values.has(value)),
+  };
+}
+
+/** The values of a list as they are written: all, or the first and those apart, and how many more. */
+function writtenValues(list: ResolvedCall, values: string[], { isApart }: ListsWritten): string[] {
+  if (values.length <= LIST_WRITTEN) return values;
+  const written = values.filter((value, at) => at < LIST_WRITTEN || isApart(list, value));
+  const more = values.length - written.length;
+  return more > 0 ? [...written, `${formatNumber(more)} more`] : written;
+}
+
 /** "a, b, or c" */
 function orList(values: string[]): string {
   if (values.length <= 1) return values[0] ?? PLACEHOLDER;
@@ -418,8 +479,10 @@ function relativeClause(options: Record<string, Json>): string {
  * months", "Created at is in January 2026" (a range of whole days, months,
  * or years in `timeZone`, the report's), "Created at is after March 5, 2026
  * at 09:30" (a time on its clock). A missing column or value is written `…`.
+ * Conditions joined inside others are in brackets. `lists` writes out the
+ * values of a list that a phrase says by their count.
  */
-export function filterText(expr: ResolvedExpr, timeZone = "UTC"): string {
+export function filterText(expr: ResolvedExpr, timeZone = "UTC", lists?: ListsWritten): string {
   if (expr.kind !== "call") return exprText(expr, { quote: false, timeZone });
   const fn = expr.fn;
   const [subject, ...rest] = expr.args;
@@ -428,12 +491,14 @@ export function filterText(expr: ResolvedExpr, timeZone = "UTC"): string {
     return expr.args
       .map((arg) =>
         arg.kind === "call" && (arg.fn.name === "and" || arg.fn.name === "or")
-          ? `(${filterText(arg, timeZone)})`
-          : filterText(arg, timeZone),
+          ? `(${filterText(arg, timeZone, lists)})`
+          : filterText(arg, timeZone, lists),
       )
       .join(` ${fn.name} `);
   }
-  if (fn.name === "not") return `not (${subject ? filterText(subject, timeZone) : PLACEHOLDER})`;
+  if (fn.name === "not") {
+    return `not (${subject ? filterText(subject, timeZone, lists) : PLACEHOLDER})`;
+  }
   const operator = fn.operator;
   if (!operator) return exprText(expr, { quote: false, timeZone });
   const column = subject ? exprText(subject, { quote: true, timeZone }) : PLACEHOLDER;
@@ -453,9 +518,10 @@ export function filterText(expr: ResolvedExpr, timeZone = "UTC"): string {
       return `${column} ${rangeText(rest[0], rest[1], timeZone)}`;
     case "in":
     case "not-in": {
-      const values = rest.map(value);
+      const values = listValues(expr, timeZone);
       const verb = fn.name === "in" ? "is" : "is not";
       if (values.length === 0) return `${column} ${verb} ${PLACEHOLDER}`;
+      if (lists) return `${column} ${verb} ${orList(writtenValues(expr, values, lists))}`;
       return values.length > 4
         ? `${column} ${fn.name === "in" ? "is one of" : "is none of"} ${formatNumber(values.length)} values`
         : `${column} ${verb} ${orList(values)}`;
