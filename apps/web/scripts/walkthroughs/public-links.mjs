@@ -148,7 +148,6 @@ async function walk(viewport) {
     await p.screenshot({
       path: join(out, `${viewport.width}-${name}.png`),
       animations: "disabled",
-      mask: name === "address" ? [p.locator("textarea[readonly]")] : [],
     });
   };
   await page.goto("/admin/public-links");
@@ -292,6 +291,10 @@ async function walk(viewport) {
   await share();
   await button(page, "Make a link").click();
   await page.getByText(/Shop activity · 8 cards/).waitFor();
+  if (!phone) {
+    const box = await button(page, "Make public link").boundingBox();
+    assert.ok(box && box.y + box.height <= viewport.height, "The button is in view as it opens");
+  }
   await page.getByLabel("Label", { exact: true }).fill("Board pack");
   const end = page.locator("input[type=date]");
   const confirmMake = button(page, "Make public link");
@@ -315,6 +318,7 @@ async function walk(viewport) {
   await end.fill("2099-09-23");
   if (viewport.width === 390) await end.clear();
   const expectedEnd = viewport.width === 390 ? null : "2099-09-23";
+  await button(page, "Advanced options").click();
   await page.getByRole("combobox", { name: "Refresh data after" }).click();
   await page.getByRole("option").first().waitFor();
   await measure(page, "refresh choices");
@@ -327,25 +331,26 @@ async function walk(viewport) {
   assert.match((await queries.allInnerTexts()).join("\n"), /orders/i);
   await shot(page, "review");
   await button(page, "Make public link").click();
-  await button(page, "Copy").waitFor();
+  // It closes on the row of the link, with the keyboard on its Copy.
+  const copy = button(page, "Copy the address of “Board pack”");
+  await copy.waitFor();
   assert.deepEqual(makes, [expectedEnd]);
-  assert.equal(
-    await page.locator(".ui-dialog:visible").count(),
-    1,
-    "Only the address dialog is visible",
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('[role="dialog"]').length === 1 &&
+      document.activeElement?.closest(".sharing__list"),
   );
-  const reference = (await page.locator(".ui-dialog:visible").textContent()).match(
+  assert.ok(await copy.evaluate((element) => document.activeElement === element));
+  const reference = (await page.locator(".sharing__list > li").first().textContent()).match(
     /L[A-Z0-9]{7}/,
   )?.[0];
   assert.ok(reference);
-  await shot(page, "address");
-  await button(page, "Copy").click();
+  // The browser is asked to copy before the address has come.
+  await page.keyboard.press("Enter");
   await button(page, "Copied").waitFor();
   const address = await page.evaluate(() => navigator.clipboard.readText());
   assert.ok(address.startsWith(`${base}/public#novi_pub_`));
-  await button(page, "Done").click();
-  await page.getByText("Board pack", { exact: true }).waitFor();
-  assert.ok(!(await page.locator("body").textContent()).includes("novi_pub_"));
+  assert.ok(!(await page.locator("body").innerHTML()).includes("novi_pub_"));
   await page.locator(".sharing__identity").filter({ hasText: reference }).waitFor();
   await shot(page, "list");
   const guest = await browser.newContext(options);
