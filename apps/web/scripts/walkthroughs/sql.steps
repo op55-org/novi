@@ -76,7 +76,6 @@
   click=role=group[name="Filters"] >> role=button[name=/^Status/]
   fill=role=dialog[name="Status"] >> role=combobox::Cancelled
   press=Enter
-  click=role=dialog[name="Status"] >> role=button[name="Apply"]
   expect=role=group[name="Filters"] >> role=button[name=/^Status.*Cancelled/]
   shot=07-chart
   click=role=group[name="Filters"] >> role=button[name=/^Status/]

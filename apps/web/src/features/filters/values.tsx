@@ -97,6 +97,13 @@ export interface ValuesProps {
   label: string;
   /** One value at most: choosing one replaces the one before. */
   single?: boolean | undefined;
+  /**
+   * For one value: Enter gives it here, done, instead of making it a chip to
+   * be applied. Without it Enter adds what is typed.
+   */
+  onTake?: ((value: ChosenValue) => void) | undefined;
+  /** Told what is typed and not added yet, as it would be added; empty when nothing is. */
+  onTyping?: ((text: string) => void) | undefined;
   /** The filter's comparison key, shared by typed and listed choices. */
   valueKey?: (value: ChosenValue) => string;
   /** What to type, where it is neither plain text nor a number: "Type a day, such as …". */
@@ -252,6 +259,7 @@ function Checklist({
   someFailed,
   read,
   valueKey = String,
+  onTake,
 }: ValuesProps & {
   options: readonly ListedValue[];
   someFailed: boolean;
@@ -282,6 +290,13 @@ function Checklist({
             placeholder={t("Search values")}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => {
+              const [only, ...more] = shown;
+              if (event.key !== "Enter" || !onTake || !search.trim()) return;
+              // Words that find one value name it; those that find none or several choose nothing.
+              event.preventDefault();
+              if (only && more.length === 0) onTake(only.value);
+            }}
             autoComplete="off"
             spellCheck={false}
           />
@@ -356,6 +371,8 @@ function TypedValues({
   why,
   retry,
   valueKey = String,
+  onTake,
+  onTyping,
   placeholder = numeric ? t("Type a number, then Enter") : t("Type a value, then Enter"),
 }: RequestedProps & {
   why: string | undefined;
@@ -378,14 +395,19 @@ function TypedValues({
     return (found?.values ?? []).filter((option) => !taken.has(valueKey(option.value)));
   }, [found, values, valueKey]);
 
+  // Text is kept exactly as typed, blanks too; a number is read without them.
+  const asValue = (written: string) => (numeric ? written.trim() : written);
+  const write = (written: string) => {
+    setText(written);
+    setActive(-1);
+    onTyping?.(asValue(written));
+  };
   const add = (value: ChosenValue) => {
     if (values.some((existing) => valueKey(existing) === valueKey(value))) return;
     onChange(single ? [value] : [...values, value]);
-    setText("");
-    setActive(-1);
+    write("");
   };
-  // Text is kept exactly as typed, blanks too; a number is read without them.
-  const typed = numeric ? text.trim() : text;
+  const typed = asValue(text);
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" && offered.length > 0) {
       event.preventDefault();
@@ -394,10 +416,11 @@ function TypedValues({
       event.preventDefault();
       setActive((current) => (current <= 0 ? offered.length - 1 : current - 1));
     } else if (event.key === "Enter" && (typed !== "" || active >= 0)) {
-      // Adds the value; the form submits only when nothing is being typed.
+      // Takes or adds the value; the form submits only when nothing is being typed.
       event.preventDefault();
-      const option = offered[active];
-      add(option ? option.value : typed);
+      const value = offered[active]?.value ?? typed;
+      if (onTake) onTake(value);
+      else add(value);
     } else if (event.key === "Backspace" && text === "" && values.length > 0) {
       onChange(values.slice(0, -1));
     }
@@ -445,10 +468,7 @@ function TypedValues({
         value={text}
         autoComplete="off"
         spellCheck={false}
-        onChange={(event) => {
-          setText(event.target.value);
-          setActive(-1);
-        }}
+        onChange={(event) => write(event.target.value)}
         onKeyDown={onKeyDown}
       />
       <div

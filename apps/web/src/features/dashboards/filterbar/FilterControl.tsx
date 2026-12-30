@@ -6,7 +6,15 @@ import {
   type DateRange as RangeValue,
 } from "@novi/core";
 import { hasValue, parameterValuesFor } from "@novi/query";
-import { type FormEvent, useId, useState } from "react";
+import {
+  type FormEvent,
+  type Ref,
+  type RefObject,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, DateField, TextField } from "../../../ui/index.ts";
 import {
@@ -20,6 +28,18 @@ import {
 } from "../../filters/index.ts";
 import { QUICK_RANGES, valueWords } from "./words.ts";
 
+/**
+ * What an open control holds that was not applied: a `value`, `nothing`
+ * (what the filter has already), or something `unfinished`, which the
+ * control then says, with the keyboard where it is mended.
+ */
+export type HeldValue = { value: ParameterValue } | "nothing" | "unfinished";
+
+/** An open control, for an action beside it that takes what it holds (Run). */
+export interface OpenControl {
+  take: () => HeldValue;
+}
+
 export interface FilterControlProps {
   parameter: Parameter;
   /** Its value now: the one set, or its default. */
@@ -32,13 +52,40 @@ export interface FilterControlProps {
   applyLabel?: string;
   /** The report's zone, the one its answers are in: the calendar's days are its days. */
   timeZone: string;
+  /** Given while the control is open: what it holds, for an action beside it. */
+  ref?: Ref<OpenControl> | undefined;
 }
+
+/**
+ * What the control of a type is given. `reading` is where it says what it
+ * holds as it stands: undefined where that is no value yet, which it then
+ * shows, taking the keyboard.
+ */
+type ControlProps = Omit<FilterControlProps, "ref"> & {
+  reading: RefObject<Reading | null>;
+};
+type Reading = () => ParameterValue | undefined;
+
+/** The first field that is not finished, or the first there is, takes the keyboard. */
+function focusField(form: HTMLElement | null) {
+  const fields = [...(form?.querySelectorAll("input") ?? [])];
+  const field =
+    fields.find((each) => each.validity?.badInput) ??
+    fields.find((each) => each.getAttribute("aria-invalid") === "true") ??
+    fields[0];
+  field?.focus();
+}
+
+/** Whether a day is begun and not a day yet: its field alone knows (`DateField`). */
+const isBegun = (form: HTMLElement | null) =>
+  [...(form?.querySelectorAll("input") ?? [])].some((each) => each.validity?.badInput);
 
 /**
  * The control for one filter, by its type: a list of values to choose
  * from (searched when long), numbers, a day, quick ranges and a calendar,
- * or yes and no. What is chosen takes effect on Apply (or at once for a
- * quick range or yes and no), so typing never starts a run per keystroke.
+ * or yes and no. What is chosen takes effect on Apply, or on Enter where the
+ * filter takes one value (or at once for a quick range or yes and no), so
+ * typing never starts a run per keystroke.
  */
 export function FilterControl(props: FilterControlProps) {
   const { parameter } = props;
@@ -56,8 +103,19 @@ export function FilterControl(props: FilterControlProps) {
         })),
       }
     : props.source;
+  const reading = useRef<Reading | null>(null);
+  useImperativeHandle(props.ref, () => ({
+    take: () => {
+      if (reading.current === null) return "nothing";
+      const held = reading.current();
+      if (held === undefined) return "unfinished";
+      return input.same(value, held) ? "nothing" : { value: held };
+    },
+  }));
+  const { ref: _ref, ...given } = props;
   const control = {
-    ...props,
+    ...given,
+    reading,
     source,
     value,
     onApply: (next: ParameterValue) => {
@@ -112,30 +170,56 @@ function ListControl({
   source,
   onApply,
   applyLabel = t("Apply"),
-}: FilterControlProps) {
+  reading,
+}: ControlProps) {
   const input = parameterValuesFor(parameter);
   const initial = input.choices(value);
   const [chosen, setChosen] = useState<ChosenValue[]>(input.pair ? initial.slice(0, 1) : initial);
   const [end, setEnd] = useState<ChosenValue[]>(input.pair ? initial.slice(1) : []);
-  const items = [...chosen, ...end];
+  // What is typed and not chosen yet counts once it is asked for: on Apply, Enter, or Run.
+  const [typing, setTyping] = useState({ from: "", to: "" });
+  const [asked, setAsked] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const withTyped = (values: ChosenValue[], text: string): ChosenValue[] =>
+    text === "" ? values : input.many ? [...values, text] : [text];
+  const held = { from: withTyped(chosen, typing.from), to: withTyped(end, typing.to) };
+  const items = asked ? [...held.from, ...held.to] : [...chosen, ...end];
   const outside = input.outside(items);
   const selected = input.selected(items);
   const error = outside
     ? t("The selection includes a value outside the list. Clear it or choose again.")
-    : end.length && !chosen.length
+    : (asked ? held.to : end).length && !(asked ? held.from : chosen).length
       ? t("Choose where the range starts.")
       : selected === undefined
         ? t("Choose a value that fits this filter.")
         : undefined;
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!error && selected !== undefined) onApply(selected);
+  const read = (from = held.from, to = held.to) => {
+    const items = [...from, ...to];
+    const found = input.selected(items);
+    if (found !== undefined && !input.outside(items) && !(to.length && !from.length)) return found;
+    setAsked(true);
+    focusField(form.current);
+    return undefined;
   };
-  const field = (label: string, values: ChosenValue[], change: (values: ChosenValue[]) => void) => (
+  useImperativeHandle(reading, () => read);
+  const apply = (found: ParameterValue | undefined) => {
+    if (found !== undefined) onApply(found);
+  };
+  const field = (
+    label: string,
+    end: "from" | "to",
+    values: ChosenValue[],
+    change: (values: ChosenValue[]) => void,
+  ) => (
     <ValuesEditor
       source={source}
       values={values}
       onChange={change}
+      onTake={input.many || input.pair ? undefined : (value) => apply(read([value]))}
+      onTyping={(text) => {
+        setTyping((now) => ({ ...now, [end]: text }));
+        setAsked(false);
+      }}
       numeric={parameter.type === "number"}
       label={label}
       single={!input.many}
@@ -146,20 +230,28 @@ function ListControl({
     />
   );
   return (
-    <form className="dash-filter__form" onSubmit={submit} noValidate>
+    <form
+      ref={form}
+      className="dash-filter__form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        apply(read());
+      }}
+      noValidate
+    >
       {input.pair ? (
         <div className="filter-pair">
           <div>
             {t("From")}
-            {field(t("From"), chosen, setChosen)}
+            {field(t("From"), "from", chosen, setChosen)}
           </div>
           <div>
             {t("To")}
-            {field(t("To"), end, setEnd)}
+            {field(t("To"), "to", end, setEnd)}
           </div>
         </div>
       ) : (
-        field(parameter.name, chosen, setChosen)
+        field(parameter.name, "from", chosen, setChosen)
       )}
       {error ? (
         <p className="dash-filter__error" role="alert">
@@ -181,7 +273,13 @@ function ListControl({
  * number a double cannot hold (an identifier past 2^53, a long decimal)
  * reaches the server exact.
  */
-function NumberControl({ parameter, value, onApply, applyLabel = t("Apply") }: FilterControlProps) {
+function NumberControl({
+  parameter,
+  value,
+  onApply,
+  applyLabel = t("Apply"),
+  reading,
+}: ControlProps) {
   const input = parameterValuesFor(parameter);
   const list = input.choices(value).map(String);
   const between = input.pair;
@@ -189,19 +287,24 @@ function NumberControl({ parameter, value, onApply, applyLabel = t("Apply") }: F
   const [to, setTo] = useState(list[1] ?? "");
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
+  const form = useRef<HTMLFormElement>(null);
+  const refuse = (why: string) => {
+    setError(why);
+    focusField(form.current);
+    return undefined;
+  };
+  const read = () => {
     const items = (between ? [from, to] : [from]).filter((text) => text.trim() !== "");
     const selected = input.selected(items);
-    if (selected === undefined) {
-      setError(t("Type a number, such as 1500 or 12.5."));
-      return;
-    }
-    if (between && to.trim() && !from.trim()) {
-      setError(t("Choose where the range starts."));
-      return;
-    }
-    onApply(selected);
+    if (selected === undefined) return refuse(t("Type a number, such as 1500 or 12.5."));
+    if (between && to.trim() && !from.trim()) return refuse(t("Choose where the range starts."));
+    return selected;
+  };
+  useImperativeHandle(reading, () => read);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const found = read();
+    if (found !== undefined) onApply(found);
   };
   const field = (label: string, text: string, set: (text: string) => void, focus: boolean) => (
     <TextField
@@ -219,7 +322,7 @@ function NumberControl({ parameter, value, onApply, applyLabel = t("Apply") }: F
     />
   );
   return (
-    <form className="dash-filter__form" onSubmit={submit} noValidate>
+    <form ref={form} className="dash-filter__form" onSubmit={submit} noValidate>
       <div className="filter-pair">
         {field(between ? t("From") : parameter.name, from, setFrom, true)}
         {between ? (
@@ -240,19 +343,29 @@ function NumberControl({ parameter, value, onApply, applyLabel = t("Apply") }: F
 }
 
 /** A single day or the two ends of an inclusive range. */
-function DayControl({ parameter, value, onApply, applyLabel = t("Apply") }: FilterControlProps) {
+function DayControl({ parameter, value, onApply, applyLabel = t("Apply"), reading }: ControlProps) {
   const input = parameterValuesFor(parameter);
   const days = input.choices(value).map(String);
   const [day, setDay] = useState(days[0] ?? null);
   const [to, setTo] = useState(days[1] ?? null);
+  const form = useRef<HTMLFormElement>(null);
+  const read = () => {
+    const selected =
+      isBegun(form.current) || (to && !day)
+        ? undefined
+        : input.selected([day, to].filter((v): v is string => v !== null));
+    if (selected === undefined) focusField(form.current);
+    return selected;
+  };
+  useImperativeHandle(reading, () => read);
   return (
     <form
+      ref={form}
       className="dash-filter__form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (to && !day) return;
-        const selected = input.selected([day, to].filter((v): v is string => v !== null));
-        if (selected !== undefined) onApply(selected);
+        const found = read();
+        if (found !== undefined) onApply(found);
       }}
     >
       <DateField
@@ -275,7 +388,7 @@ function DayControl({ parameter, value, onApply, applyLabel = t("Apply") }: Filt
 }
 
 /** Yes or no, taken at once. */
-function BooleanControl({ value, onApply }: FilterControlProps) {
+function BooleanControl({ value, onApply }: ControlProps) {
   return (
     <div className="dash-filter__form">
       <fieldset className="dash-filter__choices">
@@ -311,7 +424,13 @@ function BooleanControl({ value, onApply }: FilterControlProps) {
  * the calendar. An end that is an instant (brushed on a chart) stays that
  * instant until its own day is changed.
  */
-function RangeControl({ value, onApply, applyLabel = t("Apply"), timeZone }: FilterControlProps) {
+function RangeControl({
+  value,
+  onApply,
+  applyLabel = t("Apply"),
+  timeZone,
+  reading,
+}: ControlProps) {
   const parsed = dateRangeSchema.safeParse(value);
   const range: RangeValue | undefined = parsed.success ? parsed.data : undefined;
   const [days, setDays] = useState<DayRange>(
@@ -319,6 +438,16 @@ function RangeControl({ value, onApply, applyLabel = t("Apply"), timeZone }: Fil
   );
   const [error, setError] = useState<string | null>(null);
   const quick = pickPeriods(QUICK_RANGES);
+  const form = useRef<HTMLFormElement>(null);
+  useImperativeHandle(reading, () => () => {
+    if (isBegun(form.current)) {
+      focusField(form.current);
+      return undefined;
+    }
+    // No day chosen says nothing of the period there is.
+    if (days.from === null && days.to === null) return value;
+    return { type: "absolute", from: days.from, to: days.to };
+  });
   return (
     <div className="dash-filter__form">
       <fieldset className="dash-filter__choices dash-filter__choices--grid">
@@ -346,6 +475,7 @@ function RangeControl({ value, onApply, applyLabel = t("Apply"), timeZone }: Fil
         })}
       </fieldset>
       <form
+        ref={form}
         className="dash-filter__calendar"
         onSubmit={(event) => {
           event.preventDefault();

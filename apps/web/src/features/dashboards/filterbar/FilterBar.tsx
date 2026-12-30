@@ -2,7 +2,7 @@ import "./filterbar.css";
 import type { Parameter, ParameterValue, ParameterValues } from "@novi/core";
 import { hasValue, parameterValuesFor } from "@novi/query";
 import { ChevronDown, ChevronLeft, ListFilter, RotateCcw, SlidersHorizontal } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { PHONE, useMediaQuery } from "../../../app/media.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -13,9 +13,10 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "../../../ui/index.ts";
+import { movedOn } from "../../../ui/returnFocus.ts";
 import type { ValuesSource } from "../../filters/index.ts";
 import { currentValue, needsValue } from "../filters.ts";
-import { FilterControl } from "./FilterControl.tsx";
+import { FilterControl, type OpenControl } from "./FilterControl.tsx";
 import { valueWords } from "./words.ts";
 
 export interface FilterBarProps {
@@ -41,6 +42,26 @@ export interface FilterBarProps {
   errors?: ReadonlyMap<string, string>;
   /** The report's zone, the one its answers are in: dates and times are written in it. */
   timeZone: string;
+  /**
+   * For a page with an action that takes what an open control holds (Run):
+   * `button` finds its button, whose press leaves the control open, and
+   * `open` is given the control that is, by its filter.
+   */
+  taking?: Taking | undefined;
+}
+
+/** What a bar shares with an action that takes what an open control holds. */
+export interface Taking {
+  button: RefObject<HTMLElement | null>;
+  open: RefObject<OpenFilter | null>;
+}
+
+/** The control open in the bar: what it holds, as the bar would give it to `onChange`. */
+export interface OpenFilter {
+  parameter: Parameter;
+  /** Undefined for a value that is the filter's default. */
+  take: () => { value: ParameterValue | undefined } | "nothing" | "unfinished";
+  close: () => void;
 }
 
 /**
@@ -92,9 +113,29 @@ function FilterChip({
   onEdit,
   errors,
   timeZone,
+  taking,
 }: FilterBarProps & { parameter: Parameter }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const control = useRef<OpenControl>(null);
+  useEffect(() => {
+    if (!open || !taking) return;
+    const own: OpenFilter = {
+      parameter,
+      take: () => {
+        const held = control.current?.take() ?? "nothing";
+        return typeof held === "string" ? held : { value: chosenValue(parameter, held.value) };
+      },
+      close: () => setOpen(false),
+    };
+    taking.open.current = own;
+    return () => {
+      if (taking.open.current === own) taking.open.current = null;
+    };
+  }, [open, parameter, taking]);
+  const takes = (target: EventTarget | null) =>
+    target instanceof Node && taking?.button.current?.contains(target) === true;
   const value = currentValue(parameter, values);
   const words = valueWords(parameter, value, timeZone);
   const missing = needsValue(parameter, values);
@@ -105,6 +146,8 @@ function FilterChip({
     button.current?.scrollIntoView({ block: "nearest" });
     if (editing) onEdit?.(parameter.id);
     else setOpen(true);
+    // Open already, it takes the keyboard back.
+    content.current?.querySelector("input")?.focus();
   }, [opened?.nonce]);
 
   const chip = (
@@ -132,18 +175,31 @@ function FilterChip({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>{chip}</PopoverTrigger>
-      <PopoverContent className="dash-filter__popover" aria-label={parameter.name}>
-        <FilterControl
-          key={draftOf(parameter)}
-          parameter={parameter}
-          value={value}
-          source={sourceFor(parameter)}
-          timeZone={timeZone}
-          onApply={(next) => {
-            setOpen(false);
-            onChange(parameter, chosenValue(parameter, next));
-          }}
-        />
+      <PopoverContent
+        className="dash-filter__popover"
+        aria-label={parameter.name}
+        onInteractOutside={(event) => {
+          if (takes(event.target)) event.preventDefault();
+        }}
+        onCloseAutoFocus={(event) => {
+          // Another filter opened in its place, or the button that took its value, has the keyboard.
+          if (movedOn()) event.preventDefault();
+        }}
+      >
+        <div ref={content}>
+          <FilterControl
+            ref={control}
+            key={draftOf(parameter)}
+            parameter={parameter}
+            value={value}
+            source={sourceFor(parameter)}
+            timeZone={timeZone}
+            onApply={(next) => {
+              setOpen(false);
+              onChange(parameter, chosenValue(parameter, next));
+            }}
+          />
+        </div>
       </PopoverContent>
     </Popover>
   );
@@ -161,18 +217,37 @@ export function chosenValue(
   return parameterValuesFor(parameter).same(value, parameter.default ?? null) ? undefined : value;
 }
 
+/** Puts the keyboard in the first field of a control that opens because its value was asked for. */
+function Asked({ by, children }: { by: boolean; children: ReactNode }) {
+  const control = useRef<HTMLDivElement>(null);
+  // Before the sheet puts it on its first button: a field that has it keeps it.
+  useEffect(() => {
+    if (by) control.current?.querySelector("input")?.focus();
+  }, [by]);
+  return <div ref={control}>{children}</div>;
+}
+
 /** On a phone: one button for every filter, opening a sheet that lists them and shows one's control. */
 function FilterSheet(props: FilterBarProps & { changed: boolean }) {
   const { parameters, values, onChange, sourceFor, opened, onReset, changed, timeZone } = props;
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
+  // Opened for one filter's value: its field has the keyboard, and its value closes the sheet.
+  const [asked, setAsked] = useState(false);
   useEffect(() => {
     if (!opened) return;
     setChosen(opened.id);
+    setAsked(true);
     setOpen(true);
   }, [opened?.nonce]);
+  const waits = parameters.some((parameter) => needsValue(parameter, values));
   const set = parameters.filter((parameter) => hasValue(currentValue(parameter, values))).length;
   const parameter = parameters.find((candidate) => candidate.id === chosen);
+  const close = () => {
+    setOpen(false);
+    setChosen(null);
+    setAsked(false);
+  };
   let body: ReactNode;
   if (parameter) {
     body = (
@@ -181,21 +256,27 @@ function FilterSheet(props: FilterBarProps & { changed: boolean }) {
           size="compact"
           variant="quiet"
           icon={<ChevronLeft aria-hidden />}
-          onClick={() => setChosen(null)}
+          onClick={() => {
+            setChosen(null);
+            setAsked(false);
+          }}
         >
           {t("All filters")}
         </Button>
-        <FilterControl
-          key={draftOf(parameter)}
-          parameter={parameter}
-          value={currentValue(parameter, values)}
-          source={sourceFor(parameter)}
-          timeZone={timeZone}
-          onApply={(next) => {
-            onChange(parameter, chosenValue(parameter, next));
-            setChosen(null);
-          }}
-        />
+        <Asked by={asked}>
+          <FilterControl
+            key={draftOf(parameter)}
+            parameter={parameter}
+            value={currentValue(parameter, values)}
+            source={sourceFor(parameter)}
+            timeZone={timeZone}
+            onApply={(next) => {
+              onChange(parameter, chosenValue(parameter, next));
+              if (asked) close();
+              else setChosen(null);
+            }}
+          />
+        </Asked>
       </div>
     );
   } else {
@@ -212,7 +293,9 @@ function FilterSheet(props: FilterBarProps & { changed: boolean }) {
                   onClick={() => setChosen(each.id)}
                 >
                   <span className="dash-filter__name">{each.name}</span>
-                  <span className="dash-sheet__value">{words || t("All")}</span>
+                  <span className="dash-sheet__value">
+                    {words || (needsValue(each, values) ? t("needs a value") : t("All"))}
+                  </span>
                 </button>
               </li>
             );
@@ -228,16 +311,20 @@ function FilterSheet(props: FilterBarProps & { changed: boolean }) {
   }
   return (
     <div className="dash-filters">
-      <Button size="compact" icon={<ListFilter aria-hidden />} onClick={() => setOpen(true)}>
+      <Button
+        size="compact"
+        className="dash-filters__sheet"
+        data-missing={waits ? "" : undefined}
+        icon={<ListFilter aria-hidden />}
+        onClick={() => setOpen(true)}
+      >
         {t("Filters")}
         {set > 0 ? <Count value={set} /> : null}
+        {waits ? <span className="visually-hidden">{t("needs a value")}</span> : null}
       </Button>
       <Dialog
         open={open}
-        onOpenChange={(next) => {
-          setOpen(next);
-          if (!next) setChosen(null);
-        }}
+        onOpenChange={(next) => (next ? setOpen(true) : close())}
         title={parameter ? parameter.name : t("Filters")}
       >
         {body}

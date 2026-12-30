@@ -4,7 +4,7 @@ Everything here changes only what you see, not the dashboard.
 
 ## Filter
 
-Choose a filter above the cards, pick values, and **Apply**. **Reset
+Choose a filter above the cards, pick values, and **Apply**, or press Enter. **Reset
 filters** goes back to how the dashboard opens. The address in your browser
 holds what you chose: send it, and the other person sees the same choices,
 with the data they may see.

@@ -857,6 +857,9 @@ more, a count ("4 more") that opens them all.
   patterns; popovers and dialogs return focus to what opened them. When
   that is gone (its row was removed), focus goes to the dialog still open
   over the page, or else to the page's main area.
+- Enter applies a value in a control that takes one, of a dashboard's
+  filter or a SQL question's variable; where it takes several, Enter adds
+  the one typed, and a second Enter applies them.
 - A choice in a list that decides which control takes a value (a filter's
   condition), what is already chosen included, puts the keyboard in that
   control: the value is typed at once, and Enter adds it. Where the choice
