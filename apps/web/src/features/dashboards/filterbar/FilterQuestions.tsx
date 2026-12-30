@@ -2,9 +2,9 @@ import "./columns.css";
 import type { Parameter } from "@novi/core";
 import { ChevronRight } from "lucide-react";
 import { Collapsible } from "radix-ui";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Field, LinkButton, Select } from "../../../ui/index.ts";
+import { Field, LinkButton, movedOn, Select } from "../../../ui/index.ts";
 import { cardTitle, type QuestionCard } from "../document.ts";
 import type { EditorAction } from "../editor.ts";
 import { targetKey } from "../wiring.ts";
@@ -102,6 +102,13 @@ function WireRow({
   const failure = read?.failure;
   const title = cardTitle(card) ?? t("A question you don't have access to");
   const wires = card.wiring.filter((each) => each.parameterId === parameter.id);
+  const firstId = useId();
+  const lines = useRef(wires.length);
+  useEffect(() => {
+    // The line the keyboard was on goes with its connection: the card's first has it then.
+    if (wires.length < lines.current && !movedOn()) document.getElementById(firstId)?.focus();
+    lines.current = wires.length;
+  }, [wires.length, firstId]);
   if (card.question.available && choices === undefined && failure !== undefined) {
     return (
       <Field
@@ -173,7 +180,9 @@ function WireRow({
     ];
     return (
       <Field
-        key={current}
+        // By its place, so the control stays, with the keyboard, as its column changes.
+        key={index}
+        id={index === 0 ? firstId : undefined}
         label={
           index === 0 ? title : t("{question} ({number})", { question: title, number: index + 1 })
         }

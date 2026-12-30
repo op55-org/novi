@@ -2045,7 +2045,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
           !!nameProblem ||
           !!invalidDescription ||
           waiting.length > 0 ||
-          connecting > 0 ||
+          connecting.count > 0 ||
           !!invalidFilter ||
           !!invalidDefault ||
           !!finished
@@ -2736,8 +2736,8 @@ function PlacingNotices({
   onTakeBack,
 }: {
   waiting: readonly Waiting[];
-  /** How many questions are being read for a filter to be wired to. */
-  connecting: number;
+  /** The questions being read for a filter to be wired to. */
+  connecting: ReturnType<typeof useAwaitedWires>;
   onRetry: (id: string) => void;
   onTakeBack: (id: string) => void;
 }) {
@@ -2781,10 +2781,17 @@ function PlacingNotices({
           })}
         </Notice>
       ) : null}
-      {connecting > 0 ? (
-        <Notice role="status">
+      {connecting.count > 0 ? (
+        <Notice
+          role="status"
+          action={
+            <Button size="compact" onClick={connecting.leaveOut}>
+              {connecting.count === 1 ? t("Leave it out") : t("Leave them out")}
+            </Button>
+          }
+        >
           {t("Connecting {count} questions to the filters. You can save when they are read.", {
-            count: connecting,
+            count: connecting.count,
           })}
         </Notice>
       ) : null}

@@ -258,6 +258,9 @@ describe("the column a filter filters", () => {
     const cards = [read, { ...unread, failure: "Try again." }];
     expect(filtered(cards).count).toBe(1);
     expect(kinds(cards)).toEqual({ b: "unread" });
+    // Nor one that is on its way, of which nothing is said yet.
+    expect(filtered([read, unread]).count).toBe(1);
+    expect(kinds([read, unread])).toEqual({});
   });
 
   it("says of a card that it reaches the column two ways, until one is chosen", () => {

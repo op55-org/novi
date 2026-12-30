@@ -80,13 +80,15 @@ function useSame<T>(list: readonly T[]): readonly T[] {
 /**
  * Wires the filters whose column was chosen before some questions were read
  * to those cards as each comes, as they were wired to the others
- * (`DashboardDraft.awaited`). How many cards wait still: Save waits for them.
+ * (`DashboardDraft.awaited`). Save waits for as many cards as wait still
+ * (`count`), or until the person leaves them out, not filtered, as those
+ * that cannot be read are.
  */
 export function useAwaitedWires(
   draft: DashboardDraft,
   questions: CardQuestions,
   dispatch: (action: EditorAction) => void,
-): number {
+): { count: number; leaveOut: () => void } {
   const sources = useSourceNames();
   const waiting = new Map(awaitedCards(draft).map(({ card }) => [card.id, card]));
   useEffect(() => {
@@ -95,7 +97,18 @@ export function useAwaitedWires(
       if (!isLoading(read)) dispatch({ type: "card-read", card: read });
     }
   });
-  return waiting.size;
+  const leaveOut = () => {
+    for (const { id, questionId, question, wiring } of waiting.values())
+      dispatch({
+        type: "card-read",
+        card: {
+          id,
+          wiring,
+          question: { id: questionId, name: question.available ? question.name : "" },
+        },
+      });
+  };
+  return { count: waiting.size, leaveOut };
 }
 
 /** What each data source the person may use is called, by id. */

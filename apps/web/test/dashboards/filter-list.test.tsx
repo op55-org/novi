@@ -230,6 +230,21 @@ describe("a filter's column", () => {
     expect(wiresOf(api).map((wires) => wires.length)).toEqual([2, 2]);
   });
 
+  it("is saved without a question still on its way, once that is left out", async () => {
+    const api = board([{ question: inSql() }, orders]);
+    api.fieldReadsGate.close();
+    const { user, save } = await editing(api);
+    const drawer = await addFilter(user, "Status");
+    await user.click(screen.getByRole("button", { name: "Leave it out" }));
+    expect(screen.queryByText(/^Connecting/)).toBeNull();
+    // Read after all, it stays as it was left.
+    api.fieldReadsGate.release();
+    const card = await filterQuestions(user, drawer);
+    await waitFor(() => expect(card("Orders").textContent).toContain("Not filtered"));
+    await save();
+    expect(wiresOf(api).map((wires) => wires.length)).toEqual([1, 0]);
+  });
+
   it("is saved without a question that cannot be read, which is said and not counted", async () => {
     const api = board([{ question: inSql() }, orders]);
     api.fieldReadsGate.close();
@@ -284,6 +299,36 @@ describe("a filter's column", () => {
     await user.click(await screen.findByRole("option", { name: "Total" }));
     await save();
     expect(wiresOf(api)).toEqual([wired("total")]);
+  });
+
+  it("keeps the keyboard on a question's line as what is filtered there changes", async () => {
+    const amount: Parameter = { ...status, type: "number", name: "Total", slug: "total" };
+    const api = board([{ ...orders, wiring: [...wired("total"), ...wired("id")] }], [amount]);
+    const { user, settings } = await editing(api);
+    const drawer = await settings("Total");
+    const card = await filterQuestions(user, drawer);
+    await waitFor(() => expect(card("Orders").textContent).toContain("Total"));
+    const choose = async (line: string, column: string) => {
+      card(line).focus();
+      await user.keyboard("{Enter}");
+      await screen.findByRole("option", { name: column });
+      await user.keyboard(`${column}{Enter}`);
+      await waitFor(() => expect(screen.queryByRole("option")).toBeNull());
+    };
+    const orderLine = card("Orders");
+    await choose("Orders", "Not filtered");
+    // Its only line now is the one that was second.
+    await waitFor(() => expect(document.activeElement).toBe(card("Orders")));
+    expect(card("Orders")).toBe(orderLine);
+    await choose("Orders", "Total");
+    await waitFor(() => expect(document.activeElement).toBe(orderLine));
+    expect(orderLine.textContent).toContain("Total");
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    // The second line goes with its connection, and leaves the keyboard to the first.
+    await choose("Orders (2)", "Not filtered");
+    expect(within(drawer).queryByRole("combobox", { name: "Orders (2)" })).toBeNull();
+    expect(document.activeElement).toBe(card("Orders"));
   });
 
   it("stays where a saved filter may be on a card the person cannot see", async () => {

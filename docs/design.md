@@ -434,7 +434,8 @@ A question is shown, and edited, as a sentence of parts:
   whose question comes later is wired as it comes, in the step that chose
   the column whatever was edited since. Save waits for it, with a line
   above the cards ("Connecting 2 questions to the filters. You can save
-  when they are read."); one that cannot be read is left unfiltered. Two
+  when they are read." and **Leave them out**); one left out, or that
+  cannot be read, is not filtered. Two
   tables of one name say their data source or schema, or, where the person
   knows neither, a question that reads them: "Orders (Shop)".
 - **A filter's settings** begin with its name and its **Column**, which
