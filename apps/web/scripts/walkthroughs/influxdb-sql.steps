@@ -48,7 +48,6 @@
   click=role=group[name="Filters"] >> role=button[name=/^Least/]
   fill=role=dialog[name="Least"] >> role=combobox::40
   press=Enter
-  click=role=dialog[name="Least"] >> role=button[name="Apply"]
   expect=role=group[name="Filters"] >> role=button[name=/^Least.*40/]
   expect-none=role=grid >> text=alpha
   expect=role=grid >> text=gamma
