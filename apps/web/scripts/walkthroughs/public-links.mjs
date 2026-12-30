@@ -553,8 +553,11 @@ async function walk(viewport) {
       ends: null,
       lifetime: 60,
     });
+    // Before a card draws that it waits, nothing says so: its answer itself is waited for.
+    const response = view.waitForResponse((r) => r.url().endsWith("/public/run"));
     await view.goto(`/public#${made.token}`);
     await heading(title);
+    await (await response).finished();
     await answered();
     await look();
     await send(`public-links/${made.id}/stop`, { linkRevision: 1 });
