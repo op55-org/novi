@@ -21,6 +21,12 @@ visualization**.
 | **Show values** | Write each value on the chart. |
 | **Legend** | Place it above, below, or beside, or leave it out. |
 
+### Names along an axis
+
+Each bar, box, or step is named while there is room for a line of text. A
+name too long for its place ends in "…": point at its bar to read it whole.
+Where many names are long, a **Row** chart has the most room for them.
+
 ### Which measures get an axis of their own
 
 On a line or a combo, Novi separates measures of very different sizes. It
