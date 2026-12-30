@@ -128,7 +128,7 @@
 
 # An amount the database answers as an infinity arrives as missing, and the answer says so.
 /question/${NOT_FINITE_QUESTION}
-  expect=css=.viz-chart
+  expect=css=.viz-grid
   expect=css=.viz__footer >> text=/values are infinite or cannot be shown, and appear as missing\./
   scroll=css=.viz__footer
   shot=11f-not-finite
