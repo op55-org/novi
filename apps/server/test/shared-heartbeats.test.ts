@@ -174,8 +174,12 @@ describe("a server's heartbeat", () => {
     // Its pool answers, so it joins again, and says so.
     await waitFor(() => membership?.current === true);
     const said = on.servers[0]?.logs.lines.map((line) => String(line.msg)) ?? [];
-    expect(said).toContain(
-      "This server runs again after a pause, and joined the other servers again.",
+    // In a line of its own; or in the first one, where a statement of its pool answered as it went
+    // on, so that its row had lapsed and it had nothing to give up.
+    expect(said).toContainEqual(
+      expect.stringMatching(
+        /^This server (runs again after a pause, and joined the other|did not run for .* it joined them again)/,
+      ),
     );
     expect(said.some((msg) => msg.includes("connections to the application database"))).toBe(false);
   });
