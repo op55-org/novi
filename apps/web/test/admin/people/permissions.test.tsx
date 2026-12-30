@@ -123,6 +123,10 @@ describe("data permissions", () => {
       ),
     ).toBeTruthy();
     expect(level.textContent).toBe("can build questions");
+
+    // The source closed, the table stays open: whoever hears the page is told no more than that.
+    await choose(user, "What Support may do on Warehouse", "cannot see anything");
+    await screen.findByText("Support cannot see anything on the rest of Warehouse. Not saved yet.");
   });
 
   it("offers a row policy only the conditions the data source can compute", async () => {

@@ -591,14 +591,16 @@ function GroupGrants({
     const next = withSourceChoice(grants, group.id, source.id, choice);
     // Said as the page will: what the choice gives beside the group's other grants.
     const proposed = new DataGrantIndex([...next.values()]);
-    const grant = proposed.on(source.id, { kind: "source" }).get(group.id);
-    const { level, place } = grant
-      ? grantParts({ ...effects, grants: proposed }, grant)
-      : { level: sourceChoiceWords(choice), place: source.name };
+    // A source closed to the group keeps no grant of its own.
+    const grant: DataGrant = proposed.on(source.id, { kind: "source" }).get(group.id) ?? {
+      groupId: group.id,
+      datasourceId: source.id,
+      scope: { kind: "source" },
+      level: "none",
+    };
     const said = t("{group} {level} on {place}. Not saved yet.", {
       group: group.name,
-      level,
-      place,
+      ...grantParts({ ...effects, grants: proposed }, grant),
     });
     const taken = sqlLine(proposed, { group, source, everyone });
     onChange(next, taken === null ? said : `${said} ${taken}`);
