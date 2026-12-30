@@ -107,12 +107,21 @@ export const sqlStatementSchema = z.strictObject({
 export type SqlStatement = z.infer<typeof sqlStatementSchema>;
 
 /**
- * A download's format: `csv` (RFC 4180, UTF-8 with a byte order mark,
- * with a header) or `jsonl` (one JSON object per row). Both use the
- * display labels, numbered where they repeat.
+ * A download's format: `xlsx` (an Excel workbook of one sheet, with a
+ * header), `csv` (RFC 4180, UTF-8 with a byte order mark, with a header) or
+ * `jsonl` (one JSON object per row). Each uses the display labels, numbered
+ * where they repeat.
  */
-export const downloadFormatSchema = z.enum(["csv", "jsonl"]);
+export const downloadFormatSchema = z.enum(["xlsx", "csv", "jsonl"]);
 export type DownloadFormat = z.infer<typeof downloadFormatSchema>;
+
+/**
+ * What one sheet of Excel's holds, whatever the server's limits are: rows of
+ * an answer (its 1,048,576 less the header), columns, and characters in a
+ * cell. An `xlsx` ends before a row past one of them (`DownloadCut`: `rows`,
+ * or `value` for a text too long), and is refused for too many columns.
+ */
+export const EXCEL_LIMITS = { rows: 1_048_575, columns: 16_384, characters: 32_767 } as const;
 
 /**
  * The header of every file a download route answers with: the download's
@@ -125,7 +134,8 @@ export const DOWNLOAD_ID_HEADER = "X-Novi-Download";
  *
  * - `rows`: the most rows a download writes;
  * - `bytes`: the most it reads of its answer;
- * - `value`: the most one row may hold, which the next row is past.
+ * - `value`: the most one row may hold, which the next row is past; for an
+ *   `xlsx`, also the most a cell holds.
  */
 export const downloadCutSchema = z.enum(["rows", "bytes", "value"]);
 export type DownloadCut = z.infer<typeof downloadCutSchema>;
@@ -360,7 +370,7 @@ export const runRoutes = {
         ...downloadOrderShape,
       }),
     ),
-    /** The file's text. */
+    /** The file, which for an `xlsx` is no text: read its bytes. */
     response: z.string(),
     stream: "file",
     summary:

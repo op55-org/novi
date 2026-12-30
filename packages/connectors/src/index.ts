@@ -34,7 +34,14 @@ export { sqliteDriver } from "./drivers/sqlite/driver.ts";
 export { type SqlServerDriverOptions, sqlserverDriver } from "./drivers/sqlserver/driver.ts";
 export { trinoDriver } from "./drivers/trino/driver.ts";
 export { executionFailure, readExecutionFailure } from "./errors.ts";
-export { csvCell, csvRow, type FileColumn, fileColumn, jsonRow } from "./file-text.ts";
+export {
+  csvCell,
+  csvRow,
+  exactText,
+  type FileColumn,
+  fileColumn,
+  jsonRow,
+} from "./file-text.ts";
 export {
   type HeldData,
   type HeldPart,

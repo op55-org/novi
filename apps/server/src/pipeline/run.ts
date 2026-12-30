@@ -805,11 +805,12 @@ export const jsonKeys = (columns: readonly { displayName: string }[]): string[] 
 
 /**
  * What a download tells its driver of its file (`RunOptions.file`). Nothing
- * for the JSON lines of SQL: they are keyed by its columns' names, which
- * are known once it runs, so its rows are written here.
+ * for an Excel file, whose rows are written here, nor for the JSON lines of
+ * SQL: they are keyed by its columns' names, which are known once it runs.
  */
 function fileRows(statement: CompiledStatement, format?: DownloadFormat): FileRows | undefined {
   const { columns, decoding, maxRows } = statement;
+  if (format === "xlsx") return undefined;
   if (format !== "jsonl") return { decoding, maxRows };
   return columns ? { decoding, maxRows, keys: jsonKeys(columns) } : undefined;
 }
@@ -834,6 +835,8 @@ export interface OpenDownload {
   asOf: Date | null;
   /** The zone the run reports times in (the instance's report zone). */
   timeZone: string;
+  /** The zone that times its data source stores without one are of. */
+  sourceTimeZone: string;
   /**
    * When the download's time is up, as `Date.now()` milliseconds: its
    * file, written to its last byte, ends by then or is broken there.
@@ -1005,6 +1008,7 @@ export async function openDownload(
       maxRows: statement.maxRows,
       asOf: (pool as PoolLease | null)?.asOf ?? null,
       timeZone: need(context.zones, "load").report,
+      sourceTimeZone: need(context.zones, "load").source,
       batches: handle.batches[Symbol.asyncIterator](),
       deadline: context.deadline,
       stop: () => stopper.abort(),

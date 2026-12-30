@@ -12,6 +12,7 @@ import {
 } from "./support/sample-world.ts";
 import type { TestClient } from "./support/server.ts";
 import { waitFor } from "./support/waiting.ts";
+import { dayOf, readWorkbook } from "./support/workbook.ts";
 
 /**
  * Downloads: every row of a question, a card, or a query, written from the
@@ -153,6 +154,54 @@ describe("a download", () => {
       body: { query, format: "csv" },
     });
     expect(csvLines(csv.body)[1]).toBe(`'=1+2,-5,'@SUM(A1),'+x,"a,""b""",-3`);
+  });
+
+  it("as an Excel file holds each value as what it is, its times on the screen's clock", async () => {
+    const orders = world.table("orders");
+    const response = await rawRequest(
+      world.server,
+      world.clients.analyst,
+      runRoutes.downloadAdHoc,
+      {
+        body: {
+          query: {
+            ...orders,
+            stages: [
+              {
+                fields: [col("id"), col("status"), col("created_at"), col("total")],
+                orderBy: [{ by: col("id"), direction: "asc" }],
+                limit: 2,
+              },
+            ],
+          },
+          format: "xlsx",
+        },
+      },
+    );
+    expect(response.headers.get("content-type")).toBe(
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    expect(response.headers.get("content-disposition")).toContain('filename="Query.xlsx"');
+    const read = readWorkbook(Buffer.from(await response.arrayBuffer()));
+    expect(read).toMatchObject({
+      sheet: "Query",
+      header: ["ID", "Status", "Created at", "Total"],
+      frozen: 1,
+    });
+    const listed = sql("SELECT id, status, created_at, total FROM orders ORDER BY id LIMIT 2");
+    expect(read.rows.map((row) => row.map((cell) => cell?.type))).toEqual(
+      listed.map(() => ["number", "text", "number", "number"]),
+    );
+    expect(
+      read.rows.map(([id, status, at, total]) => [
+        id?.value,
+        status?.value,
+        dayOf(at?.value).replace("T", " ").slice(0, 19),
+        total?.value,
+      ]),
+    ).toEqual(
+      listed.map((row) => [row.id, row.status, String(row.created_at).slice(0, 19), row.total]),
+    );
   });
 
   it("of a dashboard card applies the dashboard's filters, and is named after the card", async () => {

@@ -72,6 +72,10 @@ function exact(value: DriverValue, column: FileColumn): { text: string; bare: bo
   return { text: "", bare: false };
 }
 
+/** A value as a CSV has it before its cell is escaped; null for a missing one. */
+export const exactText = (value: DriverValue, column: FileColumn): string | null =>
+  exact(value, column)?.text ?? null;
+
 /** One CSV cell: escaped against formulas, quoted when it must be. */
 export function csvCell(text: string | null): string {
   if (text === null) return "";
@@ -94,7 +98,7 @@ export function csvRow(values: readonly DriverValue[], columns: readonly FileCol
     if (index > 0) line += ",";
     if (typeof value === "string") line += csvCell(value);
     else if (isPlainNumber(value, column)) line += value;
-    else line += csvCell(exact(value, column)?.text ?? null);
+    else line += csvCell(exactText(value, column));
   }
   return `${line}\r\n`;
 }

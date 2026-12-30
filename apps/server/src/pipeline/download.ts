@@ -3,6 +3,7 @@ import {
   DOWNLOAD_ID_HEADER,
   type DownloadCut,
   type DownloadFormat,
+  EXCEL_LIMITS,
   NoviError,
   type ParameterValues,
   type Query,
@@ -14,7 +15,6 @@ import { savedCard } from "./card.ts";
 import { requireQuestionAt } from "./operations.ts";
 import { type DownloadOrder, readerOf } from "./readings.ts";
 import {
-  type DownloadColumn,
   inTurn,
   jsonKeys,
   type OpenDownload,
@@ -23,7 +23,8 @@ import {
   type RunSpec,
   startingRun,
 } from "./run.ts";
-import { bytePieces, QUEUE_BYTES } from "./stream.ts";
+import { requireSheet, sheet } from "./spreadsheet.ts";
+import { bytePieces, PIECE_BYTES, QUEUE_BYTES } from "./stream.ts";
 
 /**
  * Downloads: every row of a saved question, a dashboard card, or a query
@@ -61,6 +62,12 @@ import { bytePieces, QUEUE_BYTES } from "./stream.ts";
  * - **In the order on screen.** A table that reads on and that a person
  *   sorted downloads in that sort, every row listed as its windows list
  *   them (`compileOrdered`); otherwise in the question's own order.
+ * - **Excel** (`spreadsheet.ts`): a workbook of one sheet, named after the
+ *   question or the card, in which a number, a day, a time, and text are
+ *   what they are. It holds only what Excel does (`EXCEL_LIMITS`): it ends
+ *   at Excel's last row as at `downloadMaxRows`, and before a row with a
+ *   text longer than a cell holds as before one past `downloadMaxRowBytes`.
+ *   More columns than a sheet has are refused before it starts.
  * - **CSV** follows RFC 4180, UTF-8 with a byte order mark (so spreadsheets
  *   read it as UTF-8), headed by display names. A cell that a spreadsheet
  *   would read as a formula (it starts with `=`, `+`, `-`, `@`, a tab, or a
@@ -74,35 +81,66 @@ import { bytePieces, QUEUE_BYTES } from "./stream.ts";
  *   cancels the statement.
  */
 
-/** A file's name and type, and how its rows are written. */
+/** How a file is written: the bytes it begins with, then its rows' text, a part at a time. */
+interface FileWriter {
+  head(): Uint8Array;
+  /** A row's text, or null where the format cannot hold one of its values: the file ends before it. */
+  row(values: readonly DriverValue[]): string | null;
+  /** The bytes of `text`, a piece at a time; after the `last` of it, the file's end. */
+  pieces(text: string, last: boolean): Iterator<Uint8Array> | AsyncIterator<Uint8Array>;
+  /** Lets go of what it holds, where the file is not written to its end. */
+  close?(): void;
+}
+
+/** A file's name and type, and how it is written. */
 interface FileFormat {
   extension: string;
   contentType: string;
-  head(columns: readonly DownloadColumn[]): string;
-  row(values: readonly DriverValue[], columns: readonly DownloadColumn[]): string;
+  /** The most rows of an answer it holds, where that is its own to say. */
+  maxRows?: number;
+  /** Begins a file of the download named `name`, or refuses what it cannot hold. */
+  open(download: OpenDownload, name: string): FileWriter;
 }
+
+const NO_BYTES = new Uint8Array();
 
 /** The longest name a download's file is given, before its extension. */
 const MAX_NAME = 120;
 const CSV: FileFormat = {
   extension: "csv",
   contentType: "text/csv; charset=utf-8",
-  head: (columns) => `﻿${fileColumnNames(columns, csvCell).join(",")}\r\n`,
-  row: csvRow,
+  open: ({ columns }) => ({
+    head: () =>
+      new TextEncoder().encode(`\ufeff${fileColumnNames(columns, csvCell).join(",")}\r\n`),
+    row: (values) => csvRow(values, columns),
+    pieces: bytePieces,
+  }),
 };
 
-function jsonLines(): FileFormat {
-  let keys: string[] = [];
-  return {
-    extension: "jsonl",
-    contentType: "application/jsonl; charset=utf-8",
-    head: (columns) => {
-      keys = jsonKeys(columns);
-      return "";
-    },
-    row: (values, columns) => jsonRow(values, columns, keys),
-  };
-}
+const JSON_LINES: FileFormat = {
+  extension: "jsonl",
+  contentType: "application/jsonl; charset=utf-8",
+  open: ({ columns }) => {
+    const keys = jsonKeys(columns);
+    return {
+      head: () => NO_BYTES,
+      row: (values) => jsonRow(values, columns, keys),
+      pieces: bytePieces,
+    };
+  },
+};
+
+const EXCEL: FileFormat = {
+  extension: "xlsx",
+  contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  maxRows: EXCEL_LIMITS.rows,
+  open: ({ columns, timeZone, sourceTimeZone }, name) => {
+    requireSheet(columns);
+    return sheet({ columns, name, timeZone, sourceTimeZone });
+  },
+};
+
+const FORMATS: Record<DownloadFormat, FileFormat> = { xlsx: EXCEL, csv: CSV, jsonl: JSON_LINES };
 
 /** `Content-Disposition` for a file named after `name`, readable by every browser. */
 export function attachment(name: string, extension: string): string {
@@ -153,8 +191,8 @@ function cutBefore(row: readonly DriverValue[], maxRowBytes: number): DownloadCu
 }
 
 /**
- * The response for a download whose statement is running: the file,
- * written as the client reads it, a piece of at most `PIECE_BYTES` at a
+ * The response for a download whose statement is running: the file
+ * `writer` writes, as the client reads it, a piece of about `PIECE_BYTES` at a
  * time (at most `QUEUE_BYTES` and a piece wait to be read, whatever a
  * row's size). It ends at its time limit (`OpenDownload.deadline`) unless
  * its client has read its last byte by then: the file is closed only once
@@ -166,10 +204,11 @@ function fileResponse(
   env: RunEnvironment,
   download: OpenDownload,
   format: FileFormat,
+  writer: FileWriter,
   name: string,
 ): Response {
-  const encoder = new TextEncoder();
-  const { columns, batches, maxRows } = download;
+  const { batches } = download;
+  const maxRows = Math.min(download.maxRows, format.maxRows ?? Number.POSITIVE_INFINITY);
   const { logger, pipeline } = env.services;
   const signal = AbortSignal.any([env.signal, pipeline.lifetime]);
   let rows = 0;
@@ -179,8 +218,11 @@ function fileResponse(
   let limit: NodeJS.Timeout | undefined;
   /** Every row the file holds is read from the data source: its place is given back. */
   let written = false;
-  /** The rest of the last batch's text, queued a piece at a time as the client reads. */
-  let rest: Generator<Uint8Array> | null = null;
+  /** The rows read from the data source and not yet written, from `next` on. */
+  let batch: readonly DriverValue[][] = [];
+  let next = 0;
+  /** The rest of the last text's bytes, queued a piece at a time as the client reads. */
+  let rest: ReturnType<FileWriter["pieces"]> | null = null;
   let released = false;
   let ended = false;
   /**
@@ -207,6 +249,8 @@ function fileResponse(
     clearTimeout(stall);
     clearTimeout(limit);
     release(false);
+    batch = [];
+    writer.close?.();
     const recorded = download
       .finish(rows, error, error === undefined ? cut : null)
       .catch((failure: unknown) => {
@@ -249,8 +293,8 @@ function fileResponse(
         signal.addEventListener("abort", cancelled, { once: true });
         limit = setTimeout(() => fail(outOfTime()), Math.max(0, download.deadline - Date.now()));
         limit.unref();
-        const head = format.head(columns);
-        if (head !== "") controller.enqueue(encoder.encode(head));
+        const head = writer.head();
+        if (head.byteLength > 0) controller.enqueue(head);
       },
       async pull(controller) {
         clearTimeout(stall);
@@ -258,7 +302,8 @@ function fileResponse(
         try {
           for (;;) {
             if (rest !== null) {
-              const piece = rest.next();
+              const piece = await rest.next();
+              if (ended) return;
               if (!piece.done) {
                 controller.enqueue(piece.value);
                 break;
@@ -273,37 +318,49 @@ function fileResponse(
               }
               return;
             }
-            const next = await batches.next();
-            if (ended) return;
             let text = "";
-            if (!next.done && next.value.fileText !== undefined) {
-              // Written by the engine's process, no further than `maxRows`: they come before its rows, if any.
-              text = next.value.fileText.text;
-              rows += next.value.fileText.rows;
-            }
-            if (next.done) {
-              // Rows the driver says were cut end the file at a limit, as Novi's own do.
-              release(next.value.complete);
-              if (!next.value.complete) cut = next.value.cut === "rows" ? "rows" : "bytes";
-            } else {
-              for (const row of next.value) {
-                if (rows >= maxRows) cut = "rows";
-                else if (keptOut(row)) cut = cutBefore(row, pipeline.limits.downloadMaxRowBytes);
-                if (cut !== null) break;
-                text += format.row(row, columns);
-                rows++;
+            if (next === batch.length) {
+              const read = await batches.next();
+              if (ended) return;
+              next = 0;
+              batch = read.done ? [] : read.value;
+              if (read.done) {
+                // Rows the driver says were cut end the file at a limit, as Novi's own do.
+                release(read.value.complete);
+                if (!read.value.complete) cut = read.value.cut === "rows" ? "rows" : "bytes";
+                written = true;
+              } else if (read.value.fileText !== undefined) {
+                // Written by the engine's process, no further than `maxRows`: they come before its rows, if any.
+                text = read.value.fileText.text;
+                rows += read.value.fileText.rows;
               }
             }
-            if (next.done || cut !== null) {
-              if (env.scope.checker.report && cut !== null)
+            // A part of the batch at a time, so its text is never held whole.
+            while (cut === null && next < batch.length && text.length < PIECE_BYTES) {
+              const row = batch[next] as DriverValue[];
+              if (rows >= maxRows) cut = "rows";
+              else if (keptOut(row)) cut = cutBefore(row, pipeline.limits.downloadMaxRowBytes);
+              else {
+                const line = writer.row(row);
+                if (line === null) cut = "value";
+                else {
+                  text += line;
+                  rows++;
+                  next++;
+                }
+              }
+            }
+            if (cut !== null) {
+              if (env.scope.checker.report)
                 throw new NoviError(
                   "query-too-large",
                   "The whole CSV exceeds a download limit. Choose fewer rows.",
                 );
               written = true;
               release(false);
+              batch = [];
             }
-            if (text !== "") rest = bytePieces(text);
+            if (text !== "" || written) rest = writer.pieces(text, written);
           }
           // The queue is full and the client reads nothing: stop rather than hold what it holds.
           if ((controller.desiredSize ?? 1) <= 0) {
@@ -329,6 +386,30 @@ function fileResponse(
       "x-content-type-options": "nosniff",
     },
   });
+}
+
+/**
+ * Answers with `download` as a file of `format`, named `file`, the thing
+ * downloaded being named `name`. What the format cannot hold is refused,
+ * and the download ended, before the file begins.
+ */
+async function respond(
+  env: RunEnvironment,
+  download: OpenDownload,
+  format: FileFormat,
+  name: string,
+  file = name,
+): Promise<Response> {
+  let writer: FileWriter;
+  try {
+    writer = format.open(download, name);
+  } catch (error) {
+    download.stop();
+    void download.batches.return?.().catch(() => undefined);
+    await download.finish(0, error);
+    throw error;
+  }
+  return fileResponse(env, download, format, writer, file);
 }
 
 /**
@@ -371,7 +452,7 @@ async function download(
   });
   const named =
     open.asOf === null ? name : `${name} (as of ${wallClock(open.asOf, open.timeZone)})`;
-  return fileResponse(env, open, format === "csv" ? CSV : jsonLines(), named);
+  return respond(env, open, FORMATS[format], name, named);
 }
 
 /**
@@ -449,7 +530,7 @@ export async function subscriptionCsv(
     files,
   );
   if (Buffer.isBuffer(open)) return open;
-  const response = fileResponse(env, open, CSV, "answer");
+  const response = await respond(env, open, CSV, "answer");
   const reader = response.body?.getReader();
   if (!reader) return null;
   const chunks: Buffer[] = [];

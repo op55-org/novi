@@ -3,7 +3,9 @@ import { setTimeout as tick } from "node:timers/promises";
 import type { DriverValue, RunEnd } from "@novi/connectors";
 import {
   DOWNLOAD_ID_HEADER,
+  type DownloadFormat,
   type DownloadOutcome,
+  EXCEL_LIMITS,
   NoviError,
   newId,
   questionRoutes,
@@ -24,6 +26,7 @@ import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { buildSampleWorld, rawRequest, type SampleWorld } from "./support/sample-world.ts";
 import { ORIGIN, type TestClient } from "./support/server.ts";
 import { waitFor } from "./support/waiting.ts";
+import { readWorkbook } from "./support/workbook.ts";
 
 /**
  * How a download ended, which its file cannot say: whether it is all of
@@ -59,7 +62,11 @@ function idOf(response: Response): string {
 }
 
 /** The rows of a file, each parsed: whatever a limit did, the file holds rows and nothing else. */
-function rowsOf(text: string, format: "csv" | "jsonl"): string[] {
+function rowsOf(file: string | Buffer, format: DownloadFormat): string[] {
+  if (format === "xlsx") {
+    return readWorkbook(file as Buffer).rows.map((row) => String(row[0]?.value));
+  }
+  const text = String(file);
   if (format === "jsonl") {
     return text
       .split("\n")
@@ -74,17 +81,17 @@ const outcomeOf = (client: TestClient, id: string): Promise<DownloadOutcome> =>
   client.ok(runRoutes.downloadOutcome, { params: { id } });
 
 /** Downloads SQL as the analyst, reads the file whole, and asks at once how it ended. */
-async function downloaded(sql: string, format: "csv" | "jsonl" = "csv") {
+async function downloaded(sql: string, format: DownloadFormat = "csv") {
   const client = world.clients.analyst;
   const response = await rawRequest(world.server, client, runRoutes.downloadAdHoc, {
     body: { query: world.native(sql), format },
   });
   const id = idOf(response);
-  const rows = rowsOf(await response.text(), format);
+  const rows = rowsOf(Buffer.from(await response.arrayBuffer()), format);
   return { rows, outcome: await outcomeOf(client, id) };
 }
 
-const FORMATS = ["csv", "jsonl"] as const;
+const FORMATS = ["xlsx", "csv", "jsonl"] as const;
 
 describe("a download's outcome", () => {
   for (const format of FORMATS) {
@@ -124,8 +131,37 @@ describe("a download's outcome", () => {
     });
   }
 
-  it("of an answer without rows is whole", async () => {
-    expect(await downloaded("SELECT id FROM orders WHERE id < 0")).toEqual({
+  it("xlsx: says the next row holds more than a cell of Excel's", async () => {
+    const most = EXCEL_LIMITS.characters;
+    const sql = `SELECT printf('%0${most}d', 1) AS a UNION ALL SELECT printf('%0${most + 1}d', 2)`;
+    const { rows, outcome } = await downloaded(sql, "xlsx");
+    expect(rows.map((row) => row.length)).toEqual([most]);
+    expect(outcome).toEqual({ state: "cut", rows: 1, cut: "value" });
+  });
+
+  it("xlsx: is refused before it begins for a heading no cell holds, and gives its place back", async () => {
+    const { analyst } = world.clients;
+    const query = world.native(`SELECT 1 AS "${"n".repeat(EXCEL_LIMITS.characters + 1)}"`);
+    const response = await rawRequest(world.server, analyst, runRoutes.downloadAdHoc, {
+      body: { query, format: "xlsx" },
+    });
+    expect(response.ok).toBe(false);
+    expect(await response.json()).toMatchObject({
+      error: {
+        code: "query-too-large",
+        message:
+          "A column's name is longer than a cell of Excel holds. Download the answer as CSV.",
+      },
+    });
+    const person = (await analyst.me()).user.id;
+    await waitFor(
+      () => world.server.services.pipeline.gate.running(`user:${person}`) === 0,
+      "its place given back",
+    );
+  });
+
+  it.each(FORMATS)("%s: of an answer without rows is whole", async (format) => {
+    expect(await downloaded("SELECT id FROM orders WHERE id < 0", format)).toEqual({
       rows: [],
       outcome: { state: "whole", rows: 0 },
     });
@@ -259,9 +295,9 @@ describe("a file that breaks", () => {
       (error: unknown) => error,
     );
   /** Starts the analyst's download of `sql`; its rows wait to be read. */
-  const started = (sql: string) =>
+  const started = (sql: string, format: DownloadFormat = "csv") =>
     rawRequest(world.server, world.clients.analyst, runRoutes.downloadAdHoc, {
-      body: { query: world.native(sql), format: "csv" },
+      body: { query: world.native(sql), format },
     });
   /** Has the data source fail with `error` once it has given `batches` of the next statement's rows. */
   async function failingAfter<T>(batches: number, error: Error, work: () => Promise<T>) {
@@ -333,6 +369,39 @@ describe("a file that breaks", () => {
         expect(outcome).toEqual({ state: "failed", rows: 3, code });
       });
     }
+  });
+
+  it("is broken as an Excel file too, after its first rows and where its reader leaves", async () => {
+    const { analyst } = world.clients;
+    const { gate } = world.server.services.pipeline;
+    const person = (await analyst.me()).user.id;
+    await failingAfter(1, GONE, async () => {
+      const response = await started("SELECT id FROM orders ORDER BY id LIMIT 3", "xlsx");
+      expect(await broken(response)).toMatchObject({ code: "datasource-unavailable" });
+      expect(await outcomeOf(analyst, idOf(response))).toEqual({
+        state: "failed",
+        rows: 3,
+        code: "datasource-unavailable",
+      });
+    });
+    const response = await started(
+      "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT x FROM c",
+      "xlsx",
+    );
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+    // Past what it begins with: rows are being compressed.
+    for (let read = 0; read < 100_000; ) read += (await reader.read()).value?.length ?? 0;
+    await reader.cancel();
+    await waitFor(() => gate.running(`user:${person}`) === 0, "its place given back");
+    const params = { id: idOf(response) };
+    await waitFor(
+      async () => (await analyst.call(runRoutes.downloadOutcome, { params })).status === 200,
+      "the file's record",
+    );
+    expect(await outcomeOf(analyst, params.id)).toMatchObject({
+      state: "failed",
+      code: "query-cancelled",
+    });
   });
 
   it("reaches a script over its connection without the answer's end", async () => {
