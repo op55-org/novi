@@ -316,6 +316,10 @@ A question is shown, and edited, as a sentence of parts:
   1024 CSS pixels a panel floats over the answer: it takes the keyboard as
   it opens, the answer takes nothing until it is closed, and Escape closes
   it.
+- **The bar takes one line on a phone**: under 480 CSS pixels **Download**
+  is its icon alone, under 380 **Settings** is too, and a long name of a
+  visualization ends in "…". A run under way is said over the top of the
+  answer it will replace, so nothing moves as runs come and go.
 - **Show as table**, beside them while an answer is drawn as anything else,
   shows its rows, and is pressed for as long as it does. It is a way of
   looking, not a change: nothing is saved or undone, and choosing a
@@ -328,7 +332,7 @@ A question is shown, and edited, as a sentence of parts:
   the prompts fold into Add, the title (the name, or the sentence that
   stands for one) is set at title size, a sentence under a name at body
   size, and a sentence longer than three lines shows them, fading, with
-  **Show all**.
+  **Show all** and Add in a row under it.
 - **Data from another table** is a table or a saved question, of the same
   data source or of another
   ([Questions over several data sources](architecture.md#questions-over-several-data-sources)).
@@ -822,9 +826,10 @@ more, a count ("4 more") that opens them all.
   popover, a list, a menu. A toast that shows meanwhile stays; Escape puts
   it away once nothing else is open. What floats over the page takes its
   content's ref from `useEscape` for this.
-- A tooltip shows on hover and on focus the keyboard moved there, not on
+- A tooltip shows on hover, while a finger rests on the control (which that
+  press then leaves alone), and on focus the keyboard moved there, not on
   focus a closing menu or dialog hands back, and closes when a menu or
-  dialog opens over it.
+  dialog opens over it. A finger opens a menu as it lifts.
 - Color is never the only signal: states also change an icon, a label, or
   a shape.
 - Charts are Herceg's: keyboard navigable, with screen-reader descriptions

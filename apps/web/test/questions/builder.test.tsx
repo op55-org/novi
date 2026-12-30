@@ -656,6 +656,9 @@ describe("at a phone's width", () => {
     try {
       const { api, user } = await onOrders();
       expect(screen.queryByRole("button", { name: "Add a measure" })).toBeNull();
+      // Add follows the sentence's last word, in the sentence itself.
+      const sentence = screen.getByRole("button", { name: /^Data: / }).closest("p");
+      expect(sentence?.lastElementChild?.textContent?.trim()).toBe("add");
       const popover = await add(user, "Summary");
       await user.click(within(popover).getByRole("option", { name: "Count of rows" }));
       await waitFor(() => expect(said(api)).toBe("Count from Orders"));

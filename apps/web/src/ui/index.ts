@@ -40,7 +40,7 @@ export {
   serverFieldErrors,
   validateForm,
 } from "./formValue.ts";
-export { IconButton } from "./IconButton.tsx";
+export { IconButton, type IconButtonProps } from "./IconButton.tsx";
 export { InlineTextField, type InlineTextFieldProps } from "./InlineTextField.tsx";
 export { isMac, Kbd, shortcut } from "./Kbd.tsx";
 export { ExternalLink, isSafeUrl, Link, LinkButton } from "./Link.tsx";

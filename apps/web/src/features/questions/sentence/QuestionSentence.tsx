@@ -11,6 +11,7 @@ import {
 } from "@novi/query";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  type ComponentProps,
   Fragment,
   type ReactNode,
   useEffect,
@@ -276,23 +277,21 @@ export function QuestionSentence({
   if (!environment) {
     return (
       <div className={cx("question-sentence", className)} ref={root}>
-        <Folded compact={compact} parts={parts.length}>
-          <Sentence size={size}>
-            {parts.map((part, index) =>
-              part.kind === "text" ? (
-                <span key={index}>{words(part.text)}</span>
-              ) : (
-                <span
-                  key={index}
-                  className="question-sentence__read"
-                  data-severity={part.severity}
-                  aria-describedby={part.severity === "error" ? problemId : undefined}
-                >
-                  {part.text}
-                </span>
-              ),
-            )}
-          </Sentence>
+        <Folded compact={compact} parts={parts.length} size={size}>
+          {parts.map((part, index) =>
+            part.kind === "text" ? (
+              <span key={index}>{words(part.text)}</span>
+            ) : (
+              <span
+                key={index}
+                className="question-sentence__read"
+                data-severity={part.severity}
+                aria-describedby={part.severity === "error" ? problemId : undefined}
+              >
+                {part.text}
+              </span>
+            ),
+          )}
         </Folded>
       </div>
     );
@@ -307,33 +306,30 @@ export function QuestionSentence({
   return (
     <SentenceEnvironmentProvider value={environment}>
       <div className={cx("question-sentence", className)} ref={root}>
-        <Folded compact={compact} parts={parts.length} after={compact ? add : null}>
-          <Sentence size={size}>
-            {(prompts.get(-1) ?? []).map((prompt) => (
-              <PromptButton key={prompt.kind} prompt={prompt} onApply={focusKind} />
-            ))}
-            {parts.map((part, index) => (
-              <Fragment key={`${part.path ?? "text"}-${index}`}>
-                {part.kind === "text" ? (
-                  words(part.text)
-                ) : (
-                  <PartPhrase
-                    part={part}
-                    describedBy={part.severity === "error" ? problemId : undefined}
-                  />
-                )}
-                {(prompts.get(index) ?? []).map((prompt, at, all) => (
-                  <PromptButton
-                    key={prompt.kind}
-                    prompt={prompt}
-                    onApply={focusKind}
-                    glued={at === all.length - 1 && startsWithStop(parts[index + 1])}
-                  />
-                ))}
-              </Fragment>
-            ))}
-            {compact ? null : add}
-          </Sentence>
+        <Folded compact={compact} parts={parts.length} size={size} after={add}>
+          {(prompts.get(-1) ?? []).map((prompt) => (
+            <PromptButton key={prompt.kind} prompt={prompt} onApply={focusKind} />
+          ))}
+          {parts.map((part, index) => (
+            <Fragment key={`${part.path ?? "text"}-${index}`}>
+              {part.kind === "text" ? (
+                words(part.text)
+              ) : (
+                <PartPhrase
+                  part={part}
+                  describedBy={part.severity === "error" ? problemId : undefined}
+                />
+              )}
+              {(prompts.get(index) ?? []).map((prompt, at, all) => (
+                <PromptButton
+                  key={prompt.kind}
+                  prompt={prompt}
+                  onApply={focusKind}
+                  glued={at === all.length - 1 && startsWithStop(parts[index + 1])}
+                />
+              ))}
+            </Fragment>
+          ))}
         </Folded>
       </div>
     </SentenceEnvironmentProvider>
@@ -351,23 +347,27 @@ const startsWithStop = (part: SentencePart | undefined): boolean =>
   part?.kind === "text" && /^[,.]/.test(part.text);
 
 /**
- * The sentence, and at compact sizes, a sentence longer than a few lines
- * shown by its first lines with a way to see it all (a phrase focused
- * further down shows it all too), and `after` in a row under it.
+ * The sentence, with `after` following its last word. At compact sizes, one
+ * longer than a few lines is shown by its first lines with a way to see it
+ * all (a phrase focused further down shows it all too), and `after` stands
+ * beside that, in a row under it.
  */
 function Folded({
   compact,
   parts,
+  size,
   after,
   children,
 }: {
   compact: boolean;
+  size: ComponentProps<typeof Sentence>["size"];
   /** How many parts the sentence has, so its length is measured again as it changes. */
   parts: number;
   after?: ReactNode;
   children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
   const [long, setLong] = useState(false);
   const id = useId();
@@ -379,10 +379,15 @@ function Folded({
       return;
     }
     const measure = () => {
-      // Whether its lines pass the ones the fold shows, measured in the sentence's own lines.
+      // Whether its lines pass the ones the fold shows, measured in the sentence's own lines and
+      // up to its last word: what follows that word stands elsewhere once it is long.
       const text = element.firstElementChild ?? element;
       const line = Number.parseFloat(getComputedStyle(text).lineHeight) || 0;
-      setLong(line > 0 && text.scrollHeight > FOLDED_LINES * line + 1);
+      if (line === 0) return setLong(false);
+      const said = document.createRange();
+      said.selectNodeContents(text);
+      if (end.current) said.setEndBefore(end.current);
+      setLong(said.getBoundingClientRect().height > FOLDED_LINES * line + 1);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -406,7 +411,13 @@ function Folded({
     return () => element.removeEventListener("focusin", onFocus);
   }, [folded]);
 
-  if (!compact) return <>{children}</>;
+  const whole = (
+    <Sentence size={size}>
+      {children}
+      {after && !long ? <span ref={end}>{after}</span> : null}
+    </Sentence>
+  );
+  if (!compact) return whole;
   return (
     <>
       <div
@@ -415,22 +426,20 @@ function Folded({
         className="question-sentence__fold"
         data-folded={folded ? "" : undefined}
       >
-        {children}
+        {whole}
       </div>
-      {after || long ? (
+      {long ? (
         <div className="question-sentence__row">
           {after}
-          {long ? (
-            <Button
-              size="compact"
-              variant="quiet"
-              aria-expanded={open}
-              aria-controls={id}
-              onClick={() => setOpen(!open)}
-            >
-              {open ? t("Show less") : t("Show all")}
-            </Button>
-          ) : null}
+          <Button
+            size="compact"
+            variant="quiet"
+            aria-expanded={open}
+            aria-controls={id}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? t("Show less") : t("Show all")}
+          </Button>
         </div>
       ) : null}
     </>

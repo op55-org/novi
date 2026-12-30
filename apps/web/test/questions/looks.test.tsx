@@ -154,6 +154,19 @@ describe("how an answer looks", () => {
     });
   });
 
+  it.each([
+    { width: 1200, download: "Download", settings: "Settings" },
+    { width: 390, download: "", settings: "Settings" },
+    { width: 360, download: "", settings: "" },
+  ])("keeps the bar's names at $width px, where its words have no room", async (bar) => {
+    await atSize(bar.width, async () => {
+      openQuestion(shop(), `/question/${ID}`);
+      await answerChart();
+      expect(button("Download").textContent).toBe(bar.download);
+      expect(button("Settings").textContent).toBe(bar.settings);
+    });
+  });
+
   /** What the bar says while no answer is on screen: the type chosen, or that Novi will choose. */
   const nothingShown = async (says: string) => {
     expect(await screen.findByRole("button", { name: says })).toBeDefined();

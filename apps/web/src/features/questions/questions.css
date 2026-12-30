@@ -511,6 +511,7 @@
 
 .question-result {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   min-width: 0;
 }
@@ -733,9 +734,52 @@
     text-align: start;
   }
 
-  /* After Download, on the line that takes what the first has no room for. */
+  /* A run under way stands over the top of the answer it will replace: a line of its own would
+     move the page as each run comes and goes. */
   .question-result__status {
-    order: 1;
+    position: absolute;
+    top: calc(100% + var(--space-2) + 1px);
+    right: 1px;
+    left: 1px;
+    z-index: 1;
+    justify-content: flex-end;
+    padding: var(--space-1) var(--space-2);
+    background: var(--stone-1);
+    border-radius: var(--radius-card);
+  }
+
+  .question-result__status:empty {
+    display: none;
+  }
+
+  .question-result__bar {
+    position: relative;
+  }
+
+  .question-result__bar > button:last-of-type {
+    margin-left: auto;
+  }
+}
+
+/* The bar takes one line (ResultArea's TIGHT): the longest names of visualizations end in "…". */
+@media (max-width: 479px) {
+  .question-result__bar {
+    flex-wrap: nowrap;
+    gap: 2px;
+  }
+
+  .question-result__bar > button:not([data-icon-only]) {
+    padding: 0 3px;
+  }
+
+  .question-result__bar > button:first-of-type {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .question-result__bar > button:first-of-type > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 

@@ -8,6 +8,8 @@
   click=role=option[name="Orders"]
   expect=css=.viz-grid
   expect-none=css=.question-sentence__prompt
+  # Add stands after the last word, on its line.
+  eval=(() => { const word = document.querySelector(".question-sentence .ui-phrase").getBoundingClientRect(); const add = document.querySelector(".question-sentence__add").getBoundingClientRect(); if (add.left < word.right || add.top > word.bottom) throw new Error(`Add stands apart from the sentence: ${JSON.stringify([word, add])}`); })()
   shot=01-orders
   click=role=button[name="Add to the question"]
   expect=role=option[name="Data from another table"]
@@ -53,6 +55,9 @@
   expect=role=button[name="Show all"]
   expect=css=.viz-chart
   settle
+  # The four controls over the answer take one line and stay in the window, and a sentence too
+  # long to show whole has Add beside Show all.
+  eval=(() => { const bar = document.querySelector(".question-result__bar"); const controls = [...bar.querySelectorAll("button")].map((each) => each.getBoundingClientRect()); if (controls.length !== 4 || new Set(controls.map((each) => each.top)).size !== 1 || controls.some((each) => each.right > innerWidth)) throw new Error(`The bar over the answer: ${JSON.stringify(controls)}`); if (!document.querySelector(".question-sentence__row .question-sentence__add")) throw new Error("Add is not in the row under a folded sentence"); })()
   targets=44::.question-result__bar
   shot=05-folded
   click=role=button[name="Show all"]

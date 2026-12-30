@@ -146,12 +146,23 @@ export function Menu({
   const container = useFloatingContainer();
   const [shown, change] = useOpen(open, onOpenChange);
   const content = useEscape(() => change(false));
+  const touched = useRef(false);
   return (
     <Primitive.Root open={shown} onOpenChange={change}>
       <Primitive.Trigger
         asChild
         onPointerDown={(event) => {
-          if (event.button === 0 && !event.ctrlKey) reveal(event.currentTarget);
+          // A finger opens it as it lifts: until then it may be the start of a scroll, or rest on
+          // the control for its name.
+          touched.current = event.pointerType === "touch";
+          if (touched.current) event.preventDefault();
+          else if (event.button === 0 && !event.ctrlKey) reveal(event.currentTarget);
+        }}
+        onClick={(event) => {
+          if (!touched.current) return;
+          touched.current = false;
+          reveal(event.currentTarget);
+          change(!shown);
         }}
         onKeyDown={(event) => {
           if (OPENING_KEYS.has(event.key)) reveal(event.currentTarget);

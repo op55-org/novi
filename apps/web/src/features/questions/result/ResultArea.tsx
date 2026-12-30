@@ -25,7 +25,15 @@ import { NARROW, useMediaQuery } from "../../../app/media.ts";
 import { dataAsOf, formatRelative, someRowsText } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import { useEscape } from "../../../ui/escape.ts";
-import { Button, EmptyState, IconButton, LinkButton, Menu, NoAccess } from "../../../ui/index.ts";
+import {
+  Button,
+  EmptyState,
+  IconButton,
+  type IconButtonProps,
+  LinkButton,
+  Menu,
+  NoAccess,
+} from "../../../ui/index.ts";
 import { useLatest } from "../../../ui/refs.ts";
 import { DrillMenu, type MenuReturn, menuReturn } from "../../drills/index.ts";
 import {
@@ -108,6 +116,14 @@ export interface ResultAreaProps {
   notice?: ReactNode;
 }
 
+/**
+ * The bar takes one line. Under the first width it has no room for the
+ * words of all it holds, and Download is its icon alone; under the second,
+ * Settings is too.
+ */
+const TIGHT = "(max-width: 479px)";
+const NARROWER = "(max-width: 379px)";
+
 /** What stands beside the answer, one at a time: the visualizations, or the settings of the one drawn. */
 type Panel = "picker" | "settings";
 
@@ -148,6 +164,8 @@ export function ResultArea({
     settings: useRef<HTMLButtonElement>(null),
   };
   const floats = useMediaQuery(NARROW);
+  const tight = useMediaQuery(TIGHT);
+  const narrower = useMediaQuery(NARROWER);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const picture = usePictureMenu();
   const result = snapshot.result;
@@ -414,17 +432,16 @@ export function ResultArea({
               pressed={open === "picker"}
               onClick={() => toggle("picker")}
             />
-            <Button
+            <BarButton
               ref={buttons.settings}
-              size="compact"
-              variant={open === "settings" ? "secondary" : "quiet"}
               icon={<SlidersHorizontal />}
+              label={t("Settings")}
+              iconAlone={narrower}
+              variant={open === "settings" ? "secondary" : "quiet"}
               aria-pressed={open === "settings"}
               aria-expanded={open === "settings"}
               onClick={() => toggle("settings")}
-            >
-              {t("Settings")}
-            </Button>
+            />
           </>
         ) : null}
         <ShowAsTable
@@ -445,11 +462,7 @@ export function ResultArea({
         {onDownload ? (
           <Menu
             align="end"
-            trigger={
-              <Button size="compact" variant="quiet" icon={<Download />}>
-                {t("Download")}
-              </Button>
-            }
+            trigger={<BarButton icon={<Download />} label={t("Download")} iconAlone={tight} />}
             entries={[
               ...(limitLabel === null ? [] : [{ kind: "label" as const, label: limitLabel }]),
               {
@@ -531,6 +544,23 @@ export function ResultArea({
         }}
       />
     </section>
+  );
+}
+
+/** A button of the bar: its icon and its word, or the icon alone, which still says the word. */
+function BarButton({
+  icon,
+  label,
+  iconAlone,
+  variant = "quiet",
+  ...rest
+}: Omit<IconButtonProps, "size"> & { iconAlone: boolean }) {
+  return iconAlone ? (
+    <IconButton {...rest} size="compact" variant={variant} icon={icon} label={label} />
+  ) : (
+    <Button {...rest} size="compact" variant={variant} icon={icon}>
+      {label}
+    </Button>
   );
 }
 

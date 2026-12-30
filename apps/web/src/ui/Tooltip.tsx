@@ -5,6 +5,7 @@ import {
   type ComponentProps,
   type ReactElement,
   type ReactNode,
+  type RefObject,
   useEffect,
   useRef,
   useState,
@@ -48,6 +49,57 @@ if (typeof document !== "undefined") {
   );
 }
 
+/** How long a finger rests on a control before it says its name, in milliseconds. */
+const HOLD_MS = 500;
+
+/**
+ * Shows what a control's tooltip says while a finger rests on it: a touch
+ * screen has no hover. Such a press asks for the name alone, so lifting the
+ * finger does not press the control.
+ */
+function useHold(control: RefObject<HTMLElement | null>, show: (open: boolean) => void): void {
+  useEffect(() => {
+    const element = control.current;
+    if (!element) return;
+    let end = () => {};
+    const swallow = (event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const press = (event: PointerEvent) => {
+      end();
+      if (event.pointerType !== "touch") return;
+      const timer = setTimeout(() => {
+        show(true);
+        // What the press would do otherwise: the control's own action, or the browser's menu.
+        element.addEventListener("click", swallow, true);
+        element.addEventListener("contextmenu", swallow, true);
+      }, HOLD_MS);
+      const lift = () => {
+        clearTimeout(timer);
+        show(false);
+        // The click of this press, where there is one, comes shortly after the finger lifts.
+        setTimeout(end, HOLD_MS);
+      };
+      const { ownerDocument: page } = element;
+      page.addEventListener("pointerup", lift, { once: true });
+      page.addEventListener("pointercancel", lift, { once: true });
+      end = () => {
+        clearTimeout(timer);
+        page.removeEventListener("pointerup", lift);
+        page.removeEventListener("pointercancel", lift);
+        element.removeEventListener("click", swallow, true);
+        element.removeEventListener("contextmenu", swallow, true);
+      };
+    };
+    element.addEventListener("pointerdown", press);
+    return () => {
+      end();
+      element.removeEventListener("pointerdown", press);
+    };
+  }, []);
+}
+
 /** Layers that take focus when they open, over what is under them. */
 const LAYERS = '[role="dialog"], [role="alertdialog"], [role="menu"]';
 
@@ -63,8 +115,9 @@ export interface TooltipProps
 }
 
 /**
- * A short label shown on hover and on focus the keyboard moved there (Tab,
- * an arrow), never on focus a closing menu or dialog hands back. It closes
+ * A short label shown on hover, while a finger rests on the control, and on
+ * focus the keyboard moved there (Tab, an arrow), never on focus a closing
+ * menu or dialog hands back. It closes
  * when a menu or dialog opens over it. It repeats what the element's
  * accessible name says (an icon button's label), so nothing is known only
  * from a tooltip.
@@ -84,6 +137,7 @@ export function Tooltip({
   const container = useFloatingContainer();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
+  useHold(trigger, setOpen);
   useEffect(() => {
     if (!open) return;
     const close = (event: FocusEvent) => {

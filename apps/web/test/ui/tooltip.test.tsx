@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useState } from "react";
 import { describe, expect, it } from "vitest";
@@ -96,5 +96,25 @@ describe("a tooltip", () => {
     await user.keyboard("k");
     await screen.findByRole("dialog", { name: "Orders" });
     await waitFor(() => expect(tooltip()).toBeNull());
+  });
+
+  it("shows while a finger rests on its control, whose press then does nothing else", async () => {
+    render(<Card />);
+    const control = screen.getByRole("button", { name: "Options for Orders" });
+    const finger = { pointerType: "touch", button: 0 };
+    fireEvent.pointerDown(control, finger);
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Options for Orders");
+    fireEvent.pointerUp(control, finger);
+    fireEvent.click(control);
+    expect(tooltip()).toBeNull();
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    // A tap opens the menu, as the finger lifts and not before: it may be the start of a scroll.
+    fireEvent.pointerDown(control, finger);
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.pointerUp(control, finger);
+    fireEvent.click(control);
+    expect(await screen.findByRole("menu")).toBeDefined();
+    expect(tooltip()).toBeNull();
   });
 });
