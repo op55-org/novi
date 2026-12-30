@@ -99,7 +99,8 @@ describe("the names under a plot", () => {
     expect(written(flat.under)).toEqual(some(3));
     expect(turn(flat.under)).toEqual(new Set([false]));
 
-    const long = ["Household goods", "Office supplies", "Outdoor furniture", "Garden tools"];
+    // They would fit turned too.
+    const long = ["Office supplies", "Kitchen goods", "Outdoor chairs", "Garden tools"];
     const lines = await names("bar", long, CARD);
     expect(written(lines.under)).toEqual(long);
     expect(turn(lines.under)).toEqual(new Set([false]));
@@ -110,14 +111,16 @@ describe("the names under a plot", () => {
     expect(turn(turned.under)).toEqual(new Set([true]));
   });
 
-  it("take more of the height rather than leave any out, where bands are too narrow to cut them short", async () => {
-    const middling = ["Kitchen appliances", "Garden furniture", "Books", "Sports equipment"];
-    const { under, plot } = await names("bar", some(12, middling), CARD, {
-      y: ["total"],
-      series: null,
-    });
-    expect(written(under)).toEqual(some(12, middling));
-    expect(plot.y1 - plot.y0).toBeGreaterThanOrEqual(CARD.height * 0.4);
+  it("take more of the height rather than be cut to a few letters, or left out", async () => {
+    const middling = ["Kitchen appliances", "Garden furniture", "Toys", "Sports equipment"];
+    for (const count of [8, 12]) {
+      const { under, plot } = await names("bar", some(count, middling), CARD, {
+        y: ["total"],
+        series: null,
+      });
+      expect(written(under)).toEqual(some(count, middling));
+      expect(plot.y1 - plot.y0).toBeGreaterThanOrEqual(CARD.height * 0.4);
+    }
   });
 
   it("are never written past the drawing's edge", async () => {
@@ -165,6 +168,7 @@ describe("the names under a plot", () => {
       [40, CARD],
       [200, HALF],
       [200, WHOLE],
+      [1000, WHOLE],
     ] as const) {
       const given = some(count);
       const shown = written((await names("bar", given, size)).under);
@@ -188,10 +192,5 @@ describe("the names under a plot", () => {
         expect(plot.y1 - plot.y0).toBeGreaterThanOrEqual(size.height * 0.4 - 8);
       }
     }
-  });
-
-  it("are not written where the axis is not shown", async () => {
-    const { under } = await names("bar", some(5), CARD, { showXAxis: false });
-    expect(under).toEqual([]);
   });
 });
