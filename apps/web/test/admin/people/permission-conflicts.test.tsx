@@ -232,6 +232,15 @@ it("says of a change to Everyone's access what other groups get by it", async ()
   expect(lines(await review("Save 2 changes?"))).toEqual([false, true]);
 });
 
+it("says of a table closed only that it is, whatever rows were seen", async () => {
+  const { user, review } = onPage();
+  await limited(country("=", "Spain"));
+  await choose(user, "What Support may do on Customers", "cannot see anything");
+  expect(within(await review("Save 1 change?")).getByRole("listitem").textContent).toBe(
+    "Support cannot see anything on Customers.",
+  );
+});
+
 it("says every value of two lists that differ in one, where they are chosen and before saving", async () => {
   const { user, review, send, keep } = onPage();
   const five = (last: string): Expr => ({

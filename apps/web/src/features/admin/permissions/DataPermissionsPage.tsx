@@ -495,7 +495,7 @@ function describeChange(
   }
   if (!policyBefore && policyAfter) {
     parts.push(t("{group} sees only some rows of {place}.", { group, place }));
-  } else if (policyBefore && !policyAfter) {
+  } else if (policyBefore && !policyAfter && change.after.level !== "none") {
     parts.push(t("{group} sees every row of {place}.", { group, place }));
   } else if (policyBefore && policyAfter && !levelChanged) {
     parts.push(t("{group} sees different rows of {place}.", { group, place }));
