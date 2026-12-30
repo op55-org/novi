@@ -65,6 +65,9 @@ is there without a join, because each order names its customer.
 | **Median**, **Variance**, **Standard deviation** | Where the database has them ([which do](../reference/engines.md)). |
 | **Formula** | Anything else: a ratio, a percentile, a count of some rows ([how](formulas.md)). |
 
+To find one by its column, type the column's name: "total" offers Sum of
+Total, Average of Total, and the rest.
+
 A question may have several summaries. Without a grouping, each is one
 number.
 

@@ -303,6 +303,14 @@ A question is shown, and edited, as a sentence of parts:
 - Each part (a measure, the table, a grouping, a filter, a sort) is a
   phrase with a mimosa underline. Clicking one opens a popover that edits
   only that part; the rest of the sentence stays put.
+- **The list of measures finds columns.** Nothing typed, it lists the
+  summaries. A word of a column's name offers the summaries of it whole:
+  "total" finds "Sum of Total", "Average of Total", and choosing one adds it
+  at once.
+- **Amounts first.** Where a column is chosen to add up, average, or group
+  by, the keys of a table come after its other columns, so the list never
+  starts on one while there is another. To count distinct values, and to
+  join, keys keep their place at the top.
 - **A question with a name** (a saved one, or a dashboard's own) has it as
   the page's title, its largest text. The sentence reads under it, smaller
   and in regular weight, its parts told by their underline: only what the

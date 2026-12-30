@@ -75,7 +75,7 @@ describe("building a question by clicking words", () => {
     const popover = await editor("Measure");
     // The search field has focus: typing narrows the list.
     expect(document.activeElement).toBe(
-      within(popover).getByRole("combobox", { name: "Search summaries" }),
+      within(popover).getByRole("combobox", { name: "Search summaries and columns" }),
     );
     await user.keyboard("aver");
     await user.keyboard("{Enter}");
@@ -84,6 +84,56 @@ describe("building a question by clicking words", () => {
     await user.keyboard("tot{Enter}");
     await screen.findByRole("button", { name: "Measure: Average of Total" });
     expect(words(view.query())).toBe("Average of Total from Orders");
+  });
+
+  it("finds a measure by its column, whole, and adds it at once", async () => {
+    const user = userEvent.setup();
+    const view = renderSentence();
+    await user.click(screen.getByRole("button", { name: "Add a measure" }));
+    const popover = await editor("Measure");
+    const offered = () =>
+      within(popover)
+        .getAllByRole("option")
+        .map((option) => option.textContent);
+    // Nothing typed: the summaries alone.
+    expect(offered()).not.toContain("Sum of Total");
+    await user.keyboard("total");
+    expect(offered().slice(0, 5)).toEqual([
+      "Sum of Total",
+      "Average of Total",
+      "Minimum of Total",
+      "Maximum of Total",
+      "Distinct values of Total",
+    ]);
+    // A summary alone is what its name finds, not itself of every column.
+    await user.clear(document.activeElement as HTMLInputElement);
+    await user.keyboard("average");
+    expect(offered()).toEqual(["Average"]);
+    // Both words: that summary of that column, before its keys' own.
+    await user.clear(document.activeElement as HTMLInputElement);
+    await user.keyboard("customer distinct");
+    expect(offered()).toContain("Distinct values of Customer ID");
+    await user.clear(document.activeElement as HTMLInputElement);
+    await user.keyboard("total max{Enter}");
+    await screen.findByRole("button", { name: "Measure: Maximum of Total" });
+    expect(words(view.query())).toBe("Maximum of Total from Orders");
+  });
+
+  it("starts on an amount to add up and a column to group by, never on a key", async () => {
+    const user = userEvent.setup();
+    renderSentence();
+    await user.click(screen.getByRole("button", { name: "Add a measure" }));
+    const measure = await editor("Measure");
+    await user.click(within(measure).getByRole("option", { name: "Sum" }));
+    await user.keyboard("{Enter}");
+    await screen.findByRole("button", { name: "Measure: Sum of Total" });
+    await user.click(screen.getByRole("button", { name: "Add a grouping" }));
+    const grouping = await editor("Group by");
+    const columns = within(grouping)
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(columns[0]).toBe("Status");
+    expect(columns.indexOf("Customer ID")).toBeGreaterThan(columns.indexOf("Gift"));
   });
 
   it("sorts and limits from Add, which alone offers them until they hold something", async () => {

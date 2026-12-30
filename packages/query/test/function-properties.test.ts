@@ -62,6 +62,7 @@ describe("what a function declares of itself", () => {
       fn: "visits",
       displayName: "Visits",
       needsColumn: false,
+      counts: true,
     });
   });
 

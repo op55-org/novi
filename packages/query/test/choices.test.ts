@@ -4,14 +4,19 @@ import {
   addAggregation,
   addBreakout,
   type EditContext,
+  groupingColumns,
   groupingsFor,
+  measureColumns,
   measureExpr,
   measuresFor,
   newQuery,
   resolve,
   resultSort,
+  type ScopeGroup,
+  scope,
   sortByColumns,
   unitNow,
+  wholeMeasures,
 } from "../src/index.ts";
 import { DATASOURCE, metadata, ordersQuery } from "./fixtures.ts";
 
@@ -61,6 +66,70 @@ describe("measuresFor", () => {
     expect(measureExpr(count!)).toEqual(call("count", []));
     const query = addAggregation(ordersQuery(), 0, measureExpr(sum!, col("total")), context).query;
     expect(resolve(query, metadata).diagnostics).toEqual([]);
+  });
+});
+
+describe("the columns a list offers", () => {
+  const groups = scope(ordersQuery(), 0, "breakouts", metadata);
+  const labels = (offered: readonly ScopeGroup[]) =>
+    offered.map((group) => group.columns.map((column) => column.label));
+  const measure = (fn: string) => measuresFor().find((choice) => choice.fn === fn)!;
+
+  it("has a table's keys after its amounts, and a table of keys alone after the others", () => {
+    const [own, ...others] = labels(measureColumns(measure("sum"), groups));
+    expect(own).toEqual(["Total", "Quantity", "ID", "Product ID", "User ID"]);
+    expect(others).toEqual([
+      ["Product → Price", "Product → Vendor ID", "Product → ID"],
+      ["User → ID"],
+    ]);
+    // Orders without its amounts: its keys go after the prices of its products.
+    const keysOnly = groups.map((group) =>
+      group.kind === "input"
+        ? { ...group, columns: group.columns.filter(({ name }) => /(^|_)id$/.test(name)) }
+        : group,
+    );
+    expect(labels(measureColumns(measure("avg"), keysOnly))[0]?.[0]).toBe("Product → Price");
+  });
+
+  it("has the keys last to group by, and in their place to count what is distinct", () => {
+    const first = (offered: readonly ScopeGroup[]) => offered[0]?.columns.map(({ name }) => name);
+    expect(first(groupingColumns(groups))).toEqual([
+      "total",
+      "quantity",
+      "status",
+      "created_at",
+      "note",
+      "id",
+      "product_id",
+      "user_id",
+    ]);
+    expect(first(measureColumns(measure("count-distinct"), groups))?.slice(0, 3)).toEqual([
+      "id",
+      "product_id",
+      "user_id",
+    ]);
+  });
+
+  it("are summarized whole for a search, amounts by their sums and keys by how many there are", () => {
+    const whole = wholeMeasures(groups);
+    const of = (column: string) =>
+      whole.filter((each) => each.column === column).map((each) => each.label);
+    expect(of("Total total").slice(0, 5)).toEqual([
+      "Sum of Total",
+      "Average of Total",
+      "Minimum of Total",
+      "Maximum of Total",
+      "Distinct values of Total",
+    ]);
+    expect(of("Product ID product_id")[0]).toBe("Distinct values of Product ID");
+    expect(of("Status status")[0]).toBe("Distinct values of Status");
+    expect(of("Created at created_at")[0]).toBe("Minimum of Created at");
+    expect(whole[0]?.label).toBe("Sum of Total");
+    expect(whole.at(-1)?.label).toMatch(/ID$/);
+    const query = addAggregation(ordersQuery(), 0, whole[0]!.expr, context).query;
+    expect(resolve(query, metadata).stages[0]?.outputs[0]?.column.displayName).toBe(
+      whole[0]?.label,
+    );
   });
 });
 

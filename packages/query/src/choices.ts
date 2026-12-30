@@ -1,11 +1,14 @@
 import type { BaseType, Expr, MetadataProvider, StructuredQuery, TimeUnit } from "@novi/core";
 import { AUTOMATIC_UNIT, call, TIME_UNITS } from "@novi/core";
 import { automaticUnit } from "./automatic.ts";
+import { isKey, rawRole } from "./columns.ts";
+import { builtinFunctions } from "./functions/index.ts";
 import type { FunctionDef } from "./functions/registry.ts";
 import { unitWord } from "./functions/time.ts";
 import { functionsFor, type ListingOptions } from "./listing.ts";
 import { outputNames, uniqueName } from "./names.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
+import type { ScopeEntry, ScopeGroup } from "./scope.ts";
 import { familyOf } from "./types.ts";
 
 /**
@@ -23,6 +26,12 @@ export interface MeasureChoice {
   displayName: string;
   /** Whether it summarizes a column (and the list then asks which); "Count of rows" does not. */
   needsColumn: boolean;
+  /**
+   * Whether it only tells values apart or counts them, whatever they are
+   * ("Distinct values"), which is what a key is good for; any other reads
+   * them as amounts.
+   */
+  counts: boolean;
 }
 
 /**
@@ -35,7 +44,9 @@ export interface MeasureChoice {
  */
 export function measuresFor(type?: BaseType, options: ListingOptions = {}): MeasureChoice[] {
   const choices: MeasureChoice[] = functionsFor({ ...options, kind: "aggregate" }).flatMap((def) =>
-    def.ofRows === undefined ? [] : [{ fn: def.name, displayName: def.ofRows, needsColumn: false }],
+    def.ofRows === undefined
+      ? []
+      : [{ fn: def.name, displayName: def.ofRows, needsColumn: false, counts: true }],
   );
   const ofOneColumn = functionsFor({ ...options, kind: "aggregate", type }).filter((def) => {
     const [first, ...rest] = def.params;
@@ -52,7 +63,12 @@ export function measuresFor(type?: BaseType, options: ListingOptions = {}): Meas
   // Sorting is stable: those with no place of their own keep the registry's order, after the others.
   const place = (def: FunctionDef) => def.listedAt ?? Number.MAX_VALUE;
   for (const def of ofOneColumn.sort((a, b) => place(a) - place(b))) {
-    choices.push({ fn: def.name, displayName: def.displayName, needsColumn: true });
+    choices.push({
+      fn: def.name,
+      displayName: def.displayName,
+      needsColumn: true,
+      counts: def.params[0]?.type === "any",
+    });
   }
   return choices;
 }
@@ -60,6 +76,87 @@ export function measuresFor(type?: BaseType, options: ListingOptions = {}): Meas
 /** The summary `choice` of a column (`ref`), or of the rows when it needs none. */
 export function measureExpr(choice: MeasureChoice, ref?: Expr): Expr {
   return call(choice.fn, choice.needsColumn && ref ? [ref] : []);
+}
+
+/** Items with those `is` holds for after the others. */
+const last = <Item>(items: readonly Item[], is: (item: Item) => boolean): Item[] => [
+  ...items.filter((item) => !is(item)),
+  ...items.filter(is),
+];
+
+/**
+ * Columns as a list of amounts or of groups shows them: each table's keys
+ * after its other columns, and a table that offers keys alone after the
+ * others, so a key comes first only where there is nothing else. Lists that
+ * tell rows apart (distinct values, the columns of a join) keep the table's
+ * own order, whose keys are at the top.
+ */
+function keysLast(groups: readonly ScopeGroup[]): ScopeGroup[] {
+  return last(
+    groups.map((group) => ({ ...group, columns: last(group.columns, isKey) })),
+    (group) => group.columns.every(isKey),
+  );
+}
+
+/** The columns of a scope that an expression may read and `keep` holds for. */
+const kept = (groups: readonly ScopeGroup[], keep: (column: ScopeEntry) => boolean): ScopeGroup[] =>
+  groups
+    .map((group) => ({
+      ...group,
+      columns: group.columns.filter((column) => column.ref.type !== "output" && keep(column)),
+    }))
+    .filter((group) => group.columns.length > 0);
+
+/** The columns of a scope that `choice` can summarize, in the order its list shows them (`keysLast`). */
+export function measureColumns(
+  choice: MeasureChoice,
+  groups: readonly ScopeGroup[],
+  options: ListingOptions = {},
+): ScopeGroup[] {
+  const fits = kept(groups, ({ baseType }) =>
+    measuresFor(baseType, options).some(({ fn }) => fn === choice.fn),
+  );
+  return choice.counts ? fits : keysLast(fits);
+}
+
+/** The columns of a scope to group by, in the order their list shows them (`keysLast`). */
+export const groupingColumns = (groups: readonly ScopeGroup[]): ScopeGroup[] =>
+  keysLast(kept(groups, () => true));
+
+/** A summary with the column it is of: "Sum of Total". */
+export interface WholeMeasure {
+  /** What the sentence will say. */
+  label: string;
+  expr: Expr;
+  /** The words that find its column: its names. */
+  column: string;
+}
+
+/**
+ * Every summary of every column of a scope, for a search that names a
+ * column: columns with the keys last, and for each the summaries that fit
+ * it in the builder's order; for a key, a name, or a category, those that
+ * count its values first.
+ */
+export function wholeMeasures(
+  groups: readonly ScopeGroup[],
+  options: ListingOptions = {},
+): WholeMeasure[] {
+  const functions = options.functions ?? builtinFunctions();
+  const columns = kept(groups, () => true).flatMap((group) => group.columns);
+  return last(columns, isKey).flatMap((column) => {
+    const { ref, name, label, baseType, semanticType } = column;
+    if (ref.type === "output") return [];
+    const choices = measuresFor(baseType, options).filter((choice) => choice.needsColumn);
+    const amount =
+      familyOf(baseType) === "temporal" || rawRole(baseType, semanticType) === "measure";
+    const ordered = amount ? choices : last(choices, ({ counts }) => !counts);
+    return ordered.map((choice) => ({
+      label: functions.get(choice.fn)?.format?.([label], {}) ?? `${choice.displayName}(${label})`,
+      expr: measureExpr(choice, ref),
+      column: `${label} ${name}`,
+    }));
+  });
 }
 
 /** A way to group by a column. */
@@ -113,8 +210,7 @@ export function groupingsFor(
       preferred: unit === AUTOMATIC_UNIT,
     }));
   }
-  const key = column.semanticType === "key" || column.semanticType === "foreign-key";
-  if (family === "number" && !key && supported("bin")) {
+  if (family === "number" && !isKey(column) && supported("bin")) {
     return [
       { kind: "value", label: "Not binned", expr: column.ref, preferred: true },
       ...BIN_COUNTS.map((count) => ({

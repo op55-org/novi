@@ -4,10 +4,12 @@ import {
   addBreakout,
   addOrderBy,
   type Diagnostic,
+  groupingColumns,
   groupingsFor,
   isAutomatic,
   type ListingOptions,
   type MeasureChoice,
+  measureColumns,
   measureExpr,
   measuresFor,
   type PartRef,
@@ -23,6 +25,7 @@ import {
   unitNow,
   unitsTaken,
   unitWord,
+  wholeMeasures,
 } from "@novi/query";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -30,6 +33,7 @@ import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight } fro
 import {
   createContext,
   type FormEvent,
+  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -37,7 +41,15 @@ import {
 } from "react";
 import { useAttempts } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
-import { Button, IconButton, Link, NumberField, SegmentedControl } from "../../../ui/index.ts";
+import {
+  Button,
+  IconButton,
+  Link,
+  matches,
+  matchesAny,
+  NumberField,
+  SegmentedControl,
+} from "../../../ui/index.ts";
 import { DataList, type DataOption } from "../DataList.tsx";
 import { withTables } from "../metadata.ts";
 import { readOpening } from "../opening.ts";
@@ -143,6 +155,9 @@ const asExpr = (ref: ScopeEntry["ref"]): Expr | undefined =>
 /** The id of the list's last summary, which is written as a formula. */
 const FORMULA = "\u0000formula";
 
+/** Begins the id of a summary with its column, which its place among them ends. */
+const WHOLE = "\u0000whole:";
+
 /** Whether a measure is one the list of summaries makes: a summary of the rows, or of one column. */
 export function simpleMeasure(
   query: StructuredQuery,
@@ -161,7 +176,8 @@ export function simpleMeasure(
 
 /**
  * A measure: "Count of rows", or a summary and then the column it
- * summarizes. Two choices make "Sum of Total".
+ * summarizes. Two choices make "Sum of Total"; typing "total" finds it
+ * whole.
  */
 export function MeasureEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
@@ -174,6 +190,17 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
   const [summary, setSummary] = useState<MeasureChoice | null>(null);
   const listing = useListing(stage);
   const measures = useMemo(() => measuresFor(undefined, listing), [listing]);
+  // Each summary of each column, by its place: what a search that names a column finds.
+  const whole = useMemo(() => wholeMeasures(groups, listing), [groups, listing]);
+  const found = useCallback(
+    (search: string): Choice[] =>
+      whole.flatMap(({ label, column }, index) =>
+        matches(`${label} ${column}`, search) && matchesAny(column, search)
+          ? [{ id: `${WHOLE}${index}`, label }]
+          : [],
+      ),
+    [whole],
+  );
   // A measure the list does not make ("Sum of Total / Count") is changed as its formula.
   const [formula, setFormula] = useState(() => !simpleMeasure(env.query, at, listing));
 
@@ -215,9 +242,17 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
     return (
       <ChoiceList
         choices={choices}
+        found={found}
         label={t("Summaries")}
-        searchLabel={t("Search summaries")}
+        searchLabel={t("Search summaries and columns")}
         onChoose={(choice) => {
+          const measured = choice.id.startsWith(WHOLE)
+            ? whole[Number(choice.id.slice(WHOLE.length))]
+            : undefined;
+          if (measured) {
+            commit(measured.expr);
+            return;
+          }
           if (choice.id === FORMULA) {
             setFormula(true);
             return;
@@ -231,10 +266,7 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
     );
   }
 
-  const fits = (entry: ScopeEntry) =>
-    measuresFor(entry.baseType, listing).some((measure) => measure.fn === summary.fn);
-  const choices = columnChoices(groups, {
-    include: (entry) => entry.ref.type !== "output" && fits(entry),
+  const choices = columnChoices(measureColumns(summary, groups, listing), {
     selected: (entry) => currentCall?.fn === summary.fn && sameExpr(currentCall.args[0], entry.ref),
   });
   return (
@@ -326,8 +358,7 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
   };
 
   if (column === null) {
-    const choices = columnChoices(groups, {
-      include: (entry) => entry.ref.type !== "output",
+    const choices = columnChoices(groupingColumns(groups), {
       selected: (entry) => currentColumn !== undefined && sameExpr(entry.ref, currentColumn.ref),
       end: (entry) => {
         const options = choicesFor(entry);

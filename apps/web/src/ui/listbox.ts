@@ -135,11 +135,16 @@ export function fold(text: string): string {
   return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLocaleLowerCase();
 }
 
+const wordsOf = (search: string) => fold(search).split(/\s+/).filter(Boolean);
+
 /** Whether every word of a search appears in a text. */
 export function matches(text: string, search: string): boolean {
   const haystack = fold(text);
-  return fold(search)
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((word) => haystack.includes(word));
+  return wordsOf(search).every((word) => haystack.includes(word));
+}
+
+/** Whether a word of a search appears in a text. */
+export function matchesAny(text: string, search: string): boolean {
+  const haystack = fold(text);
+  return wordsOf(search).some((word) => haystack.includes(word));
 }

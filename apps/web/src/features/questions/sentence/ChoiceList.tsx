@@ -51,6 +51,11 @@ export interface ChoiceListProps {
   emptyText?: string;
   /** The choice the list starts on, by id; the selected one or the first by default. */
   initialId?: string | undefined;
+  /**
+   * What a search finds beside the choices listed, shown after those that
+   * match: the list is not longer for them while nothing is typed.
+   */
+  found?: ((search: string) => readonly Choice[]) | undefined;
   /** Told what is typed in the search field, for a list that asks the server for more. */
   onSearch?: ((search: string) => void) | undefined;
   /** What follows the choices: the state of a part of them still on its way. */
@@ -72,6 +77,7 @@ export function ChoiceList({
   searchLabel,
   emptyText,
   initialId,
+  found: beside,
   onSearch,
   footer,
   className,
@@ -90,8 +96,9 @@ export function ChoiceList({
             ),
           )
         : choices;
-    return grouped(found, ordered).flatMap((group) => group.choices);
-  }, [choices, search, ordered, onSearch]);
+    const more = search.trim() ? (beside?.(search) ?? []) : [];
+    return grouped([...found, ...more], ordered).flatMap((group) => group.choices);
+  }, [choices, search, ordered, beside, onSearch]);
 
   const optionId = (index: number) => `${listId}-${index}`;
   const nav = useListNavigation({

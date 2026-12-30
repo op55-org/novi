@@ -47,7 +47,7 @@ export { ExternalLink, isSafeUrl, Link, LinkButton } from "./Link.tsx";
 export { LinkList, LinkListItem } from "./LinkList.tsx";
 export { LoadMore, listEnd, PART, useShownPart } from "./LoadMore.tsx";
 export { Logo, LogoMark } from "./Logo.tsx";
-export { fold, matches, scrollOptionIntoView, useListNavigation } from "./listbox.ts";
+export { fold, matches, matchesAny, scrollOptionIntoView, useListNavigation } from "./listbox.ts";
 export { useListPlace } from "./listPlace.ts";
 export { Markdown } from "./Markdown.tsx";
 export { ContextMenu, Menu, type MenuEntry, useItemsLoading } from "./Menu.tsx";
