@@ -919,13 +919,13 @@ async function walk(viewport) {
     });
     await view.goto(`/public#${lookLink.token}`);
     await heading("Order lookup");
-    // What the two tables show under their columns, each number to its end: 1 is not 1,234.
+    // What the two cards show, a number over its column, from its start: 1 is not 1,231.
     const answers = async (...expected) => {
       const cards = view.locator(".dash-card");
       let shown;
       for (let tries = 0; tries < 75; tries++) {
         shown = await cards.allTextContents();
-        if (expected.every((text, i) => new RegExp(`${text}(?![\\d,])`).test(shown[i]))) return;
+        if (expected.every((text, i) => new RegExp(`(?<![\\d,])${text}`).test(shown[i]))) return;
         await view.waitForTimeout(200);
       }
       throw new Error(`Expected ${expected.join(" and ")} in ${JSON.stringify(shown)}`);
@@ -934,17 +934,17 @@ async function walk(viewport) {
       await view.getByRole("button", { name: /^Order/ }).click();
       await choose();
     };
-    await answers("found1", "chosen2");
+    await answers("1found", "2chosen");
     await orderFilter(async () => {
       await view.getByText("Zero", { exact: true }).last().click();
       if (await button(view, "Apply").isVisible()) await button(view, "Apply").click();
     });
-    await answers("found0", "chosen0");
+    await answers("0found", "0chosen");
     await orderFilter(() => button(view, "Clear").click());
-    await answers("found\\d\\d,\\d{3}", "cannot be shown");
+    await answers("\\d\\d,\\d{3}found", "cannot be shown");
     await shot(view, "cleared");
     await button(view, "Reset filters").click();
-    await answers("found1", "chosen2");
+    await answers("1found", "2chosen");
     await send(`public-links/${lookLink.id}/stop`, { linkRevision: 1 });
   }
   // The same address sees fresh rows and only the fields reviewed for it.
