@@ -16,7 +16,7 @@ import {
 import { memo, type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
 import { dataAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
-import { Button, EmptyState, IconButton, type MenuEntry, NoAccess } from "../../../ui/index.ts";
+import { EmptyState, IconButton, type MenuEntry, NoAccess } from "../../../ui/index.ts";
 import { DownloadNotices, RunStatus, useDownloadEntries } from "../../runs/index.ts";
 import {
   expectedType,
@@ -32,6 +32,7 @@ import { type MayEdit, useDashboard } from "../context.ts";
 import { cardTitle, type QuestionCard as QuestionCardData, takesClicks } from "../document.ts";
 import type { CardRunState } from "../runs.ts";
 import { CardFrame, type CardFrameProps, cardEntries, removeEntry } from "./CardFrame.tsx";
+import { type CardLack, CardNeeds } from "./CardNeeds.tsx";
 import { TitleDialog } from "./TitleDialog.tsx";
 
 export interface QuestionCardProps {
@@ -39,8 +40,8 @@ export interface QuestionCardProps {
   editing: boolean;
   /** Whether the card is saved on the dashboard as it is: then it runs, and downloads, as the dashboard's card. */
   saved: boolean;
-  /** A required filter wired to it that has no value: the card asks for one instead of running. */
-  missing: { id: string; name: string } | null;
+  /** A value it needs and has not got: the card says which instead of running. */
+  lack: CardLack | null;
   /** The filters with values that filter its answer, in words, for "No rows match". */
   filtered: string;
   /**
@@ -192,7 +193,7 @@ export const QuestionCard = memo(function QuestionCard({
   card,
   editing,
   saved,
-  missing,
+  lack,
   filtered,
   planned,
   onPlace,
@@ -314,19 +315,13 @@ export const QuestionCard = memo(function QuestionCard({
     );
 
   let body: ReactNode;
-  if (missing) {
+  if (lack) {
     body = (
       <div className="dash-card__state">
-        <EmptyState
-          size="compact"
-          align="center"
-          title={t("{filter} needs a value", { filter: missing.name })}
-          headingLevel={3}
-          action={
-            editing ? undefined : (
-              <Button onClick={() => actions.openFilter(missing.id)}>{t("Choose a value")}</Button>
-            )
-          }
+        <CardNeeds
+          lack={lack}
+          mayEdit={dashboard.mayChange}
+          onChoose={editing ? undefined : actions.openFilter}
         />
       </div>
     );
@@ -368,7 +363,7 @@ export const QuestionCard = memo(function QuestionCard({
     );
   }
 
-  const running = state.startedAt !== null && run.status === "running" && !missing;
+  const running = state.startedAt !== null && run.status === "running" && !lack;
   const status =
     running && state.startedAt !== null ? (
       <RunStatus startedAt={state.startedAt} phase={state.phase} />

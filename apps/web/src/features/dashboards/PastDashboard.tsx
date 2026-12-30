@@ -4,11 +4,11 @@ import { t } from "../../i18n/index.ts";
 import { NoAccess } from "../../ui/index.ts";
 import { VersionFilters } from "../history/VersionFilters.tsx";
 import { useVisualizationRegistry, Visualization } from "../visualization/index.ts";
+import { type CardLack, CardNeeds, lackOf } from "./cards/CardNeeds.tsx";
 import { cardAnswer, KeptAnswer } from "./cards/QuestionCard.tsx";
 import { VisibilityTracker } from "./context.ts";
 import { DashboardTabs } from "./DashboardTabs.tsx";
 import { cardsOn, currentTab, type QuestionCard } from "./document.ts";
-import { needsValue } from "./filters.ts";
 import { ViewGrid } from "./grid/ViewGrid.tsx";
 import { readingOrder } from "./layout.ts";
 import { type CardRoute, cardKey, DashboardRunner, type PlannedCard } from "./runs.ts";
@@ -57,12 +57,7 @@ export function PastDashboard({
     const plans = new Map<string, PlannedCard>();
     for (const card of shown) {
       if (card.kind !== "question" || !card.question.available) continue;
-      if (
-        card.wiring.some((wire) =>
-          parameters.some((p) => p.id === wire.parameterId && needsValue(p, values)),
-        )
-      )
-        continue;
+      if (lackOf(card, parameters, values)) continue;
       const query = owned.get(card.questionId);
       const route: CardRoute = {
         kind: "draft",
@@ -121,6 +116,7 @@ export function PastDashboard({
                   runner={runner}
                   tracker={tracker}
                   planned={plan.get(card.id)?.key ?? null}
+                  lack={lackOf(card, parameters, values)}
                 />
               );
             default:
@@ -138,11 +134,13 @@ function Answer({
   runner,
   tracker,
   planned,
+  lack,
 }: {
   card: QuestionCard;
   runner: DashboardRunner;
   tracker: VisibilityTracker;
   planned: string | null;
+  lack: CardLack | null;
 }) {
   const element = useRef<HTMLElement>(null);
   useEffect(
@@ -177,8 +175,8 @@ function Answer({
         )}
       </header>
       <div className="dash-card__body">
-        {!planned ? (
-          <p>{t("Choose a value for the required filter.")}</p>
+        {lack ? (
+          <CardNeeds lack={lack} />
         ) : state.outOfDate ? (
           <p>{t("This answer is out of date.")}</p>
         ) : (

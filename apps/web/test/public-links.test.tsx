@@ -1836,6 +1836,27 @@ describe("a visitor", () => {
     await screen.findByText(CLOSED_LINK);
     expect(wire.callsTo("POST", /run$/)).toHaveLength(12);
   });
+  it("names an optional filter whose value a card cannot do without, and asks for nothing until it has one", async () => {
+    const wire = visitor({
+      page: {
+        ...page,
+        cards: page.cards.map((card) =>
+          card.kind === "question"
+            ? { ...card, needs: [{ filters: ["total"], hasDefault: false }] }
+            : card,
+        ),
+      },
+    });
+    const user = userEvent.setup();
+    render(<PublicView token={token} />);
+    const card = within(await screen.findByRole("region", { name: "Orders" }));
+    expect(await card.findByRole("heading", { name: "Total needs a value" })).toBeDefined();
+    expect(wire.callsTo("POST", /run$/)).toHaveLength(0);
+    await user.click(card.getByRole("button", { name: "Choose a value" }));
+    const control = within(await screen.findByRole("dialog", { name: "Total" }));
+    await user.type(control.getByRole("textbox"), "5{Enter}");
+    expect(await card.findByText("17")).toBeDefined();
+  });
   it("asks for nothing more of a copy that is replaced while its cards wait", async () => {
     const [original] = page.cards;
     const cards = Array.from({ length: 15 }, (_, i) => ({

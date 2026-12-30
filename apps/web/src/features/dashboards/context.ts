@@ -63,6 +63,8 @@ export interface DashboardEnvironment {
   writing: Set<string>;
   /** The page's downloads, by the card's answer each was started from. */
   downloads: Downloads;
+  /** Whether the person may edit the dashboard. */
+  mayChange: boolean;
   /** Whether the person may open one of the dashboard's own questions to change it. */
   mayEdit(question: EditedQuestion): MayEdit;
 }

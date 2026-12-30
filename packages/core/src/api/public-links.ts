@@ -94,6 +94,14 @@ export const publicPageSchema = z.strictObject({
         title: z.string(),
         visualization: visualizationSchema,
         filters: z.array(z.string()),
+        /**
+         * The values its answer cannot do without, each by the filters that
+         * give it and whether it has one while they are left alone. Nothing
+         * is said of what the filters reach, nor of a value none of them gives.
+         */
+        needs: z
+          .array(z.strictObject({ filters: z.array(z.string()).min(1), hasDefault: z.boolean() }))
+          .optional(),
       }),
       text,
       heading,

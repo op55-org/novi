@@ -2,6 +2,8 @@ import {
   cardOverridesSchema,
   cardSchema,
   idSchema,
+  type NeededVariable,
+  neededVariableSchema,
   type OwnedQuestion,
   ownedQuestionSchema,
   parameterSchema,
@@ -203,11 +205,14 @@ export interface ReturnedQuestion {
   question: Omit<OwnedQuestion, "revision">;
   /** Its columns, as the question page described them, for drawing its card before it runs. */
   resultColumns: QueryColumn[];
+  /** The variables its SQL cannot run without, for its card to say which has no value. */
+  needs?: NeededVariable[] | undefined;
 }
 
 const returnedQuestionSchema = z.object({
   question: ownedQuestionSchema.omit({ revision: true }),
   resultColumns: z.array(queryColumnSchema),
+  needs: z.array(neededVariableSchema).optional(),
 });
 
 const returnKey = (dashboardId: string) => `dashboard-return.${dashboardId}`;

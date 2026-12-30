@@ -63,6 +63,7 @@ import { chartToSave, copiedColumns } from "./chart-choices.ts";
 import { requireWritableCollection } from "./collections.ts";
 import { Decided } from "./decided.ts";
 import { type QuestionRow, recordView } from "./items.ts";
+import { needsOf } from "./needs.ts";
 import {
   dashboardFacts,
   intoOf,
@@ -350,6 +351,7 @@ function describeCard(
     audiences: Map<string, CollectionAudience>;
     /** The columns of each, by its id (`columnsShown`). */
     columns: Map<string, QueryColumn[]>;
+    needs: Awaited<ReturnType<typeof needsOf>>;
   },
   editing: "as-granted" | "read-only",
 ): Card {
@@ -396,6 +398,7 @@ function describeCard(
       datasourceId: row.query.datasourceId,
       visualization: row.visualization,
       resultColumns: shown.columns.get(row.id) ?? [],
+      ...shown.needs(row.query),
       ownedByDashboard: owned,
       canEdit: canEdit && editing === "as-granted",
       revision: row.revision,
@@ -451,6 +454,10 @@ export async function draftCards(
     );
     columns.set(question.id, resolved ? outputColumns(resolved) : []);
   }
+  const needs = await needsOf(services, [
+    ...owned.map((question) => question.query),
+    ...[...shown.visible.values()].map(({ row }) => row.query),
+  ]);
   return cards.map((card): Card => {
     if (card.kind !== "question") return card;
     const layout = { id: card.id, tabId: card.tabId, x: card.x, y: card.y, w: card.w, h: card.h };
@@ -468,6 +475,7 @@ export async function draftCards(
           datasourceId: draft.query.datasourceId,
           visualization: draft.visualization,
           resultColumns: columns.get(draft.id) ?? [],
+          ...needs(draft.query),
           ownedByDashboard: true,
           canEdit: true,
           // Not saved yet, it runs as its query, which no revision is asked of.
@@ -503,6 +511,7 @@ export async function draftCards(
         datasourceId: row.query.datasourceId,
         visualization: row.visualization,
         resultColumns: columns.get(row.id) ?? [],
+        ...needs(row.query),
         ownedByDashboard: dashboardId !== null && row.dashboardId === dashboardId,
         canEdit,
         revision: row.revision,
@@ -557,6 +566,10 @@ export async function describeDashboard(
     }),
   );
   const columns = await columnsShown(services, checker, shown);
+  const needs = await needsOf(
+    services,
+    [...shown.visible.values()].map((each) => each.row.query),
+  );
   return {
     id: row.id,
     name: row.name,
@@ -569,7 +582,7 @@ export async function describeDashboard(
       describeCard(
         card,
         row.id,
-        { ...shown, audiences, columns },
+        { ...shown, audiences, columns, needs },
         isTrashed(facts.trash) ? "read-only" : "as-granted",
       ),
     ),

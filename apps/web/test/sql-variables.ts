@@ -5,8 +5,9 @@ import {
   type ParameterTarget,
   type ParameterValue,
   type ParameterValues,
+  type Query,
 } from "@novi/core";
-import { applyParameters, hasValue, templateTags } from "@novi/query";
+import { applyParameters, hasValue, neededVariables, templateTags } from "@novi/query";
 import { datasource } from "./questions/fixtures.tsx";
 
 /**
@@ -41,4 +42,12 @@ export function boundVariables(
     (tag) => (tag.required || needed.has(tag.name)) && !hasValue(bound.get(tag.name)),
   );
   return waits ? { refused: `${waits.displayName ?? waits.name} needs a value.` } : { bound };
+}
+
+/** What a question's and a card's answer say its SQL cannot run without, as the server says it. */
+export function needsIn(query: Query) {
+  const language =
+    query.type === "native" && datasource.languages?.find(({ id }) => id === query.language);
+  const needs = language ? neededVariables(query, language.syntax) : [];
+  return needs.length === 0 ? {} : { needs };
 }

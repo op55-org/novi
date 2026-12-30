@@ -22,7 +22,7 @@ import {
   shownOf,
 } from "./dashboards/harness.tsx";
 import { DATASOURCE } from "./questions/fixtures.tsx";
-import { boundVariables } from "./sql-variables.ts";
+import { boundVariables, needsIn } from "./sql-variables.ts";
 import { useBoxes } from "./visualization/harness.tsx";
 import { ok, refuse, Wire } from "./wire.ts";
 
@@ -122,7 +122,7 @@ function onDashboard(search = ""): Page {
       cleanup();
       app = openDashboard(api, href, undefined, { reload: true });
     },
-    none: /x needs a value/,
+    none: /Order needs a value/,
   };
 }
 
@@ -135,7 +135,7 @@ function onPublicLink(): Page {
     name: "Orders",
     tabs: [],
     parameters: [order],
-    cards: cards.map(({ id, name }, i) => ({
+    cards: cards.map(({ id, name, query }, i) => ({
       id,
       kind: "question",
       title: name,
@@ -146,6 +146,8 @@ function onPublicLink(): Page {
       h: 4,
       tabId: null,
       filters: [order.id],
+      // As the server: what its SQL cannot do without, by the filter that gives it.
+      ...(needsIn(query).needs ? { needs: [{ filters: [order.id], hasDefault: true }] } : {}),
     })),
   };
   const wire = new Wire(({ path, body }) => {
@@ -173,7 +175,7 @@ function onPublicLink(): Page {
   return {
     asked: () =>
       wire.callsTo("POST", /run$/).map((call) => (call.body?.parameters ?? {}) as ParameterValues),
-    none: /cannot be shown/,
+    none: /Order needs a value/,
   };
 }
 

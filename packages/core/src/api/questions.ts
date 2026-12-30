@@ -128,6 +128,18 @@ export const resultColumnsSchema = z.array(queryColumnSchema).max(2000);
  */
 export const MAX_QUESTION_BYTES = 256 * 1024;
 
+/**
+ * A variable a question's SQL cannot run without. It has its value from
+ * what the run gives it, or else from its default.
+ */
+export const neededVariableSchema = z.strictObject({
+  name: z.string().min(1).max(64),
+  /** What it is called on screen. */
+  label: z.string(),
+  hasDefault: z.boolean(),
+});
+export type NeededVariable = z.infer<typeof neededVariableSchema>;
+
 export const questionSchema = z.strictObject({
   id: idSchema,
   name: z.string(),
@@ -140,6 +152,8 @@ export const questionSchema = z.strictObject({
   query: querySchema,
   visualization: visualizationSchema,
   resultColumns: resultColumnsSchema,
+  /** The variables its SQL cannot run without; absent where there are none. */
+  needs: z.array(neededVariableSchema).optional(),
   revision: z.number().int().min(1),
   archived: z.boolean(),
   createdBy: personSummarySchema.nullable(),

@@ -8,9 +8,10 @@ import {
   type PublicPage,
   publicPageSchema,
 } from "@novi/core";
-import { controlParameter, visitorMayAsk } from "@novi/query";
+import { controlParameter, filteredNeeds, visitorMayAsk } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import type { openPublicLink } from "../access/public-links.ts";
+import { needsOf } from "../content/needs.ts";
 import { type RunEnvironment, type RunSpec, runHeld } from "../pipeline/run.ts";
 import { eventStream } from "../pipeline/stream.ts";
 import { parameterValues } from "../pipeline/values.ts";
@@ -56,6 +57,10 @@ export async function publicPage(services: Services, visit: Visit): Promise<Publ
   const { name, parameters, tabs, cards } = publishedLayout(visit);
   const { reportTimeZone } = await readInstanceSettings(services.db);
   const questions = new Map(copy.questions.map((q) => [q.id, q.snapshot]));
+  const needsIn = await needsOf(
+    services,
+    [...questions.values()].map((q) => q.query),
+  );
   return publicPageSchema.parse({
     publicationId,
     timeZone: reportTimeZone,
@@ -68,11 +73,16 @@ export async function publicPage(services: Services, visit: Visit): Promise<Publ
       const { questionId, overrides, wiring, ...box } = card;
       const q = questions.get(questionId);
       if (!q) throw invalid();
+      // By the ids of the page's own filters: a value none of them gives is not told of.
+      const needs = filteredNeeds(needsIn(q.query).needs ?? [], wiring ?? [], parameters)
+        .filter(({ filters }) => filters.length > 0)
+        .map(({ filters, hasDefault }) => ({ filters: filters.map((p) => p.id), hasDefault }));
       return {
         ...box,
         title: overrides?.title ?? q.name,
         visualization: overrides?.visualization ?? q.visualization,
         filters: [...new Set(wiring?.map((w) => w.parameterId))],
+        ...(needs.length === 0 ? {} : { needs }),
       };
     }),
   });

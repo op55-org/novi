@@ -120,6 +120,7 @@ import {
   useVisualizationRegistry,
   type VisualizationClickEvent,
 } from "../visualization/index.ts";
+import { lackOf } from "./cards/CardNeeds.tsx";
 import { HeadingCard, LinkCard, LinkDialog, TextCard } from "./cards/ContentCards.tsx";
 import { ExpandedCard } from "./cards/ExpandedCard.tsx";
 import { QuestionCard } from "./cards/QuestionCard.tsx";
@@ -166,7 +167,6 @@ import { useAwaitedWires } from "./filterbar/useFilterCards.ts";
 import { rangeWords, valueWords } from "./filterbar/words.ts";
 import {
   currentValue,
-  needsValue,
   pageValue,
   readValues,
   resetValues,
@@ -533,15 +533,8 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   // viewing, the draft's while editing, where every card runs as the draft holds it.
   const filtersNow = editing ? draft.parameters : lastRead.parameters;
   const valuesNow = editing ? values : runValues;
-  const missingFor = useCallback(
-    (card: QuestionCardData): { id: string; name: string } | null => {
-      for (const wire of card.wiring) {
-        const parameter = filtersNow.find((each) => each.id === wire.parameterId);
-        if (parameter && needsValue(parameter, valuesNow))
-          return { id: parameter.id, name: parameter.name };
-      }
-      return null;
-    },
+  const lackFor = useCallback(
+    (card: QuestionCardData) => lackOf(card, filtersNow, valuesNow),
     [filtersNow, valuesNow],
   );
   // The dashboard's own questions this draft made or changed run their query until saved.
@@ -612,7 +605,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   const plan = useMemo(() => {
     const planned: PlannedCard[] = [];
     for (const card of shown) {
-      if (card.kind !== "question" || !card.question.available || missingFor(card)) continue;
+      if (card.kind !== "question" || !card.question.available || lackFor(card)) continue;
       const route = routeOf(card);
       const base = cardKey({ route, card, parameters: filtersNow, values: valuesNow });
       const key = JSON.stringify([base, cardQuestions.answerKeys.get(card.questionId) ?? 0]);
@@ -621,7 +614,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
       planned.push({ id: card.id, route, key, revision });
     }
     return planned;
-  }, [shown, missingFor, routeOf, filtersNow, valuesNow, cardQuestions.answerKeys]);
+  }, [shown, lackFor, routeOf, filtersNow, valuesNow, cardQuestions.answerKeys]);
   const plannedKeys = useMemo(() => new Map(plan.map((card) => [card.id, card.key])), [plan]);
   const planKey = JSON.stringify(plan) + JSON.stringify(valuesNow) + JSON.stringify(filtersNow);
   // Every card's answer is kept for coming back to its tab; only the planned ones run.
@@ -734,6 +727,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
     datasourceId: question.datasourceId,
     visualization: question.visualization,
     resultColumns: question.resultColumns,
+    ...(question.needs ? { needs: question.needs } : {}),
     ownedByDashboard: question.dashboardId === dashboard.id,
     canEdit: question.dashboardId === dashboard.id ? dashboard.actions.edit : question.actions.edit,
     revision: question.revision,
@@ -973,6 +967,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
           datasourceId: owned.query.datasourceId,
           visualization: owned.visualization,
           resultColumns: returned.resultColumns,
+          ...(returned.needs ? { needs: returned.needs } : {}),
           ownedByDashboard: true,
           canEdit: true,
           // Not saved yet, it runs as its query, which no revision is asked of.
@@ -1823,6 +1818,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   );
   const mayEditOwned = ({ query }: OwnedQuestion): boolean =>
     mayEdit({ queryType: query.type, datasourceId: query.datasourceId }).answer === "yes";
+  const mayChange = editing || dashboard.actions.edit;
   const environment = useMemo<DashboardEnvironment>(
     () => ({
       dashboardId: dashboard.id,
@@ -1833,9 +1829,10 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
       actions,
       writing,
       downloads,
+      mayChange,
       mayEdit,
     }),
-    [dashboard.id, phone, runner, tracker, actions, writing, downloads, mayEdit],
+    [dashboard.id, phone, runner, tracker, actions, writing, downloads, mayChange, mayEdit],
   );
 
   const onPlace = useCallback((id: string, box: Box) => {
@@ -1970,7 +1967,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
             card={card}
             editing={editing}
             saved={savedAsIs(card)}
-            missing={missingFor(card)}
+            lack={lackFor(card)}
             filtered={filtered(card)}
             planned={plannedKeys.get(card.id) ?? null}
             onPlace={onPlace}
@@ -2576,6 +2573,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
           <ExpandedCard
             card={expanded}
             saved={savedAsIs(expanded)}
+            lack={lackFor(expanded)}
             filtered={filtered(expanded)}
             planned={plannedKeys.get(expanded.id) ?? null}
             onClose={closeExpanded}

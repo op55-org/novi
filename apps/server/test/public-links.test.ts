@@ -1040,8 +1040,24 @@ describe("a published copy", () => {
     // A filter that must have a value is never cleared.
     expect(kept?.cards).toEqual([{ text: "Built · Total" }]);
 
+    // Before anything runs, whoever sees the questions is told what each cannot do without by its
+    // name, and a visitor by the filter that gives it.
+    const { cards } = await admin.ok(boards.get, { params: { id } });
+    const told = cards.map(
+      (card) => card.kind === "question" && card.question.available && card.question.needs,
+    );
+    const named = [{ name: "area", label: "Area", hasDefault: true }];
+    expect(told).toEqual([undefined, undefined, named, undefined, named]);
     const guest = server.client();
     const page = await guest.ok(visit.page, {}, link.options);
+    const byFilter = [{ filters: ["area"], hasDefault: true }];
+    expect(page.cards.map((card) => card.kind === "question" && card.needs)).toEqual([
+      undefined,
+      undefined,
+      byFilter,
+      undefined,
+      byFilter,
+    ]);
     const counts = async (parameters: ParameterValues) => {
       const read = [];
       for (const card of page.cards) {

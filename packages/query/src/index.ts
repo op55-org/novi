@@ -31,6 +31,7 @@ export * from "./joins.ts";
 export * from "./keys.ts";
 export * from "./listing.ts";
 export * from "./names.ts";
+export * from "./needs.ts";
 export * from "./opening.ts";
 export * from "./parameter-values.ts";
 export * from "./parameter-words.ts";

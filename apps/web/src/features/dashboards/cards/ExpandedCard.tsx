@@ -14,12 +14,15 @@ import {
 } from "../../visualization/index.ts";
 import { useDashboard } from "../context.ts";
 import { type QuestionCard as QuestionCardData, takesClicks } from "../document.ts";
+import { type CardLack, CardNeeds } from "./CardNeeds.tsx";
 import { cardAnswer, useCardDrawing } from "./QuestionCard.tsx";
 
 export interface ExpandedCardProps {
   card: QuestionCardData;
   /** Whether the card is saved on the dashboard as it is: then it downloads as the dashboard's card. */
   saved: boolean;
+  /** A value the card needs and has not got: it says which instead of running. */
+  lack: CardLack | null;
   /** The filters with values that filter its answer, in words. */
   filtered: string;
   /** The key the page plans for the card now (`PlannedCard.key`), or null. */
@@ -44,12 +47,13 @@ export interface ExpandedCardProps {
 export function ExpandedCard({
   card,
   saved,
+  lack,
   filtered,
   planned,
   onClose,
   onContainer,
 }: ExpandedCardProps) {
-  const { runner, actions, downloads: started } = useDashboard();
+  const { runner, actions, downloads: started, mayChange } = useDashboard();
   const registry = useVisualizationRegistry();
   const downloadEntries = useDownloadEntries();
   const navigate = useNavigate();
@@ -139,7 +143,17 @@ export function ExpandedCard({
           ) : null}
         </div>
         <div className="dash-expanded__answer" data-stale={outOfDate ? "" : undefined}>
-          {refused ? (
+          {lack ? (
+            <CardNeeds
+              lack={lack}
+              mayEdit={mayChange}
+              onChoose={(filterId) => {
+                // The filters are on the page this covers.
+                onClose();
+                actions.openFilter(filterId);
+              }}
+            />
+          ) : refused ? (
             <NoAccess align="center" what={t("the data this question reads")} headingLevel={3} />
           ) : (
             <Visualization

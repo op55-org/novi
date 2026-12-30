@@ -9,7 +9,7 @@ import {
   type ResultSet,
   visitorRoutes,
 } from "@novi/core";
-import { visitorMayAsk } from "@novi/query";
+import { unmetNeed, visitorMayAsk } from "@novi/query";
 import {
   builtinVisualizations,
   createVisualizationRegistry,
@@ -32,6 +32,7 @@ import {
 import { type ApiClient, createApiClient } from "../../api/client.ts";
 import { t } from "../../i18n/index.ts";
 import { Button, Loading, SkeletonText, TooltipProvider } from "../../ui/index.ts";
+import { CardNeeds } from "../dashboards/cards/CardNeeds.tsx";
 import { DashboardTabs } from "../dashboards/DashboardTabs.tsx";
 import { currentTab } from "../dashboards/document.ts";
 import { FilterBar } from "../dashboards/filterbar/FilterBar.tsx";
@@ -212,6 +213,7 @@ function Page({
 }) {
   const [selected, select] = useState<string>();
   const [values, setValues] = useState<ParameterValues>({});
+  const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
   const registry = useVisualizationRegistry();
   const query = useQuery({
     queryKey: ["page", reading],
@@ -295,7 +297,7 @@ function Page({
         values={values}
         timeZone={page.timeZone}
         editing={false}
-        opened={null}
+        opened={opened}
         onChange={(p, value) =>
           setValues((current) => {
             const next = { ...current };
@@ -356,6 +358,7 @@ function Page({
               values={values}
               page={page}
               outdated={outdated}
+              onChoose={(id) => setOpened((before) => ({ id, nonce: (before?.nonce ?? 0) + 1 }))}
             />
           );
         }}
@@ -384,6 +387,7 @@ function Answer({
   values,
   page,
   outdated,
+  onChoose,
 }: {
   api: ApiClient;
   line: CardLine;
@@ -391,6 +395,8 @@ function Answer({
   values: ParameterValues;
   page: PublicPage;
   outdated: boolean;
+  /** Opens a filter's control. */
+  onChoose: (filterId: string) => void;
 }) {
   const element = useRef<HTMLElement>(null);
   const [seen, setSeen] = useState(typeof IntersectionObserver === "undefined");
@@ -405,14 +411,23 @@ function Answer({
     observer.observe(element.current);
     return () => observer.disconnect();
   }, [seen]);
-  const missing = page.parameters.some((p) => card.filters.includes(p.id) && needsValue(p, values));
+  // The filter whose value the card waits for: a required one, or one that gives what it needs.
+  const lacking =
+    page.parameters.find((p) => card.filters.includes(p.id) && needsValue(p, values)) ??
+    unmetNeed(
+      (card.needs ?? []).map(({ filters, hasDefault }) => ({
+        hasDefault,
+        filters: filters.flatMap((id) => page.parameters.filter((p) => p.id === id)),
+      })),
+      values,
+    )?.filter;
   const parameters = Object.fromEntries(
     Object.entries(values).filter(([id]) => card.filters.includes(id)),
   );
   const body = { cardId: card.id, publicationId: page.publicationId, parameters };
   const query = useQuery({
     queryKey: ["answer", body],
-    enabled: seen && !missing && !outdated,
+    enabled: seen && !lacking && !outdated,
     queryFn: async ({ signal }) => {
       let answer: ResultSet | undefined;
       const run = () =>
@@ -441,8 +456,10 @@ function Answer({
         </header>
       ) : null}
       <div className="dash-card__body">
-        {missing ? (
-          <p className="dash-card__state">{t("Choose a value for the required filter.")}</p>
+        {lacking ? (
+          <div className="dash-card__state">
+            <CardNeeds lack={{ filter: lacking }} onChoose={onChoose} />
+          </div>
         ) : isNoviError(error) && error.code === "invalid-query" ? (
           <p className="dash-card__state">{error.message}</p>
         ) : error ? (

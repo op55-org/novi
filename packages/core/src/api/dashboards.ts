@@ -23,7 +23,12 @@ import {
   safeUrlSchema,
 } from "./common.ts";
 import { confirmedDeletionSchema, deletionPreviewSchema } from "./deletion.ts";
-import { queryInputSchema, visualizationInputSchema, visualizationSchema } from "./questions.ts";
+import {
+  neededVariableSchema,
+  queryInputSchema,
+  visualizationInputSchema,
+  visualizationSchema,
+} from "./questions.ts";
 
 /**
  * Dashboards: cards on a 24-column grid, in tabs, with parameters (the
@@ -168,6 +173,11 @@ export const cardQuestionSchema = z.discriminatedUnion("available", [
     datasourceId: idSchema,
     visualization: visualizationSchema,
     resultColumns: z.array(queryColumnSchema),
+    /**
+     * The variables its SQL cannot run without, so the card says which value
+     * is missing and is not run without it; absent where there are none.
+     */
+    needs: z.array(neededVariableSchema).optional(),
     /** Whether it belongs to this dashboard rather than to a collection. */
     ownedByDashboard: z.boolean(),
     canEdit: z.boolean(),

@@ -62,6 +62,7 @@ import { type Answer, type Call, me, ok, refuse } from "../admin/harness.tsx";
 import { type FakeFiles, LIMITS } from "../files.ts";
 import { BO, PASSWORD } from "../people.ts";
 import { customers, DATASOURCE, datasource, orders } from "../questions/fixtures.tsx";
+import { needsIn } from "../sql-variables.ts";
 import { placeIn, savedListAnswer, tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { readOf, windowAsk, windowStream } from "../windows.ts";
@@ -212,6 +213,7 @@ export function shownOf(saved: Question): Extract<Card, { kind: "question" }>["q
     datasourceId: saved.datasourceId,
     visualization: saved.visualization,
     resultColumns: saved.resultColumns,
+    ...needsIn(saved.query),
     ownedByDashboard: saved.dashboardId !== null,
     audience: saved.audience,
     // The dashboard's own question may be changed by whoever may edit the dashboard.

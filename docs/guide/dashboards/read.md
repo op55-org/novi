@@ -53,7 +53,8 @@ all in a sheet.
 | It says | Because |
 | --- | --- |
 | **A question you don't have access to** | You may open the dashboard, but not that question or its data. |
-| A filter needs a value | A required filter is empty. Choose one. |
+| A filter needs a value | The question has no answer without it. **Choose a value** opens the filter. |
+| This question needs a value nobody set here | Its SQL has a variable with no default, and no filter gives it one. Ask whoever made the dashboard to connect one. |
 | **Could not run**, on one card | That question failed, or its database refused or could not be reached. **Why?** has the reason, and **Retry** tries it again. |
 | One message above the cards | Novi itself could not be reached, or the connection to it broke before the answers came. **Retry** there runs them all again. |
 | **Not available** | The question is in the trash, or cannot be shown for the reason under it. |

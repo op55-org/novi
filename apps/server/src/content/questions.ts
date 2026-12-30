@@ -53,6 +53,7 @@ import { type CopyOf, chartToSave, newChart } from "./chart-choices.ts";
 import { requireWritableCollection } from "./collections.ts";
 import { Decided } from "./decided.ts";
 import { type QuestionRow, recordView } from "./items.ts";
+import { needsOf } from "./needs.ts";
 import {
   intoOf,
   makingOf,
@@ -187,6 +188,10 @@ async function describeQuestions(
   const audiences = await checker.collectionAudiences([
     ...new Set(rows.flatMap((row) => questionPlace(row, owners) ?? [])),
   ]);
+  const needs = await needsOf(
+    services,
+    rows.map((row) => row.query),
+  );
   const described: Question[] = [];
   for (const row of rows) {
     const facts = await questionFacts(checker, row, owners.get(row.dashboardId ?? ""));
@@ -202,6 +207,7 @@ async function describeQuestions(
       query: row.query,
       visualization: row.visualization,
       resultColumns: await columnsFor(services, checker, row),
+      ...needs(row.query),
       revision: row.revision,
       archived: isTrashed(facts.trash),
       createdBy: row.createdBy ? (names.get(row.createdBy) ?? null) : null,
