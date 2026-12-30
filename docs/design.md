@@ -431,7 +431,9 @@ A question is shown, and edited, as a sentence of parts:
   the filter in one step of Undo: named after the column, of the kind its
   type gives, and wired to every card that has it. The list says that
   questions are still being read, or could not be, with Retry; a card
-  whose question comes later is wired as it comes, in the same step.
+  whose question comes later is wired as it comes, in the same step. Two
+  tables of one name say their data source or schema, or, where the person
+  knows neither, a question that reads them: "Orders (Shop)".
 - **A filter's settings** begin with its name and its **Column**, which
   opens the same list. Another column rewires every card at once. The
   condition stays where the column takes it; a default and a list of its

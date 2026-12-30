@@ -1,7 +1,7 @@
 import type { ParameterTarget, Question } from "@novi/core";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { errorMessage } from "../../../ui/index.ts";
-import type { QuestionMetadata } from "../../questions/metadata.ts";
+import { type QuestionMetadata, useDatasources } from "../../questions/metadata.ts";
 import type { DashboardDraft, QuestionCard } from "../document.ts";
 import type { EditorAction } from "../editor.ts";
 import type { CardQuestions } from "../questions.ts";
@@ -11,11 +11,21 @@ import { type DashboardColumn, dashboardColumns, type FilterCard, targetOn } fro
 /** What each question offers a filter, kept while the question and its metadata are the same. */
 type Kept = Map<
   string,
-  { question: Question; metadata: QuestionMetadata | undefined; targets: readonly TargetChoice[] }
+  {
+    question: Question;
+    metadata: QuestionMetadata | undefined;
+    source: string | undefined;
+    targets: readonly TargetChoice[];
+  }
 >;
 
 /** A question card as its filters see it, from what is read of its question so far. */
-function filterCard(card: QuestionCard, questions: CardQuestions, kept: Kept): FilterCard {
+function filterCard(
+  card: QuestionCard,
+  questions: CardQuestions,
+  sources: ReadonlyMap<string, string>,
+  kept: Kept,
+): FilterCard {
   const base = { id: card.id, wiring: card.wiring };
   if (!card.question.available) return base;
   const question = { id: card.questionId, name: card.question.name };
@@ -28,9 +38,14 @@ function filterCard(card: QuestionCard, questions: CardQuestions, kept: Kept): F
       ...(failed === undefined ? {} : { failure: errorMessage(failed) }),
     };
   }
+  const source = sources.get(entry.question.query.datasourceId);
   let held = kept.get(card.questionId);
-  if (held?.question !== entry.question || held.metadata !== entry.metadata) {
-    held = { ...entry, targets: cardTargets(entry.question, entry.metadata) };
+  if (
+    held?.question !== entry.question ||
+    held.metadata !== entry.metadata ||
+    held.source !== source
+  ) {
+    held = { ...entry, source, targets: cardTargets(entry.question, entry.metadata, source) };
     kept.set(card.questionId, held);
   }
   return { ...base, question, targets: held.targets };
@@ -43,7 +58,8 @@ function filterCard(card: QuestionCard, questions: CardQuestions, kept: Kept): F
  */
 export function useFilterCards(cards: readonly QuestionCard[], questions: CardQuestions) {
   const kept = useRef<Kept>(new Map());
-  const read = cards.map((card) => filterCard(card, questions, kept.current));
+  const sources = useSourceNames();
+  const read = cards.map((card) => filterCard(card, questions, sources, kept.current));
   // Which cards there are, and what each offers: not where they stand, nor what is wired.
   const offered = useSame(
     read.flatMap((card) => [card.id, card.question?.id, card.question?.name, card.targets]),
@@ -86,6 +102,7 @@ export function useLateWires(
   dispatch: (action: EditorAction) => void,
 ): (chosen: ColumnChosen) => void {
   const pending = useRef<ColumnChosen | null>(null);
+  const sources = useSourceNames();
   useEffect(() => {
     const chosen = pending.current;
     if (!chosen) return;
@@ -106,7 +123,7 @@ export function useLateWires(
     const waiting = chosen.waiting.filter((id) => {
       const card = cards.find((each) => each.id === id);
       if (!card || questions.failures.has(card.questionId)) return false;
-      const read = filterCard(card, questions, new Map());
+      const read = filterCard(card, questions, sources, new Map());
       if (!read.targets) return true;
       const target = wireOf(card) ? undefined : targetOn(column, read, parameter);
       if (target) dispatch({ type: "wire", parameterId, cardId: id, target, merge });
@@ -117,4 +134,10 @@ export function useLateWires(
   return useCallback((chosen) => {
     pending.current = chosen.waiting.length > 0 ? chosen : null;
   }, []);
+}
+
+/** What each data source the person may use is called, by id. */
+function useSourceNames(): ReadonlyMap<string, string> {
+  const listed = useDatasources().data?.datasources;
+  return useMemo(() => new Map(listed?.map(({ id, name }) => [id, name])), [listed]);
 }

@@ -41,6 +41,8 @@ const shipments: TableMetadata = {
 };
 const LEDGER = "0193a000-0000-7000-8000-0000000000c1";
 
+/** Whether the person may know what the data sources are called. */
+let knownSources = true;
 const card = (id: string, query: Question["query"], wired: FilterCard["wiring"] = []) => {
   const source = { ...datasource, id: query.datasourceId, name: "Shop" };
   if (query.datasourceId === LEDGER) source.name = "Ledger";
@@ -54,19 +56,24 @@ const card = (id: string, query: Question["query"], wired: FilterCard["wiring"] 
     id,
     wiring: wired,
     question: { id: `of ${id}`, name: `Question ${id}` },
-    targets: cardTargets({ query }, metadata),
+    targets: cardTargets({ query }, metadata, knownSources ? source.name : undefined),
   } satisfies FilterCard;
 };
 const reading = (id: string, table: string, wired?: FilterCard["wiring"], source = DATASOURCE) =>
   card(id, newQuery(source, { type: "table", schema: null, table }), wired);
-const bySql = (id: string, tag: Partial<TemplateTag>, wired?: FilterCard["wiring"]) =>
+const bySql = (
+  id: string,
+  tag: Partial<TemplateTag>,
+  wired?: FilterCard["wiring"],
+  datasourceId = DATASOURCE,
+) =>
   card(
     id,
     {
       type: "native",
       version: 1,
       language: "sql",
-      datasourceId: DATASOURCE,
+      datasourceId,
       text: "select * from orders where {{state}}",
       tags: [{ name: "state", type: "text", kind: "value", ...tag }],
     },
@@ -142,6 +149,22 @@ describe("the columns a filter can be put on", () => {
       ["Orders (Shop)", "Status", 1],
       ["Orders (Ledger)", "Status", 1],
     ]);
+  });
+
+  it("are told apart in SQL alone too, by the question where the data source is not known", () => {
+    const field = { schema: null, table: "orders", column: "status" };
+    const headings = () =>
+      listed([
+        bySql("a", { kind: "field-filter", field }),
+        bySql("b", { kind: "field-filter", field }, [], LEDGER),
+      ]).map(([group]) => group);
+    expect(headings()).toEqual(["Orders (Shop)", "Orders (Ledger)"]);
+    knownSources = false;
+    try {
+      expect(headings()).toEqual(["Orders (Question a)", "Orders (Question b)"]);
+    } finally {
+      knownSources = true;
+    }
   });
 
   it("leave out a card that reaches one two ways, and are each way where every card does", () => {

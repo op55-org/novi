@@ -46,8 +46,10 @@ export interface TargetChoice {
   label: string;
   /** Its own name, as its table has it: "Category"; a variable's, as its author has it. */
   name: string;
-  /** The table it is of, and that table's data source, as people read them; undefined where not known. */
-  table?: { name: string; source: string | undefined } | undefined;
+  /** The table it is of, as people read it; undefined where not known, as for a SQL variable. */
+  table?: string | undefined;
+  /** The data source it is of, as people read it; undefined for one the person is not shown. */
+  source?: string | undefined;
   /** The field the column's values come from, when it comes from one. */
   field?: FieldOrigin | undefined;
   /** The data source of the card's question: a field that names none is of it. */
@@ -88,11 +90,13 @@ function startsOf(type: ParameterType): FilterStart[] {
  * variables of one written in SQL that a filter can fill. A field filter
  * names its field, so a filter on that field wires to it as it does to the
  * field's column on a built question; it compares by itself, so a filter
- * may start with its comparison.
+ * may start with its comparison. `source` is what the question's data
+ * source is called, where the person may know it.
  */
 export function cardTargets(
   question: Pick<Question, "query">,
   metadata: QuestionMetadata | undefined,
+  source?: string,
 ): TargetChoice[] {
   const query = question.query;
   const { datasourceId } = query;
@@ -117,6 +121,7 @@ export function cardTargets(
           ...(field
             ? { field: { schema: field.schema, table: field.table, column: field.column } }
             : {}),
+          source,
           datasourceId,
           rank: 1,
           starts,
@@ -140,8 +145,8 @@ export function cardTargets(
     const type = parameterTypeOf(entry.baseType);
     if (type === undefined) return [];
     const { field } = entry;
-    const source = field?.datasourceId ? provider.source?.(field.datasourceId) : undefined;
-    const relation = field && (field.datasourceId ? source : provider)?.table(field);
+    const other = field?.datasourceId ? provider.source?.(field.datasourceId) : undefined;
+    const relation = field && (field.datasourceId ? other : provider)?.table(field);
     return [
       {
         target: { type: "column", stage: entry.stage, column: entry.column },
@@ -150,10 +155,8 @@ export function cardTargets(
             ? t("{column} (step {step})", { column: entry.label, step: entry.stage + 1 })
             : entry.label,
         name: (relation && nameIn(relation, field.column)) ?? entry.displayName,
-        table: relation && {
-          name: relation.displayName,
-          source: field?.datasourceId ? source?.name : metadata.datasource?.name,
-        },
+        table: relation?.displayName,
+        source: field?.datasourceId ? other?.name : source,
         field,
         datasourceId,
         rank: filterRank(entry),

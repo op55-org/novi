@@ -112,7 +112,7 @@ export function dashboardColumns(cards: readonly FilterCard[]): DashboardColumn[
       column.on.set(card.id, [...(column.on.get(card.id) ?? []), choice]);
     }
   }
-  const tables = tableNames([...gathered.values()]);
+  const tables = tableNames([...gathered.values()], cards);
   return [...gathered.values()].flatMap((column) => {
     const ways = byPath(column);
     return ways.map(({ id, via, kind, detail, on }): DashboardColumn => {
@@ -142,41 +142,63 @@ export function dashboardColumns(cards: readonly FilterCard[]): DashboardColumn[
   });
 }
 
+/** A table some cards read, and what can tell it from another of its name. */
+interface TableRead {
+  name: string;
+  /** Whether a built question said its name; a SQL variable knows the database's. */
+  known: boolean;
+  source: string | undefined;
+  schema: string | null;
+  /** The first question that reads it. */
+  question: string | undefined;
+}
+
 /**
  * The heading of each table's columns, by column id: its name, and where
- * two tables have one name, the data source or schema that tells them
- * apart.
+ * two tables have one name, what tells them apart: the data source, the
+ * schema, both, or, where the person knows no such name, the question
+ * that reads it.
  */
-function tableNames(columns: readonly Gathered[]) {
-  const tables = new Map<
-    string,
-    { name: string; known: boolean; source: string | undefined; schema: string | null }
-  >();
+function tableNames(columns: readonly Gathered[], cards: readonly FilterCard[]) {
+  const questions = new Map(cards.map((card) => [card.id, card.question?.name]));
+  const tables = new Map<string, TableRead>();
   const of = new Map<string, string>();
   for (const { id, kind, on } of columns) {
     if (kind !== "table") continue;
-    for (const { field, datasourceId, table } of [...on.values()].flat()) {
-      if (!field) continue;
-      const key = JSON.stringify([field.datasourceId ?? datasourceId, field.schema, field.table]);
-      of.set(id, key);
-      if (tables.get(key)?.known) continue;
-      tables.set(key, {
-        name: table?.name ?? humanize(field.table),
-        known: table !== undefined,
-        source: table?.source,
-        schema: field.schema,
-      });
+    for (const [cardId, choices] of on) {
+      for (const { field, datasourceId, table, source } of choices) {
+        if (!field) continue;
+        const key = JSON.stringify([field.datasourceId ?? datasourceId, field.schema, field.table]);
+        of.set(id, key);
+        const before = tables.get(key);
+        if (before?.known) continue;
+        tables.set(key, {
+          name: table ?? humanize(field.table),
+          known: table !== undefined,
+          source: source ?? before?.source,
+          schema: field.schema,
+          question: before?.question ?? questions.get(cardId),
+        });
+      }
     }
   }
   const all = [...tables.values()];
+  const places: ((table: TableRead) => string | null | undefined)[] = [
+    (table) => table.source,
+    (table) => table.schema,
+    ({ source, schema }) => source && schema && t("{source}, {schema}", { source, schema }),
+    (table) => table.question,
+  ];
   const heading = (key: string) => {
     const table = tables.get(key);
     if (!table) return "";
     const others = all.filter((each) => each !== table && each.name === table.name);
-    const apart = others.some((each) => each.source === table.source) ? table.schema : table.source;
-    return others.length > 0 && apart
-      ? t("{table} ({place})", { table: table.name, place: apart })
-      : table.name;
+    if (others.length === 0) return table.name;
+    const apart = places.find(
+      (place) => place(table) && others.every((other) => place(other) !== place(table)),
+    );
+    const place = (apart ?? places[0])?.(table);
+    return place ? t("{table} ({place})", { table: table.name, place }) : table.name;
   };
   return new Map([...of].map(([id, key]) => [id, { group: heading(key), groupId: key }]));
 }
