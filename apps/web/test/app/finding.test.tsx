@@ -1,8 +1,9 @@
 import { metadataRoutes, ROOT_COLLECTION_ID } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiQuery } from "../../src/api/index.ts";
+import { observers } from "../observers.ts";
 import { refuse } from "../wire.ts";
 import { FakeBrowserNovi } from "./fake.ts";
 import { openTab, type Tab } from "./harness.tsx";
@@ -17,6 +18,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
 });
+afterEach(() => vi.unstubAllGlobals());
 
 /** Bo, who may see what is in Our analytics, and a collection of it to put things in. */
 function office(options: { isAdmin?: boolean } = {}) {
@@ -368,6 +370,46 @@ describe("a dashboard", () => {
     );
     expect(nav.queryByRole("button", { name: "Show more" })).toBeNull();
     expect(nav.getByRole("link", { name: "Z last" })).toBe(mark);
+  });
+
+  it.each([
+    ["a level it is past the first part of", true, () => ROOT_COLLECTION_ID],
+    ["a level above the one it is in", true, (own: string) => own],
+    ["a level under it", false, () => null],
+  ])("keeps its place in the sidebar as %s is scrolled past", async (_, keeps, placeIn) => {
+    const { api, bo } = office();
+    const seen = observers();
+    vi.stubGlobal("IntersectionObserver", seen.Observer);
+    for (let n = 10; n < 70; n++) api.addCollection(`Area ${n}`, ROOT_COLLECTION_ID);
+    const parent = placeIn(bo.personalCollectionId);
+    // With no other place, it is the root's own, whose level stands under it.
+    const at = parent ? api.addCollection("Z reports", parent) : ROOT_COLLECTION_ID;
+    const tab = openTab(api, `/collection/${at === ROOT_COLLECTION_ID ? "root" : at}`);
+    const nav = within(await tab.page().findByRole("navigation", { name: "Main" }));
+    await nav.findByRole("button", { name: "Show more" });
+    if (parent) await nav.findByRole("link", { name: "Z reports" });
+    act(() => seen.show(".ui-load-more"));
+    if (!keeps) await nav.findByRole("link", { name: "Area 69" });
+    // Asking is at once: a part that were read would be on its way.
+    const parts = api.callsTo("GET", new RegExp(`/${ROOT_COLLECTION_ID}/children$`));
+    expect(parts).toHaveLength(keeps ? 1 : 2);
+  });
+
+  it("is marked under the first collection the person may see, and nothing asks for one they may not", async () => {
+    const { api, bo } = office();
+    for (let n = 10; n < 70; n++) api.addCollection(`Area ${n}`, ROOT_COLLECTION_ID);
+    const hidden = api.addCollection("Z restricted", ROOT_COLLECTION_ID);
+    api.grant(bo.id, hidden, "none");
+    const team = api.addCollection("Team", hidden);
+    api.grant(bo.id, team, "view");
+    const board = api.addThing("dashboard", "Shop this year", team);
+    const tab = openTab(api, `/dashboard/${board}`);
+    const nav = within(await tab.page().findByRole("navigation", { name: "Main" }));
+    await waitFor(() =>
+      expect(nav.getByRole("link", { name: "Team" }).getAttribute("aria-current")).toBe("true"),
+    );
+    await nav.findByRole("link", { name: "Area 10" });
+    expect(api.callsTo("GET", new RegExp(hidden))).toEqual([]);
   });
 });
 

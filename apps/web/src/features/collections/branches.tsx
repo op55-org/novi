@@ -28,20 +28,34 @@ export interface BranchesProps {
   depth?: number;
   /**
    * The collections on the way to the one on screen, each by the one it is
-   * in: a level shows its own though the part it comes in is not read yet.
+   * in (the first, at the top, by ""): a level shows its own though the
+   * part it comes in is not read yet.
    */
   way?: ReadonlyMap<string, string>;
+  /** The collection these are in; "" at the top. */
+  within?: string;
+  /**
+   * Whether these stand above the collection on screen: more of them is
+   * read only when asked for, since what a scroll brought would push that
+   * one away from who scrolled to it.
+   */
+  above?: boolean;
 }
 
 /** Collections as rows of a tree; each that is open shows what it holds. */
 export function Branches(props: BranchesProps) {
-  return (
-    <>
-      {props.nodes.map((node) => (
-        <Branch key={node.id} {...props} node={node} />
-      ))}
-    </>
-  );
+  return <>{rowsOf(props)}</>;
+}
+
+/** A row for each of `nodes`, by key. Those before the one on the way stand above the one on screen. */
+function rowsOf({ nodes, within = "", above = false, ...rest }: BranchesProps): ReactNode[] {
+  const next = rest.way?.get(within);
+  const found = nodes.findIndex((node) => node.id === next);
+  // Not among them, it comes after them.
+  const at = found === -1 && next !== undefined ? nodes.length : found;
+  return nodes.map((node, index) => (
+    <Branch key={node.id} {...rest} above={above || index < at} node={node} />
+  ));
 }
 
 function Branch({
@@ -54,7 +68,8 @@ function Branch({
   ancestors = [],
   depth = 0,
   way,
-}: Omit<BranchesProps, "nodes"> & { node: CollectionNode }) {
+  above,
+}: Omit<BranchesProps, "nodes" | "within"> & { node: CollectionNode }) {
   const groupId = useId();
   const opens = node.hasChildren && !closed?.has(node.id) && depth < 30;
   const open = opens && expanded.has(node.id);
@@ -90,6 +105,7 @@ function Branch({
           ancestors={[...ancestors, node]}
           depth={depth + 1}
           way={way}
+          above={above}
         />
       ) : null}
     </li>
@@ -99,14 +115,13 @@ function Branch({
 /**
  * What one collection holds, a part at a time. The one the page is in, or
  * is, stands past the end of what is read until its own part comes, which
- * is where its name puts it. Meanwhile more is read only when asked for:
- * what a scroll brought would push it away from who scrolled to it.
+ * is where its name puts it.
  */
 function Children({
   id,
   groupId,
   ...rest
-}: Omit<BranchesProps, "nodes"> & { id: string; groupId: string }) {
+}: Omit<BranchesProps, "nodes" | "within"> & { id: string; groupId: string }) {
   const parts = useListParts(
     collectionRoutes.children,
     { params: { id } },
@@ -133,19 +148,18 @@ function Children({
       </ListFailure>
     );
   }
-  const branch = (node: CollectionNode) => <Branch key={node.id} {...rest} node={node} />;
   const past = further ? ahead : undefined;
   // One list by key, so the one past the end stays the same row as its part comes.
   return (
     <ul id={groupId}>
       {[
-        ...parts.items.map(branch),
+        ...rowsOf({ ...rest, nodes: parts.items, within: id }),
         parts.boundary ? (
           <li key="more">
-            <LoadMore boundary={parts.boundary} onlyPressed={past !== undefined} />
+            <LoadMore boundary={parts.boundary} onlyPressed={rest.above || further} />
           </li>
         ) : null,
-        past ? branch(past) : null,
+        past ? <Branch key={past.id} {...rest} node={past} /> : null,
       ]}
     </ul>
   );

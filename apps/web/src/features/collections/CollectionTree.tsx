@@ -13,10 +13,10 @@ import { useCollectionOnScreen } from "./trail.tsx";
 /**
  * The collections in the sidebar as a tree that opens to the collection
  * being viewed, or the one that what is viewed is in, and marks it: the
- * root by its name, open to what it holds; then any collection whose parent the person may not see (at the top, without the
- * names of what is above it); then "My items" with what it holds. Each says
- * who can open it, and each in it where that changes. Each level is read
- * when it opens.
+ * root by its name, open to what it holds; then any collection whose parent
+ * the person may not see (at the top, without the names of what is above
+ * it); then "My items" with what it holds. Each says who can open it, and
+ * each in it where that changes. Each level is read when it opens.
  */
 export function CollectionTree() {
   const me = useMe();
@@ -28,16 +28,22 @@ export function CollectionTree() {
   const ids = useId();
 
   const { id: currentId, isPage, path } = current;
-  const way = useMemo(() => {
-    const steps = path && currentId ? [...path.map((step) => step.id), currentId] : [];
-    return new Map(steps.slice(1).map((id, index) => [steps[index] ?? "", id]));
+  // From the top of the tree it is in, as this person's tree has it: below the last collection
+  // above it that they may not see, which is in no list of theirs.
+  const steps = useMemo(() => {
+    if (!currentId || !path) return [];
+    const hidden = path.findLastIndex((step) => step.name === null);
+    return [...path.slice(hidden + 1).map((step) => step.id), currentId];
   }, [path, currentId]);
+  const way = useMemo(
+    () => new Map(steps.map((id, index) => [steps[index - 1] ?? "", id])),
+    [steps],
+  );
   useEffect(() => {
-    if (!currentId || !path) return;
     // What is in it is shown where it is the page; what holds a question or dashboard is found.
-    const opened = [...path.map((step) => step.id), ...(isPage ? [currentId] : [])];
+    const opened = isPage ? steps : steps.slice(0, -1);
     setExpanded((now) => (opened.every((id) => now.has(id)) ? now : new Set([...now, ...opened])));
-  }, [currentId, isPage, path]);
+  }, [isPage, steps]);
 
   if (tops.isPending) {
     return (
@@ -108,22 +114,18 @@ export function CollectionTree() {
       </>
     );
   };
-  const branches = (list: readonly CollectionNode[]) => (
-    <Branches
-      nodes={list}
-      expanded={expanded}
-      onToggle={toggle}
-      row={row}
-      nameOf={nameOf}
-      way={way}
-    />
-  );
+  const inOrder = [root, ...restricted, personal].filter((node) => node !== undefined);
 
   return (
     <ul className="app-tree">
-      {root ? branches([root]) : null}
-      {branches(restricted)}
-      {personal ? branches([personal]) : null}
+      <Branches
+        nodes={inOrder}
+        expanded={expanded}
+        onToggle={toggle}
+        row={row}
+        nameOf={nameOf}
+        way={way}
+      />
     </ul>
   );
 }

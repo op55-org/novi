@@ -248,11 +248,12 @@ stairs, and Novi turns a cell of a table into a point.
   dashboard, and a collection have the same trail: the collections they
   are in, from the top, each a link. The sidebar opens down to the
   collection the page is in, and marks it; where its level is longer than
-  the part read, it stands after Show more, which then only a press
-  answers. Where the bar has no room for a trail, on a phone above all, it
-  is one link back to the place the page is in, "‹ My items", cut short if
-  even that is too long: the page's title says the rest. Page actions sit
-  at the right of the page's own title row, the primary one last.
+  the part read, it stands after Show more. Above it, more is read only
+  when pressed for: a scroll never pushes it away. Where the bar has no
+  room for a trail, on a phone above all, it is one link back to the place
+  the page is in, "‹ My items", cut short if even that is too long: the
+  page's title says the rest. Page actions sit at the right of the page's
+  own title row, the primary one last.
 - **Home** begins with the dashboards in shared collections, those the
   person opened first; then what else they opened, or, for someone with
   nothing there, the questions changed last. Eight dashboards at most,
