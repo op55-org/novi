@@ -142,7 +142,10 @@ describe("the warnings of a replaced file", () => {
     const live = async (id: string | null) => {
       await c.db.update(publicLinks).set({ stoppedAt: null });
       if (id !== null)
-        await c.db.update(publicLinks).set({ stoppedAt: new Date() }).where(ne(publicLinks.id, id));
+        await c.db
+          .update(publicLinks)
+          .set({ stoppedAt: new Date(), sealedToken: null })
+          .where(ne(publicLinks.id, id));
     };
     const outputsOf = (kind: string) =>
       kind === "count"

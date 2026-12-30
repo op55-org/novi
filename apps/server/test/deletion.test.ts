@@ -244,7 +244,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ name, skipped, op
     const stopped = await makeLink(world.admin, { kind: "dashboard", id: stays });
     await db
       .update(publicLinks)
-      .set({ stoppedAt: world.server.clock.now() })
+      .set({ stoppedAt: world.server.clock.now(), sealedToken: null })
       .where(eq(publicLinks.id, stopped.id));
     return { stays, leftOff };
   }
@@ -610,7 +610,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ name, skipped, op
     }
     await db
       .update(publicLinks)
-      .set({ stoppedAt: world.server.clock.now() })
+      .set({ stoppedAt: world.server.clock.now(), sealedToken: null })
       .where(eq(publicLinks.id, link.id));
     await deleteForGood(world.analyst, "question", base);
     expect(await db.select().from(questions).where(eq(questions.id, base))).toEqual([]);
