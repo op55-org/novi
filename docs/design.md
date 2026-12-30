@@ -238,10 +238,10 @@ stairs, and Novi turns a cell of a table into a point.
   query, a dashboard, or a collection. A question is offered, there and
   wherever else one is started, except to someone with no data to ask it
   of: no table and no saved question they may build on, and none to come
-  from a first sync. Until the server has said so, it is offered. What is
-  made from a collection's page, from there, the sidebar, or the palette,
-  is offered to be saved in it when the person may add to it, and in their
-  own collection otherwise.
+  from a first sync. Until the server has said so, or where the latest
+  asking failed, it is offered. What is made from a collection's page,
+  from there, the sidebar, or the palette, is offered to be saved in it
+  when the person may add to it, and in their own collection otherwise.
 - The header holds the trail back (breadcrumbs) and search. A trail shows
   only when it has somewhere to go back to: a page one level down shows
   none, since its title already says where you are. A question, a

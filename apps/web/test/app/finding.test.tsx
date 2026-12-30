@@ -1,7 +1,8 @@
-import { ROOT_COLLECTION_ID } from "@novi/core";
+import { metadataRoutes, ROOT_COLLECTION_ID } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import { apiQuery } from "../../src/api/index.ts";
 import { refuse } from "../wire.ts";
 import { FakeBrowserNovi } from "./fake.ts";
 import { openTab, type Tab } from "./harness.tsx";
@@ -229,6 +230,48 @@ describe("a new question", () => {
     await screen.findByRole("option", { name: "New dashboard" });
     expect(screen.queryByRole("option", { name: "New question" }) !== null).toBe(builds);
   });
+});
+
+it("offers a question once asking again whether there is data fails, whatever was said before", async () => {
+  const user = userEvent.setup();
+  const { api } = office();
+  const { tab } = await home(api);
+  await main(tab).findByRole("heading", { name: "No dashboards yet." });
+  const offered = async () => {
+    await user.click(tab.page().getByRole("button", { name: "New" }));
+    await screen.findByRole("menuitem", { name: "Dashboard" });
+    const there = screen.queryByRole("menuitem", { name: "Question" }) !== null;
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    return there;
+  };
+  expect(await offered()).toBe(false);
+  const ask = (retry: number) =>
+    tab.app.queryClient().prefetchQuery({
+      ...apiQuery(metadataRoutes.anyToAsk),
+      staleTime: 0,
+      retry,
+      retryDelay: 0,
+    });
+
+  // It failed, and is being tried again.
+  api.wire.interrupt("GET", ANY_TO_ASK, () => refuse(503, "unavailable", "Try again."));
+  const again = api.wire.hold("GET", ANY_TO_ASK);
+  const asked = ask(1);
+  await waitFor(() => expect(again.count()).toBe(1));
+  const before = api.callsTo("GET", ANY_TO_ASK).length;
+  again.release();
+  await waitFor(() => expect(api.callsTo("GET", ANY_TO_ASK)).toHaveLength(before + 1));
+  expect(await offered()).toBe(true);
+  // The answer to that says no again.
+  again.end();
+  await asked;
+  expect(await offered()).toBe(false);
+
+  // It failed for good.
+  api.wire.failWhile("GET", ANY_TO_ASK, () => refuse(503, "unavailable", "Try again."));
+  await ask(0);
+  expect(await offered()).toBe(true);
 });
 
 describe("search", () => {
