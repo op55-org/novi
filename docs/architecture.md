@@ -9589,7 +9589,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Area | Route | Purpose |
 | --- | --- | --- |
 | Home | `/` | One answer (`content/home.ts`), no longer than the page shows: the dashboards in shared collections, by when the person last opened them, then the rest by when they changed; what else the person opened at its own page, so not the questions a dashboard's cards or another question read; for someone with nothing there, the shared questions changed last; and whether an administrator has only the sample data (`onlySampleData`: no other data source, no uploaded table). Pinning is planned. |
-| Dashboards | `/dashboards` | Every dashboard the person may open, in the order of search. Home links to it when it cannot show them all. |
+| Dashboards | `/dashboards` | Every dashboard the person may open, the last changed first, or as search finds them. Home links to it when it cannot show them all. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Trash | `/trash` | What was put in the trash, to restore or [delete for good](#deleting-for-good). |

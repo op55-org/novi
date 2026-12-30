@@ -585,7 +585,8 @@ describe("an app that is connected already", () => {
       const shop = novi.addSource("Shop");
       return {
         dataSources: [{ id: shop.id, name: shop.name }],
-        collections: [{ id: ana?.personalCollectionId ?? "", name: "My items" }],
+        // The server names it as others see it.
+        collections: [{ id: ana?.personalCollectionId ?? "", name: "Ana's personal collection" }],
       };
     });
     await screen.findByRole("heading", { name: "Let a connected app do more?" });

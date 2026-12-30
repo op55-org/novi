@@ -244,8 +244,8 @@ stairs, and Novi turns a cell of a table into a point.
   only when it has somewhere to go back to: a page one level down shows
   none, since its title already says where you are. A question, a
   dashboard, and a collection have the same trail: the collections they
-  are in, from the top, each a link. The sidebar marks the collection the
-  page is in, or the nearest one above it that is listed. Page actions sit
+  are in, from the top, each a link. The sidebar opens down to the
+  collection the page is in, and marks it. Page actions sit
   at the right of the page's own title row, the primary one last.
 - **Home** begins with the dashboards in shared collections, those the
   person opened first; then what else they opened, or, for someone with

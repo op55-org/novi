@@ -119,6 +119,8 @@ interface StoredThing {
   type: "question" | "dashboard";
   id: string;
   name: string;
+  /** What lists say of it, where a test says. */
+  description?: string;
   collectionId: string;
   /** Who made it, where a test says; a person may make private only what they made. */
   createdBy: string | null;
@@ -896,7 +898,7 @@ export class FakeBrowserNovi {
       type: row.type,
       id: row.id,
       name: row.name,
-      description: null,
+      description: row.description ?? null,
       collectionId: row.collectionId,
       dashboardId: null,
       place: this.placeOf(personId, row.collectionId),
@@ -1789,7 +1791,8 @@ export class FakeBrowserNovi {
     const type = query?.get("type");
     const rank = (item: Item) => {
       const name = item.name.toLowerCase();
-      const match = !words || name === words ? 0 : name.startsWith(words) ? 1 : 2;
+      const match =
+        !words || name === words ? 0 : name.startsWith(words) ? 1 : name.includes(words) ? 2 : 3;
       const own = (this.path(item.collectionId ?? "").at(-1)?.ownerId ?? null) !== null;
       return match * 4 + (item.type === "question" ? 2 : 0) + (own ? 1 : 0);
     };
@@ -1797,7 +1800,7 @@ export class FakeBrowserNovi {
       .filter((row) => this.level(who, row.collectionId) !== "none")
       .map((row) => this.thingItem(who, row))
       .filter((item) => !item.archived && (!type || item.type === type))
-      .filter((item) => !words || item.name.toLowerCase().includes(words))
+      .filter((item) => !words || `${item.name}\n${item.description}`.toLowerCase().includes(words))
       .sort((a, b) =>
         words
           ? rank(a) - rank(b) || byName(a.name, b.name)

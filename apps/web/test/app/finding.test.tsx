@@ -225,6 +225,24 @@ describe("search", () => {
       ["Question", "RevenueMy items"],
     ]);
   });
+
+  it("gives a description after the place only where the words are in it alone", async () => {
+    const user = userEvent.setup();
+    const { api, shop } = office();
+    const describe = (id: string, description: string) =>
+      Object.assign(api.things.get(id) ?? {}, { description });
+    describe(api.addThing("question", "Churn", shop), "Churn of the shop");
+    describe(api.addThing("question", "Who left", shop), "Customers lost, or churn");
+    const { tab } = await home(api);
+    await user.click(tab.page().getByRole("button", { name: "Search" }));
+    await user.type(await screen.findByRole("combobox"), "churn");
+    const group = await screen.findByRole("group", { name: "Found" });
+    expect(
+      within(group)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["ChurnShop", "Who leftShop · Customers lost, or churn"]);
+  });
 });
 
 describe("a dashboard", () => {
