@@ -113,11 +113,18 @@ describe("a SQL question on a phone", () => {
       );
       openQuestion(api, `/question/${ID}`);
       const user = userEvent.setup();
+      expect(
+        await within(await answer()).findByText("Status and Least need a value"),
+      ).toBeDefined();
+      expect(screen.getByRole("button", { name: /^Filters/ }).dataset.missing).toBe("");
+      await user.click(screen.getByRole("button", { name: "Choose a value" }));
       const status = within(await screen.findByRole("dialog", { name: "Status" }));
       await user.type(status.getByRole("combobox"), "paid{Enter}");
-      await user.click(status.getByRole("button", { name: "Apply" }));
-      expect(await screen.findByRole("dialog", { name: "Least" })).toBeDefined();
-      expect(lastRun(api)?.parameters).toEqual({ status: "paid" });
+      const least = within(await screen.findByRole("dialog", { name: "Least" }));
+      // Nothing is asked of the server until it can be answered.
+      expect(api.runs).toHaveLength(0);
+      await user.type(least.getByRole("combobox"), "5{Enter}");
+      await waitFor(() => expect(lastRun(api)?.parameters).toEqual({ status: "paid", least: "5" }));
     } finally {
       (window as Happy).happyDOM?.setViewport({ width: 1024, height: 768 });
     }
@@ -425,16 +432,16 @@ describe("a new SQL query", () => {
     );
     await waitFor(() => expect(tagLabels()).toEqual(["Status", "Least"]));
 
-    // Status cannot run without a value: the server says so, and its control opens for one.
+    // Status cannot run without a value: nothing is sent, and its control opens with the caret in it.
     await user.click(screen.getByRole("button", { name: "Run" }));
-    await waitFor(() => expect(api.runs).toHaveLength(1));
-    expect(lastRun(api)?.parameters).toEqual({});
     const control = await screen.findByRole("dialog", { name: "Status" });
-    await user.type(within(control).getByRole("combobox"), "paid{Enter}");
-    await user.click(within(control).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(document.activeElement).toBe(within(control).getByRole("combobox")));
+    expect(api.runs).toHaveLength(0);
+    await user.keyboard("paid{Enter}");
 
-    // The value runs at once; the optional clause's tag, without one, is not sent.
-    await waitFor(() => expect(api.runs).toHaveLength(2));
+    // Enter applies it, and it runs at once; the optional clause's tag, without one, is not sent.
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(lastRun(api)?.parameters).toEqual({ status: "paid" });
     expect(await within(await answer()).findByText("120")).toBeDefined();
   });
@@ -450,43 +457,50 @@ describe("a new SQL query", () => {
       open: () => void fireEvent.keyDown(document.body, { key: "k", metaKey: true }),
       field: () => screen.findByRole<HTMLInputElement>("combobox"),
     },
-  ])("opens a tag's control once $over typed in is closed", async ({ open, field }) => {
-    const api = shop();
-    openQuestion(api, NEW_SQL);
-    // The fake refuses at once what it does not run; its refusal comes late here.
-    const late = new Gate();
-    late.close();
-    vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
-      const reply = await api.fetch(url, init);
-      if (String(url).endsWith("/run")) await late.pass(init?.signal);
-      return reply;
-    });
-    const user = userEvent.setup();
-    type(await sqlEditor(), "SELECT id, total FROM orders WHERE status = {{status}}");
-    await waitFor(() => expect(tagLabels()).toEqual(["Status"]));
-    await user.click(screen.getByRole("button", { name: "Run" }));
-    await waitFor(() => expect(api.runs).toHaveLength(1));
-    act(open);
-    const typed = await field();
-    await user.type(typed, "Paid ");
+  ])(
+    "opens the control of a value the server cannot use once $over typed in is closed",
+    async ({ open, field }) => {
+      const api = shop();
+      openQuestion(api, NEW_SQL);
+      // The refusal of the variable comes late.
+      const late = new Gate();
+      late.close();
+      vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+        const reply = await api.fetch(url, init);
+        if (!String(url).endsWith("/run")) return reply;
+        await late.pass(init?.signal);
+        const refused = refuse(400, "invalid-query", "Status cannot be used here.", {
+          tag: "status",
+        });
+        return Response.json(refused.body, { status: refused.status });
+      });
+      const user = userEvent.setup();
+      type(await sqlEditor(), "SELECT id, total FROM orders [[WHERE status = {{status}}]]");
+      await waitFor(() => expect(tagLabels()).toEqual(["Status"]));
+      await user.click(screen.getByRole("button", { name: "Run" }));
+      await waitFor(() => expect(api.runs).toHaveLength(1));
+      act(open);
+      const typed = await field();
+      await user.type(typed, "Paid ");
 
-    // The refusal comes in the middle of the words: the rest goes where they began.
-    late.release();
-    await screen.findByText(/needs a value\./);
-    await user.keyboard("orders");
-    expect(typed.value).toBe("Paid orders");
-    expect(screen.queryByRole("dialog", { name: "Status" })).toBeNull();
+      // The refusal comes in the middle of the words: the rest goes where they began.
+      late.release();
+      await screen.findByText("Status cannot be used here.");
+      await user.keyboard("orders");
+      expect(typed.value).toBe("Paid orders");
+      expect(screen.queryByRole("dialog", { name: "Status" })).toBeNull();
 
-    await user.keyboard("{Escape}");
-    expect(await screen.findByRole("dialog", { name: "Status" })).toBeDefined();
-    // Once for each refusal: opening and closing something else does not ask again.
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    act(open);
-    await field();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
+      await user.keyboard("{Escape}");
+      expect(await screen.findByRole("dialog", { name: "Status" })).toBeDefined();
+      // Once for each refusal: opening and closing something else does not ask again.
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      act(open);
+      await field();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    },
+  );
 
   it("marks as an optional clause only brackets around a tag: an index by an array is the text's", async () => {
     const api = shop();
@@ -553,7 +567,6 @@ describe("a new SQL query", () => {
     await user.click(screen.getByRole("button", { name: /^None/ }));
     const defaults = await screen.findByRole("dialog", { name: "Default" });
     await user.type(within(defaults).getByRole("combobox"), "paid{Enter}");
-    await user.click(within(defaults).getByRole("button", { name: "Use as default" }));
 
     // Run: the default is the server's to apply, so nothing is sent for it.
     await user.click(screen.getByRole("button", { name: "Run" }));
@@ -593,7 +606,7 @@ describe("a new SQL query", () => {
     expect(document.querySelector(".sql-editor__problem")).toBeNull();
   });
 
-  it("says what the server refuses: a required tag, two statements, SQL without the grant", async () => {
+  it("says quietly what a run waits for, and in the server's words what it refuses", async () => {
     const api = shop();
     openQuestion(api, NEW_SQL);
     const user = userEvent.setup();
@@ -605,9 +618,11 @@ describe("a new SQL query", () => {
     await waitFor(() => expect(tagHead("Status").textContent).toContain("required"));
 
     await user.click(screen.getByRole("button", { name: "Run" }));
-    expect(await within(await answer()).findByText("status needs a value.")).toBeDefined();
     expect(await screen.findByRole("dialog", { name: "Status" })).toBeDefined();
     await user.keyboard("{Escape}");
+    expect(screen.getByText("Status needs a value")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(api.runs).toHaveLength(0);
 
     change(view, "[[WHERE status = {{status}}]]", "; SELECT 2");
     await waitFor(() => expect(screen.queryByRole("list", { name: "Variables" })).toBeNull());
@@ -743,6 +758,215 @@ describe("a new SQL query", () => {
     expect((await sqlEditor()).state.doc.toString()).toBe(
       "SELECT id FROM orders [[WHERE status = {{status}}]]",
     );
+  });
+});
+
+describe("the values of a SQL question's variables", () => {
+  useBoxes(1200, 800);
+
+  const TEXT = "SELECT id, total FROM orders WHERE status = {{status}}";
+  const unset = (): NativeQuery => ({
+    ...byStatus(),
+    tags: [{ name: "status", kind: "value", type: "text" }],
+  });
+
+  /** A new query of a status, with "paid" given and run. */
+  async function ran() {
+    const api = shop();
+    const tab = openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    type(await sqlEditor(), TEXT);
+    await waitFor(() => expect(tagLabels()).toEqual(["Status"]));
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await screen.findByRole("dialog", { name: "Status" });
+    await user.keyboard("paid{Enter}");
+    await within(await answer()).findByText("120");
+    return { api, tab, user };
+  }
+
+  async function saveAs(user: ReturnType<typeof userEvent.setup>, name: string, leaveOut = false) {
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Save question" }));
+    const starts = dialog.getByRole<HTMLInputElement>("checkbox", {
+      name: "Status starts as paid",
+    });
+    if (leaveOut) await user.click(starts);
+    await user.type(dialog.getByRole("textbox", { name: "Name" }), name);
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+  }
+
+  it("open a saved question that has none for one it needs on a quiet line, and nothing runs", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", unset()));
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    expect(await within(await answer()).findByText("Status needs a value")).toBeDefined();
+    expect(chip("Status").dataset.missing).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Longer than a page rests before it runs what it asks.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+    expect(api.runs).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Choose a value" }));
+    await screen.findByRole("dialog", { name: "Status" });
+    await user.keyboard("paid{Enter}");
+    expect(await within(await answer()).findByText("120")).toBeDefined();
+    expect(api.runs).toMatchObject([{ questionId: ID, parameters: { status: "paid" } }]);
+  });
+
+  it("are taken by Run as typed, or keep the caret where they are not finished", async () => {
+    const api = shop();
+    api.questions.set(
+      ID,
+      savedQuestion(ID, "Large orders", {
+        ...byStatus(),
+        text: "SELECT id, total FROM orders [[WHERE total > {{least}}]]",
+        tags: [{ name: "least", kind: "value", type: "number" }],
+      }),
+    );
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    await within(await answer()).findByText("120");
+    await user.click(chip("Least"));
+    const control = within(await screen.findByRole("dialog", { name: "Least" }));
+    const field = control.getByRole("combobox");
+    await user.type(field, "12x");
+    const run = await screen.findByRole("button", { name: "Run" });
+    await user.click(run);
+    expect(control.getByRole("alert").textContent).toMatch(/fits this filter/);
+    expect(document.activeElement).toBe(field);
+    expect(api.runs).toHaveLength(1);
+    await user.keyboard("{Backspace}");
+    await user.click(run);
+    await waitFor(() => expect(lastRun(api)?.parameters).toEqual({ least: "12" }));
+    expect(api.runs).toHaveLength(2);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Escape drops what was typed: Run does not bring it back.
+    await user.click(chip("Least"));
+    await screen.findByRole("dialog", { name: "Least" });
+    await user.keyboard("3");
+    await user.keyboard("{Escape}");
+    await user.click(run);
+    await waitFor(() => expect(api.runs).toHaveLength(3));
+    expect(lastRun(api)?.parameters).toEqual({ least: "12" });
+  });
+
+  it("are asked for in the field itself on a phone, and close what asked for them", async () => {
+    const { happyDOM } = window as Window & {
+      happyDOM?: { setViewport(viewport: { width: number; height: number }): void };
+    };
+    happyDOM?.setViewport({ width: 390, height: 844 });
+    try {
+      const api = shop();
+      api.questions.set(ID, savedQuestion(ID, "Orders by status", unset()));
+      openQuestion(api, `/question/${ID}`);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Run" }));
+      const sheet = await screen.findByRole("dialog", { name: "Status" });
+      const field = within(sheet).getByRole("combobox");
+      await waitFor(() => expect(document.activeElement).toBe(field));
+      await user.keyboard("paid{Enter}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(lastRun(api)?.parameters).toEqual({ status: "paid" }));
+    } finally {
+      happyDOM?.setViewport({ width: 1024, height: 768 });
+    }
+  });
+
+  it("are what a copy saved as new starts with, and the question it was made from is as it was", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", unset()));
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Choose a value" }));
+    await screen.findByRole("dialog", { name: "Status" });
+    await user.keyboard("paid{Enter}");
+    await within(await answer()).findByText("120");
+    const view = await sqlEditor();
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) });
+    type(view, " LIMIT 10");
+    await user.click(await screen.findByRole("button", { name: "Save as new" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Save as a new question" }));
+    expect(dialog.getByRole("checkbox", { name: "Status starts as paid" })).toBeDefined();
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]?.query).toMatchObject({ tags: [{ name: "status", default: "paid" }] });
+    expect(api.updates).toHaveLength(0);
+  });
+
+  it("are what the question starts with from its first save, and its answer stays on screen", async () => {
+    const { api, tab, user } = await ran();
+    const held = new Gate();
+    held.close();
+    vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (/questions\/[^/]+\/run$/.test(String(url))) await held.pass(init?.signal);
+      return api.fetch(url, init);
+    });
+    await saveAs(user, "Paid orders");
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]?.query).toMatchObject({ tags: [{ name: "status", default: "paid" }] });
+    await waitFor(() => expect(tab.router.state.location.pathname).toMatch(/^\/question\/0193b/));
+    // The question's own page, before its first run is answered.
+    expect(await screen.findByRole("textbox", { name: "Question name" })).toBeDefined();
+    const shown = await answer();
+    expect(within(shown).getByText("120")).toBeDefined();
+    expect(shown.querySelector("[data-stale]")).toBeNull();
+    expect(chip("Status").textContent).toContain("paid");
+    held.release();
+    await waitFor(() =>
+      expect(lastRun(api)).toMatchObject({ questionId: expect.any(String), parameters: {} }),
+    );
+  });
+
+  it("stay on the page of a question saved without them, which starts with none", async () => {
+    const { api, user } = await ran();
+    await saveAs(user, "Orders by status", true);
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]?.query).toMatchObject({ tags: [{ name: "status" }] });
+    expect(JSON.stringify(api.created[0]?.query)).not.toContain("default");
+    await screen.findByRole("textbox", { name: "Question name" });
+    await waitFor(() =>
+      expect(lastRun(api)).toMatchObject({
+        questionId: expect.any(String),
+        parameters: { status: "paid" },
+      }),
+    );
+  });
+
+  it("become defaults with Save changes for a variable that is new, and for no other", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", unset()));
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Choose a value" }));
+    await screen.findByRole("dialog", { name: "Status" });
+    await user.keyboard("paid{Enter}");
+    await within(await answer()).findByText("120");
+    const view = await sqlEditor();
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) });
+    type(view, " AND area = {{area}}");
+    await waitFor(() => expect(tagLabels()).toEqual(["Status", "Area"]));
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await screen.findByRole("dialog", { name: "Area" });
+    await user.keyboard("North{Enter}");
+    await waitFor(() =>
+      expect(lastRun(api)?.parameters).toEqual({ status: "paid", area: "North" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Area starts as North")).toBeDefined();
+    expect(api.updates.at(-1)?.query).toMatchObject({
+      tags: [
+        { name: "status", kind: "value", type: "text" },
+        { name: "area", default: "North" },
+      ],
+    });
+    expect(JSON.stringify(api.updates.at(-1)?.query)).not.toContain('"paid"');
+    // Both are still set, and the answer is the question's.
+    await waitFor(() => expect(lastRun(api)).toMatchObject({ questionId: ID }));
+    expect(lastRun(api)?.parameters).toEqual({ status: "paid" });
+    expect(chip("Area").textContent).toContain("North");
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
   });
 });
 
@@ -1015,6 +1239,8 @@ describe("a data source whose engine takes more than one language", () => {
     await sqlEditor();
     await waitFor(() => expect(tagLabels()).toEqual(["Pattern", "Least"]));
     await user.click(screen.getByRole("button", { name: "Run" }));
+    await screen.findByRole("dialog", { name: "Pattern" });
+    await user.keyboard("a{Enter}");
     await waitFor(() => expect(api.runs).toHaveLength(2));
     expect(lastRun(api)?.sql?.language).toBe("sql");
   });
@@ -1042,6 +1268,8 @@ describe("a data source whose engine takes more than one language", () => {
     await waitFor(() => expect(tagLabels()).toEqual(["Server"]));
     expect(tagHead("Server").textContent).toContain("Text");
     await user.click(screen.getByRole("button", { name: "Run" }));
+    await screen.findByRole("dialog", { name: "Server" });
+    await user.keyboard("a{Enter}");
     await waitFor(() => expect(api.runs).toHaveLength(1));
     expect(lastRun(api)?.sql?.tags).toEqual([
       { name: "host", kind: "value", type: "text", displayName: "Server" },

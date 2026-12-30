@@ -1,13 +1,18 @@
 export { humanName, neededTags, tagLabel, tagParameter } from "@novi/core";
 
-import type {
-  NativeQuery,
-  NativeSyntax,
-  ParameterType,
-  ParameterValues,
-  TemplateTag,
+import {
+  type NativeQuery,
+  type NativeSyntax,
+  neededTags,
+  type Parameter,
+  type ParameterType,
+  type ParameterValues,
+  type TemplateTag,
+  tagParameter,
 } from "@novi/core";
+import { hasValue, parameterValuesFor } from "@novi/query";
 import { t } from "../../../i18n/index.ts";
+import { needsValue } from "../../dashboards/filters.ts";
 
 /**
  * A SQL question's tags as the page holds them: found in the text as it is
@@ -87,13 +92,34 @@ export function typeLabel(type: ParameterType): string {
 
 /**
  * The values a run of `query` sends: those set for the tags it has, as
- * set. A tag absent from them takes its default on the server; one set to
- * `null` is cleared. Values of tags the query does not have are left out.
+ * set. A tag absent from them takes its default on the server, and so does
+ * one set to what its default is; one set to `null` is cleared. Values of
+ * tags the query does not have are left out.
  */
 export function valuesFor(query: NativeQuery, values: ParameterValues): ParameterValues {
   const sent: ParameterValues = {};
   for (const tag of query.tags) {
-    if (Object.hasOwn(values, tag.name)) sent[tag.name] = values[tag.name] ?? null;
+    if (!Object.hasOwn(values, tag.name)) continue;
+    const value = values[tag.name] ?? null;
+    const usual = tag.default ?? null;
+    if (hasValue(usual) && parameterValuesFor(tagParameter(tag)).same(value, usual)) continue;
+    sent[tag.name] = value;
   }
   return sent;
+}
+
+/**
+ * The variables a run cannot do without that have neither a value nor a
+ * default, in their order: those marked required, and those `uses` of the
+ * text put outside every optional clause.
+ */
+export function waitingTags(
+  tags: readonly TemplateTag[],
+  uses: Parameters<typeof neededTags>[1],
+  values: ParameterValues,
+): Parameter[] {
+  const needed = neededTags(tags, uses);
+  return tags
+    .map((tag) => tagParameter(tag, needed.has(tag.name)))
+    .filter((parameter) => needsValue(parameter, values));
 }

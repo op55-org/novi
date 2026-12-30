@@ -179,6 +179,28 @@ describe("a question written in SQL on a dashboard", () => {
     expect(api.questions.get(OWNED)?.revision).toBe(4);
   });
 
+  it("starts with the value given to a variable that is new, as Apply says", async () => {
+    const api = shop();
+    const { user } = await editing(api);
+    const view = await inSql(user);
+    act(() => change(view, "{{region}}", "{{region}} AND area = {{area}}"));
+    await user.click(await screen.findByRole("button", { name: "Run" }));
+    await screen.findByRole("dialog", { name: "Area" });
+    await user.keyboard("North{Enter}");
+    const dialog = await applying(user);
+    // Those it had start with what they started with.
+    expect(dialog.getAllByRole("checkbox")).toEqual([
+      dialog.getByRole("checkbox", { name: "Area starts as North" }),
+    ]);
+    await user.click(dialog.getByRole("button", { name: "Apply" }));
+    await screen.findByRole("region", { name: "Paid orders" });
+    await user.click(save());
+    await waitFor(() => expect(api.saves).toHaveLength(1));
+    expect(api.saves[0]?.questions?.[0]?.query).toMatchObject({
+      tags: [...query.tags, { name: "area", default: "North" }],
+    });
+  });
+
   it("has a variable's default and its filter again once its name is back", async () => {
     const api = shop();
     const { user } = await editing(api);

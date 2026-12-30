@@ -10131,17 +10131,27 @@ those.
   default) while its name stays in the text. Their controls are the
   dashboard filter bar's, above the answer. A value is sent exactly: a
   tag left alone takes its default on the server, and one cleared is sent
-  as cleared. A run refused for a tag's value opens its control, once
-  nothing lies over the page: it takes focus, so it never opens over a
-  dialog or the search while something is typed there.
+  as cleared; one that equals the default is sent as left alone, so the
+  answer is the one the question has as saved. While a tag that needs a
+  value has none, nothing is sent: the page says which one, where the
+  answer would be, and marks its control. Run takes what is typed in an
+  open control, or opens the first one that is missing a value. A run
+  refused for a tag's value opens its control, once nothing lies over the
+  page: it takes focus, so it never opens over a dialog or the search
+  while something is typed there.
 - **The draft** takes the text when typing rests (300 ms; the first
   change after a rest at once, so the page shows it has changes before
   anything is clicked), when it runs, and when focus leaves the editor;
   Undo, the address, and saving follow it as they do for a built
   question.
-- **Saving** opens the question as saved, which runs it with no values:
-  the run the server keeps a SQL question's columns from, so it is
-  offered as data and to join at once.
+- **Saving** writes the value a tag has as its default where it has none,
+  so the question answers whoever opens it: for every tag of a question
+  saved the first time or as a new one, whose dialog lists them to be left
+  out, and for the tags new since the last save when changes are saved. A
+  tag saved without a default stays so. The page then keeps its values and
+  its answer, and runs the question as saved, with no values: the run the
+  server keeps a SQL question's columns from, so it is offered as data and
+  to join at once.
 - **The answer** is the question page's result area: a table, or a chart
   where one shows the whole answer
   ([The automatic choice](extending.md#the-definition)).

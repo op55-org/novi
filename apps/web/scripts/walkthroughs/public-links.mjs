@@ -796,7 +796,6 @@ async function walk(viewport) {
     },
   });
   await page.goto(`/question/${required.id}`);
-  if (phone) await button(page.getByRole("dialog", { name: "Region" }), "Close").click();
   await button(page, "Share").first().click();
   askingForValues.add(page);
   await button(page, "Make a link").click();

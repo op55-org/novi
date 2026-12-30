@@ -151,12 +151,19 @@ import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
 import { PastQuestion } from "./PastQuestion.tsx";
 import { ResultArea } from "./result/ResultArea.tsx";
-import { answersRequest, type RunRequest, useQuestionRun } from "./runs.ts";
+import {
+  answersRequest,
+  leaveFor,
+  type RunRequest,
+  useLeftBehind,
+  useQuestionRun,
+} from "./runs.ts";
 import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
 import { SqlWorkspace } from "./sql/SqlWorkspace.tsx";
 import { useSqlSources } from "./sql/source.ts";
+import { startsOf, withStarts } from "./sql/starts.tsx";
 import { inLanguage, languageOf, languagesOf, sqlOf } from "./sql/syntax.ts";
-import { valuesFor } from "./sql/tags.ts";
+import { valuesFor, waitingTags } from "./sql/tags.ts";
 import { DescriptionField, type TextSaved, TitleField, textOf } from "./TitleField.tsx";
 import { addressVariables, namesValues, withVariables } from "./variables.ts";
 
@@ -496,9 +503,10 @@ export function QuestionEditor({
     present.revision === question.revision &&
     sameExpr(query, saved.query);
   // The values of a SQL question's tags: absent takes a tag's default, `null` clears it.
-  // The page opens on those its address names.
-  const [values, setValues] = useState<ParameterValues>(() =>
-    readValues(addressVariables(initial.query), search),
+  // The page opens on those its address names; a question just saved, on those it was saved on.
+  const left = useLeftBehind(question?.id);
+  const [values, setValues] = useState<ParameterValues>(
+    () => left?.values ?? readValues(addressVariables(initial.query), search),
   );
   // Opened on values its address names, the page keeps the address saying what is on screen, so a
   // reload gives that. Otherwise the address stays the question's own.
@@ -543,13 +551,23 @@ export function QuestionEditor({
     strayLanguage,
   ]);
   // An answer for another revision than the page shows: the question is read again.
-  const { runner, snapshot } = useQuestionRun(request, () => {
+  // One whose variables lack a value they need is not asked: the page says what it waits for.
+  const waits =
+    native !== null &&
+    language !== undefined &&
+    waitingTags(native.tags, templateTags(native.text, language.syntax).uses, values).length > 0;
+  const onOtherRevision = () => {
     if (question) {
       void queryClient.invalidateQueries({
         queryKey: apiKey(questionRoutes.get, { params: { id: question.id } }),
       });
     }
-  });
+  };
+  const { runner, snapshot } = useQuestionRun(
+    waits ? null : request,
+    onOtherRevision,
+    left?.answer,
+  );
   // An answer says what it says for the question it answers and no other: one on screen from
   // before a change lends this one neither its zone nor its columns.
   const answered = answersRequest(snapshot, request) ? snapshot.result : undefined;
@@ -803,7 +821,14 @@ export function QuestionEditor({
     }
   };
   const saveChanges = useSaveChanges(question, sendChange, {
-    onSaved: () => toast({ title: t("Saved"), tone: "success" }),
+    onSaved: ({ starts }) =>
+      toast({
+        title: t("Saved"),
+        ...(starts.length === 0
+          ? {}
+          : { description: starts.map(({ words }) => words).join(". ") }),
+        tone: "success",
+      }),
     onRefused: (error, sent) => {
       if (isNoviError(error) && error.code === "conflict") {
         void askAboutSave(sent, error);
@@ -996,6 +1021,26 @@ export function QuestionEditor({
     });
   };
 
+  /**
+   * Leaves the page of a question just made what is on screen: its values,
+   * but those it starts with by itself, and the answer where it answers what
+   * was saved. It opens as this page was, with a name.
+   */
+  const leaveTo = (created: Question) => {
+    takeChangedQuestion(queryClient, created);
+    const { query } = created;
+    const kept = query.type === "native" ? valuesFor(query, values) : {};
+    const answers = answersRequest(snapshot, {
+      kind: "question",
+      questionId: created.id,
+      revision: created.revision,
+      query,
+      parameters: kept,
+      answerKey,
+    });
+    leaveFor(queryClient, created.id, { values: kept, answer: answers ? snapshot : undefined });
+  };
+
   // The address only names where a new question was started: the server says whether the person
   // may add to it, and anywhere else it is offered to their own.
   const started = useQuery({
@@ -1174,12 +1219,22 @@ export function QuestionEditor({
               variant={native ? "secondary" : "primary"}
               disabled={broken}
               loading={saveChanges.isPending}
-              onClick={() =>
+              onClick={() => {
+                // A variable new since the last save starts with the value it has: a change like
+                // any other, so what is changed while it is saved is changed on top of it.
+                const starts = saved
+                  ? startsOf(present.query, values, timeZone ?? "UTC", saved.query)
+                  : [];
+                const query = withStarts(present.query, starts);
+                if (query.type === "native" && query !== present.query) {
+                  dispatch({ type: "sql", query });
+                }
                 saveChanges.mutate({
-                  draft: present,
+                  draft: { ...present, query },
                   revision: present.revision ?? question.revision,
-                })
-              }
+                  starts,
+                });
+              }}
             >
               {t("Save changes")}
             </Button>
@@ -1456,8 +1511,10 @@ export function QuestionEditor({
               ? { id: question.id, revision: present.revision ?? question.revision }
               : undefined
           }
+          starts={startsOf(present.query, values, timeZone ?? "UTC")}
           onSaved={(created, sent) => {
             toast({ title: t("Saved"), tone: "success" });
+            leaveTo(created);
             // The answer acts on what was sent: what changed since, by any path, stays a change of
             // the new question.
             const savedAs = savedDraft(created);
@@ -1490,6 +1547,7 @@ export function QuestionEditor({
           unchanged={copying.question}
           onSaved={(created) => {
             toast({ tone: "success", title: t("Created “{name}”", { name: created.name }) });
+            leaveTo(created);
             void navigate({
               to: "/question/$id",
               params: { id: created.id },
@@ -1510,8 +1568,10 @@ export function QuestionEditor({
           }
           confirm={owned ? t("Apply") : t("Add")}
           initial={owned ?? { name: suggestedName, description: null }}
-          onConfirm={(named) => {
-            const sent = latestPresent.current;
+          starts={startsOf(present.query, values, timeZone ?? "UTC", owned?.query)}
+          onConfirm={(named, starts) => {
+            const held = latestPresent.current;
+            const sent = { ...held, query: withStarts(held.query, starts) };
             const id = owned?.id ?? newId();
             const kept = returnQuestion(keep, forDashboard, {
               question: {

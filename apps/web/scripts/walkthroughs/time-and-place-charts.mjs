@@ -73,8 +73,8 @@ const aCountry = (text) =>
   );
 
 /**
- * What a tap on the mark whose tooltip is `text` is on: its menu's first
- * words, the action that leads to its rows, words of theirs, and words of
+ * What a tap on the mark whose tooltip is `text` is on: a comparison its
+ * menu filters by, the action that leads to its rows, words of theirs, and words of
  * another mark's rows.
  */
 const tapped = (rows, { menu, action, shows = ([name]) => name }) => {
@@ -451,7 +451,8 @@ async function placeOf(figure, at) {
 /**
  * That a tap on a mark opens its menu and leaves it open, twice: the
  * browser sends a mouse's press and click after the finger lifts, which
- * must neither close it nor choose from it. A tap beside it closes it, and
+ * must neither close it nor choose from it. Its comparisons with the value
+ * open in its place. A tap beside it closes it, and
  * its action leads to the mark's rows and no others.
  */
 async function tapTwice(page, chart, where) {
@@ -467,10 +468,13 @@ async function tapTwice(page, chart, where) {
     const says = (await menu.count()) > 0 ? ((await menu.textContent()) ?? "") : "";
     console.log(`  ${which} tap on ${JSON.stringify(words)}: ${JSON.stringify(says)}`);
     assert.ok(says !== "", `the ${which} tap leaves no menu open`);
-    holds(`${where}, the ${which} tap's menu`, says, [wanted.menu, wanted.action]);
+    holds(`${where}, the ${which} tap's menu`, says, [wanted.action, "Filter by this value"]);
     await inWindow(page, where);
   };
   await tap("first");
+  await menu.getByRole("menuitem", { name: "Filter by this value", exact: true }).tap();
+  await menu.getByRole("menuitem", { name: wanted.menu, exact: true }).waitFor();
+  await inWindow(page, `${where}, its comparisons`);
   await shot(page, `phone-tapped-${chart.key.toLowerCase()}`);
   const over = await menu.boundingBox();
   assert.ok(over && over.x > 6, "the menu leaves no margin beside it");

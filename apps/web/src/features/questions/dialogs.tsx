@@ -35,6 +35,7 @@ import {
 import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx";
 import type { QuestionDraft } from "./draft.ts";
 import type { QuestionMetadata } from "./metadata.ts";
+import { keptStarts, type Start, StartsWith, withStarts } from "./sql/starts.tsx";
 
 /**
  * The columns a draft returns, as `describe()` gives them for a built
@@ -76,6 +77,8 @@ export interface SaveDialogProps {
    * description comes along, and the button says that a copy is made.
    */
   unchanged?: Pick<Question, "description"> | undefined;
+  /** The variables of SQL that will start with the value they have, unless the person leaves one out. */
+  starts?: readonly Start[] | undefined;
   /** Saved, while the page that asked is still there: the question, and the draft that was sent. */
   onSaved: (question: Question, sent: QuestionDraft) => void;
 }
@@ -100,6 +103,7 @@ export function SaveDialog({
   title,
   copyOf,
   unchanged,
+  starts = [],
   onSaved,
 }: SaveDialogProps) {
   const me = useMe();
@@ -117,6 +121,7 @@ export function SaveDialog({
   const place = useShownCollection(open ? collection : null, picked);
   const waiting = collection === null || place.reading;
   const [tried, setTried] = useState(false);
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const described = unchanged?.description ?? "";
 
   useEffect(() => {
@@ -126,6 +131,7 @@ export function SaveDialog({
     setCollection(null);
     setPicked(null);
     setTried(false);
+    setLeft(new Set());
   }, [open]);
   useEffect(() => {
     if (!open || collectionId === undefined) return;
@@ -149,7 +155,7 @@ export function SaveDialog({
       name: name.trim(),
       description: description.trim() || null,
       collectionId: collection,
-      query: sent.query,
+      query: withStarts(sent.query, keptStarts(starts, left)),
       visualization: sent.visualization,
       ...(sent.fromDraft === undefined ? {} : { draftId: sent.fromDraft }),
       ...(copyOf === undefined ? {} : { copyOf }),
@@ -210,6 +216,7 @@ export function SaveDialog({
             }}
           />
         </Field>
+        <StartsWith starts={starts} left={left} onLeave={setLeft} />
         <DialogError error={save.error ? withWhoCanChange(save.error) : null} />
         <DialogFooter>
           <Button disabled={save.busy} onClick={close}>
@@ -242,6 +249,7 @@ export function DashboardQuestionDialog({
   note,
   confirm,
   initial,
+  starts = [],
   onConfirm,
 }: {
   open: boolean;
@@ -251,8 +259,14 @@ export function DashboardQuestionDialog({
   note?: string | undefined;
   confirm: string;
   initial: { name: string; description: string | null };
-  onConfirm: (named: { name: string; description: string | null }) => void;
+  /** The variables of SQL that will start with the value they have, unless the person leaves one out. */
+  starts?: readonly Start[] | undefined;
+  onConfirm: (
+    named: { name: string; description: string | null },
+    starts: readonly Start[],
+  ) => void;
 }) {
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const [typed, setTyped] = useState<string | null>(null);
   const name = typed ?? initial.name.slice(0, 255);
   const [description, setDescription] = useState(initial.description ?? "");
@@ -262,6 +276,7 @@ export function DashboardQuestionDialog({
     setTyped(null);
     setDescription(initial.description ?? "");
     setTried(false);
+    setLeft(new Set());
   }, [open]);
   const named = namedQuestionSchema.safeParse({ name, description });
   const errorAt = (field: "name" | "description") =>
@@ -271,7 +286,7 @@ export function DashboardQuestionDialog({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (named.success) onConfirm(named.data);
+    if (named.success) onConfirm(named.data, keptStarts(starts, left));
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title={title} description={note}>
@@ -286,6 +301,7 @@ export function DashboardQuestionDialog({
             rows={2}
           />
         </Field>
+        <StartsWith starts={starts} left={left} onLeave={setLeft} />
         <DialogFooter>
           <Button onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
           <Button type="submit" variant="primary">
@@ -295,6 +311,13 @@ export function DashboardQuestionDialog({
       </form>
     </Dialog>
   );
+}
+
+/** Changes sent to be saved, with the variables of SQL that start with a value from now on. */
+interface SentChanges {
+  draft: QuestionDraft;
+  revision: number;
+  starts: readonly Start[];
 }
 
 /**
@@ -314,15 +337,18 @@ export function useSaveChanges(
   {
     onSaved,
     onRefused,
-  }: { onSaved: () => void; onRefused: (error: Error, sent: QuestionDraft) => void },
-): Save<unknown, { draft: QuestionDraft; revision: number }> {
+  }: {
+    onSaved: (sent: SentChanges) => void;
+    onRefused: (error: Error, sent: QuestionDraft) => void;
+  },
+): Save<unknown, SentChanges> {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const say = useSayEnded();
   const [sending, setSending] = useState(false);
   const save = useSaveMutation({
     target: question?.id ?? null,
-    mutationFn: (input: { draft: QuestionDraft; revision: number }) => {
+    mutationFn: (input: SentChanges) => {
       if (!question) throw new Error("There is no saved question to change.");
       const body = {
         query: input.draft.query,
@@ -342,9 +368,9 @@ export function useSaveChanges(
         // Sent until the page has taken the answer: until then it cannot tell what is unsaved.
       ).finally(() => setSending(false));
     },
-    onSuccess: async () => {
+    onSuccess: async (_answer, sent) => {
       await invalidateContent(queryClient);
-      onSaved();
+      onSaved(sent);
     },
     onError: (error, { draft }) => onRefused(error, draft),
     onLeft: (end) => {

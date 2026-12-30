@@ -51,6 +51,18 @@ discount.
 | **Required** | The query does not run without a value. |
 | **Default** | The value when nobody chose one. |
 
+Type a value in a control and press Enter, or choose **Run**, which takes
+what is typed. Where a value is missing, the page says which one and marks
+its control.
+
+## What it starts with
+
+Save a question for the first time, or as a new one, and each variable that
+has a value and no **Default** starts with that value: the dialog says
+"Status starts as Completed". Clear the box to leave it without one; the
+question then asks whoever opens it. When you save changes, only variables
+you have added since are given a default.
+
 Values are sent apart from the text, never written into it, so what someone
 types cannot change the query.
 

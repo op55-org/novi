@@ -14,7 +14,7 @@ import {
   storedName,
   type TemplateTag,
 } from "@novi/core";
-import { textPlace } from "@novi/query";
+import { hasValue, textPlace } from "@novi/query";
 import { Play, TableProperties, X } from "lucide-react";
 import {
   lazy,
@@ -28,11 +28,12 @@ import {
   useState,
 } from "react";
 import { PHONE, useMediaQuery } from "../../../app/media.ts";
-import { t } from "../../../i18n/index.ts";
+import { locale, t } from "../../../i18n/index.ts";
 import { upperLayer, watchCoverage } from "../../../ui/floating.tsx";
 import {
   Button,
   Dialog,
+  EmptyState,
   IconButton,
   isMac,
   LinkButton,
@@ -41,11 +42,17 @@ import {
   Skeleton,
 } from "../../../ui/index.ts";
 import { useLatest } from "../../../ui/refs.ts";
-import { FilterBar } from "../../dashboards/filterbar/FilterBar.tsx";
+import { FilterBar, type OpenFilter, type Taking } from "../../dashboards/filterbar/FilterBar.tsx";
 import { fieldValuesSource, type ValuesSource } from "../../filters/index.ts";
 import type { DownloadSort, Downloads } from "../../runs/index.ts";
 import { ResultArea } from "../result/ResultArea.tsx";
-import { answersRequest, type QuestionRunner, type RunRequest, type RunSnapshot } from "../runs.ts";
+import {
+  answersRequest,
+  askedOf,
+  type QuestionRunner,
+  type RunRequest,
+  type RunSnapshot,
+} from "../runs.ts";
 import type { EditorHandle } from "./CodeEditor.tsx";
 import { TableList } from "./Reference.tsx";
 import { type NamedField, useNamedFields, useSqlCatalog } from "./source.ts";
@@ -58,7 +65,7 @@ import {
   tagsInText,
 } from "./syntax.ts";
 import { TagSettings } from "./TagSettings.tsx";
-import { followText, neededTags, tagParameter, tagsFor, valuesFor } from "./tags.ts";
+import { followText, neededTags, tagParameter, tagsFor, valuesFor, waitingTags } from "./tags.ts";
 
 /** CodeMirror and what it needs load when a SQL query is first opened. */
 const CodeEditor = lazy(() => import("./CodeEditor.tsx"));
@@ -120,16 +127,16 @@ const TEXT_REST_MS = 300;
 /** A pause in typing this long starts a new step of the page's Undo, in milliseconds. */
 const NEW_STEP_MS = 2000;
 
-/** What the page holds for a run, as one key: the text, its tags, and their values. */
-const pageKey = (text: string, tags: readonly TemplateTag[], values: ParameterValues) =>
-  JSON.stringify([text, tags, values]);
+/** What the page holds for a run, as one key: the text, its tags, and what each is run with. */
+const pageKey = (query: NativeQuery, text: string, tags: TemplateTag[], values: ParameterValues) =>
+  JSON.stringify(askedOf({ query: { ...query, text, tags }, parameters: values }));
 
 /** A run the person asked for, and the page it was asked from. */
 interface Ran {
   key: string;
   request: RunRequest;
-  /** Where the text it ran starts in the editor: a selection's start, or 0. */
-  from: number;
+  /** Where the text it ran starts in the editor, where it ran a selection. */
+  from: number | undefined;
 }
 
 export function SqlWorkspace({
@@ -231,7 +238,7 @@ export function SqlWorkspace({
 
   // -- Running --
   const live: NativeQuery = useMemo(() => ({ ...query, text, tags }), [query, text, tags]);
-  const key = pageKey(text, tags, values);
+  const key = pageKey(query, text, tags, values);
   const asking = (asked: NativeQuery, withValues: ParameterValues): RunRequest => ({
     kind: "query",
     answerKey,
@@ -244,10 +251,13 @@ export function SqlWorkspace({
   const asSaved =
     savedRequest !== null && text === query.text && tags === query.tags ? savedRequest : null;
   const [ran, setRan] = useState<Ran | null>(null);
-  // What the page asks now: the saved question as saved, the last run while nothing has
-  // changed since (a selection's included), or the text as it stands.
+  // What the page asks now: a selection run while nothing has changed since, the saved question as
+  // saved, the last run while nothing has changed since, or the text as it stands.
   const request: RunRequest | null =
-    ran !== null && ran.key === key && ran.request.answerKey === answerKey
+    ran !== null &&
+    ran.key === key &&
+    ran.request.answerKey === answerKey &&
+    (asSaved === null || ran.from !== undefined)
       ? ran.request
       : (asSaved ?? (editable ? asking(live, values) : null));
   // A draft only reruns text the person already ran, including a selection.
@@ -261,36 +271,96 @@ export function SqlWorkspace({
     runner.run(next);
   }, [answerKey]);
   const canRun = text.trim() !== "";
-  // Pressed by hand it reads the data source, as Refresh does; a value set may be answered from
-  // the cache, as a change of the question is.
-  const run = (withValues: ParameterValues = values, fresh = true) => {
+
+  // -- The controls of the variables --
+  // The one asked for, with a count that changes per ask.
+  const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
+  const openControl = (id: string) =>
+    setOpened((before) => ({ id, nonce: (before?.nonce ?? 0) + 1 }));
+  const runButton = useRef<HTMLButtonElement>(null);
+  const openFilter = useRef<OpenFilter | null>(null);
+  const taking = useRef<Taking>({ button: runButton, open: openFilter }).current;
+  // The variables the text as typed cannot run without, which have no value.
+  const uses = found?.uses ?? [];
+  const waiting = waitingTags(tags, uses, values);
+  // What the page asked when a run was wanted that a variable stopped: nothing is sent for it.
+  const [stopped, setStopped] = useState<string | null>(null);
+
+  /**
+   * Runs the text, or the part selected, with these values. Pressed by hand
+   * it reads the data source (`fresh`), as Refresh does; a value set may be
+   * answered from the cache, as a change of the question is. Where a
+   * variable it needs has no value it runs nothing, and `lead` takes the
+   * person to that variable's control.
+   */
+  const run = (withValues: ParameterValues, fresh: boolean, lead: boolean) => {
     if (!editable) return;
     const chosen = editor.current?.selection() ?? null;
     flush();
+    let part = tags;
+    let partUses = uses;
     let next: RunRequest;
     if (chosen === null) {
       if (text.trim() === "") return;
       next = asSaved && withValues === values ? asSaved : asking(live, withValues);
     } else {
       if (!syntax) return;
-      const names = new Set(tagsInText(chosen.text, syntax).names);
-      const part = tags.filter((tag) => names.has(tag.name));
+      const read = tagsInText(chosen.text, syntax);
+      const names = new Set(read.names);
+      part = tags.filter((tag) => names.has(tag.name));
+      partUses = read.uses;
       next = asking({ ...live, text: chosen.text, tags: part }, withValues);
     }
-    setRan({ key: pageKey(text, tags, withValues), request: next, from: chosen?.from ?? 0 });
+    const asked = pageKey(query, text, tags, withValues);
+    const [lacking] = waitingTags(part, partUses, withValues);
+    if (lacking) {
+      runner.abandon();
+      setStopped(asked);
+      if (lead) openControl(lacking.id);
+      return;
+    }
+    setStopped(null);
+    setRan({ key: asked, request: next, from: chosen?.from });
     runner.run(next, fresh);
   };
-  const runLatest = useLatest(run);
-  const onRun = useCallback(() => runLatest.current(), []);
 
-  // A tag's value applied runs the query with it; the saved question as saved runs by itself.
-  const applyValue = (parameter: Parameter, value: ParameterValue | undefined) => {
+  /** Values the person gave: they run the query, once it ran or was meant to; the saved question as saved runs by itself. */
+  const giveValues = (next: ParameterValues, lead: boolean) => {
+    onValues(next);
+    if (asSaved) {
+      const [lacking] = waitingTags(tags, uses, next);
+      if (lead && lacking) openControl(lacking.id);
+    } else if (ran !== null || stopped !== null) run(next, false, lead);
+  };
+  const valuesWith = (parameter: Parameter, value: ParameterValue | undefined) => {
     const next: ParameterValues = { ...values };
     if (value === undefined) delete next[parameter.id];
     else next[parameter.id] = value;
-    onValues(next);
-    if (!asSaved && ran !== null) run(next, false);
+    return next;
   };
+  const applyValue = (parameter: Parameter, value: ParameterValue | undefined) =>
+    giveValues(valuesWith(parameter, value), hasValue(value));
+
+  // Run, by its button or its keys: what an open control holds counts, and is not lost for having
+  // no Apply pressed; one that holds no value yet keeps the keyboard and nothing runs.
+  const runLatest = useLatest(() => {
+    const open = openFilter.current;
+    const held = open?.take() ?? "nothing";
+    if (held === "unfinished") return;
+    if (open === null || held === "nothing") {
+      if (!waiting.some(({ id }) => id === open?.parameter.id)) open?.close();
+      run(values, true, true);
+      return;
+    }
+    open.close();
+    const next = valuesWith(open.parameter, held.value);
+    if (asSaved && !editor.current?.selection()) giveValues(next, true);
+    else {
+      onValues(next);
+      run(next, true, true);
+    }
+  });
+  const onRun = useCallback(() => runLatest.current(), []);
 
   // -- An error, and the place it names --
   const failure = snapshot.run?.status === "failed" ? snapshot.run.error : undefined;
@@ -331,16 +401,13 @@ export function SqlWorkspace({
       />
     ) : undefined;
 
-  // -- The controls of the tags --
   const parameters = useMemo(() => {
     const needed = neededTags(tags, found?.uses ?? []);
     return tags.map((tag) => tagParameter(tag, needed.has(tag.name)));
   }, [tags, found]);
-  // A run refused for a tag's value opens that tag's control: a required tag the request
-  // left without one (`details.tag`), or a tag the text cannot run without (a diagnostic). It
-  // takes focus, so it waits until nothing lies over the page: opened under a dialog or the
-  // search, it would take the rest of what is being typed there.
-  const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
+  // A run the server refused for a tag's value opens that tag's control: a value it could not use
+  // (`details.tag`, or a diagnostic). It takes focus, so it waits until nothing lies over the
+  // page: opened under a dialog or the search, it would take the rest of what is being typed there.
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!isNoviError(failure)) return;
@@ -353,7 +420,7 @@ export function SqlWorkspace({
     let waits = true;
     const open = () => {
       waits = false;
-      setOpened((before) => ({ id: tag, nonce: (before?.nonce ?? 0) + 1 }));
+      openControl(tag);
     };
     // On a phone the controls are a sheet over the page: it goes on to the tag by itself.
     if (upperLayer(document)?.querySelector(".dash-sheet")) {
@@ -451,20 +518,34 @@ export function SqlWorkspace({
       parameters={parameters}
       values={values}
       onChange={applyValue}
-      onReset={() => {
-        onValues({});
-        if (!asSaved && ran !== null) run({}, false);
-      }}
+      onReset={() => giveValues({}, false)}
       sourceFor={sourceFor}
       opened={opened}
+      taking={taking}
       editing={false}
       timeZone={timeZone}
     />
   );
+  // A variable without a value is no failure: the answer's place says it waits for one, where the
+  // question would run by itself, a run was wanted, or nothing has run yet.
+  const [first] = waiting;
+  const waits =
+    first &&
+    (asSaved !== null || stopped === key || (snapshot.run === null && !snapshot.cancelled)) ? (
+      <EmptyState
+        size="compact"
+        title={waitingWords(waiting)}
+        action={
+          <Button size="compact" onClick={() => openControl(first.id)}>
+            {t("Choose a value")}
+          </Button>
+        }
+      />
+    ) : undefined;
   // Before anything has run, one line; afterwards, the question page's answer.
   const answer =
     snapshot.run === null && !snapshot.cancelled && !asSaved ? (
-      <NotRun />
+      (waits ?? <NotRun />)
     ) : (
       <ResultArea
         snapshot={snapshot}
@@ -482,7 +563,7 @@ export function SqlWorkspace({
             : undefined
         }
         downloads={downloads}
-        notice={errorView}
+        notice={waits ?? errorView}
       />
     );
   const languageChoice = (
@@ -575,12 +656,13 @@ export function SqlWorkspace({
           {t("Tables")}
         </Button>
         <Button
+          ref={runButton}
           size="compact"
           variant="primary"
           icon={<Play aria-hidden />}
           disabled={!canRun}
           aria-keyshortcuts={isMac() ? "Meta+Enter" : "Control+Enter"}
-          onClick={() => run()}
+          onClick={onRun}
         >
           {selected ? t("Run selection") : t("Run")}
         </Button>
@@ -649,6 +731,16 @@ function useValuesSources(
   );
   const key = filters.map((tag, index) => `${tag.name}:${found[index]?.field?.id ?? ""}`).join(",");
   return useCallback((parameter: Parameter) => sources.get(parameter.id) ?? null, [key]);
+}
+
+/** What a query waits for: "Status needs a value", "Status and State need a value". */
+function waitingWords(waiting: readonly Parameter[]): string {
+  const names = waiting.map(({ name }) => name);
+  const [only, ...more] = names;
+  if (only !== undefined && more.length === 0) return t("{filter} needs a value", { filter: only });
+  return t("{filters} need a value", {
+    filters: new Intl.ListFormat(locale(), { type: "conjunction" }).format(names),
+  });
 }
 
 /** Before the first run: one line. */

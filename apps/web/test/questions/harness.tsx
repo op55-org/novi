@@ -345,7 +345,7 @@ export class FakeQuestionApi {
     if (!canRestore) return this.mayNotChange(current);
     if (call.body?.revision !== current.revision)
       return refuse(409, "conflict", "Someone saved this question after you read it.");
-    const denied = this.refusal(runOf(query));
+    const denied = this.saveRefusal(query);
     if (denied) return denied;
     const body = questionRoutes.update.body?.safeParse({
       name,
@@ -631,6 +631,13 @@ export class FakeQuestionApi {
     return null;
   }
 
+  /** Why the server would refuse to save a query: as a run of it, but that a variable may lack a value. */
+  private saveRefusal(query: Query): Answer | null {
+    return query.type === "native"
+      ? this.nativeRefusal(query, null, false)
+      : this.refusal(runOf(query));
+  }
+
   /**
    * Why the server would refuse SQL before it runs, in its words: SQL the
    * person may not write (or, saved, may not read), a tag the text uses
@@ -638,10 +645,11 @@ export class FakeQuestionApi {
    * required tag without a value, a value tag outside an optional clause
    * without one, a language the source does not take, a field filter in a
    * language without SQL, and text that holds more than one statement.
+   * Without `values` it is not run, and none is missing.
    */
   private nativeRefusal(
     query: NativeQuery,
-    values: ParameterValues,
+    values: ParameterValues | null,
     saved: boolean,
   ): Answer | null {
     const access = this.datasource.access;
@@ -672,7 +680,7 @@ export class FakeQuestionApi {
       );
     }
     const syntax = language.syntax;
-    const unknown = Object.keys(values).find(
+    const unknown = Object.keys(values ?? {}).find(
       (name) => !query.tags.some((tag) => tag.name === name),
     );
     if (unknown !== undefined) {
@@ -680,9 +688,10 @@ export class FakeQuestionApi {
     }
     const tagValue = (name: string) => {
       const tag = query.tags.find((each) => each.name === name);
-      return Object.hasOwn(values, name) ? values[name] : tag?.default;
+      return values && Object.hasOwn(values, name) ? values[name] : tag?.default;
     };
-    const missing = query.tags.find((tag) => tag.required && !hasValue(tagValue(tag.name)));
+    const lacks = (name: string) => values !== null && !hasValue(tagValue(name));
+    const missing = query.tags.find((tag) => tag.required && lacks(tag.name));
     if (missing) {
       return refuse(
         400,
@@ -715,7 +724,7 @@ export class FakeQuestionApi {
               : `${tag.displayName ?? tag.name} is a value, which ${language.displayName} does not take.`,
           severity: "error",
         });
-      } else if (!use.optional && tag.kind === "value" && !hasValue(tagValue(tag.name))) {
+      } else if (!use.optional && tag.kind === "value" && lacks(tag.name)) {
         problems.push({
           path: `tags.${use.name}`,
           code: "invalid-parameter",
@@ -960,7 +969,7 @@ export class FakeQuestionApi {
         body.query !== undefined && JSON.stringify(body.query) !== JSON.stringify(found.query);
       if (queryChanged) {
         if (!found.canEditQuery) return refuse(403, "forbidden", NOT_YOURS_TO_BUILD);
-        const refused = this.refusal(runOf(body.query as Query));
+        const refused = this.saveRefusal(body.query as Query);
         if (refused) return refused;
       }
       const action =
@@ -1223,7 +1232,7 @@ export class FakeQuestionApi {
     const where = this.mayAddTo(String(body.collectionId));
     if (where) return where;
     const query = body.query as Query;
-    const refused = this.refusal(runOf(query));
+    const refused = this.saveRefusal(query);
     if (refused) return refused;
     // As the server: a built question's columns are stored with it, for questions built on it;
     // a SQL question's once a run of it as saved, with no values, has answered.

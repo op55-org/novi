@@ -1,7 +1,8 @@
 import { type ParameterValues, type Query, type ResultSet, routeUrl, runRoutes } from "@novi/core";
-import { useQueryClient } from "@tanstack/react-query";
+import { sameExpr } from "@novi/query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { failedTableRun, runStream } from "../../api/index.ts";
+import { failedTableRun, RUN_KEY, runStream } from "../../api/index.ts";
 import { type RunPhase, runError, runPhaseAfter } from "../runs/events.ts";
 import type { VisualizationRun } from "../visualization/index.ts";
 
@@ -48,6 +49,23 @@ function requestKey(request: RunRequest): string {
     return `question:${request.questionId}:${request.revision}${values}${inputs}`;
   const draft = request.draftOf === undefined ? "" : `:draft:${request.draftOf}`;
   return `query:${JSON.stringify(request.query)}${draft}${values}${inputs}`;
+}
+
+/**
+ * What a request asks, whichever way it is asked: its query, and for SQL
+ * what each variable is run with, whether that was given for the run or is
+ * its default. Saving a question as it is on screen changes none of it.
+ */
+export function askedOf({ query, parameters }: Pick<RunRequest, "query" | "parameters">): unknown {
+  if (query.type !== "native") return query;
+  return {
+    ...query,
+    tags: query.tags.map(({ default: usual, ...tag }) => ({
+      ...tag,
+      value:
+        (parameters && Object.hasOwn(parameters, tag.name) ? parameters[tag.name] : usual) ?? null,
+    })),
+  };
 }
 
 export interface RunSnapshot {
@@ -99,6 +117,9 @@ const IDLE: RunSnapshot = {
   finishedAt: null,
 };
 
+/** An answer on screen, for a page that takes the place of the one it was read on. */
+export type KeptAnswer = Pick<RunSnapshot, "result" | "answers" | "finishedAt">;
+
 /** What a snapshot says once no run is under way. */
 const ENDED = { busy: false, startedAt: null, phase: null } as const;
 
@@ -110,7 +131,7 @@ function urlOf(request: RunRequest): string {
 
 /** A question's runs: start one, cancel it, read what it came to. */
 export class QuestionRunner {
-  #snapshot: RunSnapshot = IDLE;
+  #snapshot: RunSnapshot;
   #listeners = new Set<() => void>();
   #controller: AbortController | null = null;
   /** What ran last; the page's own reading of it, once its access is another. */
@@ -126,6 +147,13 @@ export class QuestionRunner {
   #waiting: RunRequest | null = null;
   /** Whether the run that waits is of a change by itself, and waits only for the page to settle. */
   #settling = false;
+
+  /** `kept` is shown from the start, while the first run goes. */
+  constructor(kept?: KeptAnswer) {
+    this.#snapshot = kept?.result
+      ? { ...IDLE, ...kept, run: { status: "done", result: kept.result } }
+      : IDLE;
+  }
 
   /** A metadata refresh after a refusal must not start the same refused run again. */
   refused(request: RunRequest): boolean {
@@ -319,16 +347,17 @@ export class QuestionRunner {
  * Runs `request` whenever it changes (`QuestionRunner.ask`), cancels on
  * leaving, and gives the runner and its snapshot. `onOtherRevision` is
  * called when a saved question's answer is for another revision than the
- * one asked about.
+ * one asked about. `kept` is an answer the page starts with (`KeptAnswer`).
  */
 export function useQuestionRun(
   request: RunRequest | null,
   onOtherRevision?: (revision: number) => void,
+  kept?: KeptAnswer,
 ): {
   runner: QuestionRunner;
   snapshot: RunSnapshot;
 } {
-  const [runner] = useState(() => new QuestionRunner());
+  const [runner] = useState(() => new QuestionRunner(kept));
   const client = useQueryClient();
   runner.onFailure = (sent, error) => failedTableRun(client, sent.query, error);
   runner.onOtherRevision = onOtherRevision ?? null;
@@ -339,13 +368,46 @@ export function useQuestionRun(
   return { runner, snapshot };
 }
 
-/** Whether the snapshot's answer is the answer to `request`, the question as the page asks it now. */
-export function answersRequest(snapshot: RunSnapshot, request: RunRequest | null): boolean {
+/**
+ * Whether the snapshot's answer is the answer to `request`, the question as
+ * the page asks it now: the same request, or one that asks the same
+ * (`askedOf`), as the draft just saved does of the question it became.
+ */
+export function answersRequest(
+  { answers }: Pick<RunSnapshot, "answers">,
+  request: RunRequest | null,
+): boolean {
+  if (request === null || answers === null) return false;
+  if (requestKey(answers) === requestKey(request)) return true;
   return (
-    request !== null &&
-    snapshot.answers !== null &&
-    requestKey(snapshot.answers) === requestKey(request)
+    (answers.answerKey ?? 0) === (request.answerKey ?? 0) &&
+    sameExpr(askedOf(answers), askedOf(request))
   );
+}
+
+const LEFT = "left";
+
+/**
+ * What a page leaves for the page of the question it saved: the values its
+ * variables have, and the answer on screen where that answers what was
+ * saved. The page that comes shows both from the start.
+ */
+export interface LeftBehind {
+  values: ParameterValues;
+  answer: KeptAnswer | undefined;
+}
+
+export function leaveFor(client: QueryClient, questionId: string, left: LeftBehind): void {
+  client.setQueryData([RUN_KEY, LEFT, questionId], left);
+}
+
+/** What was left for the page of a question; taken once, by the page that opens. */
+export function useLeftBehind(questionId: string | undefined): LeftBehind | undefined {
+  const client = useQueryClient();
+  const key = [RUN_KEY, LEFT, questionId];
+  const [left] = useState(() => client.getQueryData<LeftBehind>(key));
+  useEffect(() => client.removeQueries({ queryKey: key, exact: true }), []);
+  return left;
 }
 
 /** How long nothing may have changed for the last of a row of quick changes to run, in milliseconds. */
