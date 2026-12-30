@@ -210,6 +210,74 @@ it("says which filter a scheduled card could not take, and reads the card withou
   }
 });
 
+it("says under a card's title which filter a value is missing for, runs nothing for it, and names no variable", async () => {
+  const w = await sampleWorld();
+  try {
+    const { admin, viewer } = w.clients;
+    const collectionId = w.ids.shared;
+    const q = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Totals",
+        collectionId,
+        query: w.native("select count(*) as n from orders where status = {{order_state}}", [
+          { name: "order_state", kind: "value", type: "text" },
+        ]),
+        visualization: { type: "table", settings: {} },
+      },
+    });
+    const d = await admin.ok(dashboardRoutes.create, { body: { name: "Orders", collectionId } });
+    const card = (title: string, y: number, questionId: string, wired: boolean) => ({
+      id: newId(),
+      kind: "question" as const,
+      tabId: null,
+      x: 0,
+      y,
+      w: 8,
+      h: 6,
+      questionId,
+      overrides: { title },
+      wiring: wired
+        ? [{ parameterId: "plan", target: { type: "tag" as const, name: "order_state" } }]
+        : [],
+    });
+    await admin.ok(dashboardRoutes.save, {
+      params: { id: d.id },
+      body: {
+        name: d.name,
+        revision: d.revision,
+        description: null,
+        tabs: [],
+        questions: [],
+        parameters: [{ id: "plan", name: "Plan", slug: "plan", type: "text" }],
+        cards: [
+          card("Wired", 0, q.id, true),
+          card("Alone", 6, q.id, false),
+          card("Whole", 12, w.ids.questions.byStatus, false),
+        ],
+      },
+    });
+    const runs = async () =>
+      (await w.server.services.db.select().from(queryExecutions)).filter(
+        (row) => row.questionId === q.id,
+      ).length;
+    const item = { kind: "dashboard" as const, id: d.id };
+    const parts = await read(w.server, viewer, item);
+    expect(parts.slice(0, 4)).toEqual([
+      { kind: "heading", text: "Wired" },
+      { kind: "text", text: "“Plan” needs a value for this question to run." },
+      { kind: "heading", text: "Alone" },
+      { kind: "text", text: "This question needs a value nobody set here." },
+    ]);
+    expect(parts.length).toBeGreaterThan(4);
+    expect(JSON.stringify(parts)).not.toMatch(/order.state/i);
+    expect(await runs()).toBe(0);
+    await read(w.server, viewer, item, { plan: "Shipped" });
+    expect(await runs()).toBe(1);
+  } finally {
+    await w.stop();
+  }
+});
+
 it("keeps the same per-person totals and CSV across two data sources", async () => {
   const w = await buildCombinedWorld();
   try {

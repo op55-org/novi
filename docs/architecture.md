@@ -8724,7 +8724,9 @@ and match its revision and the captured filter values. A CSV requires
 an explicit file request on a question. Dependencies are resolved by the query scope as
 for an interactive read. A report adds nothing to recent items.
 
-A question the recipient cannot see contributes no title. If all the
+A question the recipient cannot see contributes no title. A card whose SQL
+lacks a value under the subscription's values (`unmetNeed`) is not run: its
+part names the filter that would give it, and never a variable. If all the
 questions fail, the recipient gets no message. A manager sees totals.
 A recipient sees their own receipt. Delivery records contain ids, times
 and a token digest. The activity log records changes and counts. Neither

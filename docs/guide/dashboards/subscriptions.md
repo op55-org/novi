@@ -23,7 +23,9 @@ What arrives has the charts as pictures, the first rows of each table, and
 a link to the page in Novi. Each person gets the data
 [they may see](../share/who-sees-what.md), so two people may get different
 numbers. Nothing is sent to someone who may see none of it, who is
-deactivated, or who has never signed in with their address.
+deactivated, or who has never signed in with their address. A card whose
+question needs a value the subscription does not have says so in place of
+its answer.
 
 ## Change or stop it
 

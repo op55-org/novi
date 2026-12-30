@@ -7,7 +7,7 @@ import {
   tagParameter,
   type Visualization,
 } from "@novi/core";
-import { valueWords } from "@novi/query";
+import { filteredNeeds, unmetNeed, valueWords } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import { ReportAccess } from "../access/report.ts";
 import { reportSubject } from "../access/subscriptions.ts";
@@ -248,9 +248,26 @@ export async function reportMessage(
             say(c.question.message ?? "This question is unavailable.");
             continue;
           }
+          const cardName = c.overrides.title ?? c.question.name;
+          // Without a value its SQL needs, its run could only be refused.
+          const unmet = unmetNeed(
+            filteredNeeds(c.question.needs ?? [], c.wiring, parameters),
+            spec.parameters,
+          );
+          if (unmet) {
+            attempts++;
+            faults.add("definition");
+            title(cardName);
+            say(
+              unmet.filter
+                ? `“${unmet.filter.name}” needs a value for this question to run.`
+                : "This question needs a value nobody set here.",
+            );
+            continue;
+          }
           await answer(
             env,
-            c.overrides.title ?? c.question.name,
+            cardName,
             c.questionId,
             c.overrides.visualization ?? c.question.visualization,
             { dashboardId: d.id, wiring: wiringOf(c.wiring, byId) },
