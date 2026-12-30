@@ -102,6 +102,7 @@ export interface Dot {
  * its title with a fill of its own; the chart's title larger and bolder.
  */
 export interface Writing {
+  /** Its lines, where it has several, apart by a line's end. */
   text: string;
   x: number;
   y: number;
@@ -305,8 +306,11 @@ export function readDrawing(svg: string): DrawingRead {
     const group = stack.at(-1);
     const plot = group?.plot;
     if (tag === "text") {
-      const end = svg.indexOf("<", (match.index ?? 0) + match[0].length);
-      const text = decoded(svg.slice((match.index ?? 0) + match[0].length, end));
+      const from = (match.index ?? 0) + match[0].length;
+      const inner = svg.slice(from, svg.indexOf("</text>", from));
+      // One of several lines is written a line to a span.
+      const lines = [...inner.matchAll(/<tspan[^>]*>([^<]*)</g)].map((line) => line[1] ?? "");
+      const text = decoded(lines.length > 0 ? lines.join("\n") : inner);
       const x = number(own, "x");
       const y = number(own, "y");
       const anchor = attribute(own, "text-anchor") ?? group?.anchor ?? "start";

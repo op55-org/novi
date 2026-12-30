@@ -80,7 +80,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -315,7 +316,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -550,7 +552,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -785,7 +788,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -1020,7 +1024,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -1252,7 +1257,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -1464,7 +1470,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -1685,7 +1692,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -1875,7 +1883,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -2110,7 +2119,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -2345,7 +2355,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -2580,7 +2591,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -2815,7 +2827,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -3050,7 +3063,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -3285,7 +3299,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -3520,7 +3535,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -3755,7 +3771,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -3990,7 +4007,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -4453,7 +4471,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 39 },
                 "scale": "x",
                 "type": "axis"
               }
@@ -4688,7 +4707,8 @@
             ],
             "guides": [
               {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
                 "scale": "x",
                 "type": "axis"
               }

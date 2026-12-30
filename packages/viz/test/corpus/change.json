@@ -114,8 +114,9 @@
             ],
             "guides": [
               {
-                "labels": { "duplicates": "show", "overlap": "show" },
+                "labels": { "duplicates": "show", "overlap": "hide" },
                 "scale": "y",
+                "style": { "tickLabel": { "lineHeight": 1.0833333333333333 } },
                 "type": "axis"
               }
             ],
@@ -364,8 +365,9 @@
             ],
             "guides": [
               {
-                "labels": { "duplicates": "show", "overlap": "show" },
+                "labels": { "duplicates": "show", "overlap": "hide" },
                 "scale": "y",
+                "style": { "tickLabel": { "lineHeight": 1.0833333333333333 } },
                 "type": "axis"
               }
             ],
@@ -614,8 +616,9 @@
             ],
             "guides": [
               {
-                "labels": { "duplicates": "show", "overlap": "show" },
+                "labels": { "duplicates": "show", "overlap": "hide" },
                 "scale": "y",
+                "style": { "tickLabel": { "lineHeight": 1.0833333333333333 } },
                 "type": "axis"
               }
             ],
@@ -864,8 +867,9 @@
             ],
             "guides": [
               {
-                "labels": { "duplicates": "show", "overlap": "show" },
+                "labels": { "duplicates": "show", "overlap": "hide" },
                 "scale": "y",
+                "style": { "tickLabel": { "lineHeight": 1.0833333333333333 } },
                 "type": "axis"
               }
             ],
@@ -1114,8 +1118,9 @@
             ],
             "guides": [
               {
-                "labels": { "duplicates": "show", "overlap": "show" },
+                "labels": { "duplicates": "show", "overlap": "hide" },
                 "scale": "y",
+                "style": { "tickLabel": { "lineHeight": 1.0833333333333333 } },
                 "type": "axis"
               }
             ],
@@ -1364,8 +1369,9 @@
             ],
             "guides": [
               {
-                "labels": { "duplicates": "show", "overlap": "show" },
+                "labels": { "duplicates": "show", "overlap": "hide" },
                 "scale": "y",
+                "style": { "tickLabel": { "lineHeight": 1.0833333333333333 } },
                 "type": "axis"
               }
             ],

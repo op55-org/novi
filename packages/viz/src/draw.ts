@@ -1,5 +1,6 @@
 import { columnHint, type Json, NoviError, type ResultSet, zonedParts } from "@novi/core";
 import { ChartError, type MeasureText, type OmissionReport, renderToSVG } from "herceg";
+import { nameCategories } from "./charts/category-axes.ts";
 import { fitSizeKeys } from "./charts/common.ts";
 import { columnNamed } from "./columns.ts";
 import type {
@@ -164,7 +165,7 @@ export function drawWith(
     settings: resolved.settings,
     context,
   };
-  const built = fitSizeKeys(implementation.build(input), input);
+  const built = nameCategories(fitSizeKeys(implementation.build(input), input), input);
   const losses = new IssueList(input);
   // What the result says of a whole column, whatever draws it: its values
   // rounded on the way, or missing for being infinite, not a number, or not

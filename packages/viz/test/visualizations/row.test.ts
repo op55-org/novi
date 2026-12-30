@@ -82,10 +82,10 @@ describe("horizontal bars", () => {
     }
   });
 
-  it("shorten the names of close bars where most are long, every other one named", async () => {
+  it("name every one of close bars where most names are long, each shortened", async () => {
     const long = Array.from({ length: 14 }, (_, index) => `${index + 1}. ${LONG[0]}`);
     const names = await beside(long, 358, 300);
-    expect(names).toHaveLength(7);
+    expect(names).toHaveLength(14);
     for (const { text, from } of names) {
       expect(text.endsWith("…")).toBe(true);
       expect(from).toBeGreaterThanOrEqual(0);

@@ -98,7 +98,6 @@ import {
   withSeriesTitles,
 } from "./common.ts";
 import { type GoalAxis, goalOf, reaching } from "./goal.ts";
-import { NAME_HEIGHT, namedByField, plotRoom } from "./room.ts";
 
 /**
  * Charts along x and y axes that share their settings and most of their
@@ -1386,22 +1385,6 @@ export function buildCartesian(
     // Bars colored by a grouping list the colors, not the measure as a series.
     legend: colorOnly && legend !== false ? { ...legend, include: [{ scale: "color" }] } : legend,
   };
-  // Horizontal bars name every bar while there is room for the names.
-  if (
-    kind === "row" &&
-    categoryX &&
-    settings.showYAxis &&
-    bands.length > 0 &&
-    (context.height - 80) / bands.length >= NAME_HEIGHT
-  ) {
-    const nameOf = valueNames(fields, x.name);
-    const { title } = valueAxis;
-    const plot = plotRoom(colorOnly ? { ...context, touch: false } : context, [], {
-      ...(typeof title === "string" && title !== "" ? { title } : {}),
-      legend: { option: legend, names: series.map((one) => one.label) },
-    });
-    Object.assign(options, namedByField((sorted ?? bands).map(nameOf), context, plot.height));
-  }
   if (kind === "row") {
     options.x = valueAxis;
     options.y = groupAxis;

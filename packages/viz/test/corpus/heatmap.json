@@ -48,6 +48,14 @@
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "hide" },
+                "scale": "y",
+                "style": { "tickLabel": { "lineHeight": 1.0833333333333333 } },
+                "type": "axis"
+              }
+            ],
             "locale": "en-US",
             "marks": [
               {
@@ -155,6 +163,14 @@
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "hide" },
+                "scale": "y",
+                "style": { "tickLabel": { "lineHeight": 1.0833333333333333 } },
+                "type": "axis"
+              }
+            ],
             "locale": "en-US",
             "marks": [
               {
@@ -261,6 +277,14 @@
               },
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "hide" },
+                "scale": "y",
+                "style": { "tickLabel": { "lineHeight": 1.0833333333333333 } },
+                "type": "axis"
+              }
             ],
             "locale": "en-US",
             "marks": [

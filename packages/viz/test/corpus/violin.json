@@ -103,6 +103,14 @@
                 "match": "first_order"
               }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -289,6 +297,14 @@
                   { "text": "No", "value": "false" }
                 ],
                 "match": "first_order"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
               }
             ],
             "legend": false,
@@ -479,6 +495,14 @@
                 "match": "first_order"
               }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -667,6 +691,14 @@
                 "match": "first_order"
               }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -853,6 +885,14 @@
                   { "text": "No", "value": "false" }
                 ],
                 "match": "first_order"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
               }
             ],
             "legend": false,

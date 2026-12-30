@@ -111,7 +111,8 @@ describe("a stack of values of both signs", () => {
     const map = axisMap(read, "left");
     if (map === undefined) throw new Error("no value axis");
     const segments = read.boxes
-      .map((box) => [Math.round(map(box.y1)), Math.round(map(box.y0))])
+      // Zero is zero, whichever side of it a pixel reads.
+      .map((box) => [Math.round(map(box.y1)) + 0, Math.round(map(box.y0)) + 0])
       .sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0) || (a[1] ?? 0) - (b[1] ?? 0));
     expect(segments).toEqual([
       [-40, 0],

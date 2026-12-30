@@ -22,7 +22,7 @@ function stepNames(read: ReturnType<typeof readDrawing>): string[] {
   return read.labels
     .filter((label) => plot !== undefined && label.y > plot.y1)
     .sort((a, b) => a.x - b.x)
-    .map((label) => label.text);
+    .map((label) => label.text.replaceAll("\n", " "));
 }
 
 /** Steps of a waterfall: a name and an amount, or none, each. */
@@ -197,7 +197,7 @@ describe("a waterfall", () => {
     );
   });
 
-  it("names every step of sixty, and of more those whose names do not meet", async () => {
+  it("names every step of forty, and of more as many as have a line each", async () => {
     const named = async (count: number) => {
       const many = Array.from({ length: count }, (_, at): [string, number] => [`Step ${at}`, 1]);
       const { drawn, read } = await bodies({ closing: "none" }, steps(many));
@@ -206,7 +206,7 @@ describe("a waterfall", () => {
       expect(drawn.notices).toEqual([]);
       return stepNames(read).length;
     };
-    expect(await named(60)).toBe(60);
+    expect(await named(40)).toBe(40);
     const some = await named(1_000);
     expect(some).toBeGreaterThan(10);
     expect(some).toBeLessThan(100);

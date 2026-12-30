@@ -254,14 +254,17 @@ function extentOf(writing: {
   size: number;
   weight?: number | undefined;
 }): Rect {
-  const width = estimateText(writing.text, `${writing.weight ?? 400} ${writing.size}px sans-serif`);
+  const lines = writing.text.split("\n");
+  const font = `${writing.weight ?? 400} ${writing.size}px sans-serif`;
+  const width = Math.max(...lines.map((line) => estimateText(line, font)));
   const x0 =
     writing.anchor === "middle"
       ? writing.x - width / 2
       : writing.anchor === "end"
         ? writing.x - width
         : writing.x;
-  return { x0, x1: x0 + width, y0: writing.y - writing.size * 0.7, y1: writing.y };
+  const under = (lines.length - 1) * writing.size * 1.25;
+  return { x0, x1: x0 + width, y0: writing.y - writing.size * 0.7, y1: writing.y + under };
 }
 
 /** Whether two extents share more than `by` pixels each way. */

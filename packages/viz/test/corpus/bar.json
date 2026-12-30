@@ -34,6 +34,14 @@
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -123,6 +131,14 @@
               { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -214,6 +230,14 @@
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -303,6 +327,14 @@
               { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -398,6 +430,14 @@
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -487,6 +527,14 @@
               { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -582,6 +630,14 @@
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -676,6 +732,14 @@
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -766,6 +830,14 @@
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -854,6 +926,14 @@
               { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -945,6 +1025,14 @@
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -1034,6 +1122,14 @@
               { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -1125,6 +1221,14 @@
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -1214,6 +1318,14 @@
               { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -1395,6 +1507,14 @@
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
             ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -1484,6 +1604,14 @@
               { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
               { "label": "Count", "match": "count" },
               { "expectMissing": true, "match": "count" }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "wrap" },
+                "room": { "max": 24 },
+                "scale": "x",
+                "type": "axis"
+              }
             ],
             "legend": false,
             "locale": "en-US",

@@ -6619,9 +6619,8 @@ says how.
   up to the row limit (`ColumnStats.unique`), where the count of a column's
   values stops at 1,000: a daily line over ten years fits as one over a
   month does. So do a trend, whose last period has one before it, and a
-  waterfall, whose running total is read as a line once its steps are thin;
-  past 60 steps its axis leaves out the names that would meet. A funnel is
-  not drawn along an axis: its steps share the chart's height, so past
+  waterfall, whose running total is read as a line once its steps are thin.
+  A funnel is not drawn along an axis: its steps share the chart's height, so past
   eight it ranks below a table. One a person chose is drawn however long
   where its number adds up, and to 1,000 steps where it does not. Several
   numbers split by a grouping draw a series for each pair of number and
@@ -6633,12 +6632,27 @@ says how.
   side by side, along names, times, and numbers alike. Bars and areas start at zero,
   which a logarithmic axis does not have: an axis with either on it stays
   linear, and the settings say so.
-- **Horizontal bars** of 13 pixels or more are each named beside the plot.
-  A name longer than three tenths of the drawing's width is shortened.
-  Closer than 21 pixels, Herceg names every bar only on an axis that does
-  not shorten: where most names are too long, every other bar is named,
-  shortened, and where fewer are, every bar is, those few past the
-  drawing's edge (`namedByField` in `charts/room.ts`).
+- **An axis of categories names every one of them** while its band has room
+  for a line, 13 pixels. One place decides it for every chart
+  (`nameCategories` in `charts/category-axes.ts`, asked by `drawWith`); a
+  chart says only what its marks place there. Axes of times and numbers are
+  not its.
+
+  | Names | Are written |
+  | --- | --- |
+  | Under a plot | Flat; else on up to three lines; else slanted; else upright: the first at which each stands whole and clear of the next |
+  | Under a plot, too long for all of those | On as many lines as have room, the last ending in an ellipsis; where bands are too narrow for that, turned and whole in up to 45% of the height |
+  | Beside a plot | One above the other, shortened to three tenths of the width |
+  | Of bands thinner than a line | Every second, or every third, and so on |
+
+  Otherwise names take at most a third of the height, and never so much that
+  a legend and titles leave the plot under two fifths. A tooltip and the keyboard
+  read each name whole. Herceg turns, breaks, and thins the names as it
+  measures them; whether to break them is Novi's estimate, made before
+  drawing (`under`). Herceg shortens names under a plot only as it breaks
+  them into lines, and never a word: names too long to stand turned, with a
+  word wider than its band, are thinned too, each whole. `test/category-axes.test.ts`
+  holds it for every chart with such an axis.
 - **Measures of sizes far apart can have separate axes.** A combo or line
   chart ranks unsplit measures by their largest absolute value. A jump of
   tenfold or more between neighbours starts a group. With two groups the
