@@ -10,7 +10,15 @@ import {
   ROOT_COLLECTION_ID,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CONTENT_GRANTS_REVISION } from "../src/services/settings.ts";
 import { type Gate, openGatedDatabase } from "./support/gate.ts";
+import {
+  type FreshDatabase,
+  freshDatabase,
+  hasPostgres,
+  ON_REAL_SESSIONS,
+  testSession,
+} from "./support/postgres.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
@@ -131,6 +139,15 @@ describe("replacing grants", () => {
   });
 });
 
+/** Puts a collection in the trash; what it gives deletes it for good. */
+async function trashed(client: TestClient, id: string) {
+  const { revision } = await client.ok(collectionRoutes.get, { params: { id } });
+  await client.ok(collectionRoutes.trash, { params: { id }, body: { revision } });
+  const shown = await client.ok(collectionRoutes.deletePreview, { params: { id } });
+  const body = { revision: shown.revision, seal: shown.seal };
+  return () => client.ok(collectionRoutes.delete, { params: { id }, body });
+}
+
 describe("grants whose group or collection is deleted", () => {
   const onSource = (groupId: string) =>
     ({ groupId, datasourceId: sourceId, scope: { kind: "source" }, level: "view" }) as const;
@@ -141,14 +158,6 @@ describe("grants whose group or collection is deleted", () => {
     params: { id: sourceId },
     body: { revision: body.revision, grants: body.grants },
   });
-
-  const deleteForGood = async (id: string) => {
-    const { revision } = await admin.ok(collectionRoutes.get, { params: { id } });
-    await admin.ok(collectionRoutes.trash, { params: { id }, body: { revision } });
-    const shown = await admin.ok(collectionRoutes.deletePreview, { params: { id } });
-    const body = { revision: shown.revision, seal: shown.seal };
-    await admin.ok(collectionRoutes.delete, { params: { id }, body });
-  };
 
   it("raises the revision of what a deleted group's grants were on, so a save from before is a conflict", async () => {
     const { id } = await admin.ok(groupRoutes.create, { body: { name: "Temporary" } });
@@ -203,7 +212,7 @@ describe("grants whose group or collection is deleted", () => {
     const held = await admin.ok(permissionRoutes.replaceContent, {
       body: { revision: content.revision, grants: [...content.grants, on(granted.id)] },
     });
-    await deleteForGood(granted.id);
+    await (await trashed(admin, granted.id))();
     await admin.fails(
       permissionRoutes.replaceContent,
       { body: { revision: held.revision, grants: held.grants } },
@@ -211,12 +220,75 @@ describe("grants whose group or collection is deleted", () => {
     );
 
     const { revision, grants } = await admin.ok(permissionRoutes.content, {});
-    await deleteForGood(bare.id);
+    await (await trashed(admin, bare.id))();
     const refused = await admin.fails(
       permissionRoutes.replaceContent,
       { body: { revision, grants: [...grants, on(bare.id)] } },
       "invalid-request",
     );
     expect(missingFrom(refused.details)).toEqual({ groups: [], collections: [bare.id] });
+  });
+});
+
+describe.skipIf(!hasPostgres)(`deletions at the same moment, ${ON_REAL_SESSIONS}`, () => {
+  let database: FreshDatabase;
+  const servers: TestServer[] = [];
+  beforeAll(async () => {
+    database = await freshDatabase();
+    for (const _ of ["one", "another"])
+      servers.push(await createTestServer({ database: await database.open() }));
+  });
+  afterAll(async () => {
+    for (const each of servers) await each.stop();
+    await database.drop();
+  });
+
+  it("each raise the revision of the grants they take by one of their own", async () => {
+    const [first, second] = servers;
+    if (!first || !second) throw new Error("No servers");
+    const one = await first.setupAdmin();
+    const another = one.at(second);
+    const groups = await Promise.all(
+      ["Night", "Day"].map((name) => one.ok(groupRoutes.create, { body: { name } })),
+    );
+    const place = await one.ok(collectionRoutes.create, {
+      body: { name: "Reports", parentId: ROOT_COLLECTION_ID },
+    });
+    const { revision, grants } = await one.ok(permissionRoutes.content, {});
+    const held = await one.ok(permissionRoutes.replaceContent, {
+      body: {
+        revision,
+        grants: [
+          ...grants,
+          ...groups.map(({ id }) => ({
+            groupId: id,
+            collectionId: ROOT_COLLECTION_ID,
+            level: "view" as const,
+          })),
+          { groupId: EVERYONE_GROUP_ID, collectionId: place.id, level: "view" },
+        ],
+      },
+    });
+    const removePlace = await trashed(one, place.id);
+
+    // Each has come to the count before any of them has raised it.
+    const session = await testSession(database.url);
+    await session.query("begin");
+    await session.query("select 1 from settings where key = $1 for update", [
+      CONTENT_GRANTS_REVISION,
+    ]);
+    const deletions = [
+      one.ok(groupRoutes.delete, { params: { id: groups[0]?.id ?? "" } }),
+      another.ok(groupRoutes.delete, { params: { id: groups[1]?.id ?? "" } }),
+      removePlace(),
+    ];
+    await session.settledOrWaiting(() => false, deletions.length);
+    await session.query("commit");
+    await session.end();
+    await Promise.all(deletions);
+
+    const after = await another.ok(permissionRoutes.content, {});
+    expect(after.grants).toEqual(grants);
+    expect(after.revision).toBe(held.revision + deletions.length);
   });
 });

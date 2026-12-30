@@ -40,7 +40,12 @@ import { transaction, treeChange } from "../db/transactions.ts";
 import { loadRelations } from "../pipeline/metadata.ts";
 import { policyOptions } from "../pipeline/policies.ts";
 import { audit } from "../services/audit.ts";
-import { bumpCounter, CONTENT_GRANTS_REVISION, readCounter } from "../services/settings.ts";
+import {
+  bumpCounter,
+  CONTENT_GRANTS_REVISION,
+  raiseCounter,
+  readCounter,
+} from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { type AccessChecker, loadCollectionNodes, pathOf, toDataGrant } from "./checker.ts";
 
@@ -100,10 +105,7 @@ export async function raiseGroupGrants(tx: Executor, groupId: string, now: Date)
     .from(contentGrants)
     .where(eq(contentGrants.groupId, groupId))
     .limit(1);
-  if (!content) return;
-  // Not raised where a replace just raised it: that one names no grant of the group, which is held.
-  const revision = await readCounter(tx, CONTENT_GRANTS_REVISION);
-  await bumpCounter(tx, CONTENT_GRANTS_REVISION, revision, now);
+  if (content) await raiseCounter(tx, CONTENT_GRANTS_REVISION, now);
 }
 
 async function requireGroups(executor: Executor, ids: Iterable<string>): Promise<void> {
@@ -148,8 +150,7 @@ export async function grantStartingContent(tx: Executor, at: Date): Promise<void
       set: { level: "edit" },
     });
   // A screen that read the grants before setup meets a conflict instead of undoing this.
-  const revision = await readCounter(tx, CONTENT_GRANTS_REVISION);
-  await bumpCounter(tx, CONTENT_GRANTS_REVISION, revision, at);
+  await raiseCounter(tx, CONTENT_GRANTS_REVISION, at);
 }
 
 /**

@@ -261,8 +261,25 @@ export async function readCounter(executor: Executor, key: string): Promise<numb
 }
 
 /**
+ * Raises a counter by one, whatever it is: for a change that names no
+ * revision, such as a deletion. Changes at the same time each raise it by one of
+ * their own, so no two states of what it counts share a number.
+ */
+export async function raiseCounter(executor: Executor, key: string, at: Date): Promise<void> {
+  await executor
+    .insert(settings)
+    .values({ key, value: 1, updatedAt: at })
+    .onConflictDoUpdate({
+      target: settings.key,
+      set: { value: sql`to_jsonb((${settings.value})::int + 1)`, updatedAt: at },
+    });
+}
+
+/**
  * Raises a counter from `expected` by one, or returns false when it is no
- * longer `expected` (someone else raised it first).
+ * longer `expected` (someone else raised it first), which the caller must
+ * refuse its change for: for a save, which names the revision it was
+ * started from. Any other change uses `raiseCounter`.
  */
 export async function bumpCounter(
   executor: Executor,

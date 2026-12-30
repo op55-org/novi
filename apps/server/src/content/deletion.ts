@@ -44,11 +44,10 @@ import {
 import { systemSubject } from "../identity/subject.ts";
 import { type AuditActor, type AuditEntry, auditAll } from "../services/audit.ts";
 import {
-  bumpCounter,
   CONTENT_GRANTS_REVISION,
   holdTrashKeptDays,
   leaveTrashPlace,
-  readCounter,
+  raiseCounter,
 } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { endLinks } from "../sharing/manage.ts";
@@ -608,12 +607,7 @@ export async function carryOut(
       .returning({ id: contentGrants.collectionId });
     if (granted.length > 0) {
       // An editor of the permissions that still shows them meets a conflict, not a refusal.
-      await bumpCounter(
-        tx,
-        CONTENT_GRANTS_REVISION,
-        await readCounter(tx, CONTENT_GRANTS_REVISION),
-        now,
-      );
+      await raiseCounter(tx, CONTENT_GRANTS_REVISION, now);
     }
     await tx.delete(collections).where(inIds(collections.id, plan.collections));
   }

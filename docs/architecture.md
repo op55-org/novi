@@ -172,7 +172,8 @@ The application database holds:
   `revision`. A form sends the revisions of what it changes, so a change
   to the connection does not refuse a rename read before it.
   The revision of a set of grants is raised too by deleting a group or a
-  collection that some of them were on, and is checked before anything
+  collection that some of them were on, each deletion by one of its own
+  (`raiseCounter`; only a save names the revision it expects), and is checked before anything
   else in a save of them, so whoever still shows those grants meets the
   conflict. A grant made since for a group or a collection that is gone is
   refused by its name in `details.missing`.
