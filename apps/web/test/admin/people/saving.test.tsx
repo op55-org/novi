@@ -534,7 +534,7 @@ describe("leaving while a save is with the server", () => {
       await user.click(within(before).getByRole("button", { name: "Cancel" }));
 
       const held = api.hold(method, route);
-      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await user.click(await screen.findByRole("button", { name: "Save changes" }));
       await waitFor(() => expect(held.count()).toBe(1));
       act(leave);
       const during = await screen.findByRole("alertdialog", { name: "Leave while saving?" });

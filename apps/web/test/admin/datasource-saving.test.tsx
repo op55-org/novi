@@ -349,7 +349,8 @@ describe("a save on its way", () => {
     const leave = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
     await user.click(within(leave).getByRole("button", { name: "Cancel" }));
 
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    // The page is there again once the dialog has closed, which the router says a moment later.
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(app.router.state.location.pathname).toMatch(/^\/admin\/datasources\/0/),
     );
