@@ -27,6 +27,7 @@ import { scopeFor } from "../pipeline/scope.ts";
 import { resolveSources } from "../pipeline/sources.ts";
 import type { Actor, Services } from "../services.ts";
 import { cardQuestions, draftCards, loadDashboard, saveDashboard } from "./dashboards.ts";
+import { nameFor } from "./personal.ts";
 import { dashboardFacts, ownerDashboards, questionFacts } from "./placement.ts";
 import { querySentence } from "./query-sentence.ts";
 import { canSeeQuestion, loadQuestion, updateQuestion } from "./questions.ts";
@@ -187,7 +188,7 @@ export async function listHistory(
   for (const [id, level] of await checker.collectionLevels([...collections])) {
     if (level === "none") continue;
     const [place] = await checker.collectionPath(id);
-    if (place) places.set(id, place.name);
+    if (place) places.set(id, nameFor(checker, place));
   }
   const { visible } = await cardQuestions(services, checker, [...ids], target.id);
   for (const question of sentences.keys())

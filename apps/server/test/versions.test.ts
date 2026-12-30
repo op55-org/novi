@@ -57,6 +57,26 @@ describe.each(CLUSTER_DATABASES)("seeing history and restoring it on %s", (kind)
     ).toBe(write);
   });
 
+  it("says a move out of someone's own items as each reader calls them", async () => {
+    const { analyst, admin, ids } = world;
+    const made = await analyst.ok(questionRoutes.create, {
+      body: {
+        name: "Moving",
+        query: world.orders(),
+        collectionId: (await analyst.me()).user.personalCollectionId,
+      },
+    });
+    const params = { id: made.id, kind: "question" as const };
+    await analyst.ok(questionRoutes.move, {
+      params: { id: made.id },
+      body: { revision: made.revision, collectionId: ids.shared },
+    });
+    const said = async (client: typeof analyst) =>
+      (await client.ok(historyRoutes.list, { params })).entries[0]?.changes;
+    expect(await said(analyst)).toEqual(["Moved from My items to Shared"]);
+    expect(await said(admin)).toEqual(["Moved from Ana Analyst's personal collection to Shared"]);
+  });
+
   it("keeps a list with its reader and thing, and uses the neighbour across the page", async () => {
     const { id } = await create();
     const params = { kind: "question" as const, id };
