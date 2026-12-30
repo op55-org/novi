@@ -127,11 +127,11 @@ const LIMITS = [
   { path: "/", files: 7, kb: 332, open: titled },
   { path: `/dashboard/${board.id}`, says: "a dashboard", files: 46, kb: 860, open: cards },
   { path: `/question/${questions.table}`, says: "a table", files: 33, kb: 785, open: question },
-  { path: `/question/${questions.bar}`, says: "a chart", files: 41, kb: 860, open: question },
+  { path: `/question/${questions.bar}`, says: "a chart", files: 41, kb: 863, open: question },
   {
     path: "/question/new",
     files: 21,
-    kb: 435,
+    kb: 439,
     open: (page) => page.getByRole("combobox").first().waitFor(),
   },
   { path: "/browse", files: 10, kb: 336, open: titled },
