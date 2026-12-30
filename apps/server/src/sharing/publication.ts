@@ -27,11 +27,10 @@ import {
   compareVersions,
   fieldPath,
   filterDestination,
-  generatedName,
   type HistoryNames,
   hasValue,
   type InputField,
-  linkDestinations,
+  listsRows,
   listsTargets,
   outputColumns,
   outsideList,
@@ -44,6 +43,7 @@ import {
 import { accessFor } from "../access/checker.ts";
 import { publishable } from "../access/public-links.ts";
 import { authorizeWire } from "../access/query-access.ts";
+import { seenByEveryone } from "../access/readers.ts";
 import type { QuestionRow } from "../content/items.ts";
 import { querySentence } from "../content/query-sentence.ts";
 import { authorizeQueryChange } from "../content/questions.ts";
@@ -102,7 +102,7 @@ export function publicationChoices(document: Document) {
 }
 
 type ChoiceField = { path: string; source: string };
-type CardName = PublicPreview["omitted"][number];
+type CardName = PublicPreview["care"]["rows"][number];
 type ChoiceFields = Map<string, ChoiceField & { card: CardName }>;
 type WireReview = { label: string; fields: Map<string, ChoiceField>; needsValue: boolean };
 
@@ -112,9 +112,29 @@ export interface ReviewContext {
   wires: ReadonlyMap<string, WireReview>;
   /** Each card's place on the publisher's dashboard, which also holds the cards left out. */
   places: ReadonlyMap<string, number> | null;
-  /** The titles of the cards left out, by card. */
-  omitted: ReadonlyMap<string, string>;
+  /** The titles of the cards left out and why each is, by card. */
+  omitted: ReadonlyMap<string, { title: string; why: string }>;
+  /** The columns each question returns, by the words a person knows them by. */
+  labels: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  /** All that each card included reads, its filters' choices too: a question alone is by its id. */
+  reads: ReadonlyMap<string, readonly SourceGraph[]>;
 }
+
+/** The cards included whose data not everyone who uses Novi can see all of. */
+export async function restrictedCards(
+  services: Services,
+  subject: UserSubject,
+  reads: ReviewContext["reads"],
+): Promise<ReadonlySet<string>> {
+  const graphs = [...new Set([...reads.values()].flat())];
+  const open = await seenByEveryone(services, accessFor(services, subject), graphs);
+  const closed = new Set(graphs.filter((_, i) => !open[i]));
+  return new Set([...reads].flatMap(([id, own]) => (own.some((g) => closed.has(g)) ? [id] : [])));
+}
+
+/** Whether the question a graph is of lists single rows. */
+const listsSingleRows = ({ root, questions }: SourceGraph) =>
+  root.resolved !== null && listsRows(root.resolved, (id) => questions.get(id)?.resolved);
 
 /** Where each card stands, counted from 1, one tab after another. */
 function cardPlaces({ cards, tabs }: Pick<DashboardSnapshot, "cards" | "tabs">) {
@@ -196,14 +216,17 @@ function columnPath(graph: SourceGraph, field: InputField) {
   });
 }
 
-// Approval and comparisons use the actual output names. A builder
-// can inherit machine keys from SQL, which have no place in the review.
-function reviewLabels(snapshot: Publication["questions"][number]["snapshot"], outputs: string[]) {
-  if (snapshot.query.type === "native" || !outputs.some(generatedName)) return outputs;
-  const labels = choiceLabels(snapshot.resultColumns);
-  return outputs.map((name) =>
-    generatedName(name) ? (labels.get(name) ?? columnHint(name) ?? "Missing column") : name,
-  );
+// Approval and comparisons use the actual output names. The review says them
+// as the question's own table does: a builder's are made by Novi, or keys it
+// inherits from SQL. SQL's are the names whoever wrote it gave.
+function reviewLabels(
+  snapshot: Publication["questions"][number]["snapshot"],
+  outputs: string[],
+  known?: ReadonlyMap<string, string>,
+) {
+  if (snapshot.query.type === "native") return outputs;
+  const labels = known ?? choiceLabels(snapshot.resultColumns);
+  return outputs.map((name) => labels.get(name) ?? columnHint(name) ?? "Missing column");
 }
 
 /** Compare questions once each, including those reached only through another question. */
@@ -211,6 +234,8 @@ export function reviewQueries(
   before: Publication | undefined,
   after: Publication,
   context?: ReviewContext,
+  /** The cards whose data not everyone can see (`restrictedCards`). */
+  restricted: ReadonlySet<string> = new Set(),
 ) {
   const prior = new Map(before?.questions.map((q) => [q.id, q]));
   const current = new Map(after.questions.map((q) => [q.id, q]));
@@ -236,7 +261,7 @@ export function reviewQueries(
       place: places.get(card.id) ?? 1,
       lands: card.wiring?.map((w) => wire(card.id, w.parameterId, w.target).label),
     })),
-    ...omitted.map(([id, title]) => ({ id, title, place: places.get(id) ?? 1 })),
+    ...omitted.map(([id, { title }]) => ({ id, title, place: places.get(id) ?? 1 })),
   ]);
   const nameOf = (id: string) => named.get(id) ?? { text: "" };
   const was = before?.dashboard;
@@ -290,6 +315,8 @@ export function reviewQueries(
       }
     }
   }
+  const labelled = (id: string, ...of: [Publication["questions"][number]["snapshot"], string[]]) =>
+    reviewLabels(...of, context?.labels.get(id));
   const contents: PublicPreview["contents"] = {
     controls: controls.map(({ parameter, cards, fields }) => ({
       parameter,
@@ -311,13 +338,43 @@ export function reviewQueries(
         name: snapshot.name,
         text,
         native: snapshot.query.type === "native",
-        outputs: after.version === 2 ? reviewLabels(snapshot, after.outputs[id] ?? []) : [],
+        outputs: after.version === 2 ? labelled(id, snapshot, after.outputs[id] ?? []) : [],
       };
     }),
   };
-  const left = omitted.map(([id]) => nameOf(id));
+  const left = omitted.map(([id, { why }]) => ({ ...nameOf(id), why }));
+  const careFor = (holds: (id: string, reads: readonly SourceGraph[]) => boolean) =>
+    cards.flatMap(({ id }) => {
+      const reads = context?.reads.get(id) ?? [];
+      return holds(id, reads) ? [nameOf(id)] : [];
+    });
+  const broken: PublicPreview["care"]["broken"] = [];
+  if (after.version === 2)
+    for (const { id, snapshot } of after.questions) {
+      const outputs = after.outputs[id] ?? [];
+      const title = snapshot.name;
+      // Output lists are sorted. A repeated name can close a card even
+      // when the set of names seen by the administrator is unchanged.
+      const repeated = outputs.filter((name, i) => i > 0 && outputs[i - 1] === name);
+      if (repeated.length)
+        broken.push({
+          text: `“${title}” cannot answer because its SQL repeats`,
+          names: [...new Set(repeated)],
+        });
+      if (!outputs.length) broken.push(`“${title}” cannot show any columns`);
+    }
+  const review = {
+    contents,
+    omitted: left,
+    care: {
+      restricted: careFor((id) => restricted.has(id)),
+      rows: careFor((_, [own]) => own !== undefined && listsSingleRows(own)),
+      sql: careFor((_, [own]) => own?.readsNative === true),
+      broken,
+    },
+  };
   if (before?.version === after.version && before.contentHash === after.contentHash)
-    return { changes: [], queries: [], contents, omitted: left };
+    return { ...review, changes: [], queries: [] };
   const changes: PublicPreview["changes"] =
     before?.dashboard && after.dashboard
       ? compareVersions(
@@ -330,7 +387,7 @@ export function reviewQueries(
           },
           names,
         ).changes
-      : linkDestinations(after.dashboard?.cards ?? []);
+      : [];
   if (before && !sameExpr(before.omitted, after.omitted))
     changes.push("Changed which cards are left out");
   if (
@@ -342,34 +399,23 @@ export function reviewQueries(
   const text = (q: Publication["questions"][number]) => queryWords(q.snapshot, names);
   for (const q of after.questions) {
     const old = prior.get(q.id);
-    if (after.version === 2) {
+    if (before && after.version === 2) {
       const outputs = after.outputs[q.id] ?? [];
-      const previous = before?.version === 2 ? before.outputs[q.id] : undefined;
+      const previous = before.version === 2 ? before.outputs[q.id] : undefined;
       const now = new Set(outputs);
       const then = new Set(previous);
       const added = [...now].filter((name) => !then.has(name));
       const removed = [...then].filter((name) => !now.has(name));
       const title = q.snapshot.name;
-      // Output lists are sorted. A repeated name can close a card even
-      // when the set of names seen by the administrator is unchanged.
-      if (now.size !== outputs.length) {
-        const repeated = new Set(
-          outputs.filter((name, index) => index > 0 && outputs[index - 1] === name),
-        );
-        changes.push({
-          text: `“${title}” cannot answer because its SQL repeats`,
-          names: [...repeated],
-        });
-      } else if (previous && previous.length !== then.size) {
+      if (now.size === outputs.length && previous && previous.length !== then.size)
         changes.push(`“${title}” returns distinct column names`);
-      }
-      if (!outputs.length) changes.push(`“${title}” cannot show any columns`);
-      else if (!previous)
-        changes.push({ text: `Shows ${title}`, names: reviewLabels(q.snapshot, outputs) });
-      else if (added.length)
+      if (!previous) {
+        if (outputs.length)
+          changes.push({ text: `Shows ${title}`, names: labelled(q.id, q.snapshot, outputs) });
+      } else if (added.length)
         changes.push({
           text: `Shows ${added.length === 1 ? "a column" : "columns"} added to ${title}`,
-          names: reviewLabels(q.snapshot, added),
+          names: labelled(q.id, q.snapshot, added),
         });
       if (removed.length)
         changes.push({
@@ -397,7 +443,7 @@ export function reviewQueries(
       }),
     });
   }
-  return { changes, queries, contents, omitted: left };
+  return { ...review, changes, queries };
 }
 
 /**
@@ -462,11 +508,11 @@ export async function publication(
   const tables = new Map<string, { datasourceId: string; name: string }>();
   const nativeSources = new Map<string, string>();
   const omitted: string[] = [];
-  /** What would let a card left out be shared, where its publisher can do it here. */
-  const repairs = new Set<string>();
   const cards: CardInput[] = [];
   const wires = new Map<string, WireReview>();
-  const leftOut = new Map<string, string>();
+  const leftOut = new Map<string, { title: string; why: string }>();
+  const labels = new Map<string, ReadonlyMap<string, string>>();
+  const reads = new Map<string, readonly SourceGraph[]>();
   // Use only the graphs of included cards. A later wire can still cause
   // the whole card to be omitted.
   function recordWire(
@@ -533,6 +579,7 @@ export async function publication(
       if (missing.length) required.set(q.id, missing);
     }
     outputs[q.id] = columns.map((c) => c.reportedName ?? c.name).sort();
+    labels.set(q.id, choiceLabels(columns.map((c) => ({ ...c, name: c.reportedName ?? c.name }))));
     questions.set(q.id, {
       id: q.id,
       revision: q.revision,
@@ -663,20 +710,19 @@ export async function publication(
         });
       }
       const repair = await unsized(q, label, graph, wired);
-      if (repair !== null) {
-        if (card) repairs.add(repair);
+      if (repair !== null)
         throw new NoviError("invalid-query", repair, { details: { questionId: q.id } });
-      }
       remember(q, graph, graph.root.resolved);
       inspect(graph);
       for (const wire of wired) {
         inspect(wire.graph);
         recordWire(wire.parameter, wire.target, wire.graph, card?.id ?? id, id);
       }
+      reads.set(card?.id ?? id, [graph, ...wired.map((wire) => wire.graph)]);
       if (card) cards.push(card);
     } catch (error) {
-      if (!card || !cannotPublish(error)) throw error;
-      leftOut.set(card.id, label ?? "");
+      if (!card || !isNoviError(error) || !cannotPublish(error)) throw error;
+      leftOut.set(card.id, { title: label ?? "", why: error.message });
       omitted.push(label || `Card ${(board?.cards.indexOf(card) ?? 0) + 1}`);
     }
   };
@@ -755,7 +801,6 @@ export async function publication(
     name,
     revision,
     cards: board ? cards.length : 1,
-    ...(repairs.size > 0 ? { repairs: [...repairs] } : {}),
     tables: [
       ...[...tables.values()].map((t) => t.name),
       ...[...nativeSources.values()].map((name) => `${name} · SQL (may read any table)`),
@@ -774,6 +819,8 @@ export async function publication(
   const context: ReviewContext = {
     wires,
     omitted: leftOut,
+    labels,
+    reads,
     places: board && cardPlaces(board),
   };
   return { copy, preview, context };

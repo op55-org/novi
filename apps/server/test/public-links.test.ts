@@ -16,6 +16,7 @@ import {
   type ParameterTarget,
   type ParameterValue,
   type ParameterValues,
+  type PublicPreview,
   permissionRoutes,
   type Query,
   questionRoutes,
@@ -35,6 +36,9 @@ import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { runResult } from "./support/sample-world.ts";
 import { changeSource, TEST_KEY } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
+
+/** The cards left out, without why. */
+const names = (omitted: PublicPreview["omitted"]) => omitted.map(({ why: _, ...card }) => card);
 
 describe("a published copy", () => {
   let w: World;
@@ -1100,7 +1104,7 @@ describe("a published copy", () => {
       body: { revision: byArea.revision, query: query({ default: "EMEA" }) },
     });
     const link = await makeLink(admin, target);
-    expect(link.preview.omitted).toEqual([{ text: "By area" }]);
+    expect(names(link.preview.omitted)).toEqual([{ text: "By area" }]);
     const page = await server.client().ok(visit.page, {}, link.options);
     expect(page.cards).toHaveLength(1);
   });
@@ -1452,7 +1456,7 @@ describe("a published copy", () => {
       body: { revision: gone.revision },
     });
     const review = await admin.ok(manage.preview, { body: { kind: "dashboard", id } });
-    expect(review.omitted).toEqual([{ text: "Stock", place: 1 }]);
+    expect(names(review.omitted)).toEqual([{ text: "Stock", place: 1 }]);
     expect(review.contents.cards).toEqual([
       { text: "Stock", place: 2, questionId: ids.ordersQuestion },
     ]);
@@ -1791,7 +1795,7 @@ describe("a published copy", () => {
       .set({ archivedAt: new Date() })
       .where(eq(questions.id, ids.salariesQuestion));
     const reduced = await makeLink(admin, target);
-    expect(reduced.preview.omitted).toEqual([{ text: salary.title }]);
+    expect(names(reduced.preview.omitted)).toEqual([{ text: salary.title }]);
     expect((await guest.ok(visit.page, {}, reduced.options)).cards.map((c) => c.id)).not.toContain(
       salary.id,
     );

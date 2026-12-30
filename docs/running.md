@@ -4104,8 +4104,10 @@ separate address limits. Treat the entire address, including everything
 after `#`, like a password. It can survive in browser history, screenshots
 and messages.
 
-1. In **Share → Public links**, review the tables and omitted cards.
-   Open **What this link shows** to check every destination, column and
+1. In **Share → Public links**, choose **Make a link**. The review says
+   what visitors can change, which cards are left out and why, and which
+   need care: data that not everyone in Novi can see all of, single rows,
+   and SQL. Open **What this link shows** to check every destination, column and
    question, including the SQL and questions used as sources. Check this
    even when taking over a link without changes. Check each filter’s kind,
    comparison, defaults and where it applies on each card. A SQL field
@@ -4121,7 +4123,8 @@ and messages.
    text, links and SQL carefully. SQL may read any table at its source.
    Public maps use country outlines. Visitors receive no street map
    settings and their browsers make no requests to the tile service.
-2. Label each audience separately. Optionally choose an end day. The
+2. Label each audience separately: the label is yours to change, and
+   visitors do not see it. Optionally choose an end day. The
    link stops at the start of that day in UTC. Enter a complete future
    day or clear the field for no end. **Copy**, beside the link here and
    in **Admin → Public links**, gives its address, again whenever you need
@@ -4142,7 +4145,7 @@ and messages.
    a question from answering.
    Run the SQL question again after a change to its output types.
    The published queries still read live sources. A cached answer can be reused for 1 minute
-   (default), 5 minutes, 15 minutes or 1 hour. The selection applies even
+   (default), 5 minutes, 15 minutes or 1 hour, under **Advanced options**. The selection applies even
    to a source whose ordinary caching is off. It is a reuse period on
    request, not a timer that refreshes a screen. Normal eviction and
    installation-wide limits still apply.

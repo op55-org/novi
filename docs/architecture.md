@@ -538,7 +538,14 @@ until an administrator reviews and publishes each one again.
 - **Review.** At repeatable read, decide each question as a query the
   publisher composed, including unchanged SQL, and check every wire.
   Show the tables and the sources of native queries (SQL can read any
-  table there). Name omitted cards. Compare a replacement with the prior
+  table there). Name omitted cards, each with why it is left out in the
+  words its refusal has. Beside them, `care` names the included cards to
+  look at, worked out from the graphs of the same reading: those whose data
+  Everyone cannot see all of (`seenByEveryone`, by the rules a run has,
+  their filters' choices and a limit on rows included), those that list
+  single rows (`listsRows`), those that read SQL, and the questions that
+  will not answer. It is said and not sealed: a permission changed
+  meanwhile does not expire the review. Compare a replacement with the prior
   copy in history's words. Show link destinations as text, including both
   addresses when a destination changes. Every review, including a
   takeover without edits, has one disclosure for all included cards,
@@ -582,12 +589,15 @@ until an administrator reviews and publishes each one again.
   filters at their defaults, and every other cleared. Where one has none,
   the question is refused, or its card left out, in words that say what to
   do: give the bins a width, filter them to a range, or make the filter
-  that holds them required (`repairs`). A visitor who then gives a required
+  that holds them required. A visitor who then gives a required
   range by one end alone is asked for both.
-  The comparison above the disclosure covers changes alone. Keep the
+  The comparison above the disclosure covers changes alone, and there is
+  none for a link not made yet. Keep the
   builder sentences and SQL variable descriptions drawn from the
   authorized queries for future comparisons.
-  List the approved output names, including each addition on replacement.
+  List the approved outputs, including each addition on replacement: SQL's
+  by name, a builder's by its label in the question's table. The names are
+  what is compared and approved.
   Review and confirmation each discover SQL names with one fresh
   run per distinct SQL question through the pipeline, outside the
   transaction. One row is enough where the engine declares its kinds.

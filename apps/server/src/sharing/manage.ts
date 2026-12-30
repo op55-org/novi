@@ -41,7 +41,13 @@ import { type AuditActor, audit, auditAll } from "../services/audit.ts";
 import { bumpCounter } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { withOutputs } from "./outputs.ts";
-import { cannotPublish, publication, publicationChoices, reviewQueries } from "./publication.ts";
+import {
+  cannotPublish,
+  publication,
+  publicationChoices,
+  restrictedCards,
+  reviewQueries,
+} from "./publication.ts";
 
 type Manager = Actor & { subject: UserSubject };
 const conflict = () =>
@@ -285,7 +291,12 @@ export function preview(
       );
       return {
         ...preview,
-        ...reviewQueries(previous?.copy, copy, context),
+        ...reviewQueries(
+          previous?.copy,
+          copy,
+          context,
+          await restrictedCards(snapshot, subject, context.reads),
+        ),
         link: previous
           ? {
               id: previous.id,

@@ -20,6 +20,7 @@ import { lateLine, useSubmit } from "../../app/saving.tsx";
 import { useUnread } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
+  AdvancedOptions,
   Badge,
   Button,
   DateField,
@@ -36,7 +37,7 @@ import {
 } from "../../ui/index.ts";
 import { FilterBar } from "../dashboards/filterbar/FilterBar.tsx";
 import { operatorsOf, valueWords } from "../dashboards/filterbar/words.ts";
-import { kindName, needsValue } from "../dashboards/filters.ts";
+import { kindName, needsValue, uniqueName } from "../dashboards/filters.ts";
 import { useReportZone } from "../filters/index.ts";
 import { QueryDifference } from "../history/QueryDifference.tsx";
 import { CopyAddress } from "./CopyAddress.tsx";
@@ -208,6 +209,7 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
       {action ? (
         <Review
           action={action}
+          taken={links.map((link) => link.label)}
           close={(id) => {
             setAction(null);
             setMade(id);
@@ -221,17 +223,21 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
 
 function Review({
   action,
+  taken,
   close,
   refresh,
 }: {
   action: Action;
+  /** The labels of the links there are. */
+  taken: readonly string[];
   /** `made` is the link the review made. */
   close: (made?: string) => void;
   refresh: () => Promise<PublicLink[]>;
 }) {
   const client = useQueryClient();
   const submit = useSubmit();
-  const [label, setLabel] = useState("");
+  // Named as it is opened, so it can be made at once; what is typed over it stays.
+  const [label, setLabel] = useState(() => uniqueName(t("Public link"), taken));
   const end = useRef<HTMLInputElement>(null);
   const [endDay, setEndDay] = useState<string | null>(null);
   const [endError, setEndError] = useState<string>();
@@ -450,16 +456,15 @@ function Review({
           )}
           {action.kind === "make" ? (
             <>
-              <Field label={t("Label")}>
-                <TextField
-                  disabled={submit.busy}
-                  value={label}
-                  maxLength={255}
-                  placeholder={t("Board pack")}
-                  onChange={(e) => setLabel(e.currentTarget.value)}
-                />
-              </Field>
               <div className="sharing__options">
+                <Field label={t("Label")}>
+                  <TextField
+                    disabled={submit.busy}
+                    value={label}
+                    maxLength={255}
+                    onChange={(e) => setLabel(e.currentTarget.value)}
+                  />
+                </Field>
                 <Field label={t("Ends at midnight UTC")} optional error={endError}>
                   <DateField
                     ref={end}
@@ -471,6 +476,8 @@ function Review({
                     }}
                   />
                 </Field>
+              </div>
+              <AdvancedOptions>
                 <Field label={t("Refresh data after")}>
                   <Select
                     disabled={submit.busy}
@@ -484,7 +491,7 @@ function Review({
                     }))}
                   />
                 </Field>
-              </div>
+              </AdvancedOptions>
             </>
           ) : null}
           <DialogError error={submit.error} />
@@ -656,7 +663,7 @@ function ReviewFields({
   );
 }
 
-type ReviewedCard = PublicPreview["omitted"][number];
+type ReviewedCard = PublicPreview["care"]["rows"][number];
 
 /** A card as the server names it. Its place is a mark beside the words, which no title can draw. */
 function CardName({ card: { text, place } }: { card: ReviewedCard }) {
@@ -773,39 +780,110 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
   });
 }
 
+/** What is said of some names, on one line with them: each stands apart, whatever marks it holds. */
+function Line({ title, names }: { title: string; names: ReviewedCard[] }) {
+  if (names.length === 0) return null;
+  return (
+    <div className="sharing__line">
+      <span>{title}</span>
+      <ul aria-label={title} className="sharing__names">
+        {names.map((name, i) => (
+          <li key={i}>
+            <CardName card={name} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** What a review says in words, each with the names it is about. */
+function Said({ said }: { said: PublicPreview["changes"] }) {
+  return (
+    <ul>
+      {said.map((each, i) =>
+        typeof each === "string" ? (
+          <li key={i}>{each}</li>
+        ) : (
+          <li key={i}>
+            {each.text}
+            <Columns title={each.text} names={each.names} />
+          </li>
+        ),
+      )}
+    </ul>
+  );
+}
+
+/**
+ * The review: what decides whether to go on, each on a line and none of it
+ * folded, then all the link shows, folded.
+ */
 function Summary({ preview }: { preview: PublicPreview }) {
+  const { care, link, contents } = preview;
+  const dashboard = preview.target.kind === "dashboard";
+  const cards = preview.cards === 1 ? t("1 card") : t("{count} cards", { count: preview.cards });
+  const queries = preview.queries.filter((query) => query.before !== null);
   return (
     <div className="sharing__summary">
-      {!preview.link || preview.target.kind === "dashboard" ? (
+      {!link || dashboard ? (
         <strong>
-          {preview.link ? null : preview.name}
-          {preview.target.kind === "dashboard" ? (
-            <>
-              {preview.link ? null : " · "}
-              {preview.cards === 1 ? t("1 card") : t("{count} cards", { count: preview.cards })}
-            </>
-          ) : null}
+          {link ? null : preview.name}
+          {!link && dashboard ? " · " : null}
+          {dashboard ? cards : null}
         </strong>
       ) : null}
-      {preview.changes.length ? (
-        <ul>
-          {preview.changes.map((change, i) =>
-            typeof change === "string" ? (
-              <li key={i}>{change}</li>
-            ) : (
+      {contents.controls.length ? (
+        <Line
+          title={t("Visitors can change")}
+          names={contents.controls.map(({ parameter }) => ({ text: parameter.name }))}
+        />
+      ) : (
+        <p>{t("Visitors can change nothing")}</p>
+      )}
+      {preview.omitted.length ? (
+        <div className="sharing__change">
+          {t("Left out")}
+          <ul aria-label={t("Left out")}>
+            {preview.omitted.map((card, i) => (
               <li key={i}>
-                {change.text}
-                <Columns title={change.text} names={change.names} />
+                <strong>
+                  <CardName card={card} />
+                </strong>
+                <span className="sharing__why">{card.why}</span>
               </li>
-            ),
-          )}
-        </ul>
+            ))}
+          </ul>
+        </div>
       ) : null}
-      {preview.queries
-        .filter((query) => query.before !== null)
-        .map((query) => (
-          <QueryDifference key={query.id} name={query.name} query={query} />
-        ))}
+      {link ? (
+        preview.changes.length || queries.length ? (
+          <div>
+            {t("What changed")}
+            <Said said={preview.changes} />
+            {queries.map((query) => (
+              <QueryDifference key={query.id} name={query.name} query={query} />
+            ))}
+          </div>
+        ) : (
+          <p>{t("Nothing changed")}</p>
+        )
+      ) : null}
+      {care.restricted.length || care.rows.length || care.sql.length || care.broken.length ? (
+        <div className="sharing__change sharing__care">
+          <Line title={t("Not everyone in Novi can see all of")} names={care.restricted} />
+          <Line title={t("Lists single rows")} names={care.rows} />
+          <Line title={t("SQL, which may read any table")} names={care.sql} />
+          {care.broken.length ? <Said said={care.broken} /> : null}
+        </div>
+      ) : null}
+      <p>
+        {contents.controls.length
+          ? t(
+              "Anyone with the link can see the data you see here, including other values they can choose in the filters.",
+            )
+          : t("Anyone with the link can see the data you see here.")}
+      </p>
       <details className="history-difference">
         <summary>{t("What this link shows")}</summary>
         {preview.tables.length ? (
@@ -841,28 +919,6 @@ function Summary({ preview }: { preview: PublicPreview }) {
           );
         })}
       </details>
-      {preview.omitted.length ? (
-        <div className="sharing__change">
-          {t("Left out because they can’t be shared")}
-          <ul>
-            {preview.omitted.map((card, i) => (
-              <li key={i}>
-                <CardName card={card} />
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {preview.repairs?.map((words) => (
-        <p key={words} className="sharing__change">
-          {words}
-        </p>
-      ))}
-      <p>
-        {t(
-          "Anyone with the link can see the data you see here, including other values they can choose in the filters.",
-        )}
-      </p>
     </div>
   );
 }

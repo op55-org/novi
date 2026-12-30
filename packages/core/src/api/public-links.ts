@@ -204,10 +204,21 @@ const preview = confirmation.extend({
     ),
   }),
   tables: z.array(z.string()),
-  omitted: z.array(reviewedCard),
-  /** What to do so that a card left out can be shared, in words, where that is known. */
-  repairs: z.array(z.string()).optional(),
+  /** The cards left out, each with why in words, and what to do where that is known. */
+  omitted: z.array(reviewedCard.extend({ why: z.string() })),
+  /** What changed since the link was published; nothing for one that is not yet. */
   changes: z.array(reviewedChange),
+  /** What to look at before anyone can open it, by the cards it is about. */
+  care: z.strictObject({
+    /** Data that not everyone who uses Novi can see all of. */
+    restricted: z.array(reviewedCard),
+    /** Single rows of a table, or a question built on one, as opposed to a summary. */
+    rows: z.array(reviewedCard),
+    /** SQL, in the question or in one it is built on, which may read any table there. */
+    sql: z.array(reviewedCard),
+    /** Questions that will not answer as they are, and the columns that is about. */
+    broken: z.array(reviewedChange),
+  }),
   link: publicLinkSchema
     .pick({
       id: true,

@@ -17,7 +17,7 @@ import { inIds } from "../db/arrays.ts";
 import { dataGrants, groups } from "../db/schema.ts";
 import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
 import { scopeFor } from "../pipeline/scope.ts";
-import { graphTable, resolveSources } from "../pipeline/sources.ts";
+import { graphTable, resolveSources, type SourceGraph } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
 import { type AccessChecker, type Openers, toDataGrant } from "./checker.ts";
 
@@ -66,37 +66,42 @@ async function readingOf(
       trash: "read",
     });
     if (!dataLevels.allows(lowestLevel(await inspectAccess(checker, graph)), "view")) return null;
-    const reads = [graph.root.reads, ...[...graph.questions.values()].map((node) => node.reads)];
-    if (reads.some((each) => !each.bound)) return null;
-    const tables = new Map<string, Reading["tables"][number]>();
-    for (const ref of reads.flatMap((each) => each.tables)) {
-      const table = graphTable(graph, ref);
-      if (!table) return null;
-      tables.set(table.id, {
-        datasourceId: ref.datasourceId,
-        tableId: table.id,
-        schema: table.schema,
-      });
-    }
-    const nativeSources = new Set<string>();
-    if (graph.root.query.type === "native") nativeSources.add(graph.datasourceId);
-    for (const node of graph.questions.values()) {
-      if (node.row.query.type === "native") nativeSources.add(node.row.query.datasourceId);
-    }
-    const places: (string | null)[] = [];
-    for (const node of graph.questions.values()) {
-      places.push(
-        await checker.questionCollection({
-          collectionId: node.row.collectionId,
-          dashboardId: node.row.dashboardId,
-        }),
-      );
-    }
-    return { tables: [...tables.values()], nativeSources: [...nativeSources], places };
+    return await readingIn(checker, graph);
   } catch (error) {
     if (isNoviError(error)) return null;
     throw error;
   }
+}
+
+/** What a query resolved with all it is built on reads; null where a part of it is not there. */
+async function readingIn(checker: AccessChecker, graph: SourceGraph): Promise<Reading | null> {
+  const reads = [graph.root.reads, ...[...graph.questions.values()].map((node) => node.reads)];
+  if (reads.some((each) => !each.bound)) return null;
+  const tables = new Map<string, Reading["tables"][number]>();
+  for (const ref of reads.flatMap((each) => each.tables)) {
+    const table = graphTable(graph, ref);
+    if (!table) return null;
+    tables.set(table.id, {
+      datasourceId: ref.datasourceId,
+      tableId: table.id,
+      schema: table.schema,
+    });
+  }
+  const nativeSources = new Set<string>();
+  if (graph.root.query.type === "native") nativeSources.add(graph.datasourceId);
+  for (const node of graph.questions.values()) {
+    if (node.row.query.type === "native") nativeSources.add(node.row.query.datasourceId);
+  }
+  const places: (string | null)[] = [];
+  for (const node of graph.questions.values()) {
+    places.push(
+      await checker.questionCollection({
+        collectionId: node.row.collectionId,
+        dashboardId: node.row.dashboardId,
+      }),
+    );
+  }
+  return { tables: [...tables.values()], nativeSources: [...nativeSources], places };
 }
 
 /** Every group's data grants on one data source. */
@@ -137,6 +142,64 @@ async function shownQuery(
   }
 }
 
+/** The grants and places some readings are decided by, and how each group stands to a reading. */
+async function judging(services: Services, checker: AccessChecker, readings: readonly Reading[]) {
+  const grants = new Map<string, DataGrantIndex>();
+  const places = new Map<string, Openers>();
+  for (const reading of readings) {
+    const sources = [
+      ...reading.tables.map((table) => table.datasourceId),
+      ...reading.nativeSources,
+    ];
+    for (const datasourceId of sources) {
+      if (!grants.has(datasourceId)) {
+        grants.set(datasourceId, await everyDataGrant(services, datasourceId));
+      }
+    }
+    for (const place of reading.places) {
+      if (place !== null && !places.has(place)) places.set(place, await checker.openers(place));
+    }
+  }
+
+  /**
+   * Whether a member of `groupId` alone (with Everyone's grants) may see what `reading` reads:
+   * some of its rows, or, with `whole`, every one.
+   */
+  const sees = (groupId: string, reading: Reading, whole = false): boolean => {
+    const ids = new Set([EVERYONE_GROUP_ID, groupId]);
+    for (const table of reading.tables) {
+      const held = grants.get(table.datasourceId) ?? [];
+      const access = resolveTableAccess(held, ids, table.datasourceId, table);
+      if (!dataLevels.allows(access.level, "view")) return false;
+      if (whole && access.rows !== "all") return false;
+    }
+    for (const datasourceId of reading.nativeSources) {
+      const held = grants.get(datasourceId) ?? [];
+      if (!dataLevels.allows(resolveSourceAccess(held, ids, datasourceId).level, "view")) {
+        return false;
+      }
+    }
+    return reading.places.every((place) => place !== null && opens(places.get(place), groupId));
+  };
+  return { grants, places, sees };
+}
+
+/**
+ * Of queries resolved for whoever is about to publish them, whether everyone
+ * who uses Novi may see all that each reads, every row of it. One whose
+ * reading cannot be decided is said not to be.
+ */
+export async function seenByEveryone(
+  services: Services,
+  checker: AccessChecker,
+  graphs: readonly SourceGraph[],
+): Promise<boolean[]> {
+  const readings = await Promise.all(graphs.map((graph) => readingIn(checker, graph)));
+  const known = readings.filter((reading) => reading !== null);
+  const { sees } = await judging(services, checker, known);
+  return readings.map((reading) => reading !== null && sees(EVERYONE_GROUP_ID, reading, true));
+}
+
 /**
  * Of those who can open a thing in collection `collectionId`, which groups
  * can see the data its questions read (one question; the questions a
@@ -175,39 +238,7 @@ export async function dataAudience(
     if (reading !== null) readings.push(reading);
   }
   if (readings.length === 0) return null;
-  const grants = new Map<string, DataGrantIndex>();
-  const places = new Map<string, Openers>();
-  for (const reading of readings) {
-    const sources = [
-      ...reading.tables.map((table) => table.datasourceId),
-      ...reading.nativeSources,
-    ];
-    for (const datasourceId of sources) {
-      if (!grants.has(datasourceId)) {
-        grants.set(datasourceId, await everyDataGrant(services, datasourceId));
-      }
-    }
-    for (const place of reading.places) {
-      if (place !== null && !places.has(place)) places.set(place, await checker.openers(place));
-    }
-  }
-
-  /** Whether a member of `groupId` alone (with Everyone's grants) may see what `reading` reads. */
-  const sees = (groupId: string, reading: Reading): boolean => {
-    const ids = new Set([EVERYONE_GROUP_ID, groupId]);
-    for (const table of reading.tables) {
-      const held = grants.get(table.datasourceId) ?? [];
-      const access = resolveTableAccess(held, ids, table.datasourceId, table);
-      if (!dataLevels.allows(access.level, "view")) return false;
-    }
-    for (const datasourceId of reading.nativeSources) {
-      const held = grants.get(datasourceId) ?? [];
-      if (!dataLevels.allows(resolveSourceAccess(held, ids, datasourceId).level, "view")) {
-        return false;
-      }
-    }
-    return reading.places.every((place) => place !== null && opens(places.get(place), groupId));
-  };
+  const { grants, places, sees } = await judging(services, checker, readings);
 
   const everyone = openers.kind === "everyone";
   const asked = everyone ? [EVERYONE_GROUP_ID] : openers.groupIds;

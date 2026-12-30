@@ -44,6 +44,22 @@ export function rowsOf(resolved: ResolvedQuery): QueryRows {
 }
 
 /**
+ * Whether a query's answer lists single rows of a table, as opposed to
+ * summing some up at any step. `question` resolves a saved question it is
+ * built on; what one in SQL lists is not known, so it is not said to.
+ */
+export function listsRows(
+  resolved: ResolvedQuery,
+  question: (id: string) => ResolvedQuery | null | undefined,
+): boolean {
+  if (resolved.stages.some((stage) => stage.grouped)) return false;
+  const { source } = resolved;
+  if (source.type !== "question") return source.type === "table";
+  const read = question(source.questionId);
+  return !!read && listsRows(read, question);
+}
+
+/**
  * The table every row of a query's answer comes from, where nothing
  * narrows which: one step over a table, with no filter, join, or summary.
  * A limit leaves its rows rows of the table, some of them (`rowsOf`).

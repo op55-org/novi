@@ -268,18 +268,27 @@ describe("what the publication comparison covers", () => {
       { text: "Stops showing columns of Orders", names: ["region", "n"] },
     ]);
     expect(changed(["n", "region", "region, n", "region, n"])).toEqual([
-      { text: "“Orders” cannot answer because its SQL repeats", names: ["region, n"] },
       { text: "Shows a column added to Orders", names: ["region, n"] },
     ]);
-    expect(reviewQueries(undefined, before).changes).toContainEqual({
-      text: "Shows Orders",
-      names: ["region", "n"],
-    });
+  });
+
+  it("says what will not answer whether or not anything changed, and no change of a first copy", () => {
+    const [question] = before.questions;
+    if (!question || before.version !== 2) throw new Error("Missing question");
+    const copy = structuredClone(before);
+    copy.outputs[question.id] = ["n", "n"];
+    const broken = [{ text: "“Orders” cannot answer because its SQL repeats", names: ["n"] }];
+    read(copy);
+    expect(reviewQueries(copy, copy)).toMatchObject({ changes: [], care: { broken } });
+    expect(reviewQueries(undefined, copy)).toMatchObject({ changes: [], care: { broken } });
+    copy.outputs[question.id] = [];
+    expect(reviewQueries(undefined, copy).care.broken).toEqual([
+      "“Orders” cannot show any columns",
+    ]);
   });
 
   it("shows the order of tabs and the destination of a link card as separate decisions", () => {
     const after = structuredClone(before);
-    expect(reviewQueries(undefined, before).changes.join(" ")).toContain("https://example.org/");
     after.dashboard?.tabs.reverse();
     const link = after.dashboard?.cards.find((c) => c.kind === "link");
     if (!link) throw new Error("Missing link");

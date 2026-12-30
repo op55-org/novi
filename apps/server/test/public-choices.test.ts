@@ -254,11 +254,8 @@ describe("a public page", () => {
       "leaves out a card sized by a filter %s, and says what to do",
       async (_, parameter, repair) => {
         const { target } = await board(parameter);
-        const { omitted, repairs } = await world.clients.admin.ok(manage.preview, { body: target });
-        expect({ omitted, repairs }).toEqual({
-          omitted: [{ text: "Visits by amount" }],
-          repairs: [repair],
-        });
+        const { omitted } = await world.clients.admin.ok(manage.preview, { body: target });
+        expect(omitted).toEqual([{ text: "Visits by amount", why: repair }]);
       },
     );
 
@@ -266,7 +263,6 @@ describe("a public page", () => {
       const { target, cardId } = await board({ required: true, default: [0, 59] });
       const link = await makeLink(world.clients.admin, target);
       expect(link.preview.omitted).toEqual([]);
-      expect(link.preview.repairs).toBeUndefined();
       const page = await guest.ok(visitorRoutes.page, {}, link.options);
       const read = async (parameters?: ParameterValues) =>
         drawn(await answer(guest, link, page.publicationId, cardId, parameters));

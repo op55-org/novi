@@ -223,7 +223,7 @@ describe("a published dashboard built on saved SQL", () => {
     const { target } = await publish();
     view("SELECT orders, returns, 'extra' AS internal_note FROM daily");
     const link = await makeLink(world.clients.admin, target);
-    expect(link.preview.changes).toContainEqual(showing("internal_note"));
+    expect(link.preview.contents.questions[0]?.outputs).toContain("internal_note");
     const visitor = world.server.client();
     const page = await visitor.ok(visitorRoutes.page, {}, link.options);
     expect(await answer(visitor, link, page.publicationId, page.cards[0]?.id ?? "")).toMatchObject({
@@ -338,7 +338,7 @@ describe("a published dashboard built on saved SQL", () => {
     const duplicate = await admin.ok(publicLinkRoutes.preview, {
       body: { kind: "question", id, linkId: link.id },
     });
-    expect(duplicate.changes).toContainEqual({
+    expect(duplicate.care.broken).toContainEqual({
       text: expect.stringMatching(/repeats$/),
       names: ["units"],
     });
@@ -490,7 +490,7 @@ describe("a published dashboard built on saved SQL", () => {
       body: { ...target, linkId: link.id },
     });
     expect(review.changes).toContainEqual({
-      ...showing("internal_note"),
+      ...showing("Internal note"),
       text: expect.stringContaining("Orders"),
     });
     await admin.ok(publicLinkRoutes.publish, {

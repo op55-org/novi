@@ -79,6 +79,7 @@ const preview = {
   },
   tables: ["Shop · Orders"],
   omitted: [],
+  care: { restricted: [], rows: [], sql: [], broken: [] },
   changes: [],
   seal: "a".repeat(64),
   queries: [{ id: target.id, name, native: true, before: null, after: "select 2" }],
@@ -133,7 +134,8 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     allowed,
     multiple: false,
     required: false,
-    repairs: undefined as PublicPreview["repairs"],
+    care: preview.care as PublicPreview["care"],
+    unchanged: false,
     variables: ["Region"],
   };
   const reviewInputs = [
@@ -209,14 +211,16 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
             questions: preview.contents.questions.map((q) => ({ ...q, outputs: state.outputs })),
           },
           omitted: state.omitted,
-          repairs: state.repairs,
+          care: state.care,
           tables: state.tables,
           changes: state.changes,
           reviewValues: values,
           revision: state.revision,
           seal: bound,
           link: link ? identity(link) : null,
-          queries: preview.queries.map((q) => ({ ...q, before: link ? "select 1" : null })),
+          queries: state.unchanged
+            ? []
+            : preview.queries.map((q) => ({ ...q, before: link ? "select 1" : null })),
         }),
       );
     }
@@ -446,7 +450,7 @@ describe("public links in Share", () => {
   it("marks a card's place beside its words, in the filter, at its query and where it is left out", async () => {
     const { state } = await share();
     const parameter = { id: "area", slug: "area", name: "Area", type: "text" as const };
-    const review = async (cards: PublicPreview["omitted"]) => {
+    const review = async (cards: PublicPreview["care"]["rows"]) => {
       state.controls = [{ parameter, cards, fields: cards }];
       fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
       const summary = await screen.findByText("What this link shows");
@@ -459,7 +463,9 @@ describe("public links in Share", () => {
       const result = {
         filters: { words: filters.textContent, marks: marks(filters) },
         queries: heads.map((head) => ({ words: head.textContent, marks: marks(head) })),
-        omitted: screen.queryAllByText("Stock", { selector: ".sharing__change li" }).map(marks),
+        omitted: within(screen.getByRole("list", { name: "Left out" }))
+          .getAllByRole("listitem")
+          .map(marks),
       };
       click("Cancel");
       await waitFor(() => expect(screen.queryByText("What this link shows")).toBeNull());
@@ -469,7 +475,7 @@ describe("public links in Share", () => {
       { text: "Stock", place: 1, questionId: target.id },
       { text: "Stock (card 1)", questionId: target.id },
     ];
-    state.omitted = [{ text: "Stock", place: 2 }];
+    state.omitted = [{ text: "Stock", place: 2, why: "This question is unavailable." }];
     const first = await review([{ text: "Stock · origin", place: 1 }]);
     const third = await review([{ text: "Stock (card 1) · origin" }]);
     expect(first).toEqual({
@@ -513,10 +519,10 @@ describe("public links in Share", () => {
     expect(await review(two)).toEqual([two, two, two, two]);
   });
   it("lists the columns a change is about apart from its words", async () => {
-    const { state } = await share();
+    const { state } = await share(true, { ...example });
     const names = ["region, n", "n"];
     state.changes = ["Added 1 card", { text: "Shows columns added to Orders", names }];
-    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
     await screen.findByText("What this link shows");
     expect(items("Shows columns added to Orders")).toEqual(names);
     expect(screen.getByText("Added 1 card", { selector: "li" })).toBeTruthy();
@@ -666,21 +672,63 @@ describe("public links in Share", () => {
         .map((item) => item.textContent),
     ).toEqual(["Held", "Sent"]);
   });
-  it("says what lets a card left out be shared, and nothing where none is known", async () => {
+  it("says at once what matters, by the names of the cards, and folds the rest", async () => {
     const { state } = await share();
-    const user = userEvent.setup();
     const repair = "Give the bins of “Amounts” a width before you share it.";
-    const left = "Left out because they can’t be shared";
-    state.omitted = [{ text: "Amounts" }];
-    state.repairs = [repair];
-    await user.click(await screen.findByRole("button", { name: "Make a link" }));
-    await screen.findByText(repair);
-    expect(screen.getByText(left)).toBeTruthy();
-    await user.keyboard("{Escape}");
-    state.repairs = undefined;
-    await user.click(await screen.findByRole("button", { name: "Make a link" }));
-    await screen.findByText(left);
-    expect(screen.queryByText(repair)).toBeNull();
+    state.omitted = [{ text: "Amounts", why: repair }];
+    state.care = {
+      restricted: [{ text: "Salaries, by team" }, { text: "Stock", place: 2 }],
+      rows: [{ text: "Order list" }],
+      sql: [],
+      broken: [{ text: "“Costs” cannot answer because its SQL repeats", names: ["n"] }],
+    };
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const folded = (await screen.findByText("What this link shows")).closest("details");
+    expect(folded?.open).toBe(false);
+    // What a control filters is folded; that it can be changed is not.
+    expect(items("Visitors can change")).toEqual(["Area", "Status"]);
+    expect(items("Left out")).toEqual([`Amounts${repair}`]);
+    expect(items("Not everyone in Novi can see all of")).toEqual([
+      "Salaries, by team",
+      "Stock Card 2",
+    ]);
+    expect(items("Lists single rows")).toEqual(["Order list"]);
+    expect(screen.queryByText("SQL, which may read any table")).toBeNull();
+    expect(items("“Costs” cannot answer because its SQL repeats")).toEqual(["n"]);
+    for (const list of screen.getAllByRole("list", { name: /^(Visitors|Left|Not|Lists|“)/ }))
+      expect(folded?.contains(list)).toBe(false);
+    // Nothing was published before, so nothing is said to have changed.
+    expect(screen.queryByText(/changed$/)).toBeNull();
+  });
+
+  it("says that nothing changed, and that visitors can change nothing", async () => {
+    const { state } = await share(true, { ...example, changed: false, hasSql: true });
+    state.controls = [];
+    state.unchanged = true;
+    fireEvent.click(await screen.findByRole("button", { name: "Review SQL columns" }));
+    await screen.findByText("Visitors can change nothing");
+    expect(screen.getByText("Nothing changed")).toBeTruthy();
+  });
+
+  it("names a link so it can be made at once, unlike those there are", async () => {
+    const { wire } = await share(true, [
+      { ...example, label: "Public link" },
+      { ...example, id: newId(), reference: linkReference(2), label: "Website" },
+    ]);
+    await screen.findByText("Website");
+    fireEvent.click(screen.getByRole("button", { name: "Make a link" }));
+    await screen.findByText("Shop · Orders");
+    expect(field("Label").value).toBe("Public link 2");
+    // How long an answer is reused is for the few who ask.
+    expect(screen.queryByRole("combobox", { name: "Refresh data after" })).toBeNull();
+    click("Advanced options");
+    expect(screen.getByRole("combobox", { name: "Refresh data after" })).toBeTruthy();
+    click("Make public link");
+    await screen.findByRole("button", { name: "Copy the address of “Public link 2”" });
+    expect(wire.callsTo("POST", /public-links$/)[0]?.body).toMatchObject({
+      label: "Public link 2",
+      lifetime: 60,
+    });
   });
 
   it("names every value used to review a multiple SQL variable", async () => {
@@ -831,7 +879,8 @@ describe("public links in Share", () => {
     const gate = wire.hold("POST", /preview$/);
     await user.click(await screen.findByRole("button", { name: "Make a link" }));
     await waitFor(() => expect(gate.count()).toBe(1));
-    await user.type(screen.getByLabelText("Label"), "Board ");
+    await user.clear(field("Label"));
+    await user.type(field("Label"), "Board ");
     gate.end();
     await screen.findByLabelText("Region");
     await user.keyboard("pack");
@@ -984,7 +1033,8 @@ describe("public links in Share", () => {
     await user.click(await screen.findByRole("button", { name: "Make a link" }));
     await screen.findByText("Shop · Orders");
     const input = screen.getByLabelText("Label");
-    expect((input as HTMLInputElement).value).toBe("");
+    expect((input as HTMLInputElement).value).toBe("Public link");
+    await user.clear(input);
     await user.type(input, "Board pack");
     const held = wire.hold("POST", /public-links$/);
     const make = button("Make public link");

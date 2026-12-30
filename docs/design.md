@@ -536,8 +536,18 @@ offers Reload if it cannot catch up. A closed link replaces everything with
 “This link does not work. Ask whoever sent it for a new one.”
 
 In Share, distinguish access in Novi from an address anyone can use.
-Before publishing, show the item, tables, card count, omissions and what
-will change. Making a link closes on its row in the list, with the keyboard on
+Before publishing, say what decides whether to go on, each on a line of its
+own and none of it folded, in this order: the item and its card count; the
+filters a visitor can change; the cards left out, each with why and what to
+do; what changed since the link was published; and what needs care, by the
+names of the cards: data not everyone in Novi can see all of, single rows,
+SQL, and a question that will not answer. A line that has nothing to say is
+not there. Each name stands on a ground of its own, never in a list joined
+by commas. Everything else the link shows is one disclosure under them,
+closed, in the words a table's headings have ("Created at: Month"), with
+SQL's own names where it has no other. The label is filled in, so the
+button works at once, and how long answers are reused is an advanced
+option. For a dashboard of eight cards the button is in view at 1440 × 900. Making a link closes on its row in the list, with the keyboard on
 its **Copy**, which gives the address again whenever it is pressed. An address
 is on screen only where the browser refuses to copy it. A link that does not
 work, or whose address Novi does not have, offers no Copy. Show its fixed

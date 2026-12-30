@@ -66,6 +66,36 @@ fieldset.sharing__summary {
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-chip);
 }
+.sharing__care {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+}
+/* Some words and the names they are about, each name set apart by its ground. */
+.sharing__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+.sharing__summary .sharing__names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0;
+  list-style: none;
+}
+.sharing__names > li {
+  min-width: 0;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-chip);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  font-weight: 650;
+}
+.sharing__why {
+  display: block;
+}
 .sharing__options {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(196px, 1fr));
