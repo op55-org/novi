@@ -316,10 +316,11 @@ A question is shown, and edited, as a sentence of parts:
   1024 CSS pixels a panel floats over the answer: it takes the keyboard as
   it opens, the answer takes nothing until it is closed, and Escape closes
   it.
-- **The bar takes one line on a phone**: under 480 CSS pixels **Download**
-  is its icon alone, under 380 **Settings** is too, and a long name of a
-  visualization ends in "…". A run under way is said over the top of the
-  answer it will replace, so nothing moves as runs come and go.
+- **The bar takes one line**: under 640 CSS pixels **Download** is its icon
+  alone, under 380 **Settings** is too, and a long name of a visualization
+  ends in "…". Where the bar has no room for a run under way, it is said
+  over the top of the answer it will replace, so nothing moves as runs come
+  and go.
 - **Show as table**, beside them while an answer is drawn as anything else,
   shows its rows, and is pressed for as long as it does. It is a way of
   looking, not a change: nothing is saved or undone, and choosing a

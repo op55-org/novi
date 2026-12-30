@@ -517,17 +517,59 @@
 }
 
 .question-result__bar {
+  position: relative;
+  /* What it says of a run lies over the answer below, and under a panel there. */
+  z-index: 1;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-height: 32px;
+  container: answer-bar / inline-size;
+}
+
+/* The bar takes one line: a long name of a visualization ends in "…" where the rest needs the room. */
+.question-result__bar > button {
+  flex: none;
+}
+
+.question-result__bar > button:first-of-type {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.question-result__bar > button:first-of-type > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .question-result__status {
   display: flex;
   align-items: center;
   margin-left: auto;
+}
+
+/* Where the bar has no room for it, a run under way stands over the top of the answer it will
+   replace: a line of its own would move the page as each run comes and goes. */
+@container answer-bar (max-width: 959px) {
+  .question-result__status {
+    position: absolute;
+    top: calc(100% + var(--space-2) + 1px);
+    right: 1px;
+    left: 1px;
+    justify-content: flex-end;
+    padding: var(--space-1) var(--space-2);
+    background: var(--stone-1);
+    border-radius: var(--radius-card);
+  }
+
+  .question-result__status:empty {
+    display: none;
+  }
+
+  /* Download stays at the end, where the status in the line would push it. */
+  .question-result__bar > button[aria-haspopup="menu"] {
+    margin-left: auto;
+  }
 }
 
 .question-result__body {
@@ -732,44 +774,6 @@
 
   .question-page__line {
     text-align: start;
-  }
-
-  /* A run under way stands over the top of the answer it will replace: a line of its own would
-     move the page as each run comes and goes. */
-  .question-result__status {
-    position: absolute;
-    top: calc(100% + var(--space-2) + 1px);
-    right: 1px;
-    left: 1px;
-    z-index: 1;
-    justify-content: flex-end;
-    padding: var(--space-1) var(--space-2);
-    background: var(--stone-1);
-    border-radius: var(--radius-card);
-  }
-
-  .question-result__status:empty {
-    display: none;
-  }
-
-  /* It takes one line (ResultArea's TIGHT): the longest names of visualizations end in "…". */
-  .question-result__bar {
-    position: relative;
-    flex-wrap: nowrap;
-  }
-
-  .question-result__bar > button:last-of-type {
-    margin-left: auto;
-  }
-
-  .question-result__bar > button:first-of-type {
-    flex: 0 1 auto;
-    min-width: 0;
-  }
-
-  .question-result__bar > button:first-of-type > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 }
 
