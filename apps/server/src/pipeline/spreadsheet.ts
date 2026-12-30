@@ -51,7 +51,7 @@ export interface SheetOptions {
 export interface Sheet {
   /** What the file begins with, before any row. */
   head(): Uint8Array;
-  /** A row's text, or null where a text of it is longer than a cell holds. */
+  /** A row's text, or null where a text of it is more than a cell holds. */
   row(values: readonly DriverValue[]): string | null;
   /** The bytes of rows' `text`, some of which may come with later rows'; with the `last`, the file's end. */
   pieces(text: string, last: boolean): AsyncGenerator<Uint8Array>;
@@ -219,6 +219,15 @@ function numberOf(text: string, double: boolean): number | null {
 
 const CLOCK = { clockStart, zonedParts, zonedToEpoch };
 
+/** Whether one cell holds `text`: its characters, and its lines. */
+function fitsCell(text: string): boolean {
+  if (text.length > EXCEL_LIMITS.characters) return false;
+  if (text.length <= EXCEL_LIMITS.lineFeeds) return true;
+  let feeds = 0;
+  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) feeds++;
+  return feeds <= EXCEL_LIMITS.lineFeeds;
+}
+
 /** Refuses an answer no sheet can hold, before its file begins. */
 export function requireSheet(columns: readonly SheetColumn[]): void {
   if (columns.length > EXCEL_LIMITS.columns) {
@@ -227,10 +236,10 @@ export function requireSheet(columns: readonly SheetColumn[]): void {
       `An Excel file holds at most ${EXCEL_LIMITS.columns.toLocaleString("en-US")} columns, and this answer has ${columns.length.toLocaleString("en-US")}. Download it as CSV.`,
     );
   }
-  if (fileColumnNames(columns).some((name) => name.length > EXCEL_LIMITS.characters)) {
+  if (!fileColumnNames(columns).every(fitsCell)) {
     throw new NoviError(
       "query-too-large",
-      "A column's name is longer than a cell of Excel holds. Download the answer as CSV.",
+      "A column's name does not fit in a cell of Excel. Download the answer as CSV.",
     );
   }
 }
@@ -251,7 +260,7 @@ export function sheet({ columns, name, timeZone, sourceTimeZone }: SheetOptions)
     return `${places[column]}${at}"${attributes}>${content}</c>`;
   };
   const textCell = (column: number, text: string, style: number): string | null => {
-    if (text.length > EXCEL_LIMITS.characters) return null;
+    if (!fitsCell(text)) return null;
     const kept = /^\s|\s$|\n/.test(text) ? ` xml:space="preserve"` : "";
     const format = style === STYLE.text && text.length > FORMATTED_TEXT ? "" : ` s="${style}"`;
     return cell(

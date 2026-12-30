@@ -203,6 +203,18 @@ describe("a value in an Excel file", () => {
   });
 });
 
+it("a cell and a heading hold 253 line feeds, and no more", async () => {
+  const most = `a${"\n".repeat(EXCEL_LIMITS.lineFeeds)}b`;
+  const more = `a${"\n".repeat(EXCEL_LIMITS.lineFeeds + 1)}b`;
+  const read = await written([column("string", most)], [[most]]);
+  expect(read.header).toEqual([most]);
+  expect(read.rows[0]?.[0]?.value).toBe(most);
+  const file = sheet({ columns: [column("string")], name: "Lines", ...ZONES });
+  expect(file.row([more])).toBeNull();
+  file.close();
+  expect(() => requireSheet([column("string", more)])).toThrow("Download the answer as CSV.");
+});
+
 describe("an Excel file", () => {
   it("has a header that stays in view, its names as in a CSV", async () => {
     const read = await written(

@@ -117,11 +117,16 @@ export type DownloadFormat = z.infer<typeof downloadFormatSchema>;
 
 /**
  * What one sheet of Excel's holds, whatever the server's limits are: rows of
- * an answer (its 1,048,576 less the header), columns, and characters in a
- * cell. An `xlsx` ends before a row past one of them (`DownloadCut`: `rows`,
+ * an answer (its 1,048,576 less the header), columns, and characters and line
+ * feeds in a cell. An `xlsx` ends before a row past one of them (`DownloadCut`: `rows`,
  * or `value` for a text too long), and is refused for too many columns.
  */
-export const EXCEL_LIMITS = { rows: 1_048_575, columns: 16_384, characters: 32_767 } as const;
+export const EXCEL_LIMITS = {
+  rows: 1_048_575,
+  columns: 16_384,
+  characters: 32_767,
+  lineFeeds: 253,
+} as const;
 
 /**
  * The header of every file a download route answers with: the download's

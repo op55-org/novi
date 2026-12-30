@@ -187,8 +187,7 @@ describe("a download's outcome", () => {
     expect(await response.json()).toMatchObject({
       error: {
         code: "query-too-large",
-        message:
-          "A column's name is longer than a cell of Excel holds. Download the answer as CSV.",
+        message: "A column's name does not fit in a cell of Excel. Download the answer as CSV.",
       },
     });
     const person = (await analyst.me()).user.id;
