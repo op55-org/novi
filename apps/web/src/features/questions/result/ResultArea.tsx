@@ -414,6 +414,7 @@ export function ResultArea({
   }
 
   const open = onVisualizationChange ? panel : null;
+  const covered = open !== null && floats;
   const toggle = (which: Panel) => setPanel(panel === which ? null : which);
   // Closed from within, a panel hands the keyboard back to the button that opened it.
   const closePanel = () => {
@@ -450,7 +451,8 @@ export function ResultArea({
           pressed={asTable}
           onPressedChange={setAsTable}
         />
-        <div className="question-result__status">
+        {/* A panel that floats over the answer lies over what is said of a run there too. */}
+        <div className="question-result__status" inert={covered}>
           {snapshot.busy && snapshot.startedAt !== null ? (
             <RunStatus
               startedAt={snapshot.startedAt}
@@ -485,7 +487,7 @@ export function ResultArea({
         <div
           className="question-result__stage"
           data-stale={stale && !notice ? "" : undefined}
-          inert={open !== null && floats}
+          inert={covered}
           data-in-view=""
         >
           {stage}

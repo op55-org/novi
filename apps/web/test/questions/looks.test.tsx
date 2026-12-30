@@ -141,6 +141,23 @@ describe("how an answer looks", () => {
     });
   });
 
+  it("keeps the keyboard from Cancel under a panel that floats over it", async () => {
+    await atSize(820, async () => {
+      const api = shop();
+      openQuestion(api, `/question/${ID}`);
+      const user = userEvent.setup();
+      await answerChart();
+      api.runsGate.close();
+      await limitTo(user, 10);
+      const cancel = await screen.findByRole("button", { name: "Cancel" });
+      await user.click(button("Settings"));
+      expect(cancel.closest("[inert]")).not.toBeNull();
+      await user.keyboard("{Escape}");
+      expect(cancel.closest("[inert]")).toBeNull();
+      api.runsGate.release();
+    });
+  });
+
   it("covers nothing with a panel beside the answer, and leaves the keyboard where it is", async () => {
     await atSize(1200, async () => {
       openQuestion(shop(), `/question/${ID}`);
