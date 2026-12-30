@@ -230,19 +230,27 @@ describe("a filter's column", () => {
     expect(wiresOf(api).map((wires) => wires.length)).toEqual([2, 2]);
   });
 
-  it("is saved without a question still on its way, once that is left out", async () => {
-    const api = board([{ question: inSql() }, orders]);
+  it("is saved without waiting for a question, which is connected to nothing new", async () => {
+    const older = parameter("Older", "text", { id: "older", multiple: true });
+    const before = [{ parameterId: older.id, target: columnTarget("status") }];
+    const state: CardWiring = { parameterId: older.id, target: { type: "tag", name: "state" } };
+    const sql = { question: inSql(), wiring: [state] };
+    const api = board([sql, { ...orders, wiring: before }], [older]);
     api.fieldReadsGate.close();
-    const { user, save } = await editing(api);
-    const drawer = await addFilter(user, "Status");
-    await user.click(screen.getByRole("button", { name: "Leave it out" }));
+    const { user, settings, choose, save } = await editing(api);
+    const added = await addFilter(user, "Status");
+    await user.click(within(added).getByRole("button", { name: "Close" }));
+    // On this column already, by what is read of it.
+    await choose(await settings("Older"), "Status");
+    await user.click(screen.getByRole("button", { name: "Don't wait" }));
     expect(screen.queryByText(/^Connecting/)).toBeNull();
-    // Read after all, it stays as it was left.
+    // Read after all, it is not wired behind the person's back.
     api.fieldReadsGate.release();
-    const card = await filterQuestions(user, drawer);
-    await waitFor(() => expect(card("Orders").textContent).toContain("Not filtered"));
-    await save();
-    expect(wiresOf(api).map((wires) => wires.length)).toEqual([1, 0]);
+    const card = await filterQuestions(user, screen.getByRole("dialog"));
+    await waitFor(() => expect(card("Orders").textContent).not.toContain("Loading"));
+    const saved = await save();
+    const orderCard = saved.cards[1];
+    expect(orderCard?.kind === "question" && orderCard.wiring).toEqual(before);
   });
 
   it("is saved without a question that cannot be read, which is said and not counted", async () => {

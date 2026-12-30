@@ -2785,8 +2785,8 @@ function PlacingNotices({
         <Notice
           role="status"
           action={
-            <Button size="compact" onClick={connecting.leaveOut}>
-              {connecting.count === 1 ? t("Leave it out") : t("Leave them out")}
+            <Button size="compact" onClick={connecting.stop}>
+              {t("Don't wait")}
             </Button>
           }
         >
