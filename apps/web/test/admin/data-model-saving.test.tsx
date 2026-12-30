@@ -379,3 +379,54 @@ it("keeps the draft and the name it started from when another administrator save
   await user.click(screen.getByRole("button", { name: "Save my change" }));
   await waitFor(() => expect(fieldOf(api, source.id, "status")?.displayName).toBe("My status"));
 });
+
+describe("how a field is written, changed by someone else while it is edited", () => {
+  const EDITS = [
+    { control: "Decimal places", role: "spinbutton", typed: "3", format: { currency: "USD" } },
+    { control: "Currency code", role: "textbox", typed: "EUR", format: { currency: "EUR" } },
+  ] as const;
+  for (const { control, role, typed, format } of EDITS) {
+    it(`keeps what is typed in ${control}, and asks before saving it over theirs`, async () => {
+      const user = userEvent.setup();
+      const { api, source, orders } = priced();
+      const { queryClient } = openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+      await user.click(await screen.findByRole("button", { name: "More about Total" }));
+      const input = screen.getByRole<HTMLInputElement>(role, { name: control });
+      await user.clear(input);
+      await user.type(input, typed);
+      const saved = fieldOf(api, source.id, "total");
+      if (!saved) throw new Error("No field");
+      // Neither control is there for a number written short.
+      saved.display = { format: { notation: "compact", maximumFractionDigits: 1 } };
+      await act(() => queryClient.invalidateQueries({ queryKey: apiKey(metadataRoutes.table) }));
+      expect(input.isConnected).toBe(true);
+      expect(input.value).toBe(typed);
+      await user.keyboard("{Enter}");
+      await screen.findByText(/This field changed/);
+      expect(saved.display).toMatchObject({ format: { notation: "compact" } });
+      await user.click(screen.getByRole("button", { name: "Save my change" }));
+      await waitFor(() =>
+        expect(fieldOf(api, source.id, "total")?.display).toMatchObject({
+          format: { style: "currency", ...format },
+        }),
+      );
+    });
+  }
+
+  it("shows theirs once the edit is dropped", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = priced();
+    const { queryClient } = openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "More about Total" }));
+    await user.type(screen.getByRole("spinbutton", { name: "Decimal places" }), "3");
+    const saved = fieldOf(api, source.id, "total");
+    if (!saved) throw new Error("No field");
+    saved.display = { format: { notation: "compact", maximumFractionDigits: 1 } };
+    await act(() => queryClient.invalidateQueries({ queryKey: apiKey(metadataRoutes.table) }));
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("spinbutton", { name: "Decimal places" })).toBeNull(),
+    );
+    expect(fieldPatches(api)).toHaveLength(0);
+  });
+});

@@ -14,6 +14,7 @@ import { useFunctions } from "../../../functions.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, Select, TextField, useValueFocus } from "../../../ui/index.ts";
 import { emptyInput, FilterInputEditor, useReportZone } from "../../filters/index.ts";
+import { useHoldsDraft } from "./useGrantDraft.ts";
 
 /**
  * One condition of a row policy: a column of the table, then how it is
@@ -90,11 +91,20 @@ export interface ConditionEditorProps {
   onApply: (condition: Expr) => void;
 }
 
-/** A column, then the comparison for it. */
+/**
+ * A column, then the comparison for it. While it is open the draft it is
+ * for is held, and it goes on with the table as it was read when it opened:
+ * nothing read meanwhile takes away what is being written.
+ */
 export function ConditionEditor(props: ConditionEditorProps) {
-  const { relation, condition } = props;
+  const { condition } = props;
+  useHoldsDraft();
   const functions = useFunctions();
-  const read = condition ? readCondition(condition, relation, functions) : undefined;
+  const [{ relation, fields, read }] = useState(() => ({
+    relation: props.relation,
+    fields: props.fields,
+    read: condition ? readCondition(condition, props.relation, functions) : undefined,
+  }));
   const [column, setColumn] = useState<string | null>(read?.column ?? null);
   const part = useValueFocus<HTMLDivElement>();
   if (condition && !read) {
@@ -117,6 +127,8 @@ export function ConditionEditor(props: ConditionEditorProps) {
         <Comparison
           key={column}
           {...props}
+          relation={relation}
+          fields={fields}
           column={column}
           part={part}
           reading={read?.column === column ? read.reading : undefined}

@@ -7,7 +7,7 @@ import { LoadMore, matches, useShownPart, useToast } from "../../../ui/index.ts"
 import { SearchField } from "../people/PeoplePage.tsx";
 import { DraftBar } from "./DraftBar.tsx";
 import { GoToContext, type GoToGrant, type WantedGrant, whenDrawn } from "./effects.tsx";
-import type { GrantDraft } from "./useGrantDraft.ts";
+import { DraftHoldContext, type GrantDraft } from "./useGrantDraft.ts";
 
 /** A group's name; one removed since is said to be so. */
 export const groupNames = (groups: readonly GroupSummary[]) => (id: string) =>
@@ -18,7 +18,7 @@ export const groupNames = (groups: readonly GroupSummary[]) => (id: string) =>
  * where they are many; and the changes not saved yet, saved or discarded
  * together.
  */
-export function GrantsEditor<G>({
+export function GrantsEditor<G, R>({
   draft,
   groups,
   label,
@@ -28,7 +28,7 @@ export function GrantsEditor<G>({
   source,
   children,
 }: {
-  draft: GrantDraft<G>;
+  draft: GrantDraft<G, R>;
   /** Every group; administrators, who may do everything, come last and hold no grants. */
   groups: readonly GroupSummary[];
   /** The list's name. */
@@ -69,6 +69,8 @@ export function GrantsEditor<G>({
     setWanted(next);
     whenDrawn(next.target, focus, () => setWanted((now) => (now === next ? null : now)));
   };
+  const { hold, holding } = draft;
+  const held = useMemo(() => ({ hold, holding }), [hold, holding]);
   const searched = others.length > 8;
   return (
     <GoToContext.Provider value={goTo}>
@@ -81,7 +83,9 @@ export function GrantsEditor<G>({
         </div>
       ) : null}
       <ul className="perm-list" aria-label={label}>
-        {part.shown.map((group) => children(group, wanted?.groupId === group.id ? wanted : null))}
+        <DraftHoldContext.Provider value={held}>
+          {part.shown.map((group) => children(group, wanted?.groupId === group.id ? wanted : null))}
+        </DraftHoldContext.Provider>
         {search.trim() === "" || matches(t("Administrators"), search) ? (
           <li className="perm-group">
             <p className="perm-sentence">
