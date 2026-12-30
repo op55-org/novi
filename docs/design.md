@@ -506,14 +506,16 @@ A question is shown, and edited, as a sentence of parts:
   the link is the bare address. The link is made from the values, never
   from the page's address, so the auto-refresh, a card expanded, or a
   question being added never goes along. What would make an address too
-  long is not cut: the link goes without it, and a line says so. The
+  long is not cut: the link goes without it, and a line says so.
+  "Copied" stands on one Copy at a time, the last pressed: it goes from
+  the others at the press, and from this one when the link changes. The
   filled button is Move where there is a move to make, and Done otherwise.
-- **Clicking a chart** opens a small menu at the point clicked: filter this
-  dashboard by the value first, then, for people who may build questions,
 - **A SQL question opened on values in its address keeps it true**: a
   variable changed there is changed in the address, and one back at its
   default leaves it, so a reload shows what was on screen. It adds nothing
   to go Back through. Opened by its bare address, a question keeps that.
+- **Clicking a chart** opens a small menu at the point clicked: filter this
+  dashboard by the value first, then, for people who may build questions,
   see the rows, zoom in, or split by another field.
 - A card that cannot load says why and offers Retry; it never blanks the
   dashboard. When the run itself failed (the server could not be
@@ -549,13 +551,18 @@ data not everyone can see all of, single rows, SQL, and a question that will not
 not there. Each name stands on a ground of its own, never in a list joined
 by commas. Everything else the link shows is one disclosure under them,
 closed, in the words a table's headings have ("Created at: Month"), with
-SQL's own names where it has no other. The label is filled in, so the
+SQL's own names where it has no other. The label is filled in once the
+links there are have been read, unlike any of theirs, so the
 button works at once, and how long answers are reused is an advanced
 option. For a dashboard of eight cards the button is in view at 1440 × 900. Making a link closes on its row in the list, with the keyboard on
 its **Copy**, which gives the address again whenever it is pressed. An address
 is on screen only where the browser refuses to copy it. A link that does not
 work, or whose address Novi does not have, offers no Copy. Show its fixed
-reference beside the label, preserving blanks, with publisher, day and state.
+reference beside the label, preserving blanks. In an item's own list a line
+under them has the state, the publisher and the day, the end date where there
+is one, and how long answers are reused where it is not the default; the item
+is named above the list and not again. Admin's list, which holds many items,
+names each.
 
 ## Words
 

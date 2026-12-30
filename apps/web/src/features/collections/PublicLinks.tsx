@@ -52,6 +52,8 @@ const day = (iso: string) =>
     month: "long",
     year: "numeric",
   });
+/** How long a link reuses an answer unless someone chose. */
+const DEFAULT_LIFETIME: PublicLink["lifetime"] = 60;
 const freshness = (seconds: number) =>
   seconds === 60
     ? t("1 minute")
@@ -108,6 +110,27 @@ function Identity({
   );
 }
 
+/** What an item's own list says of one of its links: nothing the dialog around it has said. */
+function Row({ link }: { link: PublicLink }) {
+  return (
+    <>
+      <strong>
+        <span className="sharing__label">{link.label}</span> · {link.reference}
+      </strong>
+      <span>
+        {[
+          state(link),
+          t("Published by {maker} on {day}", { maker: link.maker, day: day(link.publishedAt) }),
+          ...(link.ends ? [t("End date {day} UTC", { day: day(link.ends) })] : []),
+          ...(link.lifetime === DEFAULT_LIFETIME
+            ? []
+            : [t("Reuse answers for {duration}", { duration: freshness(link.lifetime) })]),
+        ].join(" · ")}
+      </span>
+    </>
+  );
+}
+
 /** The list belongs to one item in Share, or to the installation in Admin. */
 export function PublicLinks({ target }: { target?: HistoryTarget }) {
   const me = useMe();
@@ -153,7 +176,11 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
             return (
               <li key={link.id}>
                 <div className="sharing__facts">
-                  <Identity link={link} target={link.target} name={link.name} />
+                  {target ? (
+                    <Row link={link} />
+                  ) : (
+                    <Identity link={link} target={link.target} name={link.name} />
+                  )}
                   {target && link.changed && !link.needsReview ? (
                     <span className="sharing__change">
                       {t("Shows the version of {day}, changed since", {
@@ -161,12 +188,14 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
                       })}
                     </span>
                   ) : null}
-                  <span>
-                    {state(link)}
-                    {!target
-                      ? ` · ${link.lastUsed ? t("Last used {day}", { day: day(link.lastUsed) }) : t("Never used")}`
-                      : ""}
-                  </span>
+                  {target ? null : (
+                    <span>
+                      {state(link)} ·{" "}
+                      {link.lastUsed
+                        ? t("Last used {day}", { day: day(link.lastUsed) })
+                        : t("Never used")}
+                    </span>
+                  )}
                 </div>
                 {active ? (
                   <div className="sharing__buttons">
@@ -209,7 +238,7 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
       {action ? (
         <Review
           action={action}
-          taken={links.map((link) => link.label)}
+          taken={kept.state === "pending" ? undefined : links.map((link) => link.label)}
           close={(id) => {
             setAction(null);
             setMade(id);
@@ -228,20 +257,22 @@ function Review({
   refresh,
 }: {
   action: Action;
-  /** The labels of the links there are. */
-  taken: readonly string[];
+  /** The labels of the links there are; undefined until they are read. */
+  taken: readonly string[] | undefined;
   /** `made` is the link the review made. */
   close: (made?: string) => void;
   refresh: () => Promise<PublicLink[]>;
 }) {
   const client = useQueryClient();
   const submit = useSubmit();
-  // Named as it is opened, so it can be made at once; what is typed over it stays.
-  const [label, setLabel] = useState(() => uniqueName(t("Public link"), taken));
+  // Named already, so it can be made at once: unlike the links there are, once they are read. What
+  // is typed over the name stays, and so does the name a link was asked for with.
+  const [typed, setLabel] = useState<string>();
+  const label = typed ?? (taken ? uniqueName(t("Public link"), taken) : "");
   const end = useRef<HTMLInputElement>(null);
   const [endDay, setEndDay] = useState<string | null>(null);
   const [endError, setEndError] = useState<string>();
-  const [lifetime, setLifetime] = useState<PublicLink["lifetime"]>(60);
+  const [lifetime, setLifetime] = useState(DEFAULT_LIFETIME);
   const link = action.kind === "make" ? undefined : action.link;
   const target = action.kind === "make" ? action.target : action.link.target;
   const stop = action.kind === "stop";
@@ -318,6 +349,7 @@ function Review({
       return;
     }
     const { link: reviewed, preview } = reading;
+    setLabel(label);
     const confirm = async (signal: AbortSignal) => {
       if (stop && reviewed) {
         await call(
@@ -875,6 +907,7 @@ function Summary({ preview }: { preview: PublicPreview }) {
       care.sql.length ||
       care.broken.length ? (
         <div className="sharing__change sharing__care">
+          {care.closed ? <span>{t("Not everyone in Novi can open this dashboard")}</span> : null}
           <Line title={t("Not everyone in Novi can see all of")} names={care.restricted} />
           <Line title={t("Lists single rows")} names={care.rows} />
           <Line title={t("SQL, which may read any table")} names={care.sql} />
@@ -907,7 +940,6 @@ function Summary({ preview }: { preview: PublicPreview }) {
             <div key={query.id}>
               {(cards.length ? cards : [{ text: query.name }]).map((card, i) => (
                 <div key={i} className="sharing__label">
-          {care.closed ? <span>{t("Not everyone in Novi can open this dashboard")}</span> : null}
                   <strong>
                     <CardName card={card} />
                   </strong>

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { t } from "../../i18n/index.ts";
 import { Button, Checkbox, Field, Skeleton, TextField } from "../../ui/index.ts";
 import type { OnScreen } from "../dashboards/on-screen.ts";
+import { useCopied } from "./last-copied.tsx";
 
 /**
  * The longest address Share gives. A longer one opens in some browsers and
@@ -31,8 +32,9 @@ export function SharedLink({
 }) {
   const router = useRouter();
   const [keep, setKeep] = useState(true);
-  // The address copied, or that could not be: said of that one alone.
-  const [copied, setCopied] = useState<{ url: string; done: boolean } | null>(null);
+  const { copied, press, finish } = useCopied("link");
+  // The address pressed last, and whether it could not be copied: said of that one alone.
+  const [pressed, setPressed] = useState<{ url: string; refused: boolean } | null>(null);
   if (shown === undefined) return <Skeleton height={56} />;
 
   const to = kind === "dashboard" ? "/dashboard/$id" : "/question/$id";
@@ -41,16 +43,17 @@ export function SharedLink({
   const whole = shown && address(shown.search);
   const tooLong = whole !== null && whole.length > LONGEST_ADDRESS;
   const url = whole !== null && keep && !tooLong ? whole : address({});
-  const said = copied?.url === url ? copied.done : null;
+  const same = pressed?.url === url;
 
   const copy = async () => {
-    let done = true;
+    press();
+    setPressed({ url, refused: false });
     try {
       await navigator.clipboard.writeText(url);
+      finish();
     } catch {
-      done = false;
+      setPressed({ url, refused: true });
     }
-    setCopied({ url, done });
   };
 
   return (
@@ -74,11 +77,11 @@ export function SharedLink({
             spellCheck={false}
           />
           <Button icon={<Copy aria-hidden />} onClick={() => void copy()}>
-            <span aria-live="polite">{said ? t("Copied") : t("Copy")}</span>
+            <span aria-live="polite">{same && copied ? t("Copied") : t("Copy")}</span>
           </Button>
         </div>
       </Field>
-      {said === false ? (
+      {same && pressed.refused ? (
         <p className="app-share__line" role="alert">
           {t("Novi could not copy the link. Select it and copy it.")}
         </p>

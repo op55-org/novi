@@ -155,7 +155,11 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     },
   ];
   const reviewed = new Map<string, unknown>();
-  const tokens = new Map(links.filter((l) => l.hasAddress).map((l) => [l.id, token]));
+  const tokens = new Map(
+    links
+      .filter((l) => l.hasAddress)
+      .map((l, i) => [l.id, i === 0 ? token : `novi_pub_${newId()}`]),
+  );
   const wire = new Wire(({ method, path, body, query }) => {
     if (admin && path === manage.settings.path)
       return ok({ version: 1, revision: 1, enabled: true, origins: [] });
@@ -303,6 +307,14 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
   await waitFor(() => expect(wire.calls.length).toBeGreaterThan(0));
   return { wire, state, queryClient };
 }
+/** A day as the page writes it. */
+const on = (day: string) =>
+  new Date(day).toLocaleDateString(undefined, {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
 /** The person comes back to the window, which reads what is out of date again. */
 const returnToWindow = () => act(() => void window.dispatchEvent(new Event("visibilitychange")));
 const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
@@ -679,6 +691,7 @@ describe("public links in Share", () => {
     const repair = "Give the bins of “Amounts” a width before you share it.";
     state.omitted = [{ text: "Amounts", why: repair }];
     state.care = {
+      closed: true,
       restricted: [{ text: "Salaries, by team" }, { text: "Stock", place: 2 }],
       rows: [{ text: "Order list" }],
       sql: [],
@@ -691,11 +704,13 @@ describe("public links in Share", () => {
     expect(items("Visitors can change")).toEqual(["Area", "Status"]);
     expect(items("Left out")).toEqual([`Amounts${repair}`]);
     expect(items("Not everyone in Novi can see all of")).toEqual([
-      closed: true,
       "Salaries, by team",
       "Stock Card 2",
     ]);
     expect(items("Lists single rows")).toEqual(["Order list"]);
+    expect(folded?.contains(screen.getByText("Not everyone in Novi can open this dashboard"))).toBe(
+      false,
+    );
     expect(screen.queryByText("SQL, which may read any table")).toBeNull();
     expect(items("“Costs” cannot answer because its SQL repeats")).toEqual(["n"]);
     for (const list of screen.getAllByRole("list", { name: /^(Visitors|Left|Not|Lists|“)/ }))
@@ -708,9 +723,6 @@ describe("public links in Share", () => {
     const { state } = await share(true, { ...example, changed: false, hasSql: true });
     state.controls = [];
     state.unchanged = true;
-    expect(folded?.contains(screen.getByText("Not everyone in Novi can open this dashboard"))).toBe(
-      false,
-    );
     fireEvent.click(await screen.findByRole("button", { name: "Review SQL columns" }));
     await screen.findByText("Visitors can change nothing");
     expect(screen.getByText("Nothing changed")).toBeTruthy();
@@ -735,6 +747,23 @@ describe("public links in Share", () => {
       label: "Public link 2",
       lifetime: 60,
     });
+  });
+
+  it("waits for the links there are to name another, and leaves what was typed", async () => {
+    const { wire, queryClient } = await share(true, { ...example, label: "Public link" });
+    await screen.findByText("Public link");
+    const lists = wire.hold("GET", /public-links$/);
+    act(() => void queryClient.resetQueries({ queryKey: apiKey(manage.list) }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("Shop · Orders");
+    expect(field("Label").value).toBe("");
+    expect(button("Make public link")).toHaveProperty("disabled", true);
+    lists.end();
+    await waitFor(() => expect(field("Label").value).toBe("Public link 2"));
+    expect(button("Make public link")).toHaveProperty("disabled", false);
+    fireEvent.change(field("Label"), { target: { value: "" } });
+    returnToWindow();
+    expect(field("Label").value).toBe("");
   });
 
   it("names every value used to review a multiple SQL variable", async () => {
@@ -1187,6 +1216,37 @@ describe("public links in Share", () => {
       expect(wire.callsTo("POST", /address$/)).toHaveLength(2);
     },
   );
+  it("says Copied of the one address on the clipboard, whichever was asked for first", async () => {
+    const second = { ...example, id: newId(), label: "Second", reference: linkReference(2) };
+    const { wire } = await share(true, [
+      { ...example, hasAddress: true },
+      { ...second, hasAddress: true },
+    ]);
+    const user = userEvent.setup();
+    const saying = () =>
+      screen
+        .getAllByRole("button", { name: /^(Copied|Copy.*)$/ })
+        .map((each) => each.textContent === "Copied");
+    await screen.findByRole("button", { name: "Copy the address of “Website”" });
+    await user.click(button("Copy"));
+    await waitFor(() => expect(saying()).toEqual([true, false, false]));
+    // A press takes the word at once, whenever its own address comes.
+    const held = wire.hold("POST", /address$/);
+    await user.click(button("Copy the address of “Website”"));
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(saying()).toEqual([false, false, false]);
+    await user.click(button("Copy the address of “Second”"));
+    await waitFor(() => expect(wire.callsTo("POST", /address$/)).toHaveLength(2));
+    // The first was passed over: its request is given up, so it cannot take the place of the other.
+    await waitFor(() => expect(held.count()).toBe(1));
+    held.end();
+    await waitFor(() => expect(saying()).toEqual([false, false, true]));
+    const address = await navigator.clipboard.readText();
+    expect(address).toContain("novi_pub_");
+    expect(address).not.toContain(token);
+    await user.click(button("Copy"));
+    await waitFor(() => expect(saying()).toEqual([true, false, false]));
+  });
   it("says why an address is not given, and shows one the browser will not copy", async () => {
     const { wire } = await share(true, { ...example, hasAddress: true });
     const user = userEvent.setup();
@@ -1220,37 +1280,6 @@ describe("public links in Share", () => {
         ...example,
         reference: linkReference(3),
         id: newId(),
-  it("says Copied of the one address on the clipboard, whichever was asked for first", async () => {
-    const second = { ...example, id: newId(), label: "Second", reference: linkReference(2) };
-    const { wire } = await share(true, [
-      { ...example, hasAddress: true },
-      { ...second, hasAddress: true },
-    ]);
-    const user = userEvent.setup();
-    const saying = () =>
-      screen
-        .getAllByRole("button", { name: /^(Copied|Copy.*)$/ })
-        .map((each) => each.textContent === "Copied");
-    await screen.findByRole("button", { name: "Copy the address of “Website”" });
-    await user.click(button("Copy"));
-    await waitFor(() => expect(saying()).toEqual([true, false, false]));
-    // A press takes the word at once, whenever its own address comes.
-    const held = wire.hold("POST", /address$/);
-    await user.click(button("Copy the address of “Website”"));
-    await waitFor(() => expect(held.count()).toBe(1));
-    expect(saying()).toEqual([false, false, false]);
-    await user.click(button("Copy the address of “Second”"));
-    await waitFor(() => expect(wire.callsTo("POST", /address$/)).toHaveLength(2));
-    // The first was passed over: its request is given up, so it cannot take the place of the other.
-    await waitFor(() => expect(held.count()).toBe(1));
-    held.end();
-    await waitFor(() => expect(saying()).toEqual([false, false, true]));
-    const address = await navigator.clipboard.readText();
-    expect(address).toContain("novi_pub_");
-    expect(address).not.toContain(token);
-    await user.click(button("Copy"));
-    await waitFor(() => expect(saying()).toEqual([true, false, false]));
-  });
         lifetime: 3600 as const,
         ends: "2099-10-01",
       };
@@ -1260,9 +1289,19 @@ describe("public links in Share", () => {
       for (const [index, button] of buttons.entries()) {
         const row = button.closest("li");
         if (!row) throw new Error("Missing link");
-        const facts = row.querySelector(".sharing__identity")?.textContent;
-        expect(facts).toMatch(/Question.*Monthly orders.*Website.*Bo.*2026/);
-        expect(facts).toMatch(index === 2 ? /2099.*1 hour/ : /No end date.*1 minute/);
+        const facts = row.querySelector(".sharing__facts")?.textContent;
+        const reference = linkReference(index + 1);
+        if (where === "Admin") {
+          expect(facts).toMatch(/Question.*Monthly orders.*Website.*Bo.*2026/);
+          expect(facts).toMatch(index === 2 ? /2099.*1 hour/ : /No end date.*1 minute/);
+        } else {
+          // What Share says above the list is not said again, nor what is so of every link.
+          const line = `Website · ${reference}Works · Published by Bo on ${on("2026-09-09")}`;
+          const rest =
+            index === 2 ? ` · End date ${on("2099-10-01")} UTC · Reuse answers for 1 hour` : "";
+          const behind = `Shows the version of ${on("2026-09-09")}, changed since`;
+          expect(facts).toBe(`${line}${rest}${behind}`);
+        }
         identities.add(facts ?? "");
         for (const action of where === "Admin"
           ? ["Stop sharing", "Make it mine"]
@@ -1270,7 +1309,9 @@ describe("public links in Share", () => {
           fireEvent.click(within(row).getByRole("button", { name: action }));
           const dialog = await screen.findByRole("dialog", { name: action });
           await within(dialog).findByText(/Published by/);
-          expect(dialog.querySelector(".sharing__identity")?.textContent).toBe(facts);
+          const named = dialog.querySelector(".sharing__identity")?.textContent;
+          expect(named).toMatch(/Question.*Monthly orders.*Website.*Bo.*2026/);
+          expect(named).toContain(reference);
           fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
         }
       }

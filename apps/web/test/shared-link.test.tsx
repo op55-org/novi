@@ -143,6 +143,7 @@ describe("the link to a dashboard", () => {
     await user.click(keep);
     const bare = `${window.location.origin}/dashboard/${DASHBOARD_ID}`;
     expect(linkField(dialog).value).toBe(bare);
+    expect(within(dialog).queryByRole("button", { name: "Copied" })).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "Copy" }));
     expect(await navigator.clipboard.readText()).toBe(bare);
   });
@@ -215,7 +216,6 @@ describe("the link to a SQL question", () => {
   const lastValues = (api: FakeQuestionApi): ParameterValues | undefined =>
     api.runs.at(-1)?.parameters;
 
-  it("keeps the values of its variables, and opens on them", async () => {
   /** Gives the variable whose control is called `name` a value, and only that one. */
   const give = async (user: ReturnType<typeof userEvent.setup>, name: RegExp, value: string) => {
     const filters = await screen.findByRole("group", { name: "Filters" });
@@ -229,6 +229,7 @@ describe("the link to a SQL question", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   };
 
+  it("keeps the values of its variables, and opens on them", async () => {
     const api = shop();
     const { unmount } = openQuestion(api, `/question/${ID}?status=held`);
     await waitFor(() => expect(lastValues(api)).toEqual({ status: "held" }));
@@ -248,7 +249,6 @@ describe("the link to a SQL question", () => {
     await waitFor(() => expect(lastValues(again)).toEqual({ status: "held", q: "b", Status: 7 }));
   });
 
-  it("leaves out a value its variable cannot take, as a dashboard does", async () => {
   it("keeps the address it was opened with saying what is on screen, and no other", async () => {
     const api = shop();
     const { router } = openQuestion(api, `/question/${ID}?status=held&Status=7`);
@@ -275,6 +275,7 @@ describe("the link to a SQL question", () => {
     expect(router.state.location.searchStr).toBe("");
   });
 
+  it("leaves out a value its variable cannot take, as a dashboard does", async () => {
     const api = shop();
     openQuestion(api, `/question/${ID}?Status=many&status=`);
     await waitFor(() => expect(lastValues(api)).toEqual({ status: null }));

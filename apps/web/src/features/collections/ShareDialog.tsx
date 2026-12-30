@@ -25,6 +25,7 @@ import { isShared, readersSentence } from "./audience.ts";
 import { CollectionPicker, type PickedCollection } from "./CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "./dialogs.tsx";
 import { collectionName, collectionParam } from "./items.tsx";
+import { OneCopied } from "./last-copied.tsx";
 import { PublicLinks } from "./PublicLinks.tsx";
 import { askMovePreview, losesWords, ThereLines, useMovePreview } from "./preview.tsx";
 import { SharedLink } from "./SharedLink.tsx";
@@ -273,13 +274,15 @@ export function ShareDialog({
             ))}
           </fieldset>
         ) : null}
-        <SharedLink
-          kind={kind}
-          id={id}
-          label={publicLinks ? t("Link for people with access") : t("Link")}
-          shown={shown}
-        />
-        {publicLinks ? <PublicLinks key={id} target={{ kind, id }} /> : null}
+        <OneCopied>
+          <SharedLink
+            kind={kind}
+            id={id}
+            label={publicLinks ? t("Link for people with access") : t("Link")}
+            shown={shown}
+          />
+          {publicLinks ? <PublicLinks key={id} target={{ kind, id }} /> : null}
+        </OneCopied>
         <DialogError error={move.error ? withWhoCanChange(move.error) : null} />
         <DialogFooter>
           <Button variant={primary ? "secondary" : "primary"} disabled={move.busy} onClick={close}>

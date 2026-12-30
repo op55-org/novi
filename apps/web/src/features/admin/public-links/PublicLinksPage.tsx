@@ -15,6 +15,7 @@ import {
   Switch,
   TextArea,
 } from "../../../ui/index.ts";
+import { OneCopied } from "../../collections/last-copied.tsx";
 import { PublicLinks } from "../../collections/PublicLinks.tsx";
 import { AdminScreen } from "../people/AdminScreen.tsx";
 
@@ -36,7 +37,11 @@ export function PublicLinksPage() {
       ) : kept.state === "shown" ? (
         <>
           <Settings saved={kept.data} />
-          {kept.data.enabled ? <PublicLinks /> : null}
+          {kept.data.enabled ? (
+            <OneCopied>
+              <PublicLinks />
+            </OneCopied>
+          ) : null}
         </>
       ) : (
         <ErrorState

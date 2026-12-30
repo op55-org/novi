@@ -351,7 +351,7 @@ async function walk(viewport) {
   const address = await page.evaluate(() => navigator.clipboard.readText());
   assert.ok(address.startsWith(`${base}/public#novi_pub_`));
   assert.ok(!(await page.locator("body").innerHTML()).includes("novi_pub_"));
-  await page.locator(".sharing__identity").filter({ hasText: reference }).waitFor();
+  await page.locator(".sharing__list > li").filter({ hasText: reference }).waitFor();
   await shot(page, "list");
   const guest = await browser.newContext(options);
   const view = await open(guest, true);
@@ -1018,7 +1018,7 @@ async function walk(viewport) {
   await exposed(false);
   await page.goto(`/question/${item.id}`);
   await button(page, "Share").first().click();
-  await page.locator(".sharing__identity").filter({ hasText: uploadLink.reference }).waitFor();
+  await page.locator(".sharing__list > li").filter({ hasText: uploadLink.reference }).waitFor();
   await button(page, "Publish changes").click();
   await review.getByText(/column added.*internal_note/).waitFor();
   await shot(page, "column-review");

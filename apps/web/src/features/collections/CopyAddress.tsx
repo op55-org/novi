@@ -5,6 +5,7 @@ import { call } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import { Button, DialogError, Field, TextField } from "../../ui/index.ts";
+import { useCopied } from "./last-copied.tsx";
 
 /** Asks the clipboard at once, as a browser wants after a click, for text that is on its way. */
 async function copyLater(text: Promise<string>): Promise<void> {
@@ -25,14 +26,19 @@ async function copyLater(text: Promise<string>): Promise<void> {
 export function CopyAddress({ link, focused }: { link: PublicLink; focused: boolean }) {
   const asking = useSubmit();
   const button = useRef<HTMLButtonElement>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, passed, press, finish } = useCopied(link.id);
   const [byHand, setByHand] = useState<string | null>(null);
   useEffect(() => {
     if (focused) button.current?.focus();
   }, [focused]);
+  // Something else was copied meanwhile: an address still on its way must not take its place.
+  const { end } = asking;
+  useEffect(() => {
+    if (passed) end();
+  }, [passed, end]);
 
   const copy = () => {
-    setCopied(false);
+    press();
     setByHand(null);
     void asking.run(
       async ({ signal }) => {
@@ -47,7 +53,7 @@ export function CopyAddress({ link, focused }: { link: PublicLink; focused: bool
         );
         return { address: await address, done: await done };
       },
-      { done: ({ address, done }) => (done ? setCopied(true) : setByHand(address)) },
+      { done: ({ address, done }) => (done ? finish() : setByHand(address)) },
     );
   };
 
