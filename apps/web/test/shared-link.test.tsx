@@ -305,7 +305,7 @@ describe("the link to a SQL question", () => {
 
   it("leaves out a value its variable cannot take, as a dashboard does", async () => {
     const api = shop();
-    openQuestion(api, `/question/${ID}?Status=many&status=`);
-    await waitFor(() => expect(lastValues(api)).toEqual({ status: null }));
+    openQuestion(api, `/question/${ID}?Status=many&status=held`);
+    await waitFor(() => expect(lastValues(api)).toEqual({ status: "held" }));
   });
 });
