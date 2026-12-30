@@ -1,5 +1,5 @@
-import { setImmediate as nextTurn } from "node:timers/promises";
-import { getTableName, sql } from "drizzle-orm";
+import { setImmediate as nextTurn, setTimeout as pause } from "node:timers/promises";
+import { getTableName, type SQL, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { type Database, rowsOf } from "../db/database.ts";
 import {
@@ -21,8 +21,17 @@ import type { Services } from "../services.ts";
  * time, each found through the index on its time and each its own
  * transaction, so no lock is held for long and a run being recorded never
  * waits for a sweep. A row another sweep has taken is skipped, not waited
- * for: two servers sweeping at once each remove different rows.
+ * for: two servers sweeping at once each remove different rows. After each
+ * statement a sweep stands back for as long as that took: an embedded
+ * database runs one at a time, and a request of several would wait for a
+ * thousand rows at each of its own.
+ *
+ * Of the runs, those that sampled a data source's values and went well are
+ * most of all there are, one for each table at each sync, and nobody asked
+ * for them: they go after `SAMPLED_KEPT_DAYS`, unless all of it is kept.
  */
+
+const SAMPLED_KEPT_DAYS = 7;
 
 /** Rows removed by one statement. */
 const RETENTION_BATCH = 1000;
@@ -34,12 +43,18 @@ interface Kept {
   table: PgTable;
   id: PgColumn;
   at: PgColumn;
+  /** Which of its rows, in the words of the index on their time; all of them where absent. */
+  only?: SQL;
 }
 
 const RUNS: Kept = {
   table: queryExecutions,
   id: queryExecutions.id,
   at: queryExecutions.startedAt,
+};
+const SAMPLED: Kept = {
+  ...RUNS,
+  only: sql`${queryExecutions.context} = 'profile' and ${queryExecutions.errorCode} is null`,
 };
 const AUDIT: Kept = { table: auditEvents, id: auditEvents.id, at: auditEvents.at };
 
@@ -62,10 +77,12 @@ export async function pruneKeptRecords(
   now: Date,
   bounds: SweepBounds = {},
 ): Promise<{ runs: number; audit: number }> {
-  const settings = await readInstanceSettings(db);
+  const { runsKeptDays, auditKeptDays } = await readInstanceSettings(db);
+  const sampledKeptDays = runsKeptDays === null ? null : SAMPLED_KEPT_DAYS;
+  const sampled = await sweep(db, SAMPLED, cutoff(now, sampledKeptDays), bounds);
   return {
-    runs: await sweep(db, RUNS, cutoff(now, settings.runsKeptDays), bounds),
-    audit: await sweep(db, AUDIT, cutoff(now, settings.auditKeptDays), bounds),
+    runs: sampled + (await sweep(db, RUNS, cutoff(now, runsKeptDays), bounds)),
+    audit: await sweep(db, AUDIT, cutoff(now, auditKeptDays), bounds),
   };
 }
 
@@ -74,6 +91,10 @@ function cutoff(now: Date, days: number | null): Date | null {
   return days === null ? null : new Date(now.getTime() - days * 24 * 60 * 60_000);
 }
 
+/**
+ * What goes is asked for as an array: joined with it, PostgreSQL reads the
+ * whole table where it takes that for quicker than a thousand rows by id.
+ */
 async function sweep(
   db: Database,
   kept: Kept,
@@ -85,17 +106,18 @@ async function sweep(
   const batches = bounds.batches ?? RETENTION_BATCHES;
   let removed = 0;
   for (let round = 0; round < batches && !bounds.signal?.aborted; round++) {
+    const began = performance.now();
     const [row] = rowsOf(
       await db.execute(sql`
         with gone as (
           delete from ${kept.table}
-          where ${kept.id} in (
+          where ${kept.id} = any(array(
             select ${kept.id} from ${kept.table}
-            where ${kept.at} < ${before.toISOString()}::timestamptz
+            where ${kept.only ?? sql`true`} and ${kept.at} < ${before.toISOString()}::timestamptz
             order by ${kept.at}
             limit ${batch}
             for update skip locked
-          )
+          ))
           returning 1
         )
         select count(*)::int as n from gone`),
@@ -103,6 +125,8 @@ async function sweep(
     const gone = Number(row?.n ?? 0);
     removed += gone;
     if (gone < batch) break;
+    // A stop ends the pause, and the loop with it.
+    await pause(performance.now() - began, undefined, { signal: bounds.signal }).catch(() => {});
   }
   return removed;
 }

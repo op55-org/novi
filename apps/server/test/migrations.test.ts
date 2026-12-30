@@ -20,18 +20,20 @@ import {
   runRoutes,
   SORT_KEY_VERSION,
 } from "@novi/core";
+import { sql } from "drizzle-orm";
 import { drizzle as drizzleNodePg } from "drizzle-orm/node-postgres";
 import { migrate as migrateNodePg } from "drizzle-orm/node-postgres/migrator";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import pg from "pg";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { refreshQuestionReads } from "../src/content/reads.ts";
 import { syncCopy } from "../src/datasources/synced.ts";
-import { type DatabaseHandle, openPostgresDatabase } from "../src/db/database.ts";
+import { type DatabaseHandle, openPostgresDatabase, rowsOf } from "../src/db/database.ts";
 import { embeddedDatabase } from "../src/db/embedded.ts";
 import { storedColumnsSchema } from "../src/db/result-columns.ts";
 import { syncedEngine } from "../src/engines.ts";
+import { pruneKeptRecords } from "../src/jobs/retention.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 // The PostgreSQL server of the run, which upgrades are also tried on; null where there is none.
 import { POSTGRES_URL } from "./support/cluster.ts";
@@ -1350,5 +1352,28 @@ describe("the index of what questions are built on, saved into since it was last
     expect(await waiting()).toBe(0);
     await save();
     expect(await waiting()).toBe(0);
+  });
+});
+
+describe("runs of sampling recorded while they were kept as long as every other", () => {
+  it("go with the first sweep, which reads no more than what goes", async () => {
+    const { query, database } = await releaseBefore("0052_sampled_runs_index");
+    await query(
+      `INSERT INTO query_executions (id, started_at, context)
+       SELECT gen_random_uuid(), now() - interval '8 days' - n * interval '1 minute',
+         CASE WHEN n % 30 = 0 THEN 'profile' ELSE 'question' END
+       FROM generate_series(1, 30000) AS n`,
+    );
+    await database.migrate();
+    await query("ANALYZE query_executions");
+    const asked = vi.spyOn(database.db, "execute");
+    expect((await pruneKeptRecords(database.db, new Date())).runs).toBe(1000);
+    const statements = asked.mock.calls.map(([statement]) => statement);
+    const plans: string[] = [];
+    for (const statement of statements)
+      plans.push(JSON.stringify(rowsOf(await database.db.execute(sql`explain ${statement}`))));
+    expect(plans[0]).toContain("query_executions_sampled_idx");
+    // Nor the sweep of all runs.
+    expect(plans.join()).not.toContain("Seq Scan on query_executions");
   });
 });

@@ -1,0 +1,1 @@
+CREATE INDEX "query_executions_sampled_idx" ON "query_executions" USING btree ("started_at") WHERE "query_executions"."context" = 'profile' and "query_executions"."error_code" is null;

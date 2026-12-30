@@ -1285,6 +1285,10 @@ export const queryExecutions = pgTable(
   },
   (t) => [
     index("query_executions_started_idx").on(t.startedAt),
+    // What goes after a week (`jobs/retention.ts`), found without reading all that stays for longer.
+    index("query_executions_sampled_idx")
+      .on(t.startedAt)
+      .where(sql`${t.context} = 'profile' and ${t.errorCode} is null`),
     index("query_executions_user_idx").on(t.userId),
     // The runs that let go of a question, dashboard, or public link when it is deleted for good.
     index("query_executions_question_idx").on(t.questionId).where(sql`${t.questionId} is not null`),

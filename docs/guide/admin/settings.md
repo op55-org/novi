@@ -8,13 +8,14 @@
 | **Site name** | The name on the sign-in page and in the browser's tab. |
 | **Time zone** | The zone "today" and "by month" are counted in, where [nothing closer to the question](#which-zone-a-question-is-counted-in) says another. |
 | **Weeks start on** | The first day, when questions group by week. |
-| **Runs kept (days)** | How long the record of each question's run is kept. 90 unless changed. |
+| **Runs kept (days)** | How long the record of each question's run is kept. 90 unless changed. Runs of Novi's own that sample a data source and go well are kept for 7 at most. |
 | **Audit trail kept (days)** | How far back [Activity](activity.md) goes. 730 unless changed, at least 30. |
 | **Trash kept (days)** | After how many days in the [trash](../share/collections.md#the-trash) something is deleted for good. Everything is kept unless changed. |
 | **Rows of a large table** | From how many rows a table opens [on a recent period](#large-tables). 10 million unless changed. |
 | **A large table opens on the previous** | That period. 30 days and today unless changed. |
 
-**Keep everything** keeps any of the three for as long as Novi runs.
+**Keep everything** keeps any of the three for as long as Novi runs, its own
+sampling runs too.
 
 If someone else saved the settings while you had them open, Novi asks which
 changes to keep.

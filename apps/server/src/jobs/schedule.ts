@@ -148,6 +148,8 @@ export function registerJobs(services: Services): void {
       await tidyStoredResults(services.db, services.pipeline.limits.sharedCacheBytes);
       await pruneOldHistory(services.db, now);
       await pruneKeptRecords(services.db, now, { signal: run.signal });
+      // Cut short, the rest is the next hour's: by now the database may be closed.
+      if (run.signal.aborted) return;
       await services.db
         .delete(sharedExecutions)
         .where(

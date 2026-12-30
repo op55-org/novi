@@ -1,5 +1,6 @@
+import { setTimeout as pause } from "node:timers/promises";
 import { newId, settingsRoutes } from "@novi/core";
-import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, type SQLWrapper, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { type Database, rowsOf } from "../src/db/database.ts";
@@ -8,6 +9,12 @@ import { pruneKeptRecords, reuseRoom } from "../src/jobs/retention.ts";
 import type { Services } from "../src/services.ts";
 import { CLUSTER_DATABASES, type Cluster, ON_POSTGRES, startCluster } from "./support/cluster.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+
+// Waits as it does, until a test has it otherwise.
+vi.mock("node:timers/promises", async (original) => {
+  const timers = await original<typeof import("node:timers/promises")>();
+  return { ...timers, setTimeout: vi.fn(timers.setTimeout) };
+});
 
 /**
  * Runs' records and the audit trail are kept for as many days as an
@@ -84,12 +91,15 @@ async function pruneAt({ db, jobs: queue }: Pick<Services, "db" | "jobs">): Prom
   while (await queue.runNext()) {}
 }
 
+const textOf = (query: SQLWrapper | string) =>
+  typeof query === "string" ? query : new PgDialect().sqlToQuery(query.getSQL()).sql;
+
 /** Fails each vacuum asked of `db`, and lists them. */
 function failingVacuums(db: Database): string[] {
   const asked: string[] = [];
   const execute = db.execute.bind(db);
   vi.spyOn(db, "execute").mockImplementation((query) => {
-    const text = typeof query === "string" ? query : new PgDialect().sqlToQuery(query.getSQL()).sql;
+    const text = textOf(query);
     if (!text.startsWith("vacuum")) return execute(query);
     asked.push(text);
     return Promise.reject(new Error("There is no room.")) as never;
@@ -149,6 +159,38 @@ describe("how long runs and the audit trail are kept", () => {
     await keep(90, 730);
   });
 
+  it.each([
+    { days: 90, left: ["sampled a week ago", "failed to sample", "a person's"] },
+    { days: 3, left: [] },
+    { days: null, left: ["sampled", "sampled a week ago", "failed to sample", "a person's"] },
+  ])("keeps good runs of sampling a week, others for $days days", async ({ days, left }) => {
+    const { db } = server.services;
+    await keep(days, 730);
+    const now = server.clock.now();
+    const recorded = (label: string, context: string, age: number, errorCode?: string) => ({
+      id: newId(),
+      startedAt: new Date(now.getTime() - age),
+      context,
+      errorCode,
+      queryHash: label,
+    });
+    const runs = [
+      recorded("sampled", "profile", 7 * DAY + 1),
+      recorded("sampled a week ago", "profile", 7 * DAY),
+      recorded("failed to sample", "profile", 7 * DAY + 1000, "timeout"),
+      recorded("a person's", "question", 7 * DAY + 1000),
+    ];
+    await db.insert(queryExecutions).values(runs);
+    await prune();
+    const ids = runs.map((run) => run.id);
+    const kept = await db
+      .delete(queryExecutions)
+      .where(inArray(queryExecutions.id, ids))
+      .returning({ label: queryExecutions.queryHash });
+    expect(kept.map((run) => run.label).sort()).toEqual([...left].sort());
+    await keep(90, 730);
+  });
+
   it("removes the oldest first, at most a batch in one statement", async () => {
     const now = server.clock.now();
     // Inserted out of order, so the order removed is the times', not the rows'.
@@ -163,6 +205,62 @@ describe("how long runs and the audit trail are kept", () => {
     const rest = await pruneKeptRecords(server.services.db, now, { batch: 10 });
     expect(rest.runs).toBe(15);
     expect(await runAges(server.services.db, now)).toEqual([5]);
+  });
+
+  it("leaves others as long after each statement as it took", async () => {
+    const { db } = server.services;
+    const took = [40, 700, 5];
+    let asked = 0;
+    vi.useFakeTimers({ toFake: ["performance"] });
+    vi.mocked(pause).mockResolvedValue(undefined);
+    vi.spyOn(db, "execute").mockImplementation((async () => {
+      vi.advanceTimersByTime(took[asked++] ?? 0);
+      return { rows: [{ n: 1 }] };
+    }) as never);
+    try {
+      await pruneKeptRecords(db, server.clock.now(), { batch: 1, batches: took.length });
+      const paused = vi.mocked(pause).mock.calls.map(([ms]) => ms);
+      expect(paused.slice(0, took.length)).toEqual(took);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      vi.mocked(pause).mockReset();
+    }
+  });
+
+  it("hears a stop while it pauses, and leaves the rest of the job to the next hour", async () => {
+    const stopped = await createTestServer();
+    const { db, jobs: queue } = stopped.services;
+    const timers =
+      await vi.importActual<typeof import("node:timers/promises")>("node:timers/promises");
+    const execute = db.execute.bind(db);
+    const deletes = vi.spyOn(db, "delete");
+    let stopping: Promise<void> | undefined;
+    vi.useFakeTimers({ toFake: ["performance"] });
+    vi.spyOn(db, "execute").mockImplementation((query) => {
+      if (!textOf(query).includes("with gone as")) return execute(query);
+      vi.advanceTimersByTime(10 * 60_000);
+      return Promise.resolve({ rows: [{ n: 1000 }] }) as never;
+    });
+    vi.mocked(pause).mockImplementation((ms, value, options) => {
+      const pausing = timers.setTimeout(ms, value, options);
+      deletes.mockClear();
+      stopping = queue.stop();
+      return pausing;
+    });
+    try {
+      await pruneAt(stopped.services);
+      expect(stopping).toBeDefined();
+      await stopping;
+      // The pause of ten minutes itself, which the queue would leave behind after its thirty seconds.
+      expect(vi.mocked(pause).mock.settledResults.at(-1)?.type).toBe("rejected");
+      expect(deletes).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      vi.mocked(pause).mockReset();
+      await stopped.stop();
+    }
   });
 
   it("lets only administrators change them, the audit trail to no fewer than 30 days, and records the change", async () => {
