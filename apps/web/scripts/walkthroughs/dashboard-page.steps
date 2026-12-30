@@ -118,7 +118,7 @@
   click=role=dialog[name="Status"] >> role=button[name="Close"]
   # A day with a part deleted is no day: its line says so and nothing is saved. Undo takes it out of the field too.
   click=role=button[name="Add a filter"]
-  click=role=option[name=/^Created at/]
+  click=role=option[name=/^Signup date/]
   click=css=.dash-drawer >> role=combobox[name="Condition"]
   click=role=option[name="On" s]
   click=css=.dash-drawer >> role=combobox[name="Choices"]

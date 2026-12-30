@@ -76,8 +76,10 @@ export function FilterQuestions({
 /** What is said under a card that stands out, where the choice itself does not say it. */
 function noteOf(exception: Exception | undefined, column: string | undefined): string | undefined {
   if (exception?.kind === "other") {
-    const { name, detail, group } = exception.column;
-    return t("Filtered by {column} of {table}", { column: name, table: detail ?? group });
+    const { name, of } = exception.column;
+    return of === undefined
+      ? t("Filtered by {column}", { column: name })
+      : t("Filtered by {column} of {table}", { column: name, table: of });
   }
   if (exception?.kind === "ways" && column !== undefined)
     return t("There is more than one way to {column} here. Choose one.", { column });

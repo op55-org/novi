@@ -124,7 +124,7 @@ it.each(["list", "targets", "free"] as const)("new dashboard values for %s", asy
   await user.click(await screen.findByRole("button", { name: /^Status/ }));
   const drawer = within(await screen.findByRole("dialog", { name: "Status" }));
   await waitFor(() =>
-    expect(drawer.getByRole("combobox", { name: "Orders" }).textContent).toContain("Status"),
+    expect(drawer.getByRole("combobox", { name: "Column" }).textContent).toContain("Status"),
   );
   await user.click(drawer.getByText("None"));
   const dialog = within(await screen.findByRole("dialog", { name: "Default" }));

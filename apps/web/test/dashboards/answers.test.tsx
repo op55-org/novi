@@ -6,6 +6,7 @@ import { useBoxes } from "../visualization/harness.tsx";
 import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
 import {
   FakeDashboardApi,
+  filterQuestions,
   openDashboard,
   QUESTIONS,
   question,
@@ -98,7 +99,7 @@ describe("a card's answer after a save", () => {
     const api = shop();
     const user = await editing(api);
     const drawer = await settings(user);
-    const orders = within(drawer).getByRole("combobox", { name: "Orders" });
+    const orders = (await filterQuestions(user, drawer))("Orders");
     await waitFor(() => expect(orders.hasAttribute("data-disabled")).toBe(false));
     await user.click(orders);
     await user.click(await screen.findByRole("option", { name: /Country/ }));

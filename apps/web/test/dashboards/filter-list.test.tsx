@@ -167,6 +167,10 @@ describe("a filter's column", () => {
         { ...orders, wiring: wired("status") },
         { ...byStatus, wiring: wired("status") },
         { ...customers, wiring: wired("name") },
+        {
+          question: inSql({ kind: "value", field: undefined }),
+          wiring: [{ parameterId: status.id, target: { type: "tag", name: "state" } }],
+        },
       ],
       [status],
     );
@@ -175,14 +179,17 @@ describe("a filter's column", () => {
     const toggle = within(drawer).getByRole("button", { name: /^Questions/ });
     await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
     expect(within(drawer).getByText("Filtered by Name of Customers")).toBeDefined();
+    expect(within(drawer).getByText("Filtered by state")).toBeDefined();
     // Mending the last one leaves it open under the person's hand.
     const card = await filterQuestions(user, drawer);
-    await user.click(card("Customers"));
-    await user.click(await screen.findByRole("option", { name: "Not filtered" }));
+    for (const name of ["Customers", "Orders in SQL"]) {
+      await user.click(card(name));
+      await user.click(await screen.findByRole("option", { name: "Not filtered" }));
+    }
     expect(within(drawer).queryByText(/^Filtered by/)).toBeNull();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     await choose(drawer, "Country");
-    expect(toggle.textContent).toContain("3 of 3");
+    expect(toggle.textContent).toContain("3 of 4");
   });
 
   it("reaches a question that comes after the choice, in the same step of Undo", async () => {

@@ -99,9 +99,7 @@ function Trigger({
               {none}
             </span>
           )}
-          {column ? (
-            <span className="dash-column__table">{column.detail ?? column.group}</span>
-          ) : null}
+          {column ? <span className="dash-column__table">{column.of ?? column.group}</span> : null}
           <ChevronsUpDown aria-hidden />
         </button>
       </PopoverTrigger>

@@ -37,6 +37,8 @@ export interface DashboardColumn {
   name: string;
   /** The table it is of, or what kind of thing it is, as the list's heading says it. */
   group: string;
+  /** What it is a column of: its table, or the one question that has it; undefined for a SQL variable. */
+  of: string | undefined;
   groupId: string;
   /** What tells it from another of its name: the question a calculation is of. */
   detail?: string | undefined;
@@ -123,14 +125,13 @@ export function dashboardColumns(cards: readonly FilterCard[]): DashboardColumn[
       const worse = ({ type, operator, multiple }: FilterStart) =>
         (type === kindOf ? 0 : 4) + (operator === undefined ? 0 : 2) + (multiple ? 0 : 1);
       const starts = choices.flatMap((choice) => choice.starts).sort((a, b) => worse(a) - worse(b));
+      const group = kind === VARIABLES ? t("SQL variables") : t("Other columns");
       return {
         id: via ? JSON.stringify([id, via]) : id,
         is: { id, via },
         name: (via ? best?.label : best?.name) ?? "",
-        ...(table ?? {
-          group: kind === VARIABLES ? t("SQL variables") : t("Other columns"),
-          groupId: kind,
-        }),
+        ...(table ?? { group, groupId: kind }),
+        of: table?.group ?? detail,
         detail,
         starts: starts.filter(
           (start, index) => starts.findIndex((each) => sameExpr(each, start)) === index,
