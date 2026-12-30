@@ -8,11 +8,12 @@ import {
   questionRoutes,
   runRoutes,
   type StructuredQuery,
+  visitorRoutes,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type CountedDatabase, openCountedDatabase } from "./support/counted-database.ts";
 import { documentOf } from "./support/dashboards.ts";
-import { sharing } from "./support/public-links.ts";
+import { makeLink, sharing } from "./support/public-links.ts";
 import { runEvents } from "./support/sample-world.ts";
 import type { TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
@@ -205,6 +206,20 @@ describe("what a dashboard asks of the application database", () => {
     );
     const lists = read.queries.filter(({ text }) => /^insert into "query_executions"/.test(text));
     expect(sources).toHaveLength(1 + lists.length);
+  });
+
+  it("reads them together for a visitor of its public page too", async () => {
+    await sharing(world.admin);
+    const { id } = await filtered(CARDS, "saved");
+    const { options } = await makeLink(world.admin, { kind: "dashboard", id });
+    const guest = world.server.client();
+    const { publicationId } = await guest.ok(visitorRoutes.page, {}, options);
+    const body = { publicationId, filterId: "region", parameters: {} };
+    const read = await counted.measure(() => guest.ok(visitorRoutes.values, { body }, options));
+    expect(read.value.values.length).toBeGreaterThan(0);
+    // Beside what tells, as the visit begins and with its body there, whether the link still works.
+    const whole = read.queries.filter(({ text }) => /"query".* from "questions"/s.test(text));
+    expect(whole.map(({ rows }) => rows)).toEqual([CARDS]);
   });
 
   it.each(["saved", "own"] as const)(

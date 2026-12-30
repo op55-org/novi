@@ -646,12 +646,11 @@ async function planValues(
   const refused: unknown[] = [];
   const wiresOf = (card: (typeof cards)[number]) =>
     card.wiring.filter((wire) => wire.parameterId === parameterId);
-  // A visitor's filter reads the questions of its publication, not these.
-  if (!env.scope.checker.link) {
-    await env.scope.loadQuestions(
-      cards.flatMap((card) => (card.questionId && wiresOf(card).length > 0 ? card.questionId : [])),
-    );
-  }
+  // A visitor's filter runs the questions of its publication. What it takes from these as they
+  // are now is what a run has learned of their columns (`PublishedScope`).
+  await env.scope.loadQuestions(
+    cards.flatMap((card) => (card.questionId && wiresOf(card).length > 0 ? card.questionId : [])),
+  );
   const giveWay = givingWay();
   for (const card of cards) {
     // With the questions read, little of it waits for the database.
