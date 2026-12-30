@@ -450,7 +450,8 @@ A question is shown, and edited, as a sentence of parts:
   chosen; one that no longer matches; or one that could not be read, which
   is not counted, and whose wire stays and reads "Connected". Each card is
   wired there by hand, to its column, "Not filtered", or "No matching
-  column". Where no column leads, **Column** says "Several columns".
+  column"; one the filter reaches by two columns has a line for each.
+  Where no column leads, **Column** says "Several columns".
 - **A value its filter cannot take**, as a report's link holds once the
   filter is on another kind of column, is never left out: the cards refuse
   it, and a line above them names the filter and offers to clear it.

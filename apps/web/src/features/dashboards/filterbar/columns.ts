@@ -320,6 +320,8 @@ export interface Filtered {
   count: number;
   /** By card id. */
   exceptions: ReadonlyMap<string, Exception>;
+  /** The column a card's wire leads to; undefined where it is not known. */
+  columnOf: (cardId: string, target: ParameterTarget) => DashboardColumn | undefined;
 }
 
 /** What a filter filters: its column, and the cards that differ from it. */
@@ -330,14 +332,14 @@ export function filteredBy(
 ): Filtered {
   const wiresOf = (card: FilterCard) =>
     card.wiring.filter((wire) => wire.parameterId === parameter.id);
-  const columnOf = (card: FilterCard, target: ParameterTarget) =>
+  const columnOf = (cardId: string, target: ParameterTarget) =>
     columns.find((column) =>
-      column.on.get(card.id)?.some((choice) => sameTarget(choice.target, target)),
+      column.on.get(cardId)?.some((choice) => sameTarget(choice.target, target)),
     );
   const wired = new Map<DashboardColumn, number>();
   const onCard = new Map<string, readonly DashboardColumn[]>();
   for (const card of cards) {
-    const found = wiresOf(card).flatMap((wire) => columnOf(card, wire.target) ?? []);
+    const found = wiresOf(card).flatMap((wire) => columnOf(card.id, wire.target) ?? []);
     onCard.set(card.id, found);
     for (const column of new Set(found)) wired.set(column, (wired.get(column) ?? 0) + 1);
   }
@@ -360,7 +362,7 @@ export function filteredBy(
     else if (wires.length === 0 && matching.length > 0 && !nearestOf(matching))
       exceptions.set(card.id, { kind: "ways" });
   }
-  return { column, columns: [...wired.keys()], count, exceptions };
+  return { column, columns: [...wired.keys()], count, exceptions, columnOf };
 }
 
 /** A new filter on a column, named after it, its address among those of `parameters`. */

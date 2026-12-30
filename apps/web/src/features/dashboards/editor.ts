@@ -14,6 +14,7 @@ import {
   type DashboardRead,
   type DraftCard,
   draftOf,
+  type QuestionCard,
   type SetAside,
   sameDraft,
 } from "./document.ts";
@@ -28,6 +29,7 @@ import {
   stepInReadingOrder,
 } from "./layout.ts";
 import { mergeDrafts, type ReplacedThing } from "./merge.ts";
+import { sameTarget } from "./wiring.ts";
 
 /**
  * Editing a dashboard: one draft of its document, changed by the actions
@@ -171,11 +173,15 @@ export type EditorAction =
       keepsList: boolean;
       merge?: string;
     }
-  /** Wires a filter to a card, or unwires it (`target` null). */
+  /**
+   * Wires a filter to a card, or unwires it (`target` null): in place of
+   * the wire to `from`, or of every wire it has there.
+   */
   | {
       type: "wire";
       parameterId: string;
       cardId: string;
+      from?: ParameterTarget;
       target: ParameterTarget | null;
       merge?: string;
     }
@@ -602,18 +608,7 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
     case "wire": {
       const next = mapCards(draft, (card) => {
         if (card.id !== action.cardId || card.kind !== "question") return card;
-        const others = card.wiring.filter((wire) => wire.parameterId !== action.parameterId);
-        const current = card.wiring.find((wire) => wire.parameterId === action.parameterId);
-        if (action.target === null) return current ? { ...card, wiring: others } : card;
-        if (current && sameExpr(current.target, action.target)) return card;
-        // A wire keeps its place among the card's wires, so a change of target is one change.
-        const wire = { parameterId: action.parameterId, target: action.target };
-        return {
-          ...card,
-          wiring: current
-            ? card.wiring.map((existing) => (existing === current ? wire : existing))
-            : [...card.wiring, wire],
-        };
+        return rewired(card, action.parameterId, action.target, action.from);
       });
       return sameDraft(next, draft) ? state : step(state, next, action.merge);
     }
@@ -690,6 +685,31 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
         ? initialEditor(action.dashboard)
         : { ...state, past: [], present: state.saved, future: [], merging: null, fromDraft: null };
   }
+}
+
+/**
+ * A card with a filter wired to `target` in place of the wire to `from`, or
+ * of every wire the filter has there; unwired for null. The new wire stands
+ * where the first it replaces did, so a card wired as before is not changed,
+ * and never beside another to the same target.
+ */
+function rewired(
+  card: QuestionCard,
+  parameterId: string,
+  target: ParameterTarget | null,
+  from?: ParameterTarget,
+): QuestionCard {
+  const goes = (wire: CardWiring) =>
+    wire.parameterId === parameterId && (from === undefined || sameTarget(wire.target, from));
+  const doubles = (wire: CardWiring) =>
+    wire.parameterId === parameterId && target !== null && sameTarget(wire.target, target);
+  const at = card.wiring.findIndex(goes);
+  if (at === -1 && target === null) return card;
+  const before = card.wiring.slice(0, at === -1 ? undefined : at);
+  const after = at === -1 ? [] : card.wiring.slice(at);
+  const stays = (wire: CardWiring) => !goes(wire) && !doubles(wire);
+  const wire = target === null ? [] : [{ parameterId, target }];
+  return { ...card, wiring: [...before.filter(stays), ...wire, ...after.filter(stays)] };
 }
 
 /** Whether two drafts of one of the dashboard's own questions are the same, whatever revision each was read at. */

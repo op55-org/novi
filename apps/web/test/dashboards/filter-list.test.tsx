@@ -242,6 +242,29 @@ describe("a filter's column", () => {
     );
   });
 
+  it("is shown for each wire of a card with two, and a card is never wired twice to one", async () => {
+    const amount: Parameter = { ...status, type: "number", name: "Total", slug: "total" };
+    const api = board([{ ...orders, wiring: [...wired("total"), ...wired("id")] }], [amount]);
+    const { user, settings, save } = await editing(api);
+    const drawer = await settings("Total");
+    const card = await filterQuestions(user, drawer);
+    await waitFor(() => expect(card("Orders").textContent).toContain("Total"));
+    expect(card("Orders (2)").textContent).toContain("ID");
+    await user.click(card("Orders (2)"));
+    await user.click(await screen.findByRole("option", { name: "Total" }));
+    expect(within(drawer).queryByRole("combobox", { name: "Orders (2)" })).toBeNull();
+    // Each is changed alone.
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await user.click(await within(drawer).findByRole("combobox", { name: "Orders (2)" }));
+    await user.click(await screen.findByRole("option", { name: "Not filtered" }));
+    expect(card("Orders").textContent).toContain("Total");
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await user.click(await within(drawer).findByRole("combobox", { name: "Orders (2)" }));
+    await user.click(await screen.findByRole("option", { name: "Total" }));
+    await save();
+    expect(wiresOf(api)).toEqual([wired("total")]);
+  });
+
   it("stays where a saved filter may be on a card the person cannot see", async () => {
     const api = board([{ ...orders, wiring: wired("status") }, "hidden"], [status]);
     const { user, settings, column } = await editing(api);

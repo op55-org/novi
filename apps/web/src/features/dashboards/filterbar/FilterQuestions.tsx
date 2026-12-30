@@ -1,5 +1,5 @@
 import "./columns.css";
-import type { Parameter, ParameterTarget } from "@novi/core";
+import type { Parameter } from "@novi/core";
 import { ChevronRight } from "lucide-react";
 import { Collapsible } from "radix-ui";
 import { useEffect, useState } from "react";
@@ -8,7 +8,7 @@ import { Field, LinkButton, Select } from "../../../ui/index.ts";
 import { cardTitle, type QuestionCard } from "../document.ts";
 import type { EditorAction } from "../editor.ts";
 import { targetKey } from "../wiring.ts";
-import type { Exception, FilterCard, Filtered } from "./columns.ts";
+import type { DashboardColumn, Exception, FilterCard, Filtered } from "./columns.ts";
 
 /** The choice of no column; never a target's key. */
 const NOT_FILTERED = "none";
@@ -60,7 +60,7 @@ export function FilterQuestions({
             parameter={parameter}
             read={read[index]}
             exception={exceptions.get(card.id)}
-            column={filtered.column?.name}
+            filtered={filtered}
             onRetry={onRetry}
             dispatch={dispatch}
           />
@@ -73,26 +73,20 @@ export function FilterQuestions({
   );
 }
 
-/** What is said under a card that stands out, where the choice itself does not say it. */
-function noteOf(exception: Exception | undefined, column: string | undefined): string | undefined {
-  if (exception?.kind === "other") {
-    const { name, of } = exception.column;
-    return of === undefined
-      ? t("Filtered by {column}", { column: name })
-      : t("Filtered by {column} of {table}", { column: name, table: of });
-  }
-  if (exception?.kind === "ways" && column !== undefined)
-    return t("There is more than one way to {column} here. Choose one.", { column });
-  return undefined;
+/** What is said under a choice of another column than the filter's, whose name alone may not tell. */
+function otherWords({ name, of }: DashboardColumn): string {
+  return of === undefined
+    ? t("Filtered by {column}", { column: name })
+    : t("Filtered by {column} of {table}", { column: name, table: of });
 }
 
-/** One card: the column the filter filters there, or "Not filtered". */
+/** One card: the column the filter filters there, each where it has several, or "Not filtered". */
 function WireRow({
   card,
   parameter,
   read,
   exception,
-  column,
+  filtered,
   onRetry,
   dispatch,
 }: {
@@ -100,16 +94,14 @@ function WireRow({
   parameter: Parameter;
   read: FilterCard | undefined;
   exception: Exception | undefined;
-  /** What the filter's column is called. */
-  column: string | undefined;
+  filtered: Filtered;
   onRetry: () => void;
   dispatch: (action: EditorAction) => void;
 }) {
   const choices = read?.targets?.filter((choice) => choice.fits(parameter));
   const failure = read?.failure;
   const title = cardTitle(card) ?? t("A question you don't have access to");
-  const wire = card.wiring.find((each) => each.parameterId === parameter.id);
-  const current = wire ? targetKey(wire.target) : NOT_FILTERED;
+  const wires = card.wiring.filter((each) => each.parameterId === parameter.id);
   if (card.question.available && choices === undefined && failure !== undefined) {
     return (
       <Field
@@ -124,7 +116,9 @@ function WireRow({
           value={NOT_FILTERED}
           disabled
           onValueChange={() => {}}
-          options={[{ value: NOT_FILTERED, label: wire ? t("Connected") : t("Not filtered") }]}
+          options={[
+            { value: NOT_FILTERED, label: wires.length > 0 ? t("Connected") : t("Not filtered") },
+          ]}
         />
       </Field>
     );
@@ -139,18 +133,18 @@ function WireRow({
           options={[
             {
               value: NOT_FILTERED,
-              label: !card.question.available
-                ? wire
+              label: card.question.available
+                ? t("Loading…")
+                : wires.length > 0
                   ? t("Filtered")
-                  : t("Not filtered")
-                : t("Loading…"),
+                  : t("Not filtered"),
             },
           ]}
         />
       </Field>
     );
   }
-  if (choices.length === 0 && !wire) {
+  if (choices.length === 0 && wires.length === 0) {
     return (
       <Field label={title}>
         <Select
@@ -162,26 +156,45 @@ function WireRow({
       </Field>
     );
   }
-  const known = choices.some((choice) => targetKey(choice.target) === current);
-  const options = [
-    { value: NOT_FILTERED, label: t("Not filtered") },
-    ...choices.map((choice) => ({ value: targetKey(choice.target), label: choice.label })),
-    ...(wire && !known ? [{ value: current, label: t("No longer matches") }] : []),
-  ];
-  return (
-    <Field label={title} help={noteOf(exception, column)}>
-      <Select
-        value={current}
-        onValueChange={(next) => {
-          const target: ParameterTarget | null =
-            next === NOT_FILTERED
-              ? null
-              : (choices.find((choice) => targetKey(choice.target) === next)?.target ?? null);
-          if (next !== NOT_FILTERED && target === null) return;
-          dispatch({ type: "wire", parameterId: parameter.id, cardId: card.id, target });
-        }}
-        options={options}
-      />
-    </Field>
-  );
+  const ways =
+    exception?.kind === "ways" && filtered.column
+      ? t("There is more than one way to {column} here. Choose one.", {
+          column: filtered.column.name,
+        })
+      : undefined;
+  return (wires.length > 0 ? wires : [undefined]).map((wire, index) => {
+    const current = wire ? targetKey(wire.target) : NOT_FILTERED;
+    const column = wire && filtered.columnOf(card.id, wire.target);
+    const known = choices.some((choice) => targetKey(choice.target) === current);
+    const options = [
+      { value: NOT_FILTERED, label: t("Not filtered") },
+      ...choices.map((choice) => ({ value: targetKey(choice.target), label: choice.label })),
+      ...(wire && !known ? [{ value: current, label: t("No longer matches") }] : []),
+    ];
+    return (
+      <Field
+        key={current}
+        label={
+          index === 0 ? title : t("{question} ({number})", { question: title, number: index + 1 })
+        }
+        help={known && column && column !== filtered.column ? otherWords(column) : ways}
+      >
+        <Select
+          value={current}
+          onValueChange={(next) => {
+            const target = choices.find((choice) => targetKey(choice.target) === next)?.target;
+            if (next !== NOT_FILTERED && !target) return;
+            dispatch({
+              type: "wire",
+              parameterId: parameter.id,
+              cardId: card.id,
+              ...(wire ? { from: wire.target } : {}),
+              target: target ?? null,
+            });
+          }}
+          options={options}
+        />
+      </Field>
+    );
+  });
 }
