@@ -136,46 +136,53 @@ describe("a download's outcome", () => {
     const sql = `SELECT printf('%0${most}d', 1) AS a UNION ALL SELECT printf('%0${most + 1}d', 2)`;
     const { rows, outcome } = await downloaded(sql, "xlsx");
     expect(rows.map((row) => row.length)).toEqual([most]);
-    expect(outcome).toEqual({ state: "cut", rows: 1, cut: "value" });
+    expect(outcome).toEqual({ state: "cut", rows: 1, cut: "format" });
   });
 
-  it("xlsx: ends at Excel's last row, whatever the server allows", async () => {
-    const lease = await world.server.services.connections.lease(world.ids.source);
-    const real = lease.connection.run.bind(lease.connection);
-    const batch: DriverValue[][] = Array.from({ length: 1024 }, () => [1]);
-    // The database's part is played, for the rows are many and all alike.
-    const spy = vi.spyOn(lease.connection, "run").mockImplementationOnce(async (...args) => {
-      const handle = await real(...args);
-      async function* batches(): AsyncGenerator<DriverValue[][], RunEnd> {
-        for (let given = 0; given < 1025; given++) yield batch;
-        return { complete: true };
-      }
-      return { ...handle, batches: batches() };
-    });
-    try {
-      await under({ downloadMaxRows: 2_000_000 }, async () => {
-        const response = await rawRequest(
-          world.server,
-          world.clients.analyst,
-          runRoutes.downloadAdHoc,
-          { body: { query: world.native("SELECT 1 AS n"), format: "xlsx" } },
-        );
-        const sheet = unzip(Buffer.from(await response.arrayBuffer())).get(
-          "xl/worksheets/sheet1.xml",
-        );
-        expect(sheet?.subarray(-400).toString()).toContain('<row r="1048576"><c r="A1048576">');
-        expect(sheet?.includes("1048577")).toBe(false);
-        expect(await outcomeOf(world.clients.analyst, idOf(response))).toEqual({
-          state: "cut",
-          rows: EXCEL_LIMITS.rows,
-          cut: "rows",
-        });
+  it.each([
+    [2_000_000, "format"],
+    [EXCEL_LIMITS.rows, "rows"],
+  ])(
+    "xlsx: under a limit of %i rows ends at Excel's last, cut by %s",
+    async (downloadMaxRows, cut) => {
+      const lease = await world.server.services.connections.lease(world.ids.source);
+      const real = lease.connection.run.bind(lease.connection);
+      const batch: DriverValue[][] = Array.from({ length: 1024 }, () => [1]);
+      // The database's part is played, for the rows are many and all alike.
+      const spy = vi.spyOn(lease.connection, "run").mockImplementationOnce(async (...args) => {
+        const handle = await real(...args);
+        async function* batches(): AsyncGenerator<DriverValue[][], RunEnd> {
+          for (let given = 0; given < 1025; given++) yield batch;
+          return { complete: true };
+        }
+        return { ...handle, batches: batches() };
       });
-    } finally {
-      spy.mockRestore();
-      lease.release();
-    }
-  });
+      try {
+        // At the same row both limits are met, and a CSV would end there too.
+        await under({ downloadMaxRows }, async () => {
+          const response = await rawRequest(
+            world.server,
+            world.clients.analyst,
+            runRoutes.downloadAdHoc,
+            { body: { query: world.native("SELECT 1 AS n"), format: "xlsx" } },
+          );
+          const sheet = unzip(Buffer.from(await response.arrayBuffer())).get(
+            "xl/worksheets/sheet1.xml",
+          );
+          expect(sheet?.subarray(-400).toString()).toContain('<row r="1048576"><c r="A1048576">');
+          expect(sheet?.includes("1048577")).toBe(false);
+          expect(await outcomeOf(world.clients.analyst, idOf(response))).toEqual({
+            state: "cut",
+            rows: EXCEL_LIMITS.rows,
+            cut,
+          });
+        });
+      } finally {
+        spy.mockRestore();
+        lease.release();
+      }
+    },
+  );
 
   it("xlsx: is refused before it begins for a heading no cell holds, and gives its place back", async () => {
     const { analyst } = world.clients;

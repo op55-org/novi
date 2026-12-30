@@ -1,5 +1,5 @@
 import "./runs.css";
-import { EXCEL_LIMITS, type ResultSet } from "@novi/core";
+import type { ResultSet } from "@novi/core";
 import { X } from "lucide-react";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { formatAsOf } from "../../i18n/format.ts";
@@ -46,7 +46,7 @@ const NOTHING: readonly DownloadNotice[] = [];
 type Words = Omit<DownloadNotice, "id">;
 
 /** What to say of a download that is over, or null where its file has every row. */
-function wordsOf({ file, format, saved, outcome }: EndedDownload): Words | null {
+function wordsOf({ file, saved, outcome }: EndedDownload): Words | null {
   // One the server says failed is incomplete however its answer ended on the way here.
   if (!saved || outcome?.state === "failed") return brokenWords(file, saved, outcome);
   if (outcome === null) {
@@ -56,18 +56,12 @@ function wordsOf({ file, format, saved, outcome }: EndedDownload): Words | null 
     };
   }
   if (outcome.state === "whole") return null;
-  const excel = format === "xlsx";
   const todo = {
-    rows: () =>
-      // Past Excel's own last row no limit of the server's helps.
-      excel && outcome.rows >= EXCEL_LIMITS.rows
-        ? t("An Excel file holds no more. Download it as CSV.")
-        : t("Narrow it with a filter, or ask an administrator to raise the limit."),
+    rows: () => t("Narrow it with a filter, or ask an administrator to raise the limit."),
     bytes: () => t("Narrow it with a filter, or choose fewer columns."),
-    value: () =>
-      excel
-        ? t("The next row holds a value too long for an Excel file. Download it as CSV.")
-        : t("The next row is too large to download. Leave out its largest column."),
+    value: () => t("The next row is too large to download. Leave out its largest column."),
+    // Only Excel's holds less than the server lets a file have.
+    format: () => t("An Excel file cannot hold the next row. Download it as CSV."),
   };
   return {
     what: t("“{file}” has {count} rows; the answer has more.", { file, count: outcome.rows }),

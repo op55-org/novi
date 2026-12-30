@@ -65,9 +65,9 @@ import { bytePieces, PIECE_BYTES, QUEUE_BYTES } from "./stream.ts";
  * - **Excel** (`spreadsheet.ts`): a workbook of one sheet, named after the
  *   question or the card, in which a number, a day, a time, and text are
  *   what they are. It holds only what Excel does (`EXCEL_LIMITS`): it ends
- *   at Excel's last row as at `downloadMaxRows`, and before a row with a
- *   text longer than a cell holds as before one past `downloadMaxRowBytes`.
- *   More columns than a sheet has are refused before it starts.
+ *   at Excel's last row, and before a row with a text no cell holds, cut by
+ *   `format`, for a CSV goes on past there. More columns than a sheet has
+ *   are refused before it starts.
  * - **CSV** follows RFC 4180, UTF-8 with a byte order mark (so spreadsheets
  *   read it as UTF-8), headed by display names. A cell that a spreadsheet
  *   would read as a formula (it starts with `=`, `+`, `-`, `@`, a tab, or a
@@ -208,7 +208,7 @@ function fileResponse(
   name: string,
 ): Response {
   const { batches } = download;
-  const maxRows = Math.min(download.maxRows, format.maxRows ?? Number.POSITIVE_INFINITY);
+  const formatRows = format.maxRows ?? Number.POSITIVE_INFINITY;
   const { logger, pipeline } = env.services;
   const signal = AbortSignal.any([env.signal, pipeline.lifetime]);
   let rows = 0;
@@ -338,11 +338,13 @@ function fileResponse(
             // A part of the batch at a time, so its text is never held whole.
             while (cut === null && next < batch.length && text.length < PIECE_BYTES) {
               const row = batch[next] as DriverValue[];
-              if (rows >= maxRows) cut = "rows";
+              // The server's own limit first: past it another format holds no more either.
+              if (rows >= download.maxRows) cut = "rows";
+              else if (rows >= formatRows) cut = "format";
               else if (keptOut(row)) cut = cutBefore(row, pipeline.limits.downloadMaxRowBytes);
               else {
                 const line = writer.row(row);
-                if (line === null) cut = "value";
+                if (line === null) cut = "format";
                 else {
                   text += line;
                   rows++;

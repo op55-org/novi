@@ -118,8 +118,8 @@ export type DownloadFormat = z.infer<typeof downloadFormatSchema>;
 /**
  * What one sheet of Excel's holds, whatever the server's limits are: rows of
  * an answer (its 1,048,576 less the header), columns, and characters and line
- * feeds in a cell. An `xlsx` ends before a row past one of them (`DownloadCut`: `rows`,
- * or `value` for a text too long), and is refused for too many columns.
+ * feeds in a cell. An `xlsx` ends before a row past one of them (`DownloadCut`:
+ * `format`), and is refused for too many columns.
  */
 export const EXCEL_LIMITS = {
   rows: 1_048_575,
@@ -139,10 +139,11 @@ export const DOWNLOAD_ID_HEADER = "X-Novi-Download";
  *
  * - `rows`: the most rows a download writes;
  * - `bytes`: the most it reads of its answer;
- * - `value`: the most one row may hold, which the next row is past; for an
- *   `xlsx`, also the most a cell holds.
+ * - `value`: the most one row may hold, which the next row is past;
+ * - `format`: what its format holds (`EXCEL_LIMITS`), which the next row is
+ *   past: another format holds it.
  */
-export const downloadCutSchema = z.enum(["rows", "bytes", "value"]);
+export const downloadCutSchema = z.enum(["rows", "bytes", "value", "format"]);
 export type DownloadCut = z.infer<typeof downloadCutSchema>;
 
 /**

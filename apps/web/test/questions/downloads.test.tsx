@@ -1,4 +1,4 @@
-import { DOWNLOAD_ID_HEADER, EXCEL_LIMITS, type StructuredQuery } from "@novi/core";
+import { DOWNLOAD_ID_HEADER, type StructuredQuery } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -230,29 +230,22 @@ describe("a file a limit cut", () => {
     }
   });
 
-  it("says to take CSV where the limit it met is Excel's own", async () => {
+  it("says to take CSV only where the limit it met is Excel's own", async () => {
     const api = shop();
+    api.files.rows = ["1", "2", "3"];
     openQuestion(api, `/question/${ID}`);
     await screen.findByText("42");
     const user = userEvent.setup();
-    const { rows } = EXCEL_LIMITS;
-    for (const [outcome, words] of [
-      [
-        { state: "cut", rows, cut: "rows" },
-        "has 1,048,575 rows; the answer has more. An Excel file holds no more. Download it as CSV.",
-      ],
-      [
-        { state: "cut", rows: rows - 1, cut: "rows" },
-        "has 1,048,574 rows; the answer has more. Narrow it with a filter, or ask an administrator to raise the limit.",
-      ],
-      [
-        { state: "cut", rows: 7, cut: "value" },
-        "has 7 rows; the answer has more. The next row holds a value too long for an Excel file. Download it as CSV.",
-      ],
+    for (const [cut, todo] of [
+      ["format", "An Excel file cannot hold the next row. Download it as CSV."],
+      ["rows", "Narrow it with a filter, or ask an administrator to raise the limit."],
+      ["value", "The next row is too large to download. Leave out its largest column."],
     ] as const) {
-      api.files.ended = outcome;
+      api.files.endsAt = { rows: 2, cut };
       await start(user, "Excel");
-      await waitFor(() => expect(said()).toEqual([`“Order count.xlsx” ${words}`]));
+      await waitFor(() =>
+        expect(said()).toEqual([`“Order count.xlsx” has 2 rows; the answer has more. ${todo}`]),
+      );
     }
   });
 
@@ -616,14 +609,14 @@ describe("asking how a download ended", () => {
     const outcome = { state: "cut", rows: 1, cut: "rows" };
     const { done, asked } = asking([...restarting, () => Promise.resolve(answered(200, outcome))]);
     await vi.runAllTimersAsync();
-    expect(await done).toMatchObject({ file: "orders.csv", saved: true, outcome });
+    expect(await done).toEqual({ file: "orders.csv", saved: true, outcome });
     expect(asked()).toBe(3);
   });
 
   it("is given up after five times", async () => {
     const { done, asked } = asking(restarting.slice(0, 1));
     await vi.runAllTimersAsync();
-    expect(await done).toMatchObject({ file: "orders.csv", saved: true, outcome: null });
+    expect(await done).toEqual({ file: "orders.csv", saved: true, outcome: null });
     expect(asked()).toBe(5);
   });
 

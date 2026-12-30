@@ -583,7 +583,8 @@ row larger than 64 MB. Direct streams also end at their byte limit,
 1 GB. The last two are not settings. The file is then a valid file of
 the first rows, and Novi tells whoever downloaded it that there are more.
 Its run is recorded with what cut it in `query_executions.cut` (`rows`,
-`bytes` or `value`) and no `error_code`, for it did not fail.
+`bytes`, `value`, or `format` for an Excel file at Excel's own limit) and no
+`error_code`, for it did not fail.
 
 A download that cannot go on breaks its connection instead, so its file is
 never taken for whole: at its time limit

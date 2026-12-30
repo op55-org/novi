@@ -3825,7 +3825,7 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
 8. **Normalize** to a result set, described by `describe()`.
 9. **Record** one `query_executions` row: who, what, how long, how many
    rows, whether the cache answered, the error code, for a download the
-   limit that cut its file (`cut`: `rows`, `bytes`, or `value`; no error,
+   limit that cut its file (`cut`: `rows`, `bytes`, `value`, or `format`; no error,
    so whatever looks for failed runs passes it by), and what the engine
    says the statement read (rows, bytes, bytes billed, and whether those
    are its totals; nothing for a run the cache or another run answered),
@@ -4497,9 +4497,11 @@ is what was on screen.
   Node's zlib): Excel opens a sheet past 4 GB only where the entry's header,
   written before its size is known, says that 64-bit sizes may follow.
   Excel's limits (`EXCEL_LIMITS`) act as the download's own do: the file
-  ends at 1,048,575 rows (`rows`) or before a row with more than 32,767
-  characters in a cell (`value`), and more than 16,384 columns are refused
-  before it starts, each in words that say to take CSV.
+  ends at 1,048,575 rows, or before a row with more than 32,767 characters
+  or 253 line feeds in a cell, cut by `format`; more than 16,384 columns,
+  or a heading no cell holds, are refused before it starts. Each says to
+  take CSV. At a limit of the server's, which would end a CSV too, it is cut
+  as a CSV is.
 - Limits of their own: 1,000,000 rows (`NOVI_DOWNLOAD_MAX_ROWS`), about
   1 GB read, and 30 minutes (`NOVI_DOWNLOAD_TIMEOUT_SECONDS`) from its
   start to its client's reading of its last byte, not counting its waits
@@ -4519,7 +4521,8 @@ is what was on screen.
   knows, so they name the download instead (`X-Novi-Download`), and how it
   ended is asked for by that id (`GET /api/v1/downloads/:id`): `whole`,
   `cut` with the limit that did it (`rows`; `bytes`, what a download
-  reads; `value`, the next row past what one may hold), or `failed` with
+  reads; `value`, the next row past what one may hold; `format`, the next
+  row past what the file's format holds, so another holds it), or `failed` with
   its error code, each with the rows the file holds (for one that failed,
   the rows written before it stopped, of which its reader may have
   fewer). It is recorded with the run before the file ends or breaks (the

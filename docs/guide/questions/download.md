@@ -31,8 +31,8 @@ saved and shows a finished answer.
 - A date before March 1900 is text.
 
 A sheet holds 1,048,575 rows under its header, 16,384 columns, and 32,767
-characters in a cell. Where an answer has more, Novi says so: take **CSV**,
-which has no such limits.
+characters or 253 line breaks in a cell. Where an answer has more, Novi says so: take **CSV**,
+which has only [the limit of a file](#the-limit-of-a-file).
 
 ## The limit of a file
 

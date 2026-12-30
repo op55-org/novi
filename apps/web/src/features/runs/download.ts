@@ -60,7 +60,6 @@ export function useDownloadLimitLabel(): string | null {
 export interface EndedDownload {
   /** The file's name. */
   file: string;
-  format: DownloadFormat;
   /** Whether the browser was given it to save: only a file read to its end is. */
   saved: boolean;
   /** How the download ended, as the server says; null where that could not be learned. */
@@ -105,7 +104,6 @@ export async function downloadRun(
     if (answer.blob !== null) save(answer.blob, name);
     return {
       file: name,
-      format,
       saved: answer.blob !== null,
       outcome: answer.download === null ? null : await outcomeOf(answer.download, answer.signal),
     };
