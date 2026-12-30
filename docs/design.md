@@ -537,8 +537,11 @@ offers Reload if it cannot catch up. A closed link replaces everything with
 
 In Share, distinguish access in Novi from an address anyone can use.
 Before publishing, show the item, tables, card count, omissions and what
-will change. Show the address once with Copy. Show its fixed reference beside
-the label, preserving blanks, with publisher, day and state.
+will change. Making a link closes on its row in the list, with the keyboard on
+its **Copy**, which gives the address again whenever it is pressed. An address
+is on screen only where the browser refuses to copy it. A link that does not
+work, or whose address Novi does not have, offers no Copy. Show its fixed
+reference beside the label, preserving blanks, with publisher, day and state.
 
 ## Words
 

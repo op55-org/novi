@@ -22,6 +22,7 @@ const READING: Readonly<Record<string, string>> = {
   "features/collections/CollectionPicker.tsx: tops.isFetching": "reads the collections again",
   "features/collections/PublicLinks.tsx: list.isFetching": "reads the links again",
   "features/collections/PublicLinks.tsx: result.isFetching": "reads what would be public again",
+  "features/collections/CopyAddress.tsx: asking.busy": "reads an address to copy it",
   "features/collections/PublicLinks.tsx: checking":
     "reads what would be public with the values chosen, which take no change meanwhile",
   "features/account/Tokens.tsx: start.leaving !== null || again.busy":

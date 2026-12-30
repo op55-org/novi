@@ -158,6 +158,7 @@ async function readLinks(services: Services, subject: UserSubject, target?: Hist
       hasSql: sql<boolean>`jsonb_array_length(${publicLinks.copy}->'nativeSources') > 0`,
       needsReview: sql<boolean>`${publicLinks.copy}->>'version'='1'`,
       changed,
+      hasAddress: sql<boolean>`${publicLinks.sealedToken} is not null`,
     })
     .from(publicLinks)
     .innerJoin(users, eq(users.id, publicLinks.makerId))
@@ -188,11 +189,52 @@ async function readLinks(services: Services, subject: UserSubject, target?: Hist
           ? { needsReview: true }
           : {}),
         ...(row.hasSql ? { hasSql: true } : {}),
+        ...(row.hasAddress && state === "works" ? { hasAddress: true } : {}),
         changed: row.changed || row.needsReview || !!compare?.(row.outputs, row.hash),
       }),
     );
   }
   return { links };
+}
+
+/** What a link's sealed address belongs to, which it opens for alone. */
+const addressBinding = (id: string) => ({ entity: "public-link", id, field: "token" });
+
+/**
+ * The secret address of one link, for whoever makes and stops links: the one
+ * stored secret Novi gives again. Only of a link that works, so that nobody
+ * sends one that opens nothing.
+ */
+export async function linkAddress(
+  { db, secrets }: Pick<Services, "db" | "secrets">,
+  subject: UserSubject,
+  id: string,
+) {
+  await requireLinks(db, subject, "address");
+  const [row] = await db
+    .select({ ...linkFacts, sealed: publicLinks.sealedToken })
+    .from(publicLinks)
+    .where(eq(publicLinks.id, id));
+  if (!row || row.stoppedAt) throw new NoviError("not-found", "This link has been stopped.");
+  if ((await linkStates(db, [row])).get(id)?.state !== "works")
+    throw new NoviError("conflict", "This link does not work now, so its address is not given.");
+  const { sealed } = row;
+  if (sealed === null)
+    throw new NoviError(
+      "conflict",
+      "Novi does not have the address of this link. To send it again, stop this link and make another.",
+    );
+  if (!secrets.hasKeyFor(sealed))
+    throw new NoviError(
+      "conflict",
+      "This server does not have the secret key this address was saved with. Add that key to NOVI_SECRET_KEY, after the one there, or stop this link and make another.",
+    );
+  if (!secrets.canOpen(sealed, addressBinding(id)))
+    throw new NoviError(
+      "conflict",
+      "The saved address of this link is damaged. Stop this link and make another.",
+    );
+  return { token: secrets.open(sealed, addressBinding(id)) };
 }
 
 /** A preview is one consistent reading, with history's comparison when replacing a copy. */
@@ -324,7 +366,6 @@ export async function publish(
           makerId: actor.subject.userId,
         };
         const id = change.action === "make" ? newId() : change.id;
-        let token: string | undefined;
         let label: string;
         let reference: string;
         let tookOver = false;
@@ -337,7 +378,7 @@ export async function publish(
             .where(eq(users.id, actor.subject.userId));
           if (ends && (!day || ends <= day.today))
             throw new NoviError("invalid-request", "Choose a future day for the link to end.");
-          token = newPrefixedToken("novi_pub_");
+          const token = newPrefixedToken("novi_pub_");
           const [created] = await tx
             .insert(publicLinks)
             .values({
@@ -349,6 +390,7 @@ export async function publish(
               kind: target.kind,
               targetId: target.id,
               digest: hashToken(token),
+              sealedToken: services.secrets.seal(token, addressBinding(id)),
             })
             .returning({ number: publicLinks.number });
           if (!created) throw conflict();
@@ -391,7 +433,7 @@ export async function publish(
           entityId: target.id,
           details: { label, reference, linkId: id, publicationId: common.publicationId },
         });
-        return { id, token, reference };
+        return { id, reference };
       },
       { isolationLevel: "repeatable read" },
     ),
@@ -441,14 +483,17 @@ export async function endLinks(
   );
 }
 
-/** Revocation keeps an audit trail and never depends on the target still being readable. */
+/**
+ * Revocation erases the address, keeps an audit trail and never depends on
+ * the target still being readable.
+ */
 export function stop(services: Services, actor: Manager, id: string, revision: number) {
   return transaction(services.db, async (tx) => {
     await holdAudience(tx);
     await requireLinks(tx, actor.subject, "stop", true);
     const [row] = await tx
       .update(publicLinks)
-      .set({ stoppedAt: DB_NOW, revision: revision + 1 })
+      .set({ stoppedAt: DB_NOW, sealedToken: null, revision: revision + 1 })
       .where(
         and(
           eq(publicLinks.id, id),

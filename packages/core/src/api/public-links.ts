@@ -120,7 +120,7 @@ const linkOptions = z.strictObject({
   ends: z.iso.date().nullable(),
   lifetime,
 });
-/** A listing can never recover the address. */
+/** A link as a list gives it: never its address, nor what that is made from. */
 export const publicLinkSchema = linkOptions.extend({
   reference,
   id: idSchema,
@@ -135,6 +135,8 @@ export const publicLinkSchema = linkOptions.extend({
   changed: z.boolean(),
   needsReview: z.boolean().optional(),
   hasSql: z.boolean().optional(),
+  /** Set where the link works and Novi keeps its address, which `address` then gives. */
+  hasAddress: z.literal(true).optional(),
 });
 /** A link as its managers see it. */
 export type PublicLink = z.infer<typeof publicLinkSchema>;
@@ -273,12 +275,21 @@ export const publicLinkRoutes = {
     response: preview,
   }),
   make: defineRoute({
-    summary: "Publish the reviewed version and return its secret address once.",
+    summary: "Publish the reviewed version at a new address.",
     method: "POST",
     path,
     access: "admin",
     body: confirmation.extend(linkOptions.shape),
-    response: z.strictObject({ id: idSchema, reference, token: z.string() }),
+    response: z.strictObject({ id: idSchema, reference }),
+  }),
+  /** The one answer that holds a stored secret: what a visitor's `X-Novi-Link` carries. */
+  address: defineRoute({
+    summary: "Give the secret address of one link that works, to copy it.",
+    method: "GET",
+    path: `${path}/:id/address`,
+    access: "admin",
+    params: idParamsSchema,
+    response: z.strictObject({ token: z.string() }),
   }),
   publish: defineRoute({
     summary: "Replace the published copy at this address with the reviewed version.",

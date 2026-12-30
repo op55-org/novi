@@ -1215,6 +1215,11 @@ export const publicLinks = pgTable(
     number: serial("number").unique(),
     id: uuid("id").primaryKey(),
     digest: text("digest").notNull().unique(),
+    /**
+     * The token `digest` is of, sealed for its managers to copy the address
+     * again: erased as the link is stopped, and null where none was kept.
+     */
+    sealedToken: text("sealed_token"),
     label: text("label").notNull(),
     kind: text("kind", { enum: ["dashboard", "question"] }).notNull(),
     targetId: uuid("target_id").notNull(),
@@ -1230,7 +1235,10 @@ export const publicLinks = pgTable(
     lastUsed: text("last_used"),
     stoppedAt: at("stopped_at"),
   },
-  (t) => [index("public_links_target_idx").on(t.kind, t.targetId)],
+  (t) => [
+    index("public_links_target_idx").on(t.kind, t.targetId),
+    check("public_links_stopped_address", sql`${t.stoppedAt} is null or ${t.sealedToken} is null`),
+  ],
 );
 
 /** One row per query run: who, what, how long, how many rows, from the cache or not. */

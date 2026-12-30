@@ -119,7 +119,7 @@ The application database holds:
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
 | Collection | A folder of questions and dashboards; nested under one root, at most 30 levels deep; each user has a personal one. |
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
-| Public link | A label, a hashed token, a publisher, a versioned copy of one question or dashboard, a publication id and revision, a cache lifetime, an optional end day and the last day used. Revocation keeps the row for the execution and audit records; it goes when what it shows, or its publisher, is deleted for good. |
+| Public link | A label, a hashed token, the token sealed until the link is stopped, a publisher, a versioned copy of one question or dashboard, a publication id and revision, a cache lifetime, an optional end day and the last day used. Revocation keeps the row for the execution and audit records; it goes when what it shows, or its publisher, is deleted for good. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
 | Setting | Instance settings by key: site name, report time zone, week start, the optional base map, how many days runs' records and the audit trail are kept, how many days the trash keeps things ([Deleting for good](#deleting-for-good)), and from how many rows a table counts as large (which only administrators read) with the period one [opens on](#opening-a-large-table). Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
@@ -514,9 +514,24 @@ names each question can return and the fields and visibility available to
 its builder. Version 1 lacks this evidence. Its addresses stay closed
 until an administrator reviews and publishes each one again.
 
-- **Address.** Store only the SHA-256 hash of the bearer token, which
-  includes 256 random bits. As for sessions, rotating the installation
-  key leaves addresses usable. The review seal is keyed separately.
+- **Address.** Find a visitor's link by the SHA-256 hash of the bearer
+  token, which includes 256 random bits, and by nothing else. As for
+  sessions, rotating the installation key leaves addresses usable. The
+  review seal is keyed separately.
+  Beside the hash, the token is kept sealed by the installation's key,
+  bound to its link and field (`sealed_token`). It is the one stored
+  secret Novi gives again: by one route (`publicLinkRoutes.address`), an
+  action of its own that the access module gives to whoever makes and
+  stops links (`mayManageLinks`), while public links are on, and only of a
+  link that works. No other answer holds it, making a link included, nor do
+  Activity and the logs, and the page asks at each press of Copy and keeps
+  nothing. Stopping a link erases it in the same statement, which the
+  database holds to (`public_links_stopped_address`). So an administrator's
+  account taken over can read every working address, as it could make new
+  ones; and a copy of the database with its key holds them, where one
+  without the key does not. A link without a sealed token offers no Copy.
+  One sealed with a key the server does not have goes on opening for
+  visitors, and asking for its address says which key to add.
   A unique serial number gives each link a fixed reference, including
   stopped links. Managers see it on creation, in lists, confirmations,
   Activity and beside the target revision in History. It grants no access.
@@ -9419,7 +9434,7 @@ another question too.
 | Provider text in pages and logs | What a provider or a callback sends is never shown, logged, or stored; failures are said in Novi's own words. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
 | Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
-| Secrets at rest | AES-256-GCM with a key id, a fresh nonce, and the entity bound in; never returned by the API after saving; never logged. |
+| Secrets at rest | AES-256-GCM with a key id, a fresh nonce, and the entity bound in; never returned by the API after saving, but for the [address of a public link](#public-links); never logged. |
 | Losing the key | PostgreSQL mode refuses to start without `NOVI_SECRET_KEY`; embedded mode creates and keeps a key file, and refuses to start if data exists without it. A server without the key a secret was saved with starts, and names at `warn` each kind of secret it cannot read and what it belongs to. The form of a data source, a sign-in provider, or a delivery channel says which secret was lost (`secrets.<key>.lost`), and one rule for all three (`datasources/forms.ts`) refuses to test or save its settings until that secret is entered again or removed; one replaced is not opened. A channel with a lost secret, or saved by a newer release, is offered to no one and sends nothing: listing, testing, choosing, and sending ask one check (`savedChannel`). |
 | Names offered by a service on a form | `POST /api/v1/forms/choices` accepts only administrators, like a connection test. A saved form must name its own engine or provider kind and its connection or provider revision. Only secrets left untouched are filled in. A declared list with its visible prerequisites filled uses the same host rules as the connection, the synced service or the sign-in provider. Each HTTP response is at most 256 KiB. The list has 10 seconds and returns at most 100 names of 512 characters each. Names echoing credentials are discarded and errors use only Novi's words. With a secret shorter than eight characters Novi keeps no service text, so names must be typed. Each administrator may ask for 60 lists and 60 connection tests per minute, counted separately in the application database so a search cannot prevent testing. |
 | Server files and internal hosts through connections | File roots and host rules set by the operator, not the administrator; file engines locked down. |

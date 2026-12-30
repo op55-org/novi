@@ -3,6 +3,7 @@ import {
   dashboardRoutes,
   datasourceRoutes,
   newId,
+  publicLinkRoutes,
   ROOT_COLLECTION_ID,
   subscriptionRoutes,
 } from "@novi/core";
@@ -12,6 +13,7 @@ import { configured } from "../src/channels/settings.ts";
 import { channelConfigs, dataSources, signInProviders } from "../src/db/schema.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { unreadableSecrets } from "../src/services/stored-secrets.ts";
+import { makeLink, sharing } from "./support/public-links.ts";
 import { createTestServer, TEST_KEY, type TestClient, type TestServer } from "./support/server.ts";
 import { confirmed } from "./support/subscribing.ts";
 
@@ -94,6 +96,22 @@ describe("stored secrets the server has no key for", () => {
       "cannot read them: Password of the data source Warehouse; Client secret of the sign-in provider Acme ID; Password of the delivery channel Email. What",
     );
     expect(await withKeys(TEST_KEY)).toBeNull();
+  });
+
+  it("names the public links whose address it cannot give, and says what is done instead", async () => {
+    const collectionId = ROOT_COLLECTION_ID;
+    const { id } = await admin.ok(dashboardRoutes.create, { body: { name: "Shop", collectionId } });
+    await sharing(admin);
+    const target = { kind: "dashboard" as const, id };
+    const kept = await makeLink(admin, target);
+    const said = await withKeys(OTHER);
+    expect(said).toContain("; Address of the public link Website. What needs one of them");
+    expect(said).toMatch(
+      /each again\. A public link goes on working, and one whose address is needed again is stopped and made anew\.$/,
+    );
+    expect(await withKeys(TEST_KEY)).toBeNull();
+    await admin.ok(publicLinkRoutes.stop, { params: { id: kept.id }, body: { linkRevision: 1 } });
+    expect(await withKeys(OTHER)).not.toContain("ublic link");
   });
 
   it("leaves out a record of another version, saying so once, and refuses only what uses it", async () => {

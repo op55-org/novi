@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { ROOT_COLLECTION_ID } from "@novi/core";
 import { chromium } from "playwright-core";
 import { drawFinger } from "../finger.mjs";
+import { madeLink } from "./public-address.mjs";
 
 const option = (name) => process.argv[process.argv.indexOf(name) + 1];
 const base = option("--base");
@@ -524,7 +525,7 @@ async function walk() {
   if (!settings.enabled) await send("public-links/settings", { ...settings, enabled: true }, "PUT");
   const target = { kind: "dashboard", id: board.id };
   const { revision, seal } = await send("public-links/preview", target);
-  const { token } = await send("public-links", {
+  const { token } = await madeLink(send, {
     target,
     revision,
     seal,

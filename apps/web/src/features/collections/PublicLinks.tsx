@@ -32,7 +32,6 @@ import {
   readDay,
   Select,
   SkeletonText,
-  TextArea,
   TextField,
 } from "../../ui/index.ts";
 import { FilterBar } from "../dashboards/filterbar/FilterBar.tsx";
@@ -40,6 +39,7 @@ import { operatorsOf, valueWords } from "../dashboards/filterbar/words.ts";
 import { kindName, needsValue } from "../dashboards/filters.ts";
 import { useReportZone } from "../filters/index.ts";
 import { QueryDifference } from "../history/QueryDifference.tsx";
+import { CopyAddress } from "./CopyAddress.tsx";
 
 type Action =
   | { kind: "make"; target: HistoryTarget }
@@ -111,6 +111,8 @@ function Identity({
 export function PublicLinks({ target }: { target?: HistoryTarget }) {
   const me = useMe();
   const [action, setAction] = useState<Action | null>(null);
+  // The link made last: the keyboard goes to its Copy as the review closes.
+  const [made, setMade] = useState<string>();
   const list = useQuery({ ...apiQuery(routes.list, { query: target ?? {} }), staleTime: 0 });
   const kept = keptRead(list);
   // In Share, the page's line is behind the dialog: the list says it for itself.
@@ -167,6 +169,9 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
                 </div>
                 {active ? (
                   <div className="sharing__buttons">
+                    {link.hasAddress ? (
+                      <CopyAddress link={link} focused={link.id === made} />
+                    ) : null}
                     {link.needsReview && link.state !== "trash" ? (
                       <Button size="compact" onClick={() => setAction({ kind: "publish", link })}>
                         {t("Review and publish again")}
@@ -203,7 +208,10 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
       {action ? (
         <Review
           action={action}
-          close={() => setAction(null)}
+          close={(id) => {
+            setAction(null);
+            setMade(id);
+          }}
           refresh={async () => (await list.refetch({ throwOnError: true })).data?.links ?? []}
         />
       ) : null}
@@ -217,13 +225,12 @@ function Review({
   refresh,
 }: {
   action: Action;
-  close: () => void;
+  /** `made` is the link the review made. */
+  close: (made?: string) => void;
   refresh: () => Promise<PublicLink[]>;
 }) {
   const client = useQueryClient();
   const submit = useSubmit();
-  const [address, setAddress] = useState<{ href: string; reference: string }>();
-  const [copied, setCopied] = useState<"yes" | "failed">();
   const [label, setLabel] = useState("");
   const end = useRef<HTMLInputElement>(null);
   const [endDay, setEndDay] = useState<string | null>(null);
@@ -322,10 +329,7 @@ function Review({
           { body: { target, revision, seal, label, ends, lifetime, reviewValues } },
           { signal },
         );
-        return {
-          href: new URL(`/public#${made.token}`, window.location.href).href,
-          reference: made.reference,
-        };
+        return made.id;
       }
       if (reviewed)
         await call(
@@ -341,7 +345,7 @@ function Review({
     void submit.run(
       async ({ signal }) => {
         try {
-          return { address: await confirm(signal) };
+          return { made: await confirm(signal) };
         } catch (error) {
           // Values the SQL needs only now are a change too: the review asks for them.
           if (isNoviError(error) && (error.code === "conflict" || error.details?.reviewInputs))
@@ -350,6 +354,11 @@ function Review({
         }
       },
       {
+        // It closes on the list as it is now, with the row of what was made.
+        settle: async (outcome) => {
+          if (!("conflict" in outcome))
+            await client.invalidateQueries({ queryKey: apiKey(routes.list) });
+        },
         done: (outcome) => {
           if ("conflict" in outcome) {
             if (!stop) void client.invalidateQueries({ queryKey: apiKey(routes.list) });
@@ -357,9 +366,7 @@ function Review({
             setRound((r) => r + 1);
             return;
           }
-          void client.invalidateQueries({ queryKey: apiKey(routes.list) });
-          if (outcome.address) setAddress(outcome.address);
-          else close();
+          close(outcome.made ?? undefined);
         },
       },
     );
@@ -373,45 +380,9 @@ function Review({
         if (!open) close();
       }}
       size="medium"
-      title={
-        address ? (
-          <span className="sharing__label">
-            {t("Public link for “{label}” · {reference}", { label, reference: address.reference })}
-          </span>
-        ) : (
-          verb
-        )
-      }
+      title={verb}
     >
-      {address ? (
-        <div className="app-dialog-form sharing__review">
-          <Field label={t("Copy this address now. You won’t see it again.")}>
-            <TextArea
-              readOnly
-              value={address.href}
-              rows={3}
-              onFocus={(e) => e.currentTarget.select()}
-            />
-          </Field>
-          {copied === "failed" ? <p role="alert">{t("Select the address and copy it.")}</p> : null}
-          <DialogFooter>
-            <Button onClick={close}>{t("Done")}</Button>
-            <Button
-              variant="primary"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(address.href);
-                  setCopied("yes");
-                } catch {
-                  setCopied("failed");
-                }
-              }}
-            >
-              {copied === "yes" ? t("Copied") : t("Copy")}
-            </Button>
-          </DialogFooter>
-        </div>
-      ) : unavailable ? (
+      {unavailable ? (
         <div className="app-dialog-form sharing__review">
           {reading === null ? (
             <p>{t("This link has been stopped.")}</p>
@@ -419,7 +390,7 @@ function Review({
             <DialogError error={result.error} />
           )}
           <DialogFooter>
-            <Button onClick={close}>{t("Done")}</Button>
+            <Button onClick={() => close()}>{t("Done")}</Button>
           </DialogFooter>
         </div>
       ) : (
@@ -530,7 +501,7 @@ function Review({
                 {t("Stop")}
               </Button>
             ) : (
-              <Button disabled={submit.busy} onClick={close}>
+              <Button disabled={submit.busy} onClick={() => close()}>
                 {result.isFetching && !stop ? t("Stop") : t("Cancel")}
               </Button>
             )}

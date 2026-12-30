@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { ROOT_COLLECTION_ID } from "@novi/core";
 import { chromium } from "playwright-core";
+import { madeLink } from "./public-address.mjs";
 
 const option = (name) => process.argv[process.argv.indexOf(name) + 1];
 const base = option("--base");
@@ -96,7 +97,7 @@ if (!settings.enabled) await send("public-links/settings", { ...settings, enable
 const target = { kind: "dashboard", id: board.id };
 const { revision, seal } = await send("public-links/preview", target);
 const link = { target, revision, seal, label: "First opening", ends: null, lifetime: 3600 };
-const { token } = await send("public-links", link);
+const { token } = await madeLink(send, link);
 
 /**
  * Waits until each of `count` places (a dashboard's cards, a question's page) has drawn its answer

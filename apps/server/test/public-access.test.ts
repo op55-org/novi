@@ -98,6 +98,7 @@ for (const database of CLUSTER_DATABASES)
           "make",
           "publish",
           "list",
+          "address",
           "take-over",
           "stop",
           "switch",

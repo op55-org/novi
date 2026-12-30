@@ -8,7 +8,7 @@ import {
 } from "../access/public-links.ts";
 import type { PublicHandlerContext, Router } from "../http/router.ts";
 import type { Services } from "../services.ts";
-import { configure, listLinks, preview, publish, stop } from "./manage.ts";
+import { configure, linkAddress, listLinks, preview, publish, stop } from "./manage.ts";
 import { publicPage, publicRun, publicValues } from "./visit.ts";
 
 /** The two surfaces use separate credentials. A visitor request has no session, even when sent with a cookie. */
@@ -25,13 +25,13 @@ export function registerSharing(router: Router, services: Services) {
     preview(services, subject, body, c.req.raw.signal, body.linkId, body.reviewValues),
   );
   router.route(links.make, async ({ c, actor, body }) => {
-    const { id, token, reference } = await publish(services, actor, c.req.raw.signal, {
+    const { id, reference } = await publish(services, actor, c.req.raw.signal, {
       action: "make",
       input: body,
     });
-    if (!token) throw new Error("Missing public address");
-    return { id, token, reference };
+    return { id, reference };
   });
+  router.route(links.address, ({ subject, params }) => linkAddress(services, subject, params.id));
   for (const action of ["publish", "take-over"] as const) {
     router.route(
       action === "publish" ? links.publish : links.takeOver,

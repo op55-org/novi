@@ -157,7 +157,8 @@ describe("SQL at publication", () => {
       );
     const made = await admin.ok(links.make, { body });
     const visitor = world.server.client();
-    const link = { ...made, preview, options: { headers: { "x-novi-link": made.token } } };
+    const { token } = await admin.ok(links.address, { params: { id: made.id } });
+    const link = { ...made, token, preview, options: { headers: { "x-novi-link": token } } };
     const { publicationId } = await visitor.ok(visitorRoutes.page, {}, link.options);
     const result = await answer(
       visitor,

@@ -172,7 +172,9 @@ server, and restart them; while some still have the old key first, each
 side computes what it asks for itself. Keep the old key listed while
 anything saved with it remains: a password or other secret is sealed
 with the key that was first when it was saved, opens only while that key
-is listed, and is sealed with the new key when it is entered again.
+is listed, and is sealed with the new key when it is entered again. The
+[address of a public link](#who-can-read-the-addresses) is entered by
+nobody, so its key is needed for as long as the link's address is.
 
 Each server opens three kinds of connection: its pool (10), one for its
 heartbeat, and one it listens for the others' signals on. A connection
@@ -4121,8 +4123,9 @@ and messages.
    settings and their browsers make no requests to the tile service.
 2. Label each audience separately. Optionally choose an end day. The
    link stops at the start of that day in UTC. Enter a complete future
-   day or clear the field for no end. Copy the address when
-   shown. If it is lost, revoke it and make another.
+   day or clear the field for no end. **Copy**, beside the link here and
+   in **Admin → Public links**, gives its address, again whenever you need
+   it. [Who can read the addresses](#who-can-read-the-addresses).
 3. Edits stay private until **Publish changes**. Share marks a link as
    changed when the review would show a difference, including when a
    card can be included again or must be left out. New rows can appear
@@ -4150,8 +4153,7 @@ and messages.
    address. Review what your access lets visitors see before confirming.
    Check the item, label, publisher, publication time, end date and
    reuse period before taking over or stopping an address. Match the
-   reference beside the label with the one shown when the address was
-   made. It stays the same through replacements and also appears in
+   reference beside the label with the one you know it by. It stays the same through replacements and also appears in
    Activity and History. It cannot open the page. If someone else
    changes the link, Novi refreshes the details and waits for you to
    confirm again.
@@ -4162,6 +4164,28 @@ the count of these addresses, excluding stopped and expired links.
 In **Admin → Public links**, choose **Review and publish again** beside
 each closed address to open its Share review. Check the columns and
 publish as yourself. The address and reference stay the same.
+
+### Who can read the addresses
+
+An address is the one secret Novi gives again. It gives it to
+administrators alone, while public links are on, for links that work.
+**Stop sharing** erases it.
+
+| If someone has | They have |
+| --- | --- |
+| An administrator's account | The address of every link that works. |
+| A copy of the database, and the secret key | The same, for the links that worked when the copy was made. |
+| A copy of the database without the key | No address. |
+
+After either of the first two, stop the links and make new ones.
+
+A link whose address this installation never kept has no **Copy**: it goes on
+working, and to send it again you stop it and make another. One
+saved with a [secret key](#what-several-servers-share) this server no longer has goes
+on working too, and **Copy** says that the key is missing: add it to
+`NOVI_SECRET_KEY` after the one there, or stop the link and make another.
+
+### Framing and limits
 
 **Sites that can frame public pages** starts blank, blocking all framing.
 Enter one exact origin per line, such as `https://reports.example.org`
@@ -4557,9 +4581,9 @@ no server runs so that they agree:
 
 | | Holds | Embedded | PostgreSQL |
 | --- | --- | --- | --- |
-| The database | People with their password hashes, groups, questions, dashboards, permissions, public links, subscriptions, and settings; everyone's sessions, tokens for agents, and links to set a password; the passwords and tokens of data sources, sign-in providers, and the email relay, encrypted with the secret key | In the data directory | The `db` service, or your own |
+| The database | People with their password hashes, groups, questions, dashboards, permissions, public links, subscriptions, and settings; everyone's sessions, tokens for agents, and links to set a password; the passwords and tokens of data sources, sign-in providers, and the email relay, and the addresses of public links, encrypted with the secret key | In the data directory | The `db` service, or your own |
 | The files | [Uploaded files](#uploaded-files) and the tables made of them, the copies of synced sources, and SQLite and DuckDB files put in the `files` folder | In the data directory | The `files` volume |
-| The secret key | What opens those passwords | `secret.key` in the data directory | `NOVI_SECRET_KEY` in `deploy/.env` |
+| The secret key | What opens those passwords and addresses | `secret.key` in the data directory | `NOVI_SECRET_KEY` in `deploy/.env` |
 
 - A database dump alone is not a backup: it has no uploaded file, and
   without its key no password.

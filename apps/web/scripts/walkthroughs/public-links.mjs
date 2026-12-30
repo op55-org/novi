@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ADMIN_GROUP_ID, ROOT_COLLECTION_ID } from "@novi/core";
 import { chromium } from "playwright-core";
+import { madeLink } from "./public-address.mjs";
 
 const option = (name) => process.argv[process.argv.indexOf(name) + 1];
 const base = option("--base");
@@ -545,7 +546,7 @@ async function walk(viewport) {
 
   async function show(target, title, look) {
     const { revision, seal } = await send("public-links/preview", target);
-    const made = await send("public-links", {
+    const made = await madeLink(send, {
       target,
       revision,
       seal,
@@ -903,7 +904,7 @@ async function walk(viewport) {
     );
     const looked = { kind: "dashboard", id: lookup.id };
     const lookReview = await send("public-links/preview", looked);
-    const lookLink = await send("public-links", {
+    const lookLink = await madeLink(send, {
       target: looked,
       revision: lookReview.revision,
       seal: lookReview.seal,
@@ -982,7 +983,7 @@ async function walk(viewport) {
   });
   const item = { kind: "question", id: listing.id };
   const approval = await send("public-links/preview", item);
-  const uploadLink = await send("public-links", {
+  const uploadLink = await madeLink(send, {
     target: item,
     revision: approval.revision,
     seal: approval.seal,

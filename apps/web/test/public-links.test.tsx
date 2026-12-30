@@ -153,11 +153,20 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     },
   ];
   const reviewed = new Map<string, unknown>();
+  const tokens = new Map(links.filter((l) => l.hasAddress).map((l) => [l.id, token]));
   const wire = new Wire(({ method, path, body, query }) => {
     if (admin && path === manage.settings.path)
       return ok({ version: 1, revision: 1, enabled: true, origins: [] });
     if (path === manage.allowed.path) return ok({ allowed: state.allowed });
     if (!state.allowed) return refuse(403, "forbidden", "You may not make links.");
+    const asked = links.find((l) => path === manage.address.path.replace(":id", l.id));
+    if (asked) {
+      if (asked.state === "stopped") return refuse(404, "not-found", "This link has been stopped.");
+      const kept = tokens.get(asked.id);
+      return kept && asked.state === "works"
+        ? ok({ token: kept })
+        : refuse(409, "conflict", "Novi does not have the address of this link.");
+    }
     if (
       path === manage.list.path &&
       method === "GET" &&
@@ -215,6 +224,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       if (body?.linkRevision !== link.revision)
         return refuse(409, "conflict", "Review this link again.");
       link.state = "stopped";
+      delete link.hasAddress;
       link.revision++;
       return ok({ ok: true });
     }
@@ -244,8 +254,10 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
         label: body.label,
         ends: typeof body.ends === "string" ? body.ends : null,
         changed: false,
+        hasAddress: true,
       });
-      return ok({ id, reference, token: sequence === 1 ? token : `novi_pub_${newId()}` });
+      tokens.set(id, sequence === 1 ? token : `novi_pub_${newId()}`);
+      return ok({ id, reference });
     }
     if (
       link &&
@@ -371,7 +383,7 @@ describe("public links in Share", () => {
     expect(screen.queryByText(/Region · Old/)).toBeNull();
     fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Stores" } });
     click("Make public link");
-    await screen.findByDisplayValue(/public#novi_pub_test$/);
+    await screen.findByRole("button", { name: "Copy the address of “Stores”" });
     const sent = wire.callsTo("POST", /public-links$/)[0]?.body;
     expect(sent?.reviewValues).toEqual({ [target.id]: { region: " East " } });
     const changed = await wire.fetch(manage.make.path, {
@@ -809,7 +821,7 @@ describe("public links in Share", () => {
     click("Review SQL");
     await screen.findByText(/Region · .*East/);
     click("Make public link");
-    await screen.findByDisplayValue(/public#novi_pub_test$/);
+    await screen.findByRole("button", { name: "Copy the address of “Stores”" });
   });
 
   it("leaves a label being typed alone when the preview asks for values", async () => {
@@ -826,20 +838,18 @@ describe("public links in Share", () => {
     expect(field("Label").value).toBe("Board pack");
   });
 
-  it("keeps an address shown once when a later reading of the permission fails", async () => {
+  it("keeps a review being written when a later reading of the permission fails", async () => {
     const { wire } = await share();
     fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
     await screen.findByText("Shop · Orders");
     fireEvent.change(field("Label"), { target: { value: "Stores" } });
-    click("Make public link");
-    await screen.findByDisplayValue(/public#novi_pub_test$/);
     wire.interrupt("GET", /allowed$/, () => refuse(503, "unavailable", "Try again later."));
     const lists = wire.callsTo("GET", /public-links$/).length;
     returnToWindow();
     await waitFor(() => expect(wire.callsTo("GET", /allowed$/)).toHaveLength(2));
     await waitFor(() => expect(wire.callsTo("GET", /public-links$/).length).toBeGreaterThan(lists));
     await act(() => new Promise((done) => setTimeout(done)));
-    expect(screen.getByDisplayValue(/public#novi_pub_test$/)).toBeTruthy();
+    expect(field("Label").value).toBe("Stores");
   });
 
   it.each(["content", "address", "publisher", "comparison", "input definition"])(
@@ -963,7 +973,7 @@ describe("public links in Share", () => {
     expect(wire.calls.map((c) => c.path)).toEqual([manage.allowed.path]);
     expect(screen.queryByText("Public links")).toBeNull();
   });
-  it("discards a review on Escape, then submits once and only shows the address until Done", async () => {
+  it("discards a review on Escape, then submits once and closes on the Copy of the link it made", async () => {
     const { wire } = await share();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Make a link" }));
@@ -986,15 +996,16 @@ describe("public links in Share", () => {
     expect(input.closest("[inert]")).not.toBeNull();
     expect(button("Stop").closest("[inert]")).toBeNull();
     held.end();
-    const address = await screen.findByDisplayValue(/public#novi_pub_test$/);
-    expect((address as HTMLTextAreaElement).value).toBe(
-      `${window.location.origin}/public#${token}`,
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Make public link" })).toBeNull(),
     );
-    expect(address.closest('[role="dialog"]')?.textContent).toContain("L0000001");
-    click("Done");
-    await screen.findByText("Board pack");
-    expect(screen.queryByDisplayValue(/novi_pub_test/)).toBeNull();
+    const copy = button("Copy the address of “Board pack”");
+    await act(() => new Promise((done) => setTimeout(done)));
+    expect(document.activeElement).toBe(copy);
+    expect(copy.closest("li")?.textContent).toContain("L0000001");
     expect(wire.callsTo("POST", /public-links$/)).toHaveLength(1);
+    // Nothing asked for the address, and nothing on the page holds it, until it is copied.
+    expect(wire.callsTo("GET", /address$/)).toHaveLength(0);
   });
   it("checks the actual end control before sending and focuses an unfinished or elapsed day", async () => {
     const { wire } = await share();
@@ -1019,7 +1030,7 @@ describe("public links in Share", () => {
     expect(wire.callsTo("POST", /public-links$/)).toHaveLength(0);
     fireEvent.change(end, { target: { value: "2099-06-30" } });
     click("Make public link");
-    await screen.findByDisplayValue(/public#novi_pub_test$/);
+    await screen.findByRole("button", { name: "Copy the address of “Guests”" });
     expect(wire.callsTo("POST", /public-links$/).map((c) => c.body?.ends)).toEqual(["2099-06-30"]);
   });
   it("keeps each query folded until the publisher asks to see it", async () => {
@@ -1086,6 +1097,61 @@ describe("public links in Share", () => {
   );
 
   it.each(["Share", "Admin"])(
+    "copies the address of a link again in %s, asking at each press",
+    async (where) => {
+      const { wire, queryClient } = await share(
+        true,
+        [
+          { ...example, hasAddress: true },
+          // One made before Novi kept addresses, and one that does not work: no Copy.
+          { ...example, id: newId(), label: "Older", reference: linkReference(2) },
+        ],
+        where === "Admin",
+      );
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole("button", { name: "Copy the address of “Website”" }),
+      );
+      expect(screen.queryByRole("button", { name: "Copy the address of “Older”" })).toBeNull();
+      const copied = await screen.findByRole("button", { name: "Copied" });
+      const address = `${window.location.origin}/public#${token}`;
+      expect(await navigator.clipboard.readText()).toBe(address);
+      // Kept nowhere in the page.
+      expect(document.body.innerHTML).not.toContain(token);
+      expect(
+        JSON.stringify(
+          queryClient
+            .getQueryCache()
+            .getAll()
+            .map((q) => q.state.data),
+        ),
+      ).not.toContain(token);
+      await user.click(copied);
+      await screen.findByRole("button", { name: "Copied" });
+      expect(wire.callsTo("GET", /address$/)).toHaveLength(2);
+    },
+  );
+  it("says why an address is not given, and shows one the browser will not copy", async () => {
+    const { wire } = await share(true, { ...example, hasAddress: true });
+    const user = userEvent.setup();
+    const why = "This server does not have the secret key this address was saved with.";
+    wire.interrupt("GET", /address$/, () => refuse(409, "conflict", why));
+    const copy = "Copy the address of “Website”";
+    await user.click(await screen.findByRole("button", { name: copy }));
+    await screen.findByText(why);
+    expect(button(copy)).toBeTruthy();
+
+    vi.spyOn(navigator.clipboard, "write").mockRejectedValue(new Error("Not allowed."));
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("Not allowed."));
+    await user.click(button(copy));
+    const shown = await screen.findByLabelText<HTMLInputElement>("Select the address and copy it");
+    expect(shown.value).toBe(`${window.location.origin}/public#${token}`);
+    expect(document.activeElement).toBe(shown);
+    expect(screen.queryByText(why)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+  });
+
+  it.each(["Share", "Admin"])(
     "identifies even identical addresses in %s and the confirmation",
     async (where) => {
       const first = { ...example, id: "00000000-0000-7000-8000-000011abc123" };
@@ -1150,7 +1216,6 @@ describe("public links in Share", () => {
     const b = await make("Third");
     expect(new Set([example.id, a.id, b.id]).size).toBe(3);
     expect(new Set([example.reference, a.reference, b.reference]).size).toBe(3);
-    expect(a.token).not.toBe(b.token);
     const list = async () =>
       manage.list.response.parse(await (await wire.fetch(manage.list.path)).json()).links;
     expect((await list()).map((l) => l.id)).toEqual([b.id, a.id, example.id]);

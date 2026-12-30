@@ -23,9 +23,10 @@ export async function makeLink(
 ) {
   const preview = await admin.ok(manage.preview, { body: { ...target, reviewValues } });
   const { seal, revision } = preview;
-  const link = await admin.ok(manage.make, {
+  const made = await admin.ok(manage.make, {
     body: { target, seal, revision, reviewValues, label: "Website", lifetime: 60, ends: null },
   });
+  const link = { ...made, ...(await admin.ok(manage.address, { params: { id: made.id } })) };
   return { ...link, preview, options: { headers: { "x-novi-link": link.token } } };
 }
 

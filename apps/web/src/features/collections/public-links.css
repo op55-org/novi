@@ -36,6 +36,9 @@ fieldset.sharing__summary {
   padding: var(--space-3) 0;
   border-top: 1px solid var(--line);
 }
+.sharing__by-hand {
+  flex-basis: 100%;
+}
 .sharing__label,
 .sharing__summary li {
   white-space: break-spaces;

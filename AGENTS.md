@@ -130,8 +130,11 @@ These hold everywhere; a change that breaks one is wrong even if tests pass.
 - Every query that reads a data source goes through the query pipeline:
   field values, drill-through, previews, and downloads included.
 - Secrets (connection passwords, provider secrets, tokens) are encrypted at
-  rest, never returned by the API after saving, and never logged. Logs do
-  not contain SQL parameters or result rows.
+  rest, never returned by the API after saving, and never logged. One is
+  given again: the address of a public link that works, by one route, to
+  whoever may make and stop links
+  ([Public links](docs/architecture.md#public-links)). Logs do not contain
+  SQL parameters or result rows.
 - Text from a database or a user is rendered as text. Links are limited to
   `http`, `https`, and `mailto`.
 

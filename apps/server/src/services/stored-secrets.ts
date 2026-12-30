@@ -1,11 +1,12 @@
 import type { FormSpec } from "@novi/core";
-import { isNotNull, sql } from "drizzle-orm";
+import { and, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
+import { today } from "../access/public-links.ts";
 import { savedChannel } from "../channels/settings.ts";
 import { noteLeftOut } from "../content/unreadable.ts";
 import { secretControlKeys } from "../datasources/forms.ts";
 import { readsAs } from "../db/documents.ts";
-import { dataSources, signInProviders } from "../db/schema.ts";
+import { dataSources, publicLinks, signInProviders } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 
 /**
@@ -29,10 +30,18 @@ function owners(what: string, names: readonly string[]): string {
 class Lost {
   readonly #byKind = new Map<string, { what: string; label: string; names: string[] }>();
 
-  /** `keys` of what `name` names, a `what`, cannot be read. */
+  /** `keys` of what `name` names, a `what`, cannot be read: each is called as its form calls it. */
   add(what: string, name: string, form: FormSpec | undefined, keys: readonly string[]): void {
     const controls = form?.sections.flatMap((section) => section.controls) ?? [];
-    const labels = keys.map((key) => controls.find((each) => each.key === key)?.label ?? "Secret");
+    this.addAs(
+      what,
+      name,
+      keys.map((key) => controls.find((each) => each.key === key)?.label ?? "Secret"),
+    );
+  }
+
+  /** The secrets called `labels` of what `name` names, a `what`, cannot be read. */
+  addAs(what: string, name: string, labels: readonly string[]): void {
     for (const label of new Set(labels)) {
       const kind = `${what}/${label}`;
       const found = this.#byKind.get(kind) ?? { what, label, names: [] };
@@ -105,7 +114,25 @@ export async function unreadableSecrets(
     lost.add("delivery channel", channel.name, channel.form, keys);
   }
 
+  // Nobody can enter one of these again, so what to do about them is another thing.
+  const links = await db
+    .select({ label: publicLinks.label, sealed: publicLinks.sealedToken })
+    .from(publicLinks)
+    .where(
+      and(
+        isNotNull(publicLinks.sealedToken),
+        or(isNull(publicLinks.ends), gt(publicLinks.ends, today)),
+      ),
+    )
+    .orderBy(publicLinks.number);
+  const lostLinks = links.filter(({ sealed }) => sealed !== null && !secrets.hasKeyFor(sealed));
+  for (const { label } of lostLinks) lost.addAs("public link", label, ["Address"]);
+
   const said = lost.said();
   if (said === null) return null;
-  return `This server does not have the secret key some stored secrets were saved with, so it cannot read them: ${said}. What needs one of them is refused. Add the key they were saved with to NOVI_SECRET_KEY, after the one there, separated by a comma. If that key is lost, so are they: an administrator enters each again.`;
+  const instead =
+    lostLinks.length > 0
+      ? " A public link goes on working, and one whose address is needed again is stopped and made anew."
+      : "";
+  return `This server does not have the secret key some stored secrets were saved with, so it cannot read them: ${said}. What needs one of them is refused. Add the key they were saved with to NOVI_SECRET_KEY, after the one there, separated by a comma. If that key is lost, so are they: an administrator enters each again.${instead}`;
 }

@@ -43,7 +43,7 @@ export async function publicSettings(db: Executor, lock = false): Promise<Public
 /** A visitor, a token and the system itself can never manage publication. */
 export function mayManageLinks(
   subject: Subject | null,
-  action: "make" | "list" | "publish" | "take-over" | "stop" | "switch" | "frames",
+  action: "make" | "list" | "address" | "publish" | "take-over" | "stop" | "switch" | "frames",
   enabled: boolean,
 ): boolean {
   return (

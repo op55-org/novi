@@ -147,10 +147,11 @@ const TABLES: Readonly<Record<string, Declared>> = {
   public_links: hiding(
     {
       digest: "the random part of its address",
+      sealed_token: "the random part of its address",
       copy: "in it, what it shows and each one's columns",
     },
     {
-      ...nothing("digest label publication_id ends last_used"),
+      ...nothing("digest sealed_token label publication_id ends last_used"),
       maker_id: OF_A_PERSON,
       target_id: OF_CONTENT,
       // An open link to something else that shows it refuses; a stopped one goes.

@@ -1,0 +1,2 @@
+ALTER TABLE "public_links" ADD COLUMN "sealed_token" text;--> statement-breakpoint
+ALTER TABLE "public_links" ADD CONSTRAINT "public_links_stopped_address" CHECK ("public_links"."stopped_at" is null or "public_links"."sealed_token" is null);

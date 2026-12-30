@@ -9,6 +9,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT_COLLECTION_ID } from "@novi/core";
 import { chromium } from "playwright-core";
+import { madeLink } from "./public-address.mjs";
 
 const option = (name) => process.argv[process.argv.indexOf(name) + 1];
 const base = option("--base");
@@ -105,7 +106,7 @@ try {
   );
   const target = { kind: "dashboard", id: board.id };
   const { seal, revision } = await send("public-links/preview", target);
-  const link = await send("public-links", {
+  const link = await madeLink(send, {
     target,
     seal,
     revision,

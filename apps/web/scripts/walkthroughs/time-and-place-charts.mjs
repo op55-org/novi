@@ -14,6 +14,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { drawFinger } from "../finger.mjs";
+import { madeLink } from "./public-address.mjs";
 import { COUNTRIES, DAYS, SHOPS, WORK } from "./time-and-place-charts-prepare.mjs";
 
 const option = (name) => process.argv[process.argv.indexOf(name) + 1];
@@ -767,7 +768,7 @@ try {
     const target = { kind: "dashboard", id: process.env.PLACE_BOARD };
     const { revision, seal } = await send("public-links/preview", target);
     const label = "Time and place";
-    const made = await send("public-links", {
+    const made = await madeLink(send, {
       target,
       revision,
       seal,
