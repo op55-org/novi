@@ -216,23 +216,25 @@ describe("the link to a SQL question", () => {
     api.runs.at(-1)?.parameters;
 
   it("keeps the values of its variables, and opens on them", async () => {
+  /** Gives the variable whose control is called `name` a value, and only that one. */
+  const give = async (user: ReturnType<typeof userEvent.setup>, name: RegExp, value: string) => {
+    const filters = await screen.findByRole("group", { name: "Filters" });
+    await user.click(within(filters).getByRole("button", { name }));
+    const editor = within(await screen.findByRole("dialog"));
+    const input = editor.queryByRole("combobox") ?? editor.getByRole("textbox");
+    await user.clear(input);
+    await user.type(input, `${value}{Enter}`);
+    const apply = editor.queryByRole("button", { name: "Apply" });
+    if (apply) await user.click(apply);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+
     const api = shop();
     const { unmount } = openQuestion(api, `/question/${ID}?status=held`);
     await waitFor(() => expect(lastValues(api)).toEqual({ status: "held" }));
     const user = userEvent.setup();
     // Two whose names differ by a capital alone, one called as the page's own key, one cleared.
-    const filters = await screen.findByRole("group", { name: "Filters" });
-    const give = async (name: RegExp, value: string) => {
-      await user.click(within(filters).getByRole("button", { name }));
-      const editor = within(await screen.findByRole("dialog"));
-      const input = editor.queryByRole("combobox") ?? editor.getByRole("textbox");
-      await user.clear(input);
-      await user.type(input, `${value}{Enter}`);
-      const apply = editor.queryByRole("button", { name: "Apply" });
-      if (apply) await user.click(apply);
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    };
-    await give(/^Q/, "b");
+    await give(user, /^Q/, "b");
     await waitFor(() => expect(lastValues(api)).toEqual({ status: "held", q: "b" }));
 
     const dialog = await openShare(user);
@@ -247,6 +249,32 @@ describe("the link to a SQL question", () => {
   });
 
   it("leaves out a value its variable cannot take, as a dashboard does", async () => {
+  it("keeps the address it was opened with saying what is on screen, and no other", async () => {
+    const api = shop();
+    const { router } = openQuestion(api, `/question/${ID}?status=held&Status=7`);
+    const user = userEvent.setup();
+    const search = () => router.state.location.searchStr;
+    const reset = () => user.click(screen.getByRole("button", { name: "Reset filters" }));
+    const entries = router.history.length;
+    await give(user, /^Q/, "b");
+    await waitFor(() => expect(search()).toBe("?status=held&%7Eq=b&Status=7"));
+    await give(user, /^Status 7/, "1");
+    await waitFor(() => expect(search()).toBe("?status=held&%7Eq=b"));
+    await reset();
+    await waitFor(() => expect(search()).toBe(""));
+    expect(router.history.length).toBe(entries);
+    await waitFor(() => expect(lastValues(api)).toEqual({}));
+  });
+
+  it("leaves the address of a question opened by itself alone", async () => {
+    const api = shop();
+    const { router } = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await give(user, /^Q/, "b");
+    await waitFor(() => expect(lastValues(api)).toEqual({ q: "b" }));
+    expect(router.state.location.searchStr).toBe("");
+  });
+
     const api = shop();
     openQuestion(api, `/question/${ID}?Status=many&status=`);
     await waitFor(() => expect(lastValues(api)).toEqual({ status: null }));

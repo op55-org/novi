@@ -156,7 +156,7 @@ import { useSqlSources } from "./sql/source.ts";
 import { inLanguage, languageOf, languagesOf, sqlOf } from "./sql/syntax.ts";
 import { valuesFor } from "./sql/tags.ts";
 import { DescriptionField, type TextSaved, TitleField, textOf } from "./TitleField.tsx";
-import { addressVariables } from "./variables.ts";
+import { addressVariables, namesValues, withVariables } from "./variables.ts";
 
 export interface QuestionEditorProps {
   /**
@@ -515,6 +515,20 @@ export function QuestionEditor({
   const [values, setValues] = useState<ParameterValues>(() =>
     readValues(addressVariables(initial.query), search),
   );
+  // Opened on values its address names, the page keeps the address saying what is on screen, so a
+  // reload gives that. Otherwise the address stays the question's own.
+  const [addressed] = useState(() => namesValues(addressVariables(initial.query), search));
+  const changeValues = (next: ParameterValues) => {
+    setValues(next);
+    if (!addressed) return;
+    void navigate({
+      to: ".",
+      search: (previous: Record<string, unknown>) =>
+        withVariables(previous, addressVariables(latestPresent.current.query), next),
+      // The values are the page's own and not read from the address again: Back leaves the page.
+      replace: true,
+    });
+  };
   const request = useMemo<RunRequest | null>(() => {
     if (strayLanguage) return null;
     if (question !== null && saved !== undefined && asSaved) {
@@ -1261,7 +1275,7 @@ export function QuestionEditor({
         savedRequest={request}
         draftOf={question?.id ?? owned?.id}
         values={values}
-        onValues={setValues}
+        onValues={changeValues}
         visualization={present.visualization}
         onVisualizationChange={canChangeChart ? onVisualizationChange : undefined}
         label={name}

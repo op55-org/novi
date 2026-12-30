@@ -510,6 +510,10 @@ A question is shown, and edited, as a sentence of parts:
   filled button is Move where there is a move to make, and Done otherwise.
 - **Clicking a chart** opens a small menu at the point clicked: filter this
   dashboard by the value first, then, for people who may build questions,
+- **A SQL question opened on values in its address keeps it true**: a
+  variable changed there is changed in the address, and one back at its
+  default leaves it, so a reload shows what was on screen. It adds nothing
+  to go Back through. Opened by its bare address, a question keeps that.
   see the rows, zoom in, or split by another field.
 - A card that cannot load says why and offers Retry; it never blanks the
   dashboard. When the run itself failed (the server could not be
