@@ -14,9 +14,11 @@ import { newerVersion } from "../content/unreadable.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { readEachRow } from "../db/each-row.ts";
+import { MAX_DEPTH } from "../db/question-reads.ts";
 import { dataSources, questions, syncedCopies } from "../db/schema.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import { SourceMetadata, type TableRef } from "./metadata.ts";
+import { MAX_QUESTIONS } from "./sources.ts";
 
 /** What resolving a query reads of a data source's row (`QueryScope.source`). */
 const SOURCE_COLUMNS = {
@@ -135,23 +137,52 @@ export class QueryScope {
   }
 
   /**
-   * Loads together the tables that queries about to be decided name, of
-   * each data source, so that deciding them one by one reads no table of
-   * its own but those reached through foreign keys. It decides and refuses
-   * nothing: a table that cannot be read refuses the query that reads it.
+   * Loads together what queries about to be decided read: the questions
+   * they are built on, a step down at a time, and the tables all of these
+   * name, of each data source. So deciding them one by one reads no table
+   * of its own but those reached through foreign keys, and no question. It
+   * decides and refuses nothing: a table that cannot be read refuses the
+   * query that reads it, and whether the subject may see a question another
+   * is built on is asked when that one is decided (`resolveSources`).
    * Give it the queries of what the subject may otherwise see.
    */
   async loadTablesOf(queries: readonly Query[]): Promise<void> {
+    const read = await this.#withBuiltOn(queries);
     const named = new Map<string, TableRef[]>();
     const add = (datasourceId: string, refs: readonly TableRef[]) =>
       named.set(datasourceId, [...(named.get(datasourceId) ?? []), ...refs]);
-    for (const query of queries) {
+    for (const query of read) {
       if (query.type !== "structured") continue;
       const needs = requiredMetadata(query);
       add(query.datasourceId, needs.tables);
       for (const other of needs.sources) add(other.datasourceId, other.tables);
     }
     for (const [datasourceId, refs] of named) await this.metadata(datasourceId).prepare(refs);
+  }
+
+  /**
+   * These queries, and those of the questions they are built on, which it
+   * reads together: no deeper than a query is followed, and no more of them
+   * than deciding the queries one by one may read.
+   */
+  async #withBuiltOn(queries: readonly Query[]): Promise<Query[]> {
+    const all = [...queries];
+    const met = new Set<string>();
+    let step = queries;
+    for (let depth = 0; depth < MAX_DEPTH && step.length > 0; depth++) {
+      const ids = new Set(
+        step.flatMap((query) =>
+          query.type === "structured" ? requiredMetadata(query).questions : [],
+        ),
+      );
+      const room = MAX_QUESTIONS * queries.length - met.size;
+      const next = [...ids].filter((id) => !met.has(id)).slice(0, room);
+      for (const id of next) met.add(id);
+      await this.loadQuestions(next);
+      step = next.flatMap((id) => this.#read.get(id)?.row?.query ?? []);
+      all.push(...step);
+    }
+    return all;
   }
 
   /** The metadata loaded so far for a data source, with the subject's access to each table. */

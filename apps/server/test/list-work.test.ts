@@ -7,6 +7,7 @@ import {
   nameSortKey,
   newId,
   permissionRoutes,
+  type Query,
   questionRoutes,
   type StructuredQuery,
   searchRoutes,
@@ -87,6 +88,29 @@ beforeAll(async () => {
 });
 afterAll(() => world.server.stop());
 
+/** A query that reads all a question gives. */
+const builtOn = (questionId: string): StructuredQuery => ({
+  ...world.orders(),
+  source: { type: "question", questionId },
+});
+
+/** A question of the administrator's saved as a row, `depth` steps above its tables. */
+async function addQuestion(
+  name: string,
+  query: Query,
+  place: { collectionId: string; depth?: number },
+): Promise<string> {
+  const { db } = world.server.services;
+  const [template] = await db
+    .select()
+    .from(questions)
+    .where(eq(questions.id, world.ids.ordersQuestion));
+  if (!template) throw new Error("Nothing to copy.");
+  const row = { ...template, ...namedReads(query), id: newId(), name, sortKey: nameSortKey(name) };
+  await db.insert(questions).values({ ...row, depth: 1, ...place, query });
+  return row.id;
+}
+
 /** The statements a piece of work ran that read a table of Novi's own first. */
 const read = (work: Counted, table: string) => work.byTable[table]?.statements ?? 0;
 
@@ -146,6 +170,35 @@ describe("what deciding many questions reads", () => {
     const many = await reading(made.slice(0, 24));
     expect(many.value.questions).toHaveLength(24);
     expect(many.statements).toBe(one.statements);
+  });
+
+  it("reads the questions that those of a page are built on together, a step at a time", async () => {
+    const { db } = world.server.services;
+    const [between, page] = ["Steps", "Pages"].map((name) => ({
+      id: newId(),
+      parentId: world.ids.shared,
+      personalOwnerId: null,
+      name,
+    }));
+    if (!between || !page) throw new Error("There are two collections.");
+    await insertCollections(db, [between, page], world.server.clock.now());
+    for (const [index, id] of made.slice(0, 40).entries()) {
+      const step = await addQuestion(`Step ${index}`, builtOn(id), { collectionId: between.id });
+      const place = { collectionId: page.id, depth: 2 };
+      await addQuestion(`Built ${index}`, builtOn(step), place);
+    }
+    const part = (limit: number) =>
+      counted.measure(() =>
+        world.viewer.ok(collectionRoutes.items, { params: { id: page.id }, query: { limit } }),
+      );
+    const few = await part(4);
+    const many = await part(40);
+    expect(few.value.items).toHaveLength(4);
+    expect(many.value.items).toHaveLength(40);
+    expect(read(many, "fields")).toBe(1);
+    // The page's own, and one for each of the two steps under them.
+    expect(read(many, "questions")).toBe(read(few, "questions"));
+    expect(many.statements).toBeLessThanOrEqual(few.statements + 1);
   });
 });
 
@@ -247,6 +300,43 @@ describe("several questions read together", () => {
     }
   });
 
+  it("are refused to whoever may not see all that they are built on, whatever is read with them", async () => {
+    const { ids, server } = world;
+    const place = { collectionId: ids.shared };
+    const on = (id: string) => addQuestion(`On ${id}`, builtOn(id), place);
+    const newer = await addQuestion("Of a newer version", world.orders(), { ...place, depth: 0 });
+    await server.services.db.execute(
+      sql`update questions set query = jsonb_set(query, '{version}', '2') where id = ${newer}::uuid`,
+    );
+    const onFinance = await on(ids.financeQuestion);
+    const asked = {
+      "a table of everyone's": await on(made[0] ?? ""),
+      "a table under a row policy": await on(ids.ordersQuestion),
+      "a table of the analysts'": await on(ids.salariesQuestion),
+      "SQL, which needs the whole data source": await on(ids.nativeQuestion),
+      "a question where few may see it": onFinance,
+      "one built on that": await addQuestion("Two up", builtOn(onFinance), { ...place, depth: 2 }),
+      "one of a newer version": await on(newer),
+      "one that is gone": await on(newId()),
+    };
+    const seen = async (person: World["viewer"]) => {
+      const body = { ids: Object.values(asked) };
+      const answer = await person.ok(questionRoutes.read, { body });
+      for (const each of answer.questions) {
+        if ("error" in each) expect(each.error.code).toBe("forbidden");
+      }
+      return Object.keys(asked).filter((_, index) => {
+        const each = answer.questions[index];
+        return each !== undefined && "question" in each;
+      });
+    };
+    const everyones = ["a table of everyone's", "a table under a row policy"];
+    expect(await seen(world.admin)).toEqual(Object.keys(asked));
+    expect(await seen(world.analyst)).toEqual(Object.keys(asked).slice(0, 6));
+    expect(await seen(world.seller)).toEqual(everyones);
+    expect(await seen(world.viewer)).toEqual(everyones);
+  });
+
   it("cost the same when one is missing, hidden, or hidden and saved by a newer version", async () => {
     const newer = await world.admin.ok(questionRoutes.create, {
       body: { name: "Newer", collectionId: world.ids.finance, query: world.orders() },
@@ -324,9 +414,12 @@ describe("several questions read together", () => {
   });
 
   it("are refused by the next request once a grant is taken away", async () => {
+    const { financeQuestion, shared } = world.ids;
+    const place = { collectionId: shared };
+    const built = await addQuestion("On what is taken away", builtOn(financeQuestion), place);
     const reading = () =>
-      world.analyst.ok(questionRoutes.read, { body: { ids: [world.ids.financeQuestion] } });
-    expect((await reading()).questions.map((each) => "question" in each)).toEqual([true]);
+      world.analyst.ok(questionRoutes.read, { body: { ids: [financeQuestion, built] } });
+    expect((await reading()).questions.map((each) => "question" in each)).toEqual([true, true]);
     const content = await world.admin.ok(permissionRoutes.content, {});
     await world.admin.ok(permissionRoutes.replaceContent, {
       body: {
@@ -346,6 +439,7 @@ describe("several questions read together", () => {
           message: "There is no such question, or you do not have access to it.",
         },
       },
+      { id: built, error: { code: "forbidden", message: expect.stringContaining("the data") } },
     ]);
   });
 });

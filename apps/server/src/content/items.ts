@@ -17,6 +17,7 @@ import {
 } from "../db/pages.ts";
 import { collections, dashboards, questions, recentViews } from "../db/schema.ts";
 import { scopeFor } from "../pipeline/scope.ts";
+import { givingWay } from "../services/give-way.ts";
 import type { Services } from "../services.ts";
 import { collectionFacts, dashboardFacts, ownerDashboards, questionFacts } from "./placement.ts";
 import { noteLeftOut } from "./unreadable.ts";
@@ -221,7 +222,10 @@ async function visibleEntries(
   if (!checker.isAdmin) {
     await scopeFor(services, checker).loadTablesOf(placed.map((each) => each.query));
   }
+  const giveWay = givingWay();
   for (const { row, facts, query } of placed) {
+    // With all they read at hand, hardly any of it waits for the database.
+    await giveWay();
     if (!canSeeData(await queryAccess(services, checker, query))) continue;
     const { collectionId, dashboardId, display } = row;
     entries.push(entryOf("question", row, facts, { collectionId, dashboardId, display }));
