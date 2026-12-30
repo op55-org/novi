@@ -2,6 +2,7 @@ import {
   type AccessToken,
   AGENT_SCOPES,
   type AgentScope,
+  type Me,
   type TokenPolicy,
   tokenRoutes,
 } from "@novi/core";
@@ -9,7 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Copy, KeyRound } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { apiKey, apiQuery, call, keptRead } from "../../api/index.ts";
+import { apiKey, apiQuery, call, keptRead, useMe } from "../../api/index.ts";
 import { lateLine, useSayFailed, useSubmit } from "../../app/saving.tsx";
 import { useUnread } from "../../app/shell/Page.tsx";
 import { formatDate, formatRelative } from "../../i18n/format.ts";
@@ -31,6 +32,7 @@ import {
   useCopy,
   useToast,
 } from "../../ui/index.ts";
+import { collectionName } from "../collections/items.tsx";
 import {
   AgentChoicesFields,
   choicesMade,
@@ -241,11 +243,11 @@ export function abilitiesOf(scopes: readonly AgentScope[]): string[] {
  * What a token is limited to, by the names the person may still see. A
  * limit to a collection reaches every collection inside it.
  */
-export function limitsOf(token: AccessToken): string[] {
+export function limitsOf(token: AccessToken, me: Me): string[] {
   const named = (limits: AccessToken["dataSources"]) =>
     (limits ?? []).map((limit) => limit.name ?? t("a data source you no longer see"));
-  const collections = (token.collections ?? []).map(
-    (limit) => limit.name ?? t("a collection you no longer see"),
+  const collections = (token.collections ?? []).map(({ id, name }) =>
+    name === null ? t("a collection you no longer see") : collectionName({ id, name }, me),
   );
   return [
     ...(token.dataSources === null
@@ -269,12 +271,13 @@ export function lastUseOf(token: AccessToken): string {
 }
 
 function TokenRow({ token, onRevoke }: { token: AccessToken; onRevoke: () => void }) {
+  const me = useMe();
   const live = isLive(token);
   const date = formatDate(token.createdAt);
   const facts = [
     ...appOf(token),
     ...abilitiesOf(token.scopes),
-    ...limitsOf(token),
+    ...limitsOf(token, me),
     token.app === null ? t("Made {date}", { date }) : t("Connected {date}", { date }),
     lastUseOf(token),
     ...(live ? [t("Expires {date}", { date: formatDate(token.expiresAt) })] : []),

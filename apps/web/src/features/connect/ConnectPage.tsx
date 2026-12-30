@@ -156,10 +156,11 @@ function hostOf(address: string): string {
 
 /** What the app has already, and what of it ends whatever is chosen here, as it is no longer asked for. */
 function HasNow({ connected, lost }: { connected: AccessToken; lost: AgentScope[] }) {
+  const me = useMe();
   return (
     <>
       <dt>{t("It has now")}</dt>
-      <dd>{[...abilitiesOf(connected.scopes), ...limitsOf(connected)].join(" · ")}</dd>
+      <dd>{[...abilitiesOf(connected.scopes), ...limitsOf(connected, me)].join(" · ")}</dd>
       {lost.length > 0 ? (
         <>
           <dt>{t("It will lose")}</dt>

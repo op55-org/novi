@@ -11,7 +11,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import { apiKey, apiQuery, call, keptRead, useListParts } from "../../../api/index.ts";
+import { apiKey, apiQuery, call, keptRead, useListParts, useMe } from "../../../api/index.ts";
 import { keepFieldChangesSince, mayMoveTo, sameValue } from "../../../app/drafts.ts";
 import { ConflictDialog, LeaveDialog, useFormSave, useLeaving } from "../../../app/saving.tsx";
 import { useUnread } from "../../../app/shell/Page.tsx";
@@ -405,6 +405,7 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
 
 /** Every token and connected app that is neither revoked nor expired, newest first, with whose it is. */
 function EveryonesTokens() {
+  const me = useMe();
   const readAgain = useReadListsAgain();
   const list = useListParts(agentAdminRoutes.tokens, { query: {} }, (answer) => answer.tokens, {
     keep: true,
@@ -443,7 +444,7 @@ function EveryonesTokens() {
                   {[
                     ...appOf(token),
                     ...abilitiesOf(token.scopes),
-                    ...limitsOf(token),
+                    ...limitsOf(token, me),
                     lastUseOf(token),
                   ].join(" · ")}
                 </span>
