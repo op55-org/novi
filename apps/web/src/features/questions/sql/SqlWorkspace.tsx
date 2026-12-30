@@ -8,6 +8,7 @@ import {
   type Parameter,
   type ParameterValue,
   type ParameterValues,
+  type Query,
   type ResultSet,
   type SourceLanguage,
   type Visualization as StoredVisualization,
@@ -58,6 +59,7 @@ import {
 import type { EditorHandle } from "./CodeEditor.tsx";
 import { TableList } from "./Reference.tsx";
 import { type NamedField, useNamedFields, useSqlCatalog } from "./source.ts";
+import { takesDefault } from "./starts.tsx";
 import {
   firstLanguageOf,
   languageOf,
@@ -98,6 +100,8 @@ export interface SqlWorkspaceProps {
   snapshot: RunSnapshot;
   /** The saved question's run as saved, while the draft is the saved question: the page runs it. */
   savedRequest: RunRequest | null;
+  /** The question as last saved, which the draft is over. */
+  savedQuery?: Query | undefined;
   /** The saved question the draft is over: its answers name their columns as that one will. */
   draftOf?: string | undefined;
   answerKey: number;
@@ -162,6 +166,7 @@ export function SqlWorkspace({
   runner,
   snapshot,
   savedRequest,
+  savedQuery,
   draftOf,
   answerKey,
   values,
@@ -197,6 +202,17 @@ export function SqlWorkspace({
   // renamed and named back, or taken out and typed again, is what it was.
   const settled = useRef(new Map<string, TemplateTag>());
   for (const tag of query.tags) settled.current.set(tag.name, tag);
+  // One taken out while a save was on its way, and typed again after, has the default the save
+  // gave it (`withStarts`), as it would have had it stayed.
+  const known = useRef(savedQuery);
+  if (known.current !== savedQuery) {
+    known.current = savedQuery;
+    for (const { default: usual, ...tag } of savedQuery?.type === "native" ? savedQuery.tags : []) {
+      const held = settled.current.get(tag.name);
+      if (held && hasValue(usual) && takesDefault(held, tag))
+        settled.current.set(tag.name, { ...held, default: usual });
+    }
+  }
   const tags = useMemo(() => {
     if (!found || !syntax) return query.tags;
     // One set as a field filter comes back as a value in a language that takes none.

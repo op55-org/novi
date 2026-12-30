@@ -1410,6 +1410,7 @@ export function QuestionEditor({
         snapshot={snapshot}
         answerKey={answerKey}
         savedRequest={request}
+        savedQuery={saved?.query}
         draftOf={question?.id ?? owned?.id}
         values={values}
         onValues={changeValues}

@@ -10159,7 +10159,10 @@ those.
   out, and for the tags new since the last save when changes are saved. A
   tag saved without a default stays so. These defaults are worked out for
   each request and come into the draft once the server has taken them, on
-  top of what was changed meanwhile, so a save that fails leaves nothing.
+  top of what was changed meanwhile, so a save that fails leaves nothing. A
+  tag changed otherwise by then (its label, whether it is required) takes
+  the default and keeps the change, in the steps Undo keeps too; one given
+  its own, or another kind or type, does not.
   The page then keeps its values and
   its answer, and runs the question as saved, with no values: the run the
   server keeps a SQL question's columns from, so it is offered as data and

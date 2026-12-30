@@ -1,4 +1,11 @@
-import type { NativeQuery, Parameter, ParameterValue, ParameterValues, Query } from "@novi/core";
+import type {
+  NativeQuery,
+  Parameter,
+  ParameterValue,
+  ParameterValues,
+  Query,
+  TemplateTag,
+} from "@novi/core";
 import { hasValue, sameExpr } from "@novi/query";
 import { t } from "../../../i18n/index.ts";
 import { Checkbox } from "../../../ui/index.ts";
@@ -44,11 +51,27 @@ export function startsOf(
   });
 }
 
+/** What a variable's default is made for: a change of any of these drops it (`TagSettings`). */
+const madeFor = ({ kind, type, operator, multiple, field }: TemplateTag) => ({
+  kind,
+  type,
+  operator,
+  multiple,
+  field: field && { ...field, alias: undefined },
+});
+
+/** Whether a default given to `sent` is one for `tag`, whose own nobody changed since. */
+export const takesDefault = (tag: TemplateTag, sent: TemplateTag | undefined): boolean =>
+  sent !== undefined &&
+  sameExpr(tag.default ?? null, sent.default ?? null) &&
+  sameExpr(madeFor(tag), madeFor(sent));
+
 /**
  * The question with each of `starts` as its variable's default: what a save
  * sends. `sent` is the question the starts were worked out for, where
- * `query` may have changed since: only a variable that is still as it was
- * then takes its default.
+ * `query` may have changed since: a variable takes its default unless it was
+ * given another meanwhile, or made one the value does not fit, and keeps
+ * whatever else was changed of it (its label, whether it is required).
  */
 export function withStarts(query: Query, starts: readonly Start[], sent: Query = query): Query {
   if (query.type !== "native" || starts.length === 0) return query;
@@ -56,7 +79,7 @@ export function withStarts(query: Query, starts: readonly Start[], sent: Query =
   const usual = new Map(starts.map(({ parameter, value }) => [parameter.id, value]));
   const tags = query.tags.map((tag): NativeQuery["tags"][number] => {
     const value = usual.get(tag.name);
-    return value === undefined || !sameExpr(tag, asSent.get(tag.name))
+    return value === undefined || !takesDefault(tag, asSent.get(tag.name))
       ? tag
       : { ...tag, default: value };
   });

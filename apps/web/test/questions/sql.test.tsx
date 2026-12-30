@@ -11,6 +11,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
+import { startsOf, withStarts } from "../../src/features/questions/sql/starts.tsx";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { ENGINES } from "../admin/engines.ts";
 import { column, Gate, resultOf } from "../dashboards/harness.tsx";
@@ -945,6 +946,68 @@ describe("the values of a SQL question's variables", () => {
       query: { text: expect.stringMatching(/LIMIT 10$/), ...startsAs("North") },
     });
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull());
+  });
+
+  it("come into a variable changed otherwise while it was saved, and into the steps Undo keeps", async () => {
+    const { api, user, view } = await withArea();
+    await user.click(tagHead("Area"));
+    const label = () => within(variables()).getByRole("textbox", { name: "Label" });
+    await user.type(label(), "Town");
+    const held = api.wire.hold("PATCH", /questions\/[^/]+$/);
+    await user.click(saveChanges());
+    await waitFor(() => expect(held.count()).toBe(1));
+    await user.click(within(variables()).getByRole("switch", { name: "Required" }));
+    held.end();
+    expect(await screen.findByText("Town starts as North")).toBeDefined();
+    await waitFor(() => expect(saveChanges().getAttribute("aria-busy")).toBeNull());
+    await user.click(saveChanges());
+    await waitFor(() => expect(api.updates).toHaveLength(2));
+    const area = (at: number) => {
+      const { query } = api.updates[at] as { query: NativeQuery };
+      return query.tags.find((tag) => tag.name === "area");
+    };
+    const first = { name: "area", kind: "value", type: "text", default: "North" };
+    expect(area(1)).toEqual({ ...first, displayName: "Town", required: true });
+
+    // Back past the save, to the variable as it was before it was given a label.
+    const undo = screen.getByRole("button", { name: "Undo" });
+    // One for the switch, and one for each letter.
+    for (const _ of ["Required", ..."Town"]) await user.click(undo);
+    await waitFor(() => expect(tagLabels()).toEqual(["Status", "Area"]));
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.updates).toHaveLength(3));
+    expect(area(2)).toEqual(first);
+    expect(view.state.doc.toString()).toContain("{{area}}");
+  });
+
+  it("come back with a variable taken out while it was saved, and typed again", async () => {
+    const { api, user, view } = await withArea();
+    const held = api.wire.hold("PATCH", /questions\/[^/]+$/);
+    await user.click(saveChanges());
+    await waitFor(() => expect(held.count()).toBe(1));
+    change(view, " AND area = {{area}}", "");
+    await waitFor(() => expect(tagLabels()).toEqual(["Status"]));
+    // Longer than typing takes to rest: the draft is without it when the save is answered.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+    held.end();
+    expect(await screen.findByText("Area starts as North")).toBeDefined();
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) });
+    type(view, " AND {{area}} = area");
+    await waitFor(() => expect(tagLabels()).toEqual(["Status", "Area"]));
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.updates).toHaveLength(2));
+    expect(api.updates[1]?.query).toMatchObject(startsAs("North"));
+  });
+
+  it("are no default for a variable that has its own by then, or takes no such value", () => {
+    const sent = unset();
+    const starts = startsOf(sent, { status: "paid" }, "UTC");
+    const [tag] = sent.tags;
+    if (!tag) throw new Error("No variable.");
+    const own = { ...sent, tags: [{ ...tag, default: "shipped" }] };
+    const number = { ...sent, tags: [{ ...tag, type: "number" as const }] };
+    expect(withStarts(own, starts, sent)).toEqual(own);
+    expect(withStarts(number, starts, sent)).toEqual(number);
   });
 
   it.each(["Add to dashboard", "Make a copy"])(
