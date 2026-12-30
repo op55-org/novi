@@ -2,8 +2,7 @@ import type { ReactNode } from "react";
 import { type ReadAgain, useMe } from "../../../api/index.ts";
 import { adminAreas } from "../../../app/shell/AdminSidebar.tsx";
 import { Page } from "../../../app/shell/Page.tsx";
-import { t } from "../../../i18n/index.ts";
-import { Link, NoAccess } from "../../../ui/index.ts";
+import { NoAccess } from "../../../ui/index.ts";
 
 /** The administration areas, by their path under `/admin`. */
 type AdminArea =
@@ -21,7 +20,7 @@ type AdminArea =
 export interface AdminScreenProps {
   area: AdminArea;
   title: string;
-  /** The path after "Admin": links, then this page's name. */
+  /** The path from its area: links, then this page's name. */
   crumbs: ReactNode[];
   width?: "measure" | "full" | "narrow";
   /** What the page shows could not be read again (`keptRead`). */
@@ -36,21 +35,15 @@ export interface AdminScreenProps {
 export function AdminScreen({ area, title, crumbs, width, unread, children }: AdminScreenProps) {
   const me = useMe();
   const entry = adminAreas(me).find((candidate) => candidate.to === `/admin/${area}`);
-  const path = [
-    <Link key="admin" to="/admin" quiet>
-      {t("Admin")}
-    </Link>,
-    ...crumbs,
-  ];
   if (!entry?.shown) {
     return (
-      <Page title={title} crumbs={path}>
+      <Page title={title} crumbs={crumbs}>
         <NoAccess what={(entry?.label ?? title).toLocaleLowerCase()} headingLevel={1} />
       </Page>
     );
   }
   return (
-    <Page title={title} crumbs={path} width={width} unread={unread}>
+    <Page title={title} crumbs={crumbs} width={width} unread={unread}>
       {children}
     </Page>
   );

@@ -114,6 +114,7 @@ export function Shell() {
         </aside>
         <div className="app-main">
           <Header
+            admin={admin}
             crumbsRef={setCrumbsTarget}
             onOpenMenu={() => setDrawerOpen(true)}
             onOpenSearch={() => setSearchOpen(true)}

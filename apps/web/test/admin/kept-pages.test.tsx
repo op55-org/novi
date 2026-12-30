@@ -200,7 +200,7 @@ const PAGES: Record<string, () => { api: Fake; path: string; shown: () => Promis
   home: () => {
     const { api, ana } = office();
     const weekly = api.addThing("question", "Weekly report", ana.personalCollectionId);
-    api.recents.set(ana.id, [weekly]);
+    api.opened(ana.id, weekly);
     return { api, path: "/", shown: () => screen.findByRole("link", { name: /Weekly report/ }) };
   },
   "the data to browse": () => ({

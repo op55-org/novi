@@ -2,7 +2,7 @@
 
 You made the first administrator and can see the sample data. Take the rest
 in this order. Everything here is under **Admin**, in the sidebar, which
-only administrators see.
+only administrators see. It opens on **Data sources**.
 
 | Step | Where | Decide |
 | --- | --- | --- |
@@ -13,6 +13,9 @@ only administrators see.
 | 5. [Say what each group may see](permissions.md) | **Permissions** | Data first, then collections. |
 | 6. [Invite people](people.md), or [connect your sign-in provider](../../running.md#single-sign-on) | **People**, **Sign-in** | Links you send yourself, or accounts from your organization. |
 | 7. Check one person | **Permissions**, then **One person** | That they see what you meant, table by table. |
+
+While the sample data is all there is, **Home** offers the first step too:
+**Add a data source**, or **Upload a file**.
 
 Then remove the sample data, under **Data sources**, if you do not want
 others to see it. Removing it is for good.

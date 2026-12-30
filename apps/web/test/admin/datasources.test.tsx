@@ -134,10 +134,13 @@ describe("adding a data source from nothing", () => {
     expect(screen.queryByText("Experimental")).toBeNull();
   });
 
-  it("shows the trail back to Admin above an admin page", async () => {
-    openApp("/admin/datasources", new FakeNovi());
+  it("shows the trail back to its area above a page inside one, and none above the area", async () => {
+    const user = userEvent.setup();
+    openApp("/admin/datasources/new", new FakeNovi());
     const trail = await screen.findByRole("navigation", { name: "Breadcrumbs" });
-    expect(within(trail).getByRole("link", { name: "Admin" })).toBeTruthy();
+    await user.click(within(trail).getByRole("link", { name: "Data sources" }));
+    await screen.findByRole("heading", { level: 1, name: "Data sources" });
+    expect(screen.queryByRole("navigation", { name: "Breadcrumbs" })).toBeNull();
   });
 
   it("shows an error the server ties to a setting beside it, and offers no way around it", async () => {

@@ -279,7 +279,9 @@ stairs, and Novi turns a cell of a table into a point.
   found in it alone. A person's own collection is "My items" to them
   wherever it is named.
 - Admin is the same shell with its own sidebar, entered and left through
-  one link, so people always know which mode they are in.
+  one link, so people always know which mode they are in. It opens on the
+  first area the person may manage: Data sources, for an administrator. On
+  a phone the button that opens its sidebar reads "Admin".
 
 ## The question sentence
 

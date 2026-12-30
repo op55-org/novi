@@ -9600,7 +9600,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Draft | `/drafts/:id` | Opens an agent's draft on the page that holds it, as unsaved changes. |
 | Account | `/account` | A person's own name, password, theme, sessions, tokens for agents, and drafts. |
 | Unsubscribe | `/unsubscribe` | Stops a report by email for the address its link was sent to, without signing in. |
-| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings, subscriptions, public links, agents, activity. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
+| Admin | `/admin/*` | `/admin` goes on to the first area the person may manage. Data sources, data model, people, groups, permissions, sign-in, settings, subscriptions, public links, agents, activity. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
 | Sign-in | `/auth/*`, `/setup` | |
 
 - History on a question or dashboard reads ten changes at a time. A

@@ -15,9 +15,10 @@ import {
   Outlet,
   parseSearchWith,
   type RouterHistory,
+  redirect,
   type SearchSchemaInput,
 } from "@tanstack/react-router";
-import { apiQuery } from "../api/index.ts";
+import { apiQuery, meQuery } from "../api/index.ts";
 import { AccountPage } from "../features/account/AccountPage.tsx";
 import { AuthLayout } from "../features/auth/AuthLayout.tsx";
 import { LinkPage } from "../features/auth/LinkPage.tsx";
@@ -26,9 +27,8 @@ import { SetupPage } from "../features/auth/SetupPage.tsx";
 import { SignInPage } from "../features/auth/SignInPage.tsx";
 import { CollectionPage } from "../features/collections/CollectionPage.tsx";
 import { TrashPage } from "../features/collections/TrashPage.tsx";
-import { HomePage } from "../features/home/HomePage.tsx";
 import { DashboardsPage } from "../features/home/DashboardsPage.tsx";
-import { AdminHomePage } from "../features/placeholders/Placeholders.tsx";
+import { HomePage } from "../features/home/HomePage.tsx";
 import { guardDocument, guardSignedIn, guardSignedOut } from "./guard.ts";
 import type { KeptWork } from "./keep.ts";
 import { NotFoundPage } from "./NotFound.tsx";
@@ -37,6 +37,7 @@ import { askOnEntering, readAhead, stopReadingAhead } from "./readAhead.ts";
 import { parseExactJson } from "./search.ts";
 import type { Session } from "./session.ts";
 import { AdminLayout } from "./shell/AdminLayout.tsx";
+import { shownAreas } from "./shell/AdminSidebar.tsx";
 import { Shell, ShellPending } from "./shell/Shell.tsx";
 
 /**
@@ -131,13 +132,13 @@ const homeRoute = createRoute({
   component: HomePage,
 });
 
-// The browse and question pages are loaded when first opened: the builder,
 const dashboardsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "dashboards",
   component: DashboardsPage,
 });
 
+// The browse and question pages are loaded when first opened: the builder,
 // the query library, and the drawing code are not in the app's first bundle.
 const browseRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -275,10 +276,15 @@ const adminRoute = createRoute({
   component: AdminLayout,
 });
 
+/** Admin opens on the first area the person may administer; `AdminLayout` refuses who may none. */
 const adminHomeRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "/",
-  component: AdminHomePage,
+  beforeLoad: ({ context }) => {
+    const me = context.queryClient.getQueryData(meQuery().queryKey);
+    const [first] = me ? shownAreas(me) : [];
+    if (first) throw redirect({ to: first.to, replace: true });
+  },
 });
 
 /** The data administration screens, loaded when one of their routes is opened. */
@@ -539,13 +545,13 @@ const routeTree = rootRoute.addChildren([
   authRoute.addChildren([signInRoute, invitationRoute, resetRoute]),
   appRoute.addChildren([
     homeRoute,
+    dashboardsRoute,
     browseRoute,
     uploadRoute,
     collectionRoute,
     trashRoute,
     newQuestionRoute,
     questionRoute,
-    dashboardsRoute,
     dashboardRoute,
     draftRoute,
     accountRoute,

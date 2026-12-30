@@ -7,7 +7,8 @@ import { openTab, type Tab } from "./harness.tsx";
 
 /**
  * Finding what already exists: what Home shows each person, search and
- * lists that say where a thing is, and the trail to a dashboard.
+ * lists that say where a thing is, the trail to a dashboard, and where
+ * Admin opens.
  */
 
 beforeEach(() => {
@@ -245,5 +246,21 @@ describe("a dashboard", () => {
     expect(
       nav.getByRole("link", { name: "Our analytics" }).getAttribute("aria-current"),
     ).toBeNull();
+  });
+});
+
+describe("Admin", () => {
+  it("opens on the first area the person may administer", async () => {
+    const { api } = office({ isAdmin: true });
+    const tab = openTab(api, "/admin");
+    await tab.page().findByRole("heading", { name: "Data sources" });
+    expect(tab.path()).toBe("/admin/datasources");
+  });
+
+  it("refuses at its own address whoever may administer nothing", async () => {
+    const { api } = office();
+    const tab = openTab(api, "/admin");
+    expect(await tab.page().findByRole("heading", { name: /access/ })).toBeTruthy();
+    expect(tab.path()).toBe("/admin");
   });
 });

@@ -1,3 +1,4 @@
+import type { Me } from "@novi/core";
 import {
   ArrowLeft,
   Bot,
@@ -19,7 +20,7 @@ import { NavItem } from "./NavItem.tsx";
 import { UserMenu } from "./UserMenu.tsx";
 
 /** The administration areas, in the order the sidebar lists them. */
-export function adminAreas(me: ReturnType<typeof useMe>) {
+export function adminAreas(me: Me) {
   return [
     {
       to: "/admin/datasources",
@@ -90,6 +91,9 @@ export function adminAreas(me: ReturnType<typeof useMe>) {
   ] as const;
 }
 
+/** The areas a person may administer, in that order: Admin opens on the first. */
+export const shownAreas = (me: Me) => adminAreas(me).filter((area) => area.shown);
+
 /** Admin's own sidebar: the way back first, then the areas the person may administer. */
 export function AdminSidebar() {
   const me = useMe();
@@ -104,11 +108,9 @@ export function AdminSidebar() {
         </div>
         <NavItem to="/" icon={<ArrowLeft aria-hidden />} label={t("Exit admin")} />
         <nav aria-label={t("Admin")} className="app-nav">
-          {adminAreas(me)
-            .filter((area) => area.shown)
-            .map((area) => (
-              <NavItem key={area.to} to={area.to} icon={area.icon} label={area.label} />
-            ))}
+          {shownAreas(me).map((area) => (
+            <NavItem key={area.to} to={area.to} icon={area.icon} label={area.label} />
+          ))}
         </nav>
       </div>
       <div className="app-sidebar__footer">
