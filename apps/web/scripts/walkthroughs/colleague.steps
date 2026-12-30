@@ -34,8 +34,7 @@
   expect=role=textbox[name="Question name"]
   expect=css=.viz-chart
   # Onto a new dashboard, from the question.
-  click=role=button[name="More"]
-  click=role=menuitem[name="Add to dashboard"]
+  click=role=button[name="Add to dashboard"]
   expect=role=dialog[name="Add to dashboard"]
   shot=03-add-to-dashboard
   click=role=dialog >> role=button[name="New dashboard"]

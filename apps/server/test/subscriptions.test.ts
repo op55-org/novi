@@ -401,7 +401,8 @@ it("keeps ownership on an administrator's send, caps a person's schedules, and a
     if (!channel) throw new Error();
     const { user } = await viewer.me();
     const target = { kind: "question" as const, id: ids.questions.byStatus };
-    expect(await viewer.ok(routes.status, {})).toEqual({ ready: false, failed: [] });
+    expect(await viewer.ok(routes.status, {})).toEqual({ failed: [] });
+    expect((await viewer.me()).delivery).toBe(false);
     expect((await viewer.ok(routes.options, { body: target })).others).toBe(false);
     const body = {
       id: channel.id,
@@ -410,6 +411,7 @@ it("keeps ownership on an administrator's send, caps a person's schedules, and a
     };
     expect((await viewer.call(routes.test, { body })).status).toBe(403);
     await admin.ok(routes.test, { body });
+    expect((await viewer.me()).delivery).toBe(true);
     const spec: SubscriptionSpec = {
       version: 1,
       channel: channel.id,

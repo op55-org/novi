@@ -91,8 +91,7 @@
   press=Escape
   expect-none=role=dialog[name="Grouping"]
   # Onto a dashboard, whose date filter reaches the question's time.
-  click=role=button[name="More"]
-  click=role=menuitem[name="Add to dashboard"]
+  click=role=button[name="Add to dashboard"]
   click=role=dialog >> role=button[name="New dashboard"]
   expect=role=dialog[name="New dashboard"]
   fill=role=dialog[name="New dashboard"] >> role=textbox[name="Name"]::Orders, for any period

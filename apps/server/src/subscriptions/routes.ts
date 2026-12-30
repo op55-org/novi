@@ -211,10 +211,7 @@ export function registerSubscriptions(router: Router, services: Services) {
       .select({ item: targetItem })
       .from(subscriptions)
       .where(and(eq(subscriptions.ownerId, subject.userId), gt(subscriptions.failures, 0)));
-    return {
-      ready: (await readyChannels(services, db)).length > 0,
-      failed: failed.map(({ item }) => item),
-    };
+    return { failed: failed.map(({ item }) => item) };
   });
   router.route(subscriptionRoutes.options, async ({ body, subject }) => {
     const facts = await requireItem(db, subject, body);

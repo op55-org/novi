@@ -2,7 +2,7 @@ import "./subscriptions.css";
 import { type ChannelSettings, type FormValue, subscriptionRoutes as routes } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { apiKey, apiQuery, call, keptRead } from "../../api/index.ts";
+import { apiKey, apiQuery, call, keptRead, meQuery } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -92,6 +92,8 @@ function Settings({ saved }: { saved: ChannelSettings }) {
               );
               for (const route of [routes.options, routes.status, routes.list, routes.all])
                 void client.invalidateQueries({ queryKey: apiKey(route) });
+              // Who is signed in is told whether anything can be sent.
+              void client.invalidateQueries({ queryKey: meQuery().queryKey });
               setDraft(null);
               setShowErrors(false);
               setTested(true);

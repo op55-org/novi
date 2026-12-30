@@ -88,6 +88,8 @@ export const meSchema = z.strictObject({
     managePermissions: z.boolean(),
     manageSettings: z.boolean(),
   }),
+  /** Whether Novi can send reports: only then is anything to subscribe to offered. */
+  delivery: z.boolean(),
   /** When this session ends at the latest, whatever activity there is. */
   sessionExpiresAt: instantSchema,
   /** How they sign in. */

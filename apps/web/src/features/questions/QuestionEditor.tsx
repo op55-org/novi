@@ -56,6 +56,7 @@ import {
 } from "react";
 import { allUnread, apiKey, apiQuery, call, type ReadAgain } from "../../api/index.ts";
 import { type KeptWork, useKeptWork, useShownKept, useUnkeptWork } from "../../app/keep.ts";
+import { CRAMPED, useMediaQuery } from "../../app/media.ts";
 import {
   type Conflict,
   type ConflictChange,
@@ -103,7 +104,7 @@ import { filtersLost } from "../dashboards/wiring.ts";
 import { useInstanceZone, useWeekStart } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { type DownloadSort, useDownloads } from "../runs/index.ts";
-import { Subscribe, useSubscriptionEntry } from "../subscriptions/Subscribe.tsx";
+import { Subscribe, useSubscriptionEntries } from "../subscriptions/Subscribe.tsx";
 import { preloadDrawing } from "../visualization/index.ts";
 import { takeChangedQuestion } from "./changes.ts";
 import { changedRows, draftParts, partWords, type QuestionPart } from "./conflict.ts";
@@ -1019,22 +1020,19 @@ export function QuestionEditor({
   // A saved question in a collection can be shared and put on a dashboard; one of a dashboard's
   // own is shared with its dashboard.
   const placed = question !== null && question.collectionId !== null && !forDashboard;
-  const subscribe = useSubscriptionEntry("question", question?.id);
+  const mayPlace = placed && !question.archived;
+  const cramped = useMediaQuery(CRAMPED);
+  const reports = useSubscriptionEntries("question", question?.id, () => setDialog("subscribe"));
+  const reported = question !== null && !forDashboard && !question.archived;
+  const addToDashboard = {
+    label: t("Add to dashboard"),
+    icon: <LayoutDashboard aria-hidden />,
+    onSelect: () => setDialog("add-to-dashboard"),
+  };
   const moreEntries: MenuEntry[] = [];
-  if (question && !forDashboard && !question.archived) {
-    moreEntries.push({
-      label: subscribe.label,
-      disabled: dirty,
-      onSelect: () => setDialog("subscribe"),
-    });
-  }
-  if (placed && !question.archived) {
-    moreEntries.push({
-      label: t("Add to dashboard"),
-      icon: <LayoutDashboard aria-hidden />,
-      onSelect: () => setDialog("add-to-dashboard"),
-    });
-  }
+  if (mayPlace && cramped) moreEntries.push(addToDashboard);
+  // A report is of the question as saved: with unsaved changes it would not be what is on screen.
+  if (reported && !dirty) moreEntries.push(...reports.subscribe);
   // A built question's SQL, for someone who may write SQL on its source; a SQL question's text,
   // as the server gives it, for someone who sees its answer and may not change its SQL.
   if (
@@ -1090,6 +1088,7 @@ export function QuestionEditor({
       });
     }
   }
+  if (reported) moreEntries.push(...reports.setUp);
 
   const dashboardPath = (id: string) => (keptUnmade(keep, id) ? "/drafts/$id" : "/dashboard/$id");
   const undoLabel = isMac() ? "⌘Z" : "Ctrl Z";
@@ -1129,16 +1128,22 @@ export function QuestionEditor({
           />
         </>
       ) : null}
-      {placed && !question.archived ? (
-        <Button variant="quiet" icon={<Share2 aria-hidden />} onClick={() => setDialog("share")}>
-          {t("Share")}
-        </Button>
+      {mayPlace ? (
+        <>
+          <Button variant="quiet" icon={<Share2 aria-hidden />} onClick={() => setDialog("share")}>
+            {t("Share")}
+          </Button>
+          {cramped ? null : (
+            <Button variant="quiet" icon={addToDashboard.icon} onClick={addToDashboard.onSelect}>
+              {addToDashboard.label}
+            </Button>
+          )}
+        </>
       ) : null}
       {moreEntries.length > 0 ? (
         <Menu
           align="end"
           trigger={<IconButton label={t("More")} icon={<Ellipsis />} variant="quiet" />}
-          onOpenChange={subscribe.onOpenChange}
           entries={moreEntries}
         />
       ) : null}

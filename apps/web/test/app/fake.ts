@@ -823,6 +823,7 @@ export class FakeBrowserNovi {
         managePermissions: person.isAdmin,
         manageSettings: person.isAdmin,
       },
+      delivery: this.reports.ready,
       sessionExpiresAt: "2026-12-12T10:00:00.000Z",
       signIn: this.signInWays.get(person.id) ?? {
         canChangePassword: true,

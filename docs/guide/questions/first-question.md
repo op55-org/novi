@@ -20,8 +20,8 @@ ones do not count. With your own data, the steps are the same.
 
 ## Put it on a dashboard
 
-1. On the question, open **More** and choose **Add to dashboard**, then
-   **New dashboard**.
+1. On the question, choose **Add to dashboard**, then **New dashboard**. In
+   a narrow window it is under **More**.
 2. Give it a name, choose where it goes, and choose **Create dashboard**.
    It opens with your question on it, still being edited.
 3. Choose **Save**. Until then the dashboard is there, without the

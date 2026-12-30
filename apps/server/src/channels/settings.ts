@@ -64,7 +64,10 @@ const isReady = (saved: SavedChannel): boolean =>
   saved.state === "saved" && !Object.values(saved.secrets).some(({ lost }) => lost === true);
 
 /** The channels that may be chosen, and that reports are sent by. */
-export async function readyChannels(services: Services, db: Executor): Promise<Channel[]> {
+export async function readyChannels(
+  services: Pick<Services, "channels" | "secrets" | "logger">,
+  db: Executor,
+): Promise<Channel[]> {
   const ready: Channel[] = [];
   for (const channel of services.channels.values()) {
     if (isReady(await savedChannel(services, db, channel))) ready.push(channel);

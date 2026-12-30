@@ -31,10 +31,6 @@ export function Subscriptions({ admin = false }: { admin?: boolean }) {
   const kept = keptRead(read);
   useUnread(kept.unread);
   const me = useMe();
-  const status = useQuery({
-    ...apiQuery(routes.status),
-    enabled: !admin && read.data?.subscriptions.length === 0,
-  });
   return (
     <section className="reports" aria-label={t("Subscriptions")}>
       <h2>{admin ? t("All subscriptions") : t("Subscriptions")}</h2>
@@ -50,7 +46,7 @@ export function Subscriptions({ admin = false }: { admin?: boolean }) {
           kept.data.subscriptions.map((row) => <Row key={row.id} row={row} />)
         ) : (
           <p>
-            {!admin && status.data?.ready === false ? (
+            {!admin && !me.delivery ? (
               me.isAdmin ? (
                 <Link to="/admin/subscriptions">{t("Set up and test delivery in Admin")}</Link>
               ) : (

@@ -18,4 +18,6 @@ export const TOUCH = "(pointer: coarse)";
 
 /** The window widths the shell changes at (docs/design.md, "Layout"). */
 export const NARROW = "(max-width: 1023px)";
+/** A header beside the sidebar has no room for a name and every action a wide one shows. */
+export const CRAMPED = "(max-width: 1239px)";
 export const PHONE = "(max-width: 639px)";

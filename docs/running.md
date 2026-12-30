@@ -3906,7 +3906,7 @@ and links to reports can include sensitive filter values.
 ### Choose what leaves Novi
 
 Choose **Subscribe** in the **More** menu of a saved question or a
-dashboard. Check the tab and filters before saving. Anyone who can open
+dashboard. It is there once a test was sent. Check the tab and filters before saving. Anyone who can open
 the item may subscribe themselves. Editors may choose other people and
 groups by the start of a name. Editors can name people who share a
 group with them other than Everyone. They can name their own groups

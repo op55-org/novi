@@ -337,6 +337,7 @@ export class FakeSignInNovi {
         managePermissions: this.isAdmin,
         manageSettings: this.isAdmin,
       },
+      delivery: false,
       sessionExpiresAt: "2026-12-12T10:00:00.000Z",
       signIn: {
         canChangePassword: !this.required,

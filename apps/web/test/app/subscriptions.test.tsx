@@ -251,12 +251,32 @@ it("offers dashboard choices using only the other filters still available when e
   await screen.findByRole("radio", { name: "North" });
   expect(row.spec.parameters).toEqual({ Area: "South", Zone: "North", Plan: "Free" });
 });
-it("says when delivery needs setup in the item menu", async () => {
-  const { api, user, item } = example();
+it("offers to subscribe only where reports can be sent, and to set that up to who may, as the menu opens", async () => {
+  const { api, user, item, reader } = example();
+  const offered = async () => {
+    const tab = openTab(api, `/dashboard/${item.id}`);
+    await user.click((await screen.findAllByRole("button", { name: "More" }))[0] as HTMLElement);
+    // At once: nothing the menu offers waits for an answer.
+    const entries = within(screen.getByRole("menu"))
+      .getAllByRole("menuitem")
+      .map((entry) => entry.textContent);
+    return { tab, entries };
+  };
+  const working = await offered();
+  expect(working.entries[0]).toBe("Subscribe");
+  expect(working.entries).not.toContain("Set up email");
+  working.tab.view.unmount();
+
   api.reports.ready = false;
-  openTab(api, `/dashboard/${item.id}`);
-  await user.click((await screen.findAllByRole("button", { name: "More" }))[0] as HTMLElement);
-  expect(await screen.findByRole("menuitem", { name: /Subscribe.*set up/ })).toBeTruthy();
+  const admin = await offered();
+  expect(admin.entries.at(-1)).toBe("Set up email");
+  expect(admin.entries.join()).not.toMatch(/Subscribe/);
+  await user.click(screen.getByRole("menuitem", { name: "Set up email" }));
+  await waitFor(() => expect(admin.tab.path()).toBe("/admin/subscriptions"));
+  admin.tab.view.unmount();
+
+  api.signedIn = reader.id;
+  expect((await offered()).entries.join()).not.toMatch(/Subscribe|Set up/);
 });
 
 it("refuses naming another as a viewer, managing their subscription and going over the limit", async () => {

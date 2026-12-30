@@ -105,6 +105,7 @@ describe("a dashboard full screen", () => {
   /** The dashboard full screen, and what a person does in it. */
   async function enter() {
     const api = shop();
+    if (api.person) api.person = { ...api.person, delivery: true };
     const app = openDashboard(api);
     await screen.findByRole("region", { name: "Orders" });
     const user = userEvent.setup();

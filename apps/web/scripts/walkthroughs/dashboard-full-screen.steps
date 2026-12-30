@@ -27,11 +27,7 @@
   press=Escape
   expect-none=role=dialog
   eval=fullScreen(true)
-  # Subscribe, and History, from the header's menu.
-  click=role=button[name="More" s]
-  click=role=menuitem[name=/^Subscribe/]
-  click=role=dialog[name="Subscribe"] >> role=button[name="Close"]
-  expect-none=role=dialog
+  # History, from the header's menu.
   click=role=button[name="More" s]
   click=role=menuitem[name="History"]
   click=role=dialog[name="History"] >> role=button[name="Close"]

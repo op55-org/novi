@@ -15,6 +15,8 @@ import {
 } from "@novi/core";
 import { hasValue } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { Mail } from "lucide-react";
 import { useState } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { lateLine, useSubmit } from "../../app/saving.tsx";
@@ -30,6 +32,7 @@ import {
   Field,
   Link,
   Loading,
+  type MenuEntry,
   Select,
   SkeletonText,
   useToast,
@@ -40,20 +43,36 @@ import { filterValuesSource } from "../dashboards/saved-values.ts";
 import { Recipients } from "./Recipients.tsx";
 import { When } from "./Schedule.tsx";
 
-/** Check when the menu opens, without loading people or groups. */
-export function useSubscriptionEntry(kind: HistoryTarget["kind"], id?: string) {
-  const [open, setOpen] = useState(false);
-  const { data } = useQuery({ ...apiQuery(routes.status), enabled: open && !!id, staleTime: 0 });
+/**
+ * What the menu of a question or a dashboard offers of subscriptions, known
+ * before it opens: `subscribe`, where Novi can send reports; otherwise, for
+ * an administrator, `setUp`, for the menu's end, which leads to where that
+ * is set up.
+ */
+export function useSubscriptionEntries(
+  kind: HistoryTarget["kind"],
+  id: string | undefined,
+  onSubscribe: () => void,
+): { subscribe: MenuEntry[]; setUp: MenuEntry[] } {
+  const { delivery, isAdmin } = useMe();
+  const navigate = useNavigate();
+  const { data } = useQuery({ ...apiQuery(routes.status), enabled: delivery && !!id });
+  if (!id) return { subscribe: [], setUp: [] };
+  if (!delivery) {
+    const setUp: MenuEntry = {
+      label: t("Set up email"),
+      icon: <Mail aria-hidden />,
+      onSelect: () => void navigate({ to: "/admin/subscriptions" }),
+    };
+    return { subscribe: [], setUp: isAdmin ? [{ kind: "separator" }, setUp] : [] };
+  }
   const failed = data?.failed.some((item) => item.kind === kind && item.id === id);
-  return {
-    onOpenChange: setOpen,
-    label:
-      data?.ready === false
-        ? t("Subscribe · Delivery isn’t set up")
-        : failed
-          ? t("Subscribe · Needs attention")
-          : t("Subscribe"),
+  const subscribe: MenuEntry = {
+    label: failed ? t("Subscribe · Needs attention") : t("Subscribe"),
+    icon: <Mail aria-hidden />,
+    onSelect: onSubscribe,
   };
+  return { subscribe: [subscribe], setUp: [] };
 }
 
 /** What a save sends, held as it was asked about while a person answers. */

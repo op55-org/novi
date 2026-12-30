@@ -111,7 +111,7 @@ import { useReportZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
 import { downloadSortOf, tableReads, useDownloads } from "../runs/index.ts";
-import { Subscribe, useSubscriptionEntry } from "../subscriptions/Subscribe.tsx";
+import { Subscribe, useSubscriptionEntries } from "../subscriptions/Subscribe.tsx";
 import {
   type KeptView,
   keptView,
@@ -1869,7 +1869,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   const place = usePlaceActions(dashboard);
 
   // -- Sharing --
-  const subscribe = useSubscriptionEntry("dashboard", dashboard.id);
+  const reports = useSubscriptionEntries("dashboard", dashboard.id, () => setSubscribing(true));
   const [subscribing, setSubscribing] = useState(false);
   const [sharing, setSharing] = useState(false);
   /** The questions on it, as saved, that people who can open what `readers` can open could not. */
@@ -2101,7 +2101,6 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
       </Button>
       <Menu
         align="end"
-        onOpenChange={subscribe.onOpenChange}
         trigger={
           <IconButton
             label={
@@ -2114,7 +2113,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
           />
         }
         entries={[
-          { label: subscribe.label, onSelect: () => setSubscribing(true) },
+          ...reports.subscribe,
           showHistory,
           ...(place.entries.length > 0 ? [{ kind: "separator" as const }, ...place.entries] : []),
           { kind: "separator" },
@@ -2140,6 +2139,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
               label: minutes === 0 ? t("Off") : t("Every {count} minutes", { count: minutes }),
             })),
           },
+          ...reports.setUp,
         ]}
       />
       {dashboard.actions.edit ? (

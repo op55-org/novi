@@ -8693,6 +8693,11 @@ subscription. A recipient can opt out of just their copy, even through a
 group. The access decisions live in `access/subscriptions.ts`. Agent
 invocations, public links and report subjects have no management rights.
 
+Who is signed in is told with who they are whether any channel can send
+(`Me.delivery`), so a menu offers to subscribe, or an administrator to set
+delivery up, without a request of its own. The page of an item reads which
+of the person's subscriptions fail only where something can be sent.
+
 Recipient searches and saves use the same access predicates. Editors
 can name their own groups and those visible in the collection audience,
 and active people sharing an explicit group. Administrators can name

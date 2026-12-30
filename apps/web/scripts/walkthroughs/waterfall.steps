@@ -38,8 +38,7 @@
   click=role=dialog[name="Save question"] >> role=button[name="Save" s]
   expect=role=textbox[name="Question name"]
   expect=css=.viz-chart
-  click=role=button[name="More"]
-  click=role=menuitem[name="Add to dashboard"]
+  click=role=button[name="Add to dashboard"]
   expect=role=dialog[name="Add to dashboard"]
   click=role=dialog >> role=button[name="New dashboard"]
   fill=role=dialog[name="New dashboard"] >> role=textbox[name="Name" s]::Profit

@@ -1,5 +1,5 @@
 import type { Item } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { column, resultOf } from "../dashboards/harness.tsx";
@@ -27,6 +27,10 @@ afterEach(() => {
 });
 
 const QUESTION = "0193b000-0000-7000-8000-00000000d001";
+
+type Happy = Window & {
+  happyDOM?: { setViewport(viewport: { width: number; height: number }): void };
+};
 
 /** A dashboard as search lists it, which the person may edit or only see. */
 const dashboardItem = (id: string, name: string, edit: boolean): Item => ({
@@ -253,6 +257,30 @@ describe("adding a saved question to a dashboard", () => {
       ),
     );
     expect(tab.router.state.location.search).toMatchObject({ "~add": QUESTION });
+  });
+
+  it("is offered beside Share, or where the header has no room in the menu, never in both", async () => {
+    const viewport = (width: number) =>
+      act(() => (window as Happy).happyDOM?.setViewport({ width, height: 900 }));
+    const user = userEvent.setup();
+    const before = window.innerWidth;
+    try {
+      viewport(1440);
+      openQuestion(shop(), `/question/${QUESTION}`);
+      const button = await screen.findByRole("button", { name: "Add to dashboard" });
+      expect(button.previousElementSibling?.textContent).toBe("Share");
+      await user.click(screen.getByRole("button", { name: "More" }));
+      const menu = await screen.findByRole("menu");
+      expect(within(menu).queryByRole("menuitem", { name: "Add to dashboard" })).toBeNull();
+      await user.keyboard("{Escape}");
+      viewport(820);
+      expect(screen.queryByRole("button", { name: "Add to dashboard" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "More" }));
+      const first = within(await screen.findByRole("menu")).getAllByRole("menuitem")[0];
+      expect(first?.textContent).toBe("Add to dashboard");
+    } finally {
+      viewport(before);
+    }
   });
 
   it("says the dashboards could not be loaded, with Retry, never that there are none", async () => {

@@ -316,6 +316,15 @@ A question is shown, and edited, as a sentence of parts:
   and in regular weight, its parts told by their underline: only what the
   question holds, and Add at its end. The name of a question in SQL is as
   large.
+- **A saved question's header** has **Share** and **Add to dashboard**, both
+  quiet, before its menu. Under 1240 CSS pixels, where they and the save
+  buttons leave a name no room, Add to dashboard is first in the menu
+  instead. It is never in both.
+- **Subscribe** is in the menu of a question and of a dashboard only where
+  Novi can send reports, and not on a question with unsaved changes, which a
+  report would not have. Where nothing can be sent yet, an administrator has
+  **Set up email** at the end of the menu, which leads there, and nobody
+  else sees anything. The page knows before the menu opens (`Me.delivery`).
 - **A question with no name yet is its sentence**, set as the title, with
   prompts for the parts that say what a question is: "pick what to
   measure", "group by", "filter" while there is none, and `+` (another

@@ -157,8 +157,7 @@ export class FakeReports {
     const groups = [{ id: EVERYONE_GROUP_ID, name: "Everyone" }];
     const route = path.slice("/api/v1/subscriptions".length);
     const failing = [...this.rows.values()].filter((r) => r.ownerId === who && r.failures > 0);
-    if (route === "/status")
-      return ok({ ready: this.ready, failed: failing.map((r) => r.spec.item) });
+    if (route === "/status") return ok({ failed: failing.map((r) => r.spec.item) });
     if (route === "/preview") {
       const asked = routes.preview.body?.parse(body);
       if (!asked) return gone();

@@ -239,11 +239,11 @@ describe("stored secrets the server has no key for", () => {
       /** What everyone is told of the channel. */
       const told = async () => {
         const [channel] = await ada.ok(subscriptionRoutes.channels, {});
-        const { ready } = await ada.ok(subscriptionRoutes.status, {});
+        const { delivery } = await ada.me();
         const { channels } = await ada.ok(subscriptionRoutes.options, { body: item });
-        return { channel, ready, offered: channels.map((each) => each.id) };
+        return { channel, delivery, offered: channels.map((each) => each.id) };
       };
-      const NOT_OFFERED = { ready: false, offered: [] };
+      const NOT_OFFERED = { delivery: false, offered: [] };
 
       expect(await told()).toMatchObject({
         channel: { ready: false, secrets: {} },
@@ -252,7 +252,7 @@ describe("stored secrets the server has no key for", () => {
       expect((await test(0, "relay-password")).status).toBe(200);
       expect(await told()).toMatchObject({
         channel: { ready: true, secrets: { password: { set: true } } },
-        ready: true,
+        delivery: true,
         offered: ["smtp"],
       });
       expect((await save()).status).toBe(200);
@@ -275,7 +275,7 @@ describe("stored secrets the server has no key for", () => {
       expect(sent).not.toHaveBeenCalled();
       expect((await test(1, "typed again")).status).toBe(200);
       expect((await test(1, "of an older page")).status).toBe(409);
-      expect(await told()).toMatchObject({ channel: { ready: true }, ready: true });
+      expect(await told()).toMatchObject({ channel: { ready: true }, delivery: true });
 
       // One a newer release saved is as little of use, and is not written over.
       await services.db.execute(

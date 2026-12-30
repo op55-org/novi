@@ -11,6 +11,7 @@ import {
 import { and, desc, eq, sql } from "drizzle-orm";
 import { grantStartingContent } from "../access/grants.ts";
 import { canUpload } from "../access/uploads.ts";
+import { readyChannels } from "../channels/settings.ts";
 import { createPersonalCollection } from "../content/personal.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -568,7 +569,7 @@ export async function recoveryLink(
 
 /** What `GET /api/v1/me` answers. */
 export async function describeMe(
-  services: Pick<Services, "db" | "signIn" | "config">,
+  services: Pick<Services, "db" | "signIn" | "config" | "channels" | "secrets" | "logger">,
   subject: UserSubject,
   sessionExpiresAt: Date,
 ): Promise<Me> {
@@ -632,6 +633,7 @@ export async function describeMe(
       managePermissions: admin,
       manageSettings: admin,
     },
+    delivery: (await readyChannels(services, services.db)).length > 0,
     sessionExpiresAt: sessionExpiresAt.toISOString(),
     signIn: {
       canChangePassword: hasPassword && !required,
