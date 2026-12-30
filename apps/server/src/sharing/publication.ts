@@ -57,6 +57,7 @@ import { targetKey } from "../pipeline/parameters.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { graphTable, resolveSources, type SourceGraph } from "../pipeline/sources.ts";
+import { givingWay } from "../services/give-way.ts";
 import type { Services } from "../services.ts";
 import { publishedFields } from "./fields.ts";
 import { type NativeOutputs, requestOutputs } from "./outputs.ts";
@@ -443,6 +444,12 @@ export async function publication(
     target.kind === "dashboard" ? await dashboardSnapshot(services.db, target.id) : null;
   if (board?.version === 1)
     throw new NoviError("unsupported", "Update Novi to publish this dashboard.");
+  // Together, for every caller reads as of one moment: none of it can change between two cards.
+  const shown = (board?.cards ?? []).flatMap((card) =>
+    card.kind === "question" ? [card.questionId] : [],
+  );
+  await scope.loadQuestions(shown);
+  await scope.decideViewable(shown);
   const questionParameters: Publication["questionParameters"] = [];
   const required = new Map<string, Publication["questionParameters"]>();
   /** The variables each SQL question cannot run without. */
@@ -674,7 +681,10 @@ export async function publication(
     }
   };
   if (board) {
+    const giveWay = givingWay();
     for (const card of board.cards) {
+      // With the questions read, little of it waits for the database.
+      await giveWay();
       if (card.kind === "question") await include(card.questionId, card);
       else cards.push(card);
     }

@@ -4,6 +4,7 @@ import {
   dashboardRoutes,
   newId,
   type OwnedQuestion,
+  publicLinkRoutes,
   questionRoutes,
   runRoutes,
   type StructuredQuery,
@@ -11,6 +12,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type CountedDatabase, openCountedDatabase } from "./support/counted-database.ts";
 import { documentOf } from "./support/dashboards.ts";
+import { sharing } from "./support/public-links.ts";
 import { runEvents } from "./support/sample-world.ts";
 import type { TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
@@ -69,6 +71,27 @@ async function board(count: number, kind: "saved" | "own") {
   return world.analyst.ok(dashboardRoutes.save, {
     params: { id: made.id },
     body: { ...documentOf(made), cards, questions },
+  });
+}
+
+/** Such a dashboard with a filter by region on every card, which lists the regions there are. */
+async function filtered(count: number, kind: "saved" | "own") {
+  const dashboard = await board(count, kind);
+  const document = documentOf(dashboard);
+  const target = { type: "column" as const, stage: 0, column: col("region") };
+  const values = { source: "targets" as const };
+  return world.analyst.ok(dashboardRoutes.save, {
+    params: { id: dashboard.id },
+    body: {
+      ...document,
+      parameters: [{ id: "region", name: "Region", slug: "region", type: "text", values }],
+      cards: document.cards.map(
+        (card): CardInput =>
+          card.kind === "question"
+            ? { ...card, wiring: [{ parameterId: "region", target }] }
+            : card,
+      ),
+    },
   });
 }
 
@@ -167,37 +190,7 @@ describe("what a dashboard asks of the application database", () => {
   });
 
   it("reads the questions a filter's values come from together", async () => {
-    const dashboard = await board(CARDS, "saved");
-    const document = documentOf(dashboard);
-    await world.analyst.ok(dashboardRoutes.save, {
-      params: { id: dashboard.id },
-      body: {
-        ...document,
-        parameters: [
-          {
-            id: "region",
-            name: "Region",
-            slug: "region",
-            type: "text",
-            values: { source: "targets" },
-          },
-        ],
-        cards: document.cards.map(
-          (card): CardInput =>
-            card.kind === "question"
-              ? {
-                  ...card,
-                  wiring: [
-                    {
-                      parameterId: "region",
-                      target: { type: "column", stage: 0, column: col("region") },
-                    },
-                  ],
-                }
-              : card,
-        ),
-      },
-    });
+    const dashboard = await filtered(CARDS, "saved");
     const read = await counted.measure(() =>
       world.viewer.ok(runRoutes.parameterValues, {
         params: { id: dashboard.id, parameterId: "region" },
@@ -213,6 +206,26 @@ describe("what a dashboard asks of the application database", () => {
     const lists = read.queries.filter(({ text }) => /^insert into "query_executions"/.test(text));
     expect(sources).toHaveLength(1 + lists.length);
   });
+
+  it.each(["saved", "own"] as const)(
+    "is the same to share with many cards of %s questions as with one",
+    async (kind) => {
+      const { admin } = world;
+      await sharing(admin);
+      const asked = async (count: number) => {
+        const target = { kind: "dashboard" as const, id: (await filtered(count, kind)).id };
+        const review = await counted.measure(() =>
+          admin.ok(publicLinkRoutes.preview, { body: target }),
+        );
+        const { seal, revision, cards } = review.value;
+        expect(cards).toBe(count);
+        const body = { target, seal, revision, label: "Site", lifetime: 60 as const, ends: null };
+        const made = await counted.measure(() => admin.ok(publicLinkRoutes.make, { body }));
+        return { review: review.statements, made: made.statements };
+      };
+      expect(await asked(CARDS)).toEqual(await asked(1));
+    },
+  );
 
   it("writes to a question when its columns changed, and not when a run finds them as they were", async () => {
     const dashboard = await board(3, "saved");
