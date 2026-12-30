@@ -27,8 +27,8 @@ import type { Services } from "../services.ts";
  * thousand rows at each of its own.
  *
  * Of the runs, those that sampled a data source's values and went well are
- * most of all there are, one for each table at each sync, and nobody asked
- * for them: they go after `SAMPLED_KEPT_DAYS`, unless all of it is kept.
+ * most of all there are, one or more for each table at each sync, and nobody
+ * asked for them: they go after `SAMPLED_KEPT_DAYS`, unless all of it is kept.
  */
 
 const SAMPLED_KEPT_DAYS = 7;

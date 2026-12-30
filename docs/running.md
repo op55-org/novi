@@ -331,13 +331,14 @@ as a file.
   with one person's questions, lists, and saves in between. With 384 MB
   nothing ended, and all 18,800 cards of two such runs were answered.
 - **With 320 MB the same use fills the memory within minutes.** Engine
-  processes then ended in both of two runs, and in one of them 189 of 12,000
-  cards were refused. The server itself went on.
+  processes then ended in each of four runs, and some cards were refused: 189
+  of 12,000 in one run, a handful at most in the others. The server itself
+  went on.
 - **An embedded server of 256 MB is for light use: one person at a time.** On
   that database one person's work was all answered, with another saving beside
   it and ten people refreshing one dashboard now and then. Ten people on both
   dashboards had a third or more of their cards refused, from the first minute
-  on, and the server ended in one run of two. On a small database it ended in 2
+  on, and the server ended in one run of six. On a small database it ended in 2
   of 248 reports sent one after another, and in 6 of 64 sent while ten people
   refreshed dashboards.
 - A server that ended is away until it is started again, so have the container
