@@ -204,15 +204,16 @@ function numberOf(text: string, double: boolean): number | null {
   const parts = NUMBER.exec(text);
   if (parts === null || (!parts[1] && !parts[2])) return null;
   const value = Number(text);
-  if (!inReach(value)) return null;
+  // One too small for a double reads as zero, though its digits are not.
+  if (!inReach(value) || (value === 0 && /[1-9]/.test(`${parts[1] ?? ""}${parts[2] ?? ""}`))) {
+    return null;
+  }
   if (double) return value;
   const whole = parts[1] === undefined || parts[1] === "0" ? "" : parts[1];
   let end = parts[2]?.length ?? 0;
   while (end > 0 && parts[2]?.[end - 1] === "0") end--;
   let digits = (parts[2] ?? "").slice(0, end);
   if (whole === "") digits = digits.replace(/^0+/, "");
-  // One too small for a double reads as zero though its digits are not.
-  if (value === 0 && digits !== "") return null;
   return whole.length + digits.length <= DIGITS ? value : null;
 }
 

@@ -54,6 +54,8 @@ describe("a value in an Excel file", () => {
     ["float", 0.1 + 0.2, 0.30000000000000004],
     ["float", "0.30000000000000004", 0.30000000000000004],
     ["float", 1.5e300, 1.5e300],
+    ["decimal", "0.00", 0],
+    ["float", "0e-400", 0],
   ])("%s %s is the number %s", async (type, value, number) => {
     expect(await cellOf(type, value)).toEqual({ type: "number", value: number });
   });
@@ -76,6 +78,11 @@ describe("a value in an Excel file", () => {
     ["decimal", "0.1234567890123456"],
     ["decimal", "1234567890123.456789"],
     ["decimal", "1e400"],
+    // Too near zero for a double, which would read them as it.
+    ["decimal", "1e-400"],
+    ["decimal", "-1.2e-400"],
+    ["decimal", "0.5e-400"],
+    ["float", "1e-400"],
     // A code, not a number.
     ["integer", "007"],
     ["string", "007"],
