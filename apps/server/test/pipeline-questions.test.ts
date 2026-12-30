@@ -107,6 +107,38 @@ describe("a question built on SQL", () => {
     expect(resultRows(await run(built))).toEqual([{ revenue: 10 }]);
   });
 
+  it("says which variable of the SQL needs a default, though it ran with a value for it", async () => {
+    const text = "SELECT status, total FROM orders WHERE status = {{state}}";
+    const variable = {
+      name: "state",
+      displayName: "Order state",
+      kind: "value",
+      type: "text",
+    } as const;
+    const sql = await save("Of a state", world.native(text, [{ ...variable, default: "Shipped" }]));
+    await run(sql);
+    const built = await save("States", {
+      ...world.table("orders"),
+      source: { type: "question", questionId: sql },
+      stages: [{ fields: [col("status")] }],
+    });
+    await update(sql, world.native(text, [variable]));
+    await run(sql, { state: "Shipped" });
+    const refused = async () =>
+      runError(world.clients.analyst, runRoutes.question, { params: { id: built }, body: {} });
+    expect(await refused()).toMatchObject({
+      code: "invalid-query",
+      message:
+        "This is built on “Of a state”, whose variable “Order state” needs a default. Give it one and run it, then try again: its columns are read once it has run with that.",
+      details: { questionId: sql },
+    });
+    // With one, what is missing is the run.
+    await update(sql, world.native(text, [{ ...variable, default: "Completed" }]));
+    expect((await refused()).message).toMatch(/has not been run since its SQL changed/);
+    await run(sql);
+    expect(resultRows(await run(built))[0]).toEqual({ status: "Completed" });
+  });
+
   it("stores columns only from a run of the saved SQL without values for its tags", async () => {
     const sql = await save(
       "Orders of a status",

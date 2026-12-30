@@ -37,6 +37,7 @@ import {
   isNoviError,
   type Json,
   metadataFrom,
+  type NativeQuery,
   NoviError,
   newId,
   type ParameterValues,
@@ -67,6 +68,7 @@ import {
   isViewRefusal,
   type Listing,
   listingQuery,
+  neededVariables,
   orderedRowsQuery,
   outputColumns,
   type ParameterWiring,
@@ -1245,12 +1247,12 @@ async function authorized(
   // What cannot be bound to a table refuses the run; the diagnostics say where.
   if (!access.bound)
     throw (
-      invalidQuery(graph, bound) ??
+      invalidQuery(context, graph, bound) ??
       new NoviError("forbidden", "What this query reads could not be decided, so it was not run.")
     );
   requireAccess(access, context.spec.origin);
   allowed?.(access);
-  const invalid = invalidQuery(graph, bound);
+  const invalid = invalidQuery(context, graph, bound);
   if (invalid) throw invalid;
   return access;
 }
@@ -1320,18 +1322,35 @@ function basisDigest(context: RunContext): string {
   );
 }
 
+/** What the first variable a query written in SQL cannot run without, and has no default for, is called; null when there is none. */
+function lackingDefault(
+  context: RunContext,
+  graph: SourceGraph,
+  query: NativeQuery,
+): string | null {
+  const source = graph.sources.get(query.datasourceId);
+  const engine = source && context.env.services.engines.get(source.engine);
+  const syntax = engine && queryLanguage(engine, query.language)?.syntax;
+  return neededVariables(query, syntax).find((need) => !need.hasDefault)?.label ?? null;
+}
+
 /**
  * The refusal for a graph with errors: the dashboard filter wired to what
  * is gone or of another type now, the root's diagnostics with their paths, or the first invalid
  * question.
  */
-function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
+function invalidQuery(context: RunContext, graph: SourceGraph, bound: Bound): NoviError | null {
   // Only a run of the SQL itself can supply the names and types for this revision.
   for (const [id, node] of graph.questions) {
     if (node.row.query.type === "native" && node.columns.length === 0) {
+      // One that lacks a default has perhaps been run since, with a value given: its columns are
+      // read from a run with none (`resolveSources` let only who may see it come this far).
+      const lacking = lackingDefault(context, graph, node.row.query);
       return new NoviError(
         "invalid-query",
-        `This is built on “${node.row.name}”, which is written in SQL and has not been run since its SQL changed. Run it, then try again.`,
+        lacking
+          ? `This is built on “${node.row.name}”, whose variable “${lacking}” needs a default. Give it one and run it, then try again: its columns are read once it has run with that.`
+          : `This is built on “${node.row.name}”, which is written in SQL and has not been run since its SQL changed. Run it, then try again.`,
         { details: { questionId: id } },
       );
     }
