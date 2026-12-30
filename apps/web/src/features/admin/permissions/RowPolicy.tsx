@@ -12,6 +12,8 @@ import {
   type FunctionSupport,
   filterText,
   humanize,
+  type ListsWritten,
+  listsApart,
   resolveTableExpression,
   uncomputable,
 } from "@novi/query";
@@ -21,7 +23,7 @@ import { t } from "../../../i18n/index.ts";
 import { Phrase, PhraseAdd } from "../../../ui/index.ts";
 import { useReportZone } from "../../filters/index.ts";
 import { ConditionEditor, readAttributeCondition } from "./ConditionEditor.tsx";
-import { conditionsOf, policyOf } from "./rules.ts";
+import { conditionsOf, isJoined, policyOf } from "./rules.ts";
 
 /**
  * A row policy: a condition over a table's columns, which may compare a
@@ -37,6 +39,7 @@ function conditionText(
   condition: Expr,
   relation: RelationInfo,
   { functions, timeZone }: { functions: FunctionRegistry; timeZone: string },
+  lists?: ListsWritten,
 ): string {
   const attribute = readAttributeCondition(condition);
   if (attribute) {
@@ -49,7 +52,11 @@ function conditionText(
           attribute: attribute.name,
         });
   }
-  return filterText(resolveTableExpression(condition, relation, { functions }).expr, timeZone);
+  return filterText(
+    resolveTableExpression(condition, relation, { functions }).expr,
+    timeZone,
+    lists,
+  );
 }
 
 interface PolicySaying {
@@ -101,16 +108,33 @@ function impliedRelation(policy: Expr): RelationInfo {
 
 /**
  * What a row policy says, in one line: "Region is the person's region and
- * Status is Paid". Without the table's fields, as for `policyWords`.
+ * Status is Paid", with a condition made of others in brackets beside
+ * another. Without the table's fields, as for `policyWords`.
+ *
+ * `versions` are what it is read beside, each as its policies, itself
+ * among them: its lists of values are then written so that every value not
+ * in all of them is seen.
  */
 export function policyText(
   policy: Expr,
   table: TableMetadata | undefined,
   saying: Pick<PolicySaying, "functions" | "timeZone">,
+  versions?: readonly (readonly Expr[])[],
 ): string {
   const relation = table ? toRelationInfo(table) : impliedRelation(policy);
-  return conditionsOf(policy)
-    .map((condition) => conditionText(condition, relation, saying))
+  const resolved = (expr: Expr) => resolveTableExpression(expr, relation, saying).expr;
+  const lists =
+    versions &&
+    listsApart(
+      versions.map((policies) => policies.map(resolved)),
+      saying.timeZone,
+    );
+  const conditions = conditionsOf(policy);
+  return conditions
+    .map((condition) => {
+      const text = conditionText(condition, relation, saying, lists);
+      return conditions.length > 1 && isJoined(condition) ? `(${text})` : text;
+    })
     .join(` ${t("and")} `);
 }
 

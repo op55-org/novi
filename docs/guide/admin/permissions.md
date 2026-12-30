@@ -144,7 +144,10 @@ apart: save one before you go to the other. Novi asks before you leave with chan
   condition on a table's rows, and the one they added beside it. Where you
   both changed the same thing, or your changes together would give a group
   more than either of you did, Novi asks which to take: **Yours**,
-  **Theirs**, or **Both together**. Then save again.
+  **Theirs**, or **Both together**. What Everyone has counts there: you let
+  Support build questions on some customers, they open all customers to
+  Everyone, and together Support builds questions on every customer. Then
+  save again.
 - If a group or a collection you changed something for was deleted meanwhile,
   the list says so. Drop those changes there, and save the rest.
 

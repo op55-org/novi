@@ -2,6 +2,7 @@ import {
   type ContentGrant,
   type DataGrant,
   type DataPermissions,
+  EVERYONE_GROUP_ID,
   type Expr,
   permissionRoutes,
 } from "@novi/core";
@@ -84,16 +85,16 @@ async function limited(rowPolicy: Expr) {
   return { ...made, queryClient, theirs: change, saved };
 }
 
-describe("keeping my changes on top of someone else's", () => {
-  /** My condition says "is not Spain" where it said "is Spain". */
-  async function changeMine(user: ReturnType<typeof userEvent.setup>) {
-    await user.click(await button("Rows of Support on Customers: Country is Spain"));
-    await screen.findByRole("dialog", { name: "Row condition" });
-    await choose(user, "Condition", "is not");
-    await user.click(screen.getByRole("button", { name: "Update" }));
-    await button("Rows of Support on Customers: Country is not Spain");
-  }
+/** My condition says "is not Spain" where it said "is Spain". */
+async function changeMine(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await button("Rows of Support on Customers: Country is Spain"));
+  await screen.findByRole("dialog", { name: "Row condition" });
+  await choose(user, "Condition", "is not");
+  await user.click(screen.getByRole("button", { name: "Update" }));
+  await button("Rows of Support on Customers: Country is not Spain");
+}
 
+describe("keeping my changes on top of someone else's", () => {
   it("keeps the condition they added, and the review says what the rule was and becomes", async () => {
     const { user, review, send, keep } = onPage();
     const { theirs, saved } = await limited(country("=", "Spain"));
@@ -162,6 +163,110 @@ describe("keeping my changes on top of someone else's", () => {
     await screen.findByText("Saved");
     expect(saved()).toMatchObject({ level: "query", rowPolicy: country("!=", "Spain") });
   });
+});
+
+it("asks where a group gets more by its grant and Everyone's, and says so again before saving", async () => {
+  const { user, review, send, keep } = onPage();
+  const { api, source, customers, support } = await limited(country("=", "Spain"));
+  await choose(user, "What Support may do on Customers", "can build questions");
+  const held = api.dataGrants.get(source.id);
+  const isOpened = ({ groupId, scope }: DataGrant) =>
+    groupId === EVERYONE_GROUP_ID && scope.kind === "table" && scope.tableId === customers;
+  api.dataGrants.set(source.id, {
+    revision: (held?.revision ?? 0) + 1,
+    grants: (held?.grants ?? []).filter((grant) => !isOpened(grant)),
+  });
+  await send("Save 1 change?");
+  const asked = within(await conflict()).getByRole("group", {
+    name: "What Support may do on Warehouse",
+  });
+  const said = within(asked)
+    .getAllByRole("radio")
+    .map((radio) => [...(radio.closest("label")?.querySelectorAll(".perm-clashes__line") ?? [])])
+    .map((lines) => lines.map((line) => line.textContent));
+  expect(said).toEqual([
+    [
+      "Support can build questions on Customers, only rows where Country is Spain",
+      "Customers: can build questions, only rows where Country is Spain",
+      "Everyone on Customers: cannot see anything",
+    ],
+    [
+      "Support can see saved questions on every row of Customers",
+      "Customers: can see saved questions, only rows where Country is Spain",
+      "Everyone on Customers: follows the wider grant",
+    ],
+    [
+      "Support can build questions on every row of Customers",
+      "Customers: can build questions, only rows where Country is Spain",
+      "Everyone on Customers: follows the wider grant",
+    ],
+  ]);
+  await user.click(within(asked).getByRole("radio", { name: /^Both together/ }));
+  await keep();
+  const line = within(await review("Save 1 change?")).getByRole("listitem");
+  expect(line.textContent).toContain(
+    "With Everyone's access, Support can build questions on every row of Customers.",
+  );
+  expect(api.dataGrants.get(source.id)?.grants).toContainEqual(
+    expect.objectContaining({ groupId: support.id, level: "view" }),
+  );
+});
+
+it("says of a change to Everyone's access what other groups get by it", async () => {
+  const { user, review } = onPage();
+  const { theirs, queryClient } = await limited(country("=", "Spain"));
+  theirs((grant) => [{ ...grant, level: "query" }]);
+  await readAgain(queryClient);
+  await choose(user, "What Everyone may do on Customers", "can see saved questions");
+  const together = "With Everyone's access, Support can build questions on every row of Customers.";
+  const lines = (dialog: HTMLElement) =>
+    within(dialog)
+      .getAllByRole("listitem")
+      .map((line) => line.textContent?.includes(together));
+  const shown = await review("Save 1 change?");
+  expect(lines(shown)).toEqual([true]);
+
+  // Under the change to Support's own access where there is one, and once.
+  await user.click(within(shown).getByRole("button", { name: "Cancel" }));
+  await changeMine(user);
+  expect(lines(await review("Save 2 changes?"))).toEqual([false, true]);
+});
+
+it("says every value of two lists that differ in one, where they are chosen and before saving", async () => {
+  const { user, review, send, keep } = onPage();
+  const five = (last: string): Expr => ({
+    type: "call",
+    fn: "in",
+    args: [
+      { type: "column", name: "country" },
+      ...["Spain", "Italy", "France", "Peru", last].map((value) => ({
+        type: "literal" as const,
+        value,
+      })),
+    ],
+  });
+  const { theirs } = await limited(five("Japan"));
+  await user.click(await button("Rows of Support on Customers: Country is one of 5 values"));
+  const editor = await screen.findByRole("dialog", { name: "Row condition" });
+  await user.click(within(editor).getByRole("button", { name: "Remove Japan" }));
+  await user.type(
+    within(editor).getByRole("combobox", { name: "Type a value, then Enter" }),
+    "Chad{Enter}",
+  );
+  await user.click(within(editor).getByRole("button", { name: "Update" }));
+  theirs((grant) => [{ ...grant, rowPolicy: five("Brazil") }]);
+  await send("Save 1 change?");
+  const words = (last: string) => `Country is Spain, Italy, France, Peru, or ${last}`;
+  const asked = within(await conflict());
+  expect(asked.getByText(`Before: ${words("Japan")}`)).toBeTruthy();
+  expect(asked.getByRole("radio", { name: `Theirs ${words("Brazil")}` })).toBeTruthy();
+  await user.click(asked.getByRole("radio", { name: `Yours ${words("Chad")}` }));
+  await keep();
+  const said = within(await review("Save 1 change?")).getAllByRole("definition");
+  expect(said.map((each) => each.textContent)).toEqual([
+    `only rows where ${words("Brazil")}`,
+    `only rows where ${words("Chad")}`,
+  ]);
 });
 
 it("shows what was read last after a save's answer that comes later than it", async () => {

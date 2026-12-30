@@ -12,6 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useCallback, useContext, useMemo, useState } from "react";
 import { apiQuery, call, isForbidden, keptRead, useMe } from "../../../api/index.ts";
+import { joinNames } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
@@ -154,8 +155,14 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
         group: groupName(groupId),
         place: placeName(collectionId),
       }),
-    whole: (groupId) => t("What {group} may do in collections", { group: groupName(groupId) }),
-    place: ({ collectionId }) => placeName(collectionId),
+    whole: (groupIds) =>
+      t("What {group} may do in collections", { group: joinNames(groupIds.map(groupName)) }),
+    place: (grant, groupId) => {
+      const place = placeName(grant.collectionId);
+      return grant.groupId === groupId
+        ? place
+        : t("{group} on {place}", { group: groupName(grant.groupId), place });
+    },
     gives: (grant, at) =>
       grant
         ? contentLevelWords(grant.level)

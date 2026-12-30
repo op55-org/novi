@@ -1,4 +1,4 @@
-import { type Expr, walkExpr } from "@novi/core";
+import { dataLevels, type Expr, type TableAccess, walkExpr } from "@novi/core";
 import { sameExpr } from "@novi/query";
 
 /**
@@ -20,18 +20,34 @@ export function policyOf(conditions: readonly Expr[]): Expr | undefined {
   return { type: "call", fn: "and", args: [...conditions] };
 }
 
-/** What puts conditions together: a condition made of others is not one of a plain list. */
-const JOINS: ReadonlySet<string> = new Set(["and", "or", "not"]);
+/** What joins conditions into one, which reads alone and beside another in brackets. */
+const JOINS: ReadonlySet<string> = new Set(["and", "or"]);
+
+/** Whether a condition is several joined. */
+export const isJoined = (condition: Expr): boolean =>
+  condition.type === "call" && JOINS.has(condition.fn);
 
 /** Whether a policy is a plain list of conditions, none made of others. */
 export function isPlainList(policy: Expr | undefined): boolean {
-  return conditionsOf(policy).every((each) => each.type !== "call" || !JOINS.has(each.fn));
+  return conditionsOf(policy).every(
+    (each) => !isJoined(each) && (each.type !== "call" || each.fn !== "not"),
+  );
 }
 
 /** Whether every row of a policy (all rows, for none) is a row of another, as their conditions tell. */
 export function limitsAsMuch(policy: Expr | undefined, other: Expr | undefined): boolean {
   const conditions = conditionsOf(policy);
   return conditionsOf(other).every((each) => conditions.some((own) => sameExpr(own, each)));
+}
+
+/** Whether access to a table gives no more than another, as far as their policies tell. */
+export function givesAtMost(access: TableAccess, other: TableAccess): boolean {
+  if (access.level === "none") return true;
+  if (!dataLevels.allows(other.level, access.level)) return false;
+  const { rows } = other;
+  if (rows === "all") return true;
+  if (access.rows === "all") return false;
+  return access.rows.every((policy) => rows.some((each) => limitsAsMuch(policy, each)));
 }
 
 /** What became of the conditions of `base` in `next`. */

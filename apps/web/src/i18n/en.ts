@@ -260,6 +260,10 @@ export const en: Catalog = {
     one: "{count} change not saved",
     other: "{count} changes not saved",
   },
+  "The same on {count} more places.": {
+    one: "The same on {count} more place.",
+    other: "The same on {count} more places.",
+  },
   "{count} of them cannot be saved": {
     one: "{count} cannot be saved",
     other: "{count} cannot be saved",

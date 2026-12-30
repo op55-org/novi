@@ -9889,9 +9889,17 @@ Every response carries one (`apps/server/src/http/security.ts`).
   is as they have it: a grant, a table's level, and each condition of a
   row policy that is a plain list of them. A part both changed differently
   is asked, with both versions in words, and so is what they come to
-  together where it gives a group more, on some place or in SQL, than each
-  version does by itself; nothing is saved until all are chosen. The list
-  before a save says what each row policy was and becomes. A change for a
+  together where it gives a group's people more, on some place or in SQL,
+  than each version does by itself; nothing is saved until all are chosen.
+  What a group's people get is its grants and Everyone's, combined as
+  access is decided (`core/src/access.ts`); two other groups are not judged
+  as a pair, since who is in both is not known there. Groups that get more
+  by one grant of Everyone's are asked about once. The list before a save
+  says what each row policy was and becomes, and what a group's people get
+  where its grants and Everyone's give more than either (`WithEveryone`).
+  Versions of a policy side by side write the values of a list out
+  (`listsApart`): past 30, only values that every version has are counted.
+  A change for a
   group or a collection that is gone is told apart in it, by the groups
   last read and by what the server refused, and is dropped alone.
   Each takes a save's answer

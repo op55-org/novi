@@ -37,7 +37,7 @@ export interface DraftBarProps<G> {
  * person chose between what both changed, or to drop them. Leaving with
  * changes asks first, during a save too.
  */
-export function DraftBar<G>({
+export function DraftBar<G extends { groupId: string }>({
   changes,
   gone,
   onDropGone,

@@ -1,4 +1,13 @@
-import type { ContentGrant, DataGrant, Expr } from "@novi/core";
+import {
+  type ContentGrant,
+  type DataGrant,
+  DataGrantIndex,
+  type DataScope,
+  decidingTables,
+  EVERYONE_GROUP_ID,
+  type Expr,
+  resolveTableAccess,
+} from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { contentKey, dataKey, grantMap } from "../../../src/features/admin/permissions/draft.ts";
 import {
@@ -7,6 +16,7 @@ import {
   mergeDataGrants,
   type Side,
 } from "../../../src/features/admin/permissions/merge.ts";
+import { givesAtMost, policyOf } from "../../../src/features/admin/permissions/rules.ts";
 
 /** What two administrators' changes to the same grants come to, from what both began from. */
 
@@ -242,6 +252,141 @@ describe("what gives more together than either did is asked", () => {
   });
 });
 
+describe("a group is judged with what everyone has", () => {
+  const to = (groupId: string, grant: DataGrant): DataGrant => ({ ...grant, groupId });
+  const everyone = (grant: DataGrant) => to(EVERYONE_GROUP_ID, grant);
+  const SALES = "01a24000-0000-7000-8000-0000000000a3";
+  /** Everyone sees all but the customers, of whom each of `groups` sees some: I raise theirs, the other opens the table. */
+  const raisedAndOpened = (...groups: string[]): Three => {
+    const wide = everyone(source("view"));
+    const closed = everyone(table("none"));
+    const limited = groups.map((id) => to(id, table("view", SPAIN)));
+    const raised = groups.map((id) => to(id, table("query", SPAIN)));
+    return [
+      [wide, closed, ...limited],
+      [wide, closed, ...raised],
+      [wide, ...limited],
+    ];
+  };
+
+  it("asks where the level of its own grant and the rows of Everyone's come together", () => {
+    const three = raisedAndOpened(GROUP);
+    const { held, clashes } = merge(three);
+    expect(clashes).toMatchObject([
+      {
+        kind: "together",
+        groupIds: [GROUP],
+        reach: [
+          {
+            on: { kind: "table", tableId: "customers" },
+            gets: {
+              mine: { level: "query", rows: [SPAIN] },
+              theirs: { level: "view", rows: "all" },
+              both: { level: "query", rows: "all" },
+            },
+          },
+        ],
+      },
+    ]);
+    expect(sorted(held.values())).toEqual(sorted(three[2]));
+    expect(sorted(chosen(three, "mine"))).toEqual(sorted(three[1]));
+    expect(sorted(chosen(three, "both"))).toEqual(
+      sorted([everyone(source("view")), table("query", SPAIN)]),
+    );
+  });
+
+  it("asks once of the groups that one grant of Everyone's gives more", () => {
+    const { clashes } = merge(raisedAndOpened(GROUP, SALES));
+    expect(clashes).toMatchObject([{ kind: "together", groupIds: [GROUP, SALES] }]);
+  });
+
+  it("asks of Everyone alone what everyone gets by its own grants", () => {
+    const { clashes } = merge([
+      [table("none"), everyone(table("view", all(SPAIN, PAID)))],
+      [table("none"), everyone(table("view", PAID))],
+      [table("none"), everyone(table("view", SPAIN))],
+    ]);
+    expect(clashes).toMatchObject([{ kind: "together", groupIds: [EVERYONE_GROUP_ID], reach: [] }]);
+  });
+
+  it("gives nobody more than both versions unasked, whatever the two changed", () => {
+    let seed = 7;
+    const random = (below: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor(seed / 256) % below;
+    };
+    const SCHEMAS = new Map([
+      ["customers", "sales"],
+      ["orders", "sales"],
+      ["visits", "web"],
+    ]);
+    const schemaOf = (id: string) => SCHEMAS.get(id) ?? null;
+    const SCOPES: DataScope[] = [
+      { kind: "source" },
+      { kind: "schema", schema: "sales" },
+      ...[...SCHEMAS.keys()].map((tableId) => ({ kind: "table" as const, tableId })),
+    ];
+    const PEOPLE = [EVERYONE_GROUP_ID, GROUP, SALES];
+    const pick = <V>(from: readonly V[]) => from[random(from.length)] as V;
+    const changed = (grants: DataGrant[]): DataGrant[] => {
+      const next = grantMap(grants, dataKey);
+      for (let left = 1 + random(6); left > 0; left--) {
+        const scope = pick(SCOPES);
+        const level = pick(["none", "view", "query"] as const);
+        const rule =
+          scope.kind === "table" && level !== "none"
+            ? policyOf([SPAIN, PAID, SMALL].filter(() => random(2) === 0))
+            : undefined;
+        const grant = { ...to(pick(PEOPLE), table(level, rule)), scope };
+        if (random(3) === 0) next.delete(dataKey(grant));
+        else next.set(dataKey(grant), grant);
+      }
+      return [...next.values()];
+    };
+    let asked = 0;
+    for (let time = 0; time < 2000; time++) {
+      const base = changed(changed([]));
+      const versions = [changed(base), changed(base)] as const;
+      const [mine, theirs] = versions;
+      const choices = new Map<string, Side>();
+      const three = { base, mine, theirs };
+      const merged = () =>
+        mergeDataGrants(
+          {
+            base: grantMap(base, dataKey),
+            mine: grantMap(mine, dataKey),
+            theirs: grantMap(theirs, dataKey),
+            choices,
+            isGone: () => false,
+          },
+          schemaOf,
+        );
+      let now = merged();
+      for (let open = now.clashes; open.length > 0; ) {
+        for (const { id, kind } of open) {
+          if (kind === "together") asked += 1;
+          choices.set(id, pick(["mine", "theirs"] as const));
+        }
+        now = merged();
+        open = now.clashes.filter(({ id }) => !choices.has(id));
+      }
+      const held = [...now.held.values()];
+      const places = { tables: SCHEMAS, schemas: new Map(), tableCount: 99 };
+      const tables = decidingTables([...held, ...mine, ...theirs], SOURCE, places);
+      for (const groupId of PEOPLE) {
+        const people = new Set([EVERYONE_GROUP_ID, groupId]);
+        for (const place of tables) {
+          const get = (grants: readonly DataGrant[]) =>
+            resolveTableAccess(new DataGrantIndex(grants), people, SOURCE, place);
+          const isMore = versions.every((each) => !givesAtMost(get(held), get(each)));
+          if (isMore) expect.fail(JSON.stringify({ ...three, held, groupId, place }));
+        }
+      }
+    }
+    expect(asked).toBeGreaterThan(20);
+  });
+});
+
 it("keeps a change to a group that is gone as it is, to be told, and asks nothing of it", () => {
   const to = (level: DataGrant["level"]) => ({ ...table(level), groupId: OTHER });
   const { held, clashes } = merge([[to("view")], [to("query")], []]);
@@ -287,5 +432,20 @@ describe("grants on collections", () => {
       [],
     ]);
     expect(together.clashes.map(({ kind }) => kind)).toEqual(["together"]);
+
+    // Everyone's grants count for the group's people, and what they alone open is asked of Everyone.
+    const every = (grant: ContentGrant) => ({ ...grant, groupId: EVERYONE_GROUP_ID });
+    const known = mergeContent([
+      [every(on("root", "view")), on("sales", "none")],
+      [every(on("root", "view")), on("root", "view"), on("sales", "none")],
+      [],
+    ]);
+    expect(known.clashes).toEqual([]);
+    const opened = mergeContent([
+      [on("sales", "none"), every(on("sales", "none"))],
+      [on("sales", "none"), every(on("sales", "none")), every(on("root", "view"))],
+      [on("sales", "none")],
+    ]);
+    expect(opened.clashes).toMatchObject([{ kind: "together", groupIds: [EVERYONE_GROUP_ID] }]);
   });
 });

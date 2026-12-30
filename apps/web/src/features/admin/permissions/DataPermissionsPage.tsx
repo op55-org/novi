@@ -16,6 +16,7 @@ import {
   permissionRoutes,
   resolveGroupSourceAccess,
   type SourceSchema,
+  type TableAccess,
   type TableMetadata,
   type TableSummary,
   toRelationInfo,
@@ -39,6 +40,7 @@ import {
 } from "../../../api/index.ts";
 import { useUnread } from "../../../app/shell/Page.tsx";
 import { useFunctions } from "../../../functions.tsx";
+import { joinNames } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
@@ -66,6 +68,7 @@ import {
   type SourceChoice,
   scopeKey,
   sourceChoiceOf,
+  withChanges,
   withoutScope,
   withRowPolicy,
   withScopeLevel,
@@ -85,11 +88,19 @@ import {
 import { GrantsEditor, groupNames } from "./GrantsEditor.tsx";
 import { mergeDataGrants } from "./merge.ts";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
-import { ConditionWords, PolicyChange, PolicyWords } from "./PolicyWords.tsx";
+import {
+  AccessWords,
+  ConditionWords,
+  PolicyChange,
+  PolicyWords,
+  sqlReachWords,
+  versionOf,
+} from "./PolicyWords.tsx";
 import { policyWords, RowPolicy } from "./RowPolicy.tsx";
 import { shownChoice, sqlLine } from "./sql.ts";
 import { UploadPermissions } from "./UploadPermissions.tsx";
 import { useGrantDraft, useWhileHeld } from "./useGrantDraft.ts";
+import { WithEveryone } from "./WithEveryone.tsx";
 import {
   dataLevelWords,
   grantWords,
@@ -283,8 +294,29 @@ function DataGrantsEditor({
     };
   }, [draft.held, changes, source.id, source.name, places, tableById, name, names, shown]);
   const { schemaOf, groupName, placeName } = effects;
-  const tableOf = ({ scope }: DataGrant) =>
+  const tableOf = ({ scope }: Pick<DataGrant, "scope">) =>
     scope.kind === "table" ? tableById.get(scope.tableId) : undefined;
+  /** What a group's people get on a place, beside the `versions` of it. */
+  const accessWords = (
+    group: string,
+    scope: DataScope,
+    access: TableAccess,
+    versions: readonly TableAccess[],
+  ) => (
+    <AccessWords
+      group={group}
+      place={placeName(scope)}
+      access={access}
+      isTable={scope.kind === "table"}
+      versions={versions.map(({ rows }) => (rows === "all" ? [] : rows))}
+      table={tableOf({ scope })}
+    />
+  );
+  // As they are saved: what each change is a change of.
+  const savedGrants = useMemo(() => {
+    const undone = changes.map(({ key, before }) => ({ key, before: undefined, after: before }));
+    return new DataGrantIndex([...withChanges(draft.held, undone).values()]);
+  }, [draft.held, changes]);
   const changed = useMemo(() => new Set(changes.map((change) => change.key)), [changes]);
 
   // Listed by group, and within a group from the source down to its tables.
@@ -314,22 +346,46 @@ function DataGrantsEditor({
           />
         );
       // What it does, over the grants as they would be after the save, against them without it.
-      return changeLine(effects, effectOf(effects, grant, change.before), grant, said, policy);
+      return (
+        <>
+          {changeLine(effects, effectOf(effects, grant, change.before), grant, said, policy)}
+          <WithEveryone
+            effects={effects}
+            before={savedGrants}
+            change={grant}
+            changes={changes}
+            words={(names, on, access) => accessWords(names, on, access, [access])}
+          />
+        </>
+      );
     });
   const what = (group: string, scope: DataScope) =>
-    t("What {group} may do on {place}", { group: groupName(group), place: placeName(scope) });
+    t("What {group} may do on {place}", { group, place: placeName(scope) });
+  const versionsOf = (policies: readonly (Expr | undefined)[]) => policies.map(versionOf);
   const clashWords: ClashWords<DataGrant> = {
-    what: ({ groupId, scope }) => what(groupId, scope),
-    whole: (groupId) => what(groupId, { kind: "source" }),
-    place: ({ scope }) => placeName(scope),
-    gives: (grant, at) => {
+    what: ({ groupId, scope }) => what(groupName(groupId), scope),
+    whole: (groupIds) => what(joinNames(groupIds.map(groupName)), { kind: "source" }),
+    place: (grant, groupId) =>
+      grant.groupId === groupId
+        ? placeName(grant.scope)
+        : t("{group} on {place}", {
+            group: groupName(grant.groupId),
+            place: placeName(grant.scope),
+          }),
+    gives: (grant, at, versions) => {
       if (grant === undefined) {
         return at.scope.kind === "source" ? dataLevelWords("none") : t("follows the wider grant");
       }
       if (grant.rowPolicy === undefined) return grantWords(grant);
       return tRich("{level}, {rows}", {
         level: grantWords(grant),
-        rows: <PolicyWords policy={grant.rowPolicy} table={tableOf(grant)} />,
+        rows: (
+          <PolicyWords
+            policy={grant.rowPolicy}
+            versions={versionsOf(versions.map((each) => each?.rowPolicy))}
+            table={tableOf(grant)}
+          />
+        ),
       });
     },
     rows: {
@@ -337,8 +393,21 @@ function DataGrantsEditor({
         t("Rows of {what}", {
           what: t("{group} on {place}", { group: groupName(groupId), place: placeName(scope) }),
         }),
-      policy: (policy, at) => <PolicyWords policy={policy} table={tableOf(at)} />,
-      condition: (condition, at) => <ConditionWords policy={condition} table={tableOf(at)} />,
+      policy: (policy, at, versions) => (
+        <PolicyWords policy={policy} versions={versionsOf(versions)} table={tableOf(at)} />
+      ),
+      condition: (condition, at, versions) => (
+        <ConditionWords
+          policies={[condition]}
+          versions={versionsOf(versions)}
+          table={tableOf(at)}
+        />
+      ),
+    },
+    reach: ({ groupId, ...reach }, side) => {
+      const group = groupName(groupId);
+      if (reach.on === "sql") return sqlReachWords(group, source.name, reach.gets[side]);
+      return accessWords(group, reach.on, reach.gets[side], Object.values(reach.gets));
     },
   };
 
