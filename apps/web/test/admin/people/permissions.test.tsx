@@ -378,9 +378,9 @@ describe("data permissions", () => {
         .getAllByRole("listitem")
         .map((item) => item.textContent),
     ).toEqual([
-      "Analysts can build questions and write SQL on Warehouse.",
       // The table's exception takes the SQL just chosen away again.
-      "Analysts can see saved questions on Orders.Analysts cannot write SQL on Warehouse.",
+      "Analysts can build questions on the rest of Warehouse.",
+      "Analysts can see saved questions on Orders.Analysts can only see questions written in SQL on Warehouse.",
     ]);
     expect(api.callsTo("PUT", /permissions/)).toHaveLength(0);
     await user.click(within(review).getByRole("button", { name: "Save changes" }));
@@ -913,10 +913,12 @@ describe("collection permissions", () => {
     await pickCollection(user, ["Our analytics", "Finance reports"]);
     await choose(user, "What Finance may do there", "can edit");
     await user.click(within(panel).getByRole("button", { name: "Add" }));
+    await choose(user, "What Finance may do in Our analytics", "can see");
 
     await user.click(screen.getByRole("button", { name: "Save changes" }));
-    const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
+    const review = await screen.findByRole("dialog", { name: "Save 2 changes?" });
     expect(within(review).getByText("Finance can edit Finance reports.")).toBeTruthy();
+    expect(within(review).getByText("Finance can see the rest of Our analytics.")).toBeTruthy();
     await user.click(within(review).getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.content.revision).toBe(1));
     expect(api.content.grants).toContainEqual({

@@ -148,7 +148,18 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
   const changed = useMemo(() => new Set(changes.map((change) => change.key)), [changes]);
   const changeWords = changes
     .filter((change) => !draft.gone.includes(change))
-    .map((change) => describeChange(change, groupName, placeName));
+    .map((change) =>
+      describeChange(change, groupName, (grant) => {
+        const place = placeName(grant.collectionId);
+        // Where the group has a grant below it too, the change is of the rest of it.
+        const isNarrowed = [...draft.held.values()].some(
+          (other) =>
+            other.groupId === grant.groupId &&
+            placeById.get(other.collectionId)?.ancestors.includes(grant.collectionId),
+        );
+        return isNarrowed ? t("the rest of {place}", { place }) : place;
+      }),
+    );
   const words: ClashWords<ContentGrant> = {
     what: ({ groupId, collectionId }) =>
       t("What {group} may do in {place}", {
@@ -186,7 +197,8 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
         const { groupId = "", collectionId = "" } = change.after ?? change.before ?? {};
         const isThere = shown.groups.some((group) => group.id === groupId);
         const name = isThere ? placeName(collectionId) : groupName(groupId);
-        return `${describeChange(change, groupName, placeName)} ${t("{name} was deleted.", { name })}`;
+        const said = describeChange(change, groupName, (grant) => placeName(grant.collectionId));
+        return `${said} ${t("{name} was deleted.", { name })}`;
       }}
       words={words}
       said={announcement}
@@ -213,12 +225,12 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
 function describeChange(
   change: GrantChange<ContentGrant>,
   groupName: (id: string) => string,
-  placeName: (id: string) => string,
+  placeWords: (grant: ContentGrant) => string,
 ): string {
   const grant = change.after ?? change.before;
   if (!grant) return "";
   const group = groupName(grant.groupId);
-  const place = placeName(grant.collectionId);
+  const place = placeWords(grant);
   if (!change.after) {
     return grant.collectionId === ROOT_COLLECTION_ID
       ? t("{group} {level} {place}.", { group, level: contentLevelWords("none"), place })

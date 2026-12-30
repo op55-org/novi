@@ -4461,8 +4461,8 @@ Exceeding either refuses the checked download before the first byte. See
 [temporary storage for downloads](running.md#temporary-storage-for-downloads).
 In the web app a
 dashboard's card and the question page offer the same menu (Excel, CSV, the
-chart's pictures, JSON lines; `useDownloadEntries`). Unless the answer on
-screen is whole, every limit that can end the file heads it, "Download up to
+chart's pictures, JSON lines; `useDownloadEntries`). Unless a file holds
+the whole answer on screen, every limit that can end the file heads it, "Download up to
 1,000,000 rows, 1 GB (64 MB a row), in 30 min", as the instance's
 settings say them (`GET /api/v1/settings`, `limits`), and a
 table cut short offers all its rows, as Excel. The question
@@ -9901,10 +9901,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   by one grant of Everyone's are asked about once. The list before a save
   says what each row policy was and becomes, and what a group's people get
   where its grants and Everyone's give more than either (`WithEveryone`).
-  It says too, once for a group, where its changes open or close seeing
+  A choice for a place the group has other grants inside is said of "the rest
+  of" it. It says too, once for a group, where its changes open or close seeing
   questions written in SQL, or writing it, without saying so themselves
-  (`sqlChanges`): on one table, or beside a choice for the source that an
-  exception lowers. The merge compares SQL by the same two things.
+  (`sqlChanges`): on one table, or beside a choice for the source with an
+  exception to it. The merge compares SQL by the same two things.
   Versions of a policy side by side write the values of a list out
   (`listsApart`): past 30, only values that every version has are counted.
   A change for a

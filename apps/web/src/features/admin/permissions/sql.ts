@@ -1,5 +1,6 @@
 import {
   type DataGrant,
+  type DataGrantIndex,
   type DataGrants,
   EVERYONE_GROUP_ID,
   type GroupSourceAccess,
@@ -24,28 +25,31 @@ const SQL_ACCESS: readonly SqlAccess[] = ["none", "see", "write"];
 export const sqlAtMost = (access: SqlAccess, other: SqlAccess): boolean =>
   SQL_ACCESS.indexOf(access) <= SQL_ACCESS.indexOf(other);
 
-/** What a group's people come to in SQL, and what they had or were to have by the group's choice. */
+/** What a group's people come to in SQL, and what they had. */
 export interface SqlChange {
   was: SqlAccess;
   is: SqlAccess;
+  /** Whether the group is now chosen to write SQL, and a narrower grant keeps that from it. */
+  isKept: boolean;
 }
 
 /**
- * The groups whose changes give their people other access to SQL than the
- * changes say, by the group's grants and Everyone's together: SQL needs the
- * whole source, so a change on one table can close it or open it again.
- * Beside a new choice for the whole source, that is less than the choice
- * gives; else, other than they have now, unless it comes of Everyone's
- * grants, and is said of Everyone.
+ * The groups whose changes give their people other access to SQL without
+ * saying so, by the group's grants and Everyone's together: SQL needs the
+ * whole source, so a change on one table can close it or open it again, and
+ * a choice for the source says it alone only where the group has no
+ * narrower grant. What comes of Everyone's grants is said of Everyone. A
+ * group chosen to write SQL that a narrower grant keeps from it is among
+ * them though nothing changes for its people.
  */
 export function sqlChanges(
-  saved: DataGrants,
-  proposed: DataGrants,
+  saved: DataGrantIndex,
+  proposed: DataGrantIndex,
   changes: readonly GrantChange<DataGrant>[],
   datasourceId: string,
 ): Map<string, SqlChange> {
-  const of = (...groupIds: string[]): SqlChange => {
-    const get = (grants: DataGrants) =>
+  const of = (...groupIds: string[]) => {
+    const get = (grants: DataGrantIndex) =>
       sqlAccessOf(resolveSourceAccess(grants, new Set(groupIds), datasourceId));
     return { was: get(saved), is: get(proposed) };
   };
@@ -60,17 +64,16 @@ export function sqlChanges(
     const chosen = places.find(
       ({ grant }) => grant.groupId === groupId && grant.scope.kind === "source",
     );
-    if (chosen) {
-      const { level = "none", native = false } = chosen.after ?? {};
-      const promised = sqlAccessOf({ level, native });
-      if (!sqlAtMost(promised, is)) said.set(groupId, { was: promised, is });
-      continue;
-    }
+    const isNarrowed = proposed
+      .ofGroup(groupId, datasourceId)
+      .some(({ scope }) => scope.kind !== "source");
+    if (chosen && !isNarrowed) continue;
     const isEveryones =
       groupId !== EVERYONE_GROUP_ID &&
       everyones.is === is &&
       (everyones.was === was || sqlAtMost(was, is));
-    if (was !== is && !isEveryones) said.set(groupId, { was, is });
+    const isKept = chosen?.after?.native === true && is !== "write";
+    if (isKept || (was !== is && !isEveryones)) said.set(groupId, { was, is, isKept });
   }
   return said;
 }

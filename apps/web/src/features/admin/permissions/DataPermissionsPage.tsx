@@ -108,6 +108,7 @@ import {
   sourceChoices,
   sourceChoiceWords,
   sqlAccessWords,
+  sqlChangeWords,
 } from "./words.ts";
 
 /** What each group may see and build on a data source, and within it on schemas and tables. */
@@ -335,7 +336,7 @@ function DataGrantsEditor({
     })
     .map((change, at, sorted) => {
       const grant = change.after ?? change.before;
-      const said = describeChange(change, groupName, placeName);
+      const said = describeChange(change, groupName, placeName, effects);
       if (!grant) return said;
       const { before, after } = change;
       const policy =
@@ -364,7 +365,7 @@ function DataGrantsEditor({
             <span className="perm-review__more">
               {t("{group} {level} on {place}.", {
                 group: groupName(grant.groupId),
-                level: sqlAccessWords(sqlNow.is, sqlNow.was),
+                level: sqlChangeWords(sqlNow),
                 place: source.name,
               })}
             </span>
@@ -480,19 +481,43 @@ function DataGrantsEditor({
   );
 }
 
+/** Whether a group has a grant on something inside the place of one of its grants. */
+const hasGrantInside = (
+  { grants, schemaOf }: Pick<EffectContext, "grants" | "schemaOf">,
+  { groupId, datasourceId, scope: place }: DataGrant,
+): boolean =>
+  grants
+    .ofGroup(groupId, datasourceId)
+    .some(({ scope }) =>
+      place.kind === "source"
+        ? scope.kind !== "source"
+        : place.kind === "schema" &&
+          scope.kind === "table" &&
+          schemaOf(scope.tableId) === place.schema,
+    );
+
 /** Whose grant a change is of. */
 const groupOf = ({ before, after }: GrantChange<DataGrant>) => (after ?? before)?.groupId;
 
-/** A change as a sentence for the list before saving. */
+/**
+ * A change as a sentence for the list before saving. Where the group has
+ * grants inside the place among `proposed`, the grants after the save, the
+ * change is of the rest of it, and gives writing SQL only if they all do.
+ */
 function describeChange(
   change: GrantChange<DataGrant>,
   groupName: (id: string) => string,
   placeName: (scope: DataScope) => string,
+  proposed?: Pick<EffectContext, "grants" | "schemaOf">,
 ): string {
   const grant = change.after ?? change.before;
   if (!grant) return "";
   const group = groupName(grant.groupId);
-  const place = placeName(grant.scope);
+  const named = placeName(grant.scope);
+  const place =
+    proposed && hasGrantInside(proposed, grant)
+      ? t("the rest of {place}", { place: named })
+      : named;
   if (!change.after) {
     return grant.scope.kind === "source"
       ? t("{group} {level} on {place}.", {
@@ -510,7 +535,11 @@ function describeChange(
   const policyAfter = change.after.rowPolicy !== undefined;
   const parts: string[] = [];
   if (levelChanged) {
-    parts.push(t("{group} {level} on {place}.", { group, level: grantWords(change.after), place }));
+    const { groupId, datasourceId } = grant;
+    const writes =
+      !proposed || resolveGroupSourceAccess(proposed.grants, groupId, datasourceId).native;
+    const level = grantWords(writes ? change.after : { ...change.after, native: false });
+    parts.push(t("{group} {level} on {place}.", { group, level, place }));
   }
   if (!policyBefore && policyAfter) {
     parts.push(t("{group} sees only some rows of {place}.", { group, place }));

@@ -3,6 +3,7 @@ import {
   call,
   col,
   type DataGrant,
+  DataGrantIndex,
   EVERYONE_GROUP_ID,
   resolveGroupSourceAccess,
   resolveSourceAccess,
@@ -177,21 +178,33 @@ describe("the SQL that changes to grants open or close without saying so", () =>
       "a table's exception gone opens writing",
       own("writes", "only sees a table"),
       own("writes"),
-      [["support", { was: "see", is: "write" }]],
+      [["support", { was: "see", is: "write", isKept: false }]],
     ],
     [
       "a table closed closes seeing",
       own("builds"),
       own("builds", "a table closed"),
-      [["support", { was: "see", is: "none" }]],
+      [["support", { was: "see", is: "none", isKept: false }]],
     ],
     ["no SQL to write", own("builds", "only sees a table"), own("builds"), []],
     ["the choice for the source says it", own("sees"), own("writes"), []],
     [
-      "the choice for the source gives less than it says",
-      own("sees", "a table closed"),
-      own("writes", "a table closed"),
-      [["support", { was: "write", is: "none" }]],
+      "a table keeps writing from the choice for the source, and nothing else changes",
+      own("builds", "only sees a table"),
+      own("writes", "only sees a table"),
+      [["support", { was: "see", is: "see", isKept: true }]],
+    ],
+    [
+      "the choice for the source opens only seeing, for a table",
+      own(undefined, "only sees a table"),
+      own("writes", "only sees a table"),
+      [["support", { was: "none", is: "see", isKept: true }]],
+    ],
+    [
+      "the source is closed around a table",
+      own("writes", "only sees a table"),
+      own(undefined, "only sees a table"),
+      [["support", { was: "see", is: "none", isKept: false }]],
     ],
     [
       "Everyone writes it whatever Support does",
@@ -203,11 +216,12 @@ describe("the SQL that changes to grants open or close without saying so", () =>
       "both get it by Everyone's change, which is said of Everyone",
       [...every("writes", "a table closed"), ...own(undefined, "a table closed")],
       [...every("writes"), ...own(undefined, "only sees a table")],
-      [[EVERYONE_GROUP_ID, { was: "none", is: "write" }]],
+      [[EVERYONE_GROUP_ID, { was: "none", is: "write", isKept: false }]],
     ],
   ];
   it.each(CASES)("%s", (_, saved, proposed, said) => {
     const changes = changesBetween(grantMap(saved, dataKey), grantMap(proposed, dataKey));
-    expect([...sqlChanges(saved, proposed, changes, SOURCE.id)]).toEqual(said);
+    const [was, is] = [new DataGrantIndex(saved), new DataGrantIndex(proposed)];
+    expect([...sqlChanges(was, is, changes, SOURCE.id)]).toEqual(said);
   });
 });
