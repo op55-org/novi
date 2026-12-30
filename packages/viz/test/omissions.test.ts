@@ -78,6 +78,10 @@ describe("what the finished chart adds to Novi’s notices", () => {
             mark: "other",
             omissions: [{ reason: "overflow", unit: "slice", count: 2, sourceRows: 5 }],
           },
+          {
+            mark: "bars",
+            omissions: [{ reason: "overlapping", unit: "row", count: 3 }],
+          },
         ],
         omittedLayers: ["basemap"],
         omittedAxes: ["Margin", "Conversion", "right", "left"],
@@ -89,6 +93,7 @@ describe("what the finished chart adds to Novi’s notices", () => {
     expect(notices.map(({ text }) => text)).toEqual([
       "1 value not shown (negative Revenue).",
       "2 slices not shown (the total is too large).",
+      "3 rows drawn over others at the same place.",
       "The street map is not shown.",
       "The Margin axis does not fit. Its values are still shown.",
       "The Conversion axis does not fit. Its values are still shown.",

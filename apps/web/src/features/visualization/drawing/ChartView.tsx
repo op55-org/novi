@@ -229,6 +229,8 @@ export function ChartView({
             if (error.code === "load-failed") return onBaseMapFailure("load");
             if (error.code === "layout-failed") return onBaseMapFailure("layout");
           }
+          // Bars drawn over each other are drawn: `getOmissions` counts them for the notice.
+          if (error.code === "overlapping-rows") return;
           onFailure(error, drawing);
         }}
       />

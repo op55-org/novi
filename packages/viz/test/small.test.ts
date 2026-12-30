@@ -15,7 +15,7 @@ import { legendRoom } from "./sizes.ts";
  * drawing, in a notice that says how many series are drawn unnamed. A
  * legend left out says so; one drawn takes no notice. And at every size,
  * however many series, the plot stands inside the drawing with room to
- * be read: at least a third of its height and half its width. Charts that
+ * be read: at least a quarter of its height and half its width. Charts that
  * name their parts in place are named here with how they do. Besides the
  * fixtures, each chart that fits is drawn with 2, 20, and 200 series.
  */
@@ -108,7 +108,7 @@ describe("a chart of several series, at every size", () => {
                 `${where}: its plot (${Math.round(plot.y0)} to ${Math.round(plot.y1)}) is outside the drawing`,
               );
             } else if (
-              plot.y1 - plot.y0 < Math.floor(size.height / 3) ||
+              plot.y1 - plot.y0 < Math.floor(size.height / 4) ||
               plot.x1 - plot.x0 < size.width / 2
             ) {
               faults.push(

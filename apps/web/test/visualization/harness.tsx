@@ -51,6 +51,17 @@ export function useBoxes(width = 640, height = 400): void {
     );
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(height);
+    const laidOut: Record<PropertyKey, string> = { width: `${width}px`, height: `${height}px` };
+    const styleOf = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+      const style = styleOf(element, pseudo);
+      return new Proxy(style, {
+        get(_, name) {
+          const value = laidOut[name] ?? Reflect.get(style, name, style);
+          return typeof value === "function" ? value.bind(style) : value;
+        },
+      });
+    });
   });
   afterEach(() => {
     vi.restoreAllMocks();

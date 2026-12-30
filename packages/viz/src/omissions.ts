@@ -36,12 +36,19 @@ export function omissionNotices(
           ? labelOf(drawing.options.fields, column)
           : column.displayName
         : say("a value");
+      const amount = say(UNITS[unit], { count });
+      // The one reason of rows that are drawn.
+      if (reason === "overlapping") {
+        const source = "{amount} drawn over others at the same place.";
+        notices.push({ kind: "drawn-otherwise", source, text: say(source, { amount }) });
+        continue;
+      }
       const source = "{amount} not shown ({reason}).";
       notices.push({
         kind: "left-out",
         source,
         text: say(source, {
-          amount: say(UNITS[unit], { count }),
+          amount,
           reason: say(REASONS[reason] ?? reason, { column: label }),
         }),
       });
@@ -79,7 +86,7 @@ const UNITS: Record<Omission["unit"], string> = {
   flow: "{count} flows",
 };
 
-const REASONS: Record<Omission["reason"], string> = {
+const REASONS: Record<Exclude<Omission["reason"], "overlapping">, string> = {
   "missing-category": "missing {column}",
   "missing-value": "missing {column}",
   "non-positive-log": "{column} is zero or less on a logarithmic scale",

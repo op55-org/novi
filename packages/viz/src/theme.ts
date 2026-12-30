@@ -2,7 +2,7 @@ import { type ThemeSpec, themePalettes } from "herceg";
 import type { DrawingColors } from "./contracts.ts";
 
 /**
- * Themes for Herceg charts. In the page, charts take Herceg's `auto` theme
+ * Themes for Herceg charts. In the page, charts take Herceg's own theme
  * with its tokens bound to Novi's CSS variables (`apps/web/src/ui/tokens.css`),
  * so they follow light and dark mode as the rest of the app does. Output
  * made without a page (SVG and PDF exports in Node) takes literal colors,
@@ -49,17 +49,15 @@ export const PALETTE_SIZE = Math.min(SERIES_PALETTE.light.length, SERIES_PALETTE
 export type Appearance = "auto" | "light" | "dark";
 
 /**
- * The theme for charts in the page: Herceg's `auto` theme on a transparent
- * background (the card's shows through), with text, lines, the tooltip, and
- * the font bound to Novi's tokens. Each variable carries its light value as
+ * The theme for charts in the page: Herceg's own, which is light or dark as
+ * the page and lets the card's background through, with text, lines, the
+ * tooltip, and the font bound to Novi's tokens. Each variable carries its light value as
  * a fallback.
  */
 export function hercegTheme(): ThemeSpec {
   const light = NOVI.light;
   return {
-    extends: "auto",
     tokens: {
-      background: "transparent",
       text: `var(--ink, ${light.ink})`,
       muted: `var(--ink-2, ${light.ink2})`,
       grid: `var(--line, ${light.line})`,

@@ -864,10 +864,11 @@ function past(low: number, high: number, from: number, to: number): boolean {
 /**
  * A chart read with its hidden value axes read another way: each from the
  * same chart drawn with that axis shown, the value at a pixel taken from
- * the shown axis' ticks across the plot each draws. Showing an axis moves
- * the plot's edges, not what the marks stand for, so a mark's place
- * across its plot reads the same value in both; a chart that drew other
- * values when its axis is hidden is read as drawing them.
+ * the shown axis' ticks across the plot each draws. The one shown is as
+ * much larger as its axis takes, so its plot is as large as the hidden
+ * one's: the names under a plot turn, and its scale ends, by its size. A
+ * mark's place across its plot then reads the same value in both; a chart
+ * that drew other values when its axis is hidden is read as drawing them.
  */
 export function withHiddenAxesRead(
   drawing: ChartDrawing,
@@ -883,8 +884,22 @@ export function withHiddenAxesRead(
     ...(hidden(options.x) ? { x: { ...options.x, show: true } } : {}),
     ...(hidden(options.y) ? { y: { ...options.y, show: true } } : {}),
   };
-  const shown = readDrawing(chartToSVG({ ...drawing, options: shownOptions }, size));
   const plot = read.plots[0];
+  const larger = { ...size };
+  const drawnShown = () => readDrawing(chartToSVG({ ...drawing, options: shownOptions }, larger));
+  let shown = drawnShown();
+  // Its width first, by which its names turn, and with them its height.
+  for (const [side, from, to] of [
+    ["width", "x0", "x1"],
+    ["height", "y0", "y1"],
+  ] as const) {
+    const own = shown.plots[0];
+    if (plot === undefined || own === undefined) return read;
+    const less = plot[to] - plot[from] - (own[to] - own[from]);
+    if (less === 0) continue;
+    larger[side] += less;
+    shown = drawnShown();
+  }
   const shownPlot = shown.plots[0];
   if (plot === undefined || shownPlot === undefined) return read;
   const sides = new Set<AxisSide>(keys.map((key) => (key === "x" ? "x" : "left")));

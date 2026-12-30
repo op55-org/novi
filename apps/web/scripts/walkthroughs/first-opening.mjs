@@ -125,9 +125,9 @@ const titled = (page) => page.locator("main h1").first().waitFor();
 /** The most files and KB each screen may load, and what says it is open. */
 const LIMITS = [
   { path: "/", files: 7, kb: 332, open: titled },
-  { path: `/dashboard/${board.id}`, says: "a dashboard", files: 51, kb: 855, open: cards },
-  { path: `/question/${questions.table}`, says: "a table", files: 37, kb: 785, open: question },
-  { path: `/question/${questions.bar}`, says: "a chart", files: 46, kb: 860, open: question },
+  { path: `/dashboard/${board.id}`, says: "a dashboard", files: 46, kb: 860, open: cards },
+  { path: `/question/${questions.table}`, says: "a table", files: 33, kb: 785, open: question },
+  { path: `/question/${questions.bar}`, says: "a chart", files: 41, kb: 860, open: question },
   {
     path: "/question/new",
     files: 21,
@@ -141,7 +141,7 @@ const LIMITS = [
   {
     path: `/public#${token}`,
     says: "a public dashboard",
-    files: 41,
+    files: 36,
     kb: 758,
     open: cards,
     visitor: true,

@@ -1500,7 +1500,7 @@ packages:
     resolution: {integrity: sha512-iaiV2wyzJ4mW358NX4CX3yGit+WjKYzpaQ+rldK9BjL/5jFpeV6ruWnZVq7MEyMn3Gd0DLi8g/79NZAAQaGscw==}
 
   '@herceg/react@file:vendor/herceg-react-0.1.0.tgz':
-    resolution: {integrity: sha512-0aJN6ls6T2Vrfnb4UVOgN0kUPGo+wK0C1Gx81jjfunnqwNIITZ2gc2ligWy8KLyv08pxOBGfDGdFGylyqhMKqg==, tarball: file:vendor/herceg-react-0.1.0.tgz}
+    resolution: {integrity: sha512-sGuPU+4lic3tEdAlgQlNiHnjAZUO7I5ByNjF9OeosqVcPYUSIOhaK9vvDTYQQkhFbjP0GnCSaPpEYSnBl39gjg==, tarball: file:vendor/herceg-react-0.1.0.tgz}
     version: 0.1.0
     engines: {node: '>=20'}
     peerDependencies:
@@ -3373,7 +3373,7 @@ packages:
     resolution: {integrity: sha512-1ALZXSmCGmW3h8AMz4R4+QKSKFi7sNgXLVwmwB8FYVtl1CwQ3WDkSAEY/d5tp1g/vbQgq2s1WlHgfO3jbw1TsA==}
 
   herceg@file:vendor/herceg-0.1.0.tgz:
-    resolution: {integrity: sha512-ryVxF0qwR3PT+D624UXTZ5X0jHKmih2wnIvn+kCMh59DWuaMkS4iX1ji1cK4uPx0pAsIaEUK6d0UTJotHBtYxA==, tarball: file:vendor/herceg-0.1.0.tgz}
+    resolution: {integrity: sha512-3PIBmcKFcLsfFsVHW3SIQp1OKo8aWb1UjerGsLlzd2Nl8Ve7UDSw5632X+J24deTR6QTxBsfGI1MxrKxgzelcQ==, tarball: file:vendor/herceg-0.1.0.tgz}
     version: 0.1.0
     engines: {node: '>=20'}
 

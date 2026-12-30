@@ -6806,7 +6806,7 @@ says how.
   sunburst, Sankey) need no legend. `test/small.test.ts` holds it for
   every visualization at seven sizes, with the fixtures and with 2, 20,
   and 200 series: each series is named or the notice says it is not, and
-  the plot stands inside the drawing, at least a third of its height and
+  the plot stands inside the drawing, at least a quarter of its height and
   half its width.
 - **An axis may shorten; nothing that names one value does.** A value
   axis of large numbers writes its ticks short ("20K", "1.5M"); a
@@ -6973,7 +6973,7 @@ says how.
   color chosen in a chart's settings never moves. A Sankey's nodes take
   colors so too, and a funnel's steps one color; each node and step takes
   a color and a name of its own, as a series does.
-- Charts take Herceg's `auto` theme with tokens bound to Novi's CSS
+- Charts take Herceg's own theme with tokens bound to Novi's CSS
   variables, so they follow light and dark mode.
 - **Words a drawing writes itself** ("(empty)", "Other", what it says of
   rows left out and settings not used) go through `VizContext.translate`,
@@ -9707,8 +9707,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   files: over HTTP/1.1 a browser fetches six at a time, so far from the
   server their number is most of the wait. The build groups the code by
   where it is needed, never by name (`apps/web/chunks.ts`): what the app
-  needs at once is two files, what five or more charts and pages share is
-  in files of a least size, and the rest is the bundler's to divide. The
+  needs at once is two files, what nearly every chart draws with
+  is one, what five or more share is in files of a least size, and the
+  rest is the bundler's to divide. The
   styles of every page are one file. The visitor's page and the app never
   load each other's own code, or loading one would start the other: a
   build where they would, or whose files import each other in a circle,

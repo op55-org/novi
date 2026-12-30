@@ -18,6 +18,14 @@ import type { Plugin, Rolldown } from "vite";
 /** What draws: Herceg, and the charts made with it. */
 const DRAWING = /[\\/](node_modules[\\/]@?herceg|packages[\\/]viz[\\/]src)[\\/]/;
 
+/**
+ * What so many charts and pages share, nearly all there are, is what drawing itself takes, one
+ * file: every module one of these imports is shared by as many, so the file needs none of the
+ * others, and no two import each other. With fewer it holds what only drawings take, which the
+ * page of a new question would load too.
+ */
+const DRAWN_WITH = 35;
+
 /** A drawing module that so many charts and pages share is grouped; one of fewer is left to them. */
 const SHARED_BY = 5;
 
@@ -87,7 +95,8 @@ export function chunks(pages: Pages): Plugin {
               // With what a module imports taken along, both pages' own code would mix.
               includeDependenciesRecursively: false,
               groups: [
-                { name: first, debugName: "first", tags: ["$initial"], priority: 2 },
+                { name: first, debugName: "first", tags: ["$initial"], priority: 3 },
+                { name: "drawing", test: DRAWING, minShareCount: DRAWN_WITH, priority: 2 },
                 {
                   name: "charts",
                   test: DRAWING,
