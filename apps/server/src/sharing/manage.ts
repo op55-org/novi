@@ -209,18 +209,43 @@ const addressBinding = (id: string) => ({ entity: "public-link", id, field: "tok
 /**
  * The secret address of one link, for whoever makes and stops links: the one
  * stored secret Novi gives again. Only of a link that works, so that nobody
- * sends one that opens nothing.
+ * sends one that opens nothing. Each time it is given is in Activity, or it
+ * is not given.
  */
-export async function linkAddress(
-  { db, secrets }: Pick<Services, "db" | "secrets">,
+export function linkAddress(
+  services: Pick<Services, "db" | "secrets" | "clock">,
+  actor: Manager,
+  id: string,
+) {
+  return transaction(services.db, async (tx) => {
+    const link = await openAddress(tx, services.secrets, actor.subject, id);
+    await audit(services, tx, actor, {
+      action: "public-link.copy",
+      entityType: link.kind,
+      entityId: link.targetId,
+      details: { label: link.label, reference: linkReference(link.number), linkId: id },
+    });
+    return { token: link.token };
+  });
+}
+
+async function openAddress(
+  db: Executor,
+  secrets: Services["secrets"],
   subject: UserSubject,
   id: string,
 ) {
   await requireLinks(db, subject, "address");
   const [row] = await db
-    .select({ ...linkFacts, sealed: publicLinks.sealedToken })
+    .select({
+      ...linkFacts,
+      sealed: publicLinks.sealedToken,
+      label: publicLinks.label,
+      number: publicLinks.number,
+    })
     .from(publicLinks)
-    .where(eq(publicLinks.id, id));
+    .where(eq(publicLinks.id, id))
+    .for("share");
   if (!row || row.stoppedAt) throw new NoviError("not-found", "This link has been stopped.");
   if ((await linkStates(db, [row])).get(id)?.state !== "works")
     throw new NoviError("conflict", "This link does not work now, so its address is not given.");
@@ -240,7 +265,7 @@ export async function linkAddress(
       "conflict",
       "The saved address of this link is damaged. Stop this link and make another.",
     );
-  return { token: secrets.open(sealed, addressBinding(id)) };
+  return { ...row, token: secrets.open(sealed, addressBinding(id)) };
 }
 
 /** A preview is one consistent reading, with history's comparison when replacing a copy. */

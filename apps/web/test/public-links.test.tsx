@@ -161,7 +161,9 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       return ok({ version: 1, revision: 1, enabled: true, origins: [] });
     if (path === manage.allowed.path) return ok({ allowed: state.allowed });
     if (!state.allowed) return refuse(403, "forbidden", "You may not make links.");
-    const asked = links.find((l) => path === manage.address.path.replace(":id", l.id));
+    const asked =
+      method === manage.address.method &&
+      links.find((l) => path === manage.address.path.replace(":id", l.id));
     if (asked) {
       if (asked.state === "stopped") return refuse(404, "not-found", "This link has been stopped.");
       const kept = tokens.get(asked.id);
@@ -1055,7 +1057,7 @@ describe("public links in Share", () => {
     expect(copy.closest("li")?.textContent).toContain("L0000001");
     expect(wire.callsTo("POST", /public-links$/)).toHaveLength(1);
     // Nothing asked for the address, and nothing on the page holds it, until it is copied.
-    expect(wire.callsTo("GET", /address$/)).toHaveLength(0);
+    expect(wire.callsTo("POST", /address$/)).toHaveLength(0);
   });
   it("checks the actual end control before sending and focuses an unfinished or elapsed day", async () => {
     const { wire } = await share();
@@ -1178,14 +1180,14 @@ describe("public links in Share", () => {
       ).not.toContain(token);
       await user.click(copied);
       await screen.findByRole("button", { name: "Copied" });
-      expect(wire.callsTo("GET", /address$/)).toHaveLength(2);
+      expect(wire.callsTo("POST", /address$/)).toHaveLength(2);
     },
   );
   it("says why an address is not given, and shows one the browser will not copy", async () => {
     const { wire } = await share(true, { ...example, hasAddress: true });
     const user = userEvent.setup();
     const why = "This server does not have the secret key this address was saved with.";
-    wire.interrupt("GET", /address$/, () => refuse(409, "conflict", why));
+    wire.interrupt("POST", /address$/, () => refuse(409, "conflict", why));
     const copy = "Copy the address of “Website”";
     await user.click(await screen.findByRole("button", { name: copy }));
     await screen.findByText(why);
@@ -1214,6 +1216,37 @@ describe("public links in Share", () => {
         ...example,
         reference: linkReference(3),
         id: newId(),
+  it("says Copied of the one address on the clipboard, whichever was asked for first", async () => {
+    const second = { ...example, id: newId(), label: "Second", reference: linkReference(2) };
+    const { wire } = await share(true, [
+      { ...example, hasAddress: true },
+      { ...second, hasAddress: true },
+    ]);
+    const user = userEvent.setup();
+    const saying = () =>
+      screen
+        .getAllByRole("button", { name: /^(Copied|Copy.*)$/ })
+        .map((each) => each.textContent === "Copied");
+    await screen.findByRole("button", { name: "Copy the address of “Website”" });
+    await user.click(button("Copy"));
+    await waitFor(() => expect(saying()).toEqual([true, false, false]));
+    // A press takes the word at once, whenever its own address comes.
+    const held = wire.hold("POST", /address$/);
+    await user.click(button("Copy the address of “Website”"));
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(saying()).toEqual([false, false, false]);
+    await user.click(button("Copy the address of “Second”"));
+    await waitFor(() => expect(wire.callsTo("POST", /address$/)).toHaveLength(2));
+    // The first was passed over: its request is given up, so it cannot take the place of the other.
+    await waitFor(() => expect(held.count()).toBe(1));
+    held.end();
+    await waitFor(() => expect(saying()).toEqual([false, false, true]));
+    const address = await navigator.clipboard.readText();
+    expect(address).toContain("novi_pub_");
+    expect(address).not.toContain(token);
+    await user.click(button("Copy"));
+    await waitFor(() => expect(saying()).toEqual([true, false, false]));
+  });
         lifetime: 3600 as const,
         ends: "2099-10-01",
       };

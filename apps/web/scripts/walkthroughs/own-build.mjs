@@ -15,6 +15,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { call, col, DEFAULT_ADMISSION, lit, ROOT_COLLECTION_ID } from "@novi/core";
 import { chromium } from "playwright-core";
+import { madeLink } from "./public-address.mjs";
 
 const option = (name) => process.argv[process.argv.indexOf(name) + 1];
 const out = option("--out");
@@ -298,7 +299,12 @@ async function published(send, id) {
   const target = { kind: "dashboard", id };
   const { revision, seal } = await send("POST", "public-links/preview", target);
   const link = { label: "Shop window", ends: null, lifetime: 60 };
-  const { token } = await send("POST", "public-links", { target, revision, seal, ...link });
+  const { token } = await madeLink((path, data) => send("POST", path, data), {
+    target,
+    revision,
+    seal,
+    ...link,
+  });
   return `/public#${token}`;
 }
 

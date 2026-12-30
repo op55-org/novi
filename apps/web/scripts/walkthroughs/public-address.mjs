@@ -5,5 +5,5 @@
  */
 export async function madeLink(send, input) {
   const made = await send("public-links", input);
-  return { ...made, ...(await send(`public-links/${made.id}/address`)) };
+  return { ...made, ...(await send(`public-links/${made.id}/address`, {})) };
 }

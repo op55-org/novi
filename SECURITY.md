@@ -35,7 +35,8 @@ a request to a host the operator did not allow; a stored secret returned or
 logged; signing in as someone else.
 
 One stored secret is returned, on purpose: the address of a public link
-that works, to administrators, who can copy it again
+that works, to administrators, who can copy it again, each time recorded in
+Activity
 ([Public links](docs/architecture.md#public-links)). So whoever takes over
 an administrator's account, or holds the database together with its key, has
 the addresses of the links that work then. Stopping a link erases its address

@@ -49,6 +49,7 @@ export const AUDIT_ACTIONS = [
   "permissions.replace-content",
   "permissions.replace-data",
   "public-link.create",
+  "public-link.copy",
   "public-link.publish",
   "public-link.take-over",
   "public-link.stop",

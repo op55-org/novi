@@ -71,7 +71,7 @@ describe("the address of a public link", () => {
     };
     const { subject: visitor } = await openPublicLink(services, link.token, null);
     const code = (subject: UserSubject) =>
-      linkAddress(services, subject, link.id).then(
+      linkAddress(services, { subject, request: null }, link.id).then(
         () => "given",
         (error: unknown) => (isNoviError(error) ? error.code : error),
       );
@@ -133,13 +133,14 @@ describe("the address of a public link", () => {
     const { services } = w.server;
     const subject = await loadUserSubject(services.db, (await w.admin.me()).user.id, null);
     if (!subject) throw new Error("No administrator.");
+    const actor = { subject, request: null };
     const other = Buffer.alloc(32, 9);
     const with_ = (...keys: Buffer[]) => ({ ...services, secrets: createSecretBox(keys) });
     // The key replaced, the old one still listed.
-    expect(await linkAddress(with_(other, TEST_KEY), subject, link.id)).toEqual({
+    expect(await linkAddress(with_(other, TEST_KEY), actor, link.id)).toEqual({
       token: link.token,
     });
-    await expect(linkAddress(with_(other), subject, link.id)).rejects.toMatchObject({
+    await expect(linkAddress(with_(other), actor, link.id)).rejects.toMatchObject({
       code: "conflict",
       message:
         "This server does not have the secret key this address was saved with. Add that key to NOVI_SECRET_KEY, after the one there, or stop this link and make another.",
@@ -151,6 +152,29 @@ describe("the address of a public link", () => {
     expect((await w.admin.fails(links.address, ask(), "conflict")).message).toBe(
       "The saved address of this link is damaged. Stop this link and make another.",
     );
+  });
+
+  it("is in Activity each time it is given, and only then", async () => {
+    const { admin, analyst } = w;
+    const events = async () =>
+      (await admin.ok(activityRoutes.list, { query: { kind: "public-link.copy" } })).events.filter(
+        ({ details }) => details.linkId === link.id,
+      );
+    // Making it asked once.
+    expect(await events()).toHaveLength(1);
+    await admin.ok(links.address, ask());
+    const [event, ...before] = await events();
+    expect(before).toHaveLength(1);
+    expect(event).toMatchObject({
+      actor: { id: (await admin.me()).user.id },
+      entityType: "dashboard",
+      entity: { id: target.id },
+      details: { label: "Website", reference: link.reference, linkId: link.id },
+    });
+    await analyst.fails(links.address, ask(), "forbidden");
+    await change({ ends: "2020-01-01" });
+    await admin.fails(links.address, ask(), "conflict");
+    expect(await events()).toHaveLength(2);
   });
 
   it("stays when the link is published again or taken over", async () => {
@@ -187,7 +211,8 @@ describe("the address of a public link", () => {
       await admin.ok(links.list, { query: {} }),
       await admin.ok(links.preview, { body: { ...target, linkId: link.id } }),
       await admin.ok(historyRoutes.list, { params: target, query: {} }),
-      await admin.ok(activityRoutes.list, { query: {} }),
+      // Not its mark of the next part, which is sealed too.
+      (await admin.ok(activityRoutes.list, { query: {} })).events,
       await server.services.db.select().from(auditEvents),
       server.logs.lines,
     ]);

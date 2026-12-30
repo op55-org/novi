@@ -295,8 +295,8 @@ export const publicLinkRoutes = {
   }),
   /** The one answer that holds a stored secret: what a visitor's `X-Novi-Link` carries. */
   address: defineRoute({
-    summary: "Give the secret address of one link that works, to copy it.",
-    method: "GET",
+    summary: "Give the secret address of one link that works, to copy it, and record who asked.",
+    method: "POST",
     path: `${path}/:id/address`,
     access: "admin",
     params: idParamsSchema,

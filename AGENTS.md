@@ -132,7 +132,7 @@ These hold everywhere; a change that breaks one is wrong even if tests pass.
 - Secrets (connection passwords, provider secrets, tokens) are encrypted at
   rest, never returned by the API after saving, and never logged. One is
   given again: the address of a public link that works, by one route, to
-  whoever may make and stop links
+  whoever may make and stop links, and recorded in Activity each time
   ([Public links](docs/architecture.md#public-links)). Logs do not contain
   SQL parameters or result rows.
 - Text from a database or a user is rendered as text. Links are limited to

@@ -4172,7 +4172,8 @@ publish as yourself. The address and reference stay the same.
 
 An address is the one secret Novi gives again. It gives it to
 administrators alone, while public links are on, for links that work.
-**Stop sharing** erases it.
+**Stop sharing** erases it. **Admin → Activity** says each time it was given:
+to whom, when, and of which link, never the address.
 
 | If someone has | They have |
 | --- | --- |

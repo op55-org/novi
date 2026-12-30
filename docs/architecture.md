@@ -523,8 +523,11 @@ until an administrator reviews and publishes each one again.
   secret Novi gives again: by one route (`publicLinkRoutes.address`), an
   action of its own that the access module gives to whoever makes and
   stops links (`mayManageLinks`), while public links are on, and only of a
-  link that works. No other answer holds it, making a link included, nor do
-  Activity and the logs, and the page asks at each press of Copy and keeps
+  link that works. Each time it is given is an event in Activity
+  (`public-link.copy`: who, which link, on which item), written in the same
+  transaction, so the route is a `POST` and an address that cannot be
+  recorded is not given. No other answer holds it, making a link included, nor do
+  that event and the logs, and the page asks at each press of Copy and keeps
   nothing. Stopping a link erases it in the same statement, which the
   database holds to (`public_links_stopped_address`). So an administrator's
   account taken over can read every working address, as it could make new

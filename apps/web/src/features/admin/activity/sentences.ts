@@ -380,6 +380,14 @@ const KINDS: Record<AuditAction, Kind> = {
     sentence: (e) =>
       t("{who} made the public link “{label}”", { who: who(e), label: publicLink(e) }),
   },
+  "public-link.copy": {
+    label: () => t("Address of a public link copied"),
+    sentence: (e) =>
+      t("{who} copied the address of the public link “{label}”", {
+        who: who(e),
+        label: publicLink(e),
+      }),
+  },
   "public-link.publish": {
     label: () => t("Changes published"),
     sentence: (e) =>

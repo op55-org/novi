@@ -31,7 +31,7 @@ export function registerSharing(router: Router, services: Services) {
     });
     return { id, reference };
   });
-  router.route(links.address, ({ subject, params }) => linkAddress(services, subject, params.id));
+  router.route(links.address, ({ actor, params }) => linkAddress(services, actor, params.id));
   for (const action of ["publish", "take-over"] as const) {
     router.route(
       action === "publish" ? links.publish : links.takeOver,

@@ -366,7 +366,9 @@ for (const database of CLUSTER_DATABASES)
       expect(events.map((e) => e.action)).toEqual(
         expect.arrayContaining(["public-link.create", "public-link.take-over", "public-link.stop"]),
       );
-      const records = events.filter((e) => e.details.linkId === link.id);
+      const records = events.filter(
+        (e) => e.details.linkId === link.id && e.action !== "public-link.copy",
+      );
       expect(records.map((e) => e.details.reference)).toEqual([
         link.reference,
         link.reference,
