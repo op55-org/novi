@@ -2,7 +2,6 @@ import type {
   ClickedValue,
   DownloadFormat,
   Query,
-  QueryColumn,
   ResultSet,
   Visualization as StoredVisualization,
   StructuredQuery,
@@ -77,8 +76,6 @@ export interface ResultAreaProps {
    * to know which field a column came from.
    */
   metadata?: QuestionMetadata | undefined;
-  /** The columns the question returns, as far as they are known before its answer. */
-  columns?: readonly QueryColumn[] | undefined;
   /** The stored visualization. */
   visualization: StoredVisualization;
   /** Stores a visualization; absent when the person may not change it. `merge` joins a run of settings changes into one step. */
@@ -131,7 +128,6 @@ export function ResultArea({
   request,
   query,
   metadata,
-  columns,
   visualization,
   onVisualizationChange,
   label,
@@ -152,7 +148,11 @@ export function ResultArea({
   const [menu, setMenu] = useState<MenuState | null>(null);
   const picture = usePictureMenu();
   const result = snapshot.result;
-  const drawnAs = typeNow(useVisualizationRegistry(), visualization, result, columns);
+  // The answer in the stage, which the bar over it speaks of. The last one is kept through a
+  // failure, a stop and a question that cannot run, and then none is on screen.
+  const run = snapshot.run;
+  const shown = notice || run === null || run.status === "failed" ? null : (run.result ?? null);
+  const drawnAs = typeNow(useVisualizationRegistry(), visualization.type, shown);
   // How a person left the answer's table as it reads on: its sort, its groups. Kept through a run
   // again, and followed by its download.
   const [tableView] = useState(keptView);
@@ -330,7 +330,6 @@ export function ResultArea({
     [period, query, metadata, onEdit, result?.timeZone],
   );
 
-  const run = snapshot.run;
   const failure = run?.status === "failed" ? run.error : undefined;
   // Runs the question as the page asks it now: a run the person stopped, or one never asked.
   const runNow = () => {
@@ -427,7 +426,7 @@ export function ResultArea({
         ) : null}
         <ShowAsTable
           drawn={drawnAs}
-          result={result}
+          result={shown}
           pressed={asTable}
           onPressedChange={setAsTable}
         />

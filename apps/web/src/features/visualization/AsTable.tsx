@@ -5,11 +5,11 @@ import { t } from "../../i18n/index.ts";
 import { Button } from "../../ui/index.ts";
 
 /**
- * Whether what is drawn (`typeNow`) can be looked at as its rows: it is not
- * their table already, and the answer, once there is one, has rows.
+ * Whether the answer shown can be looked at as its rows: it has some, and
+ * what it is drawn as (`typeNow`) is not their table already.
  */
 export const hasTable = (drawn: string | null, result: ResultSet | null): boolean =>
-  drawn !== null && drawn !== TABLE_VISUALIZATION && result?.rowCount !== 0;
+  drawn !== TABLE_VISUALIZATION && result !== null && result.rowCount > 0;
 
 /**
  * Shows the rows of the answer in place of what it is drawn as, for whoever
@@ -24,7 +24,7 @@ export function ShowAsTable({
 }: {
   /** The type drawn now (`typeNow`). */
   drawn: string | null;
-  /** The answer drawn; null while the first run goes. */
+  /** The answer shown; null while there is none: before the first, after a failure. */
   result: ResultSet | null;
   pressed: boolean;
   onPressedChange: (pressed: boolean) => void;

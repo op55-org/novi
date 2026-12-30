@@ -90,7 +90,7 @@ export function ExpandedCard({
         <div className="dash-expanded__bar">
           {refused ? null : (
             <ShowAsTable
-              drawn={typeNow(registry, { type }, answer.result)}
+              drawn={typeNow(registry, type, answer.result)}
               result={answer.result}
               pressed={table}
               onPressedChange={setTable}

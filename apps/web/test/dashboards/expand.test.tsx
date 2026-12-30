@@ -149,6 +149,25 @@ describe("expanding a card", () => {
     expect(within(dialog).queryByRole("button", { name: "Show as table" })).toBeNull();
   });
 
+  it("offers no table of a card with no answer, in its menu or expanded", async () => {
+    const api = shop();
+    const [card] = api.board.cards;
+    if (card?.kind !== "question") throw new Error("No question's card.");
+    // Drawn as what someone chose, which the page knows without an answer.
+    card.overrides = { visualization: { type: "bar", settings: {} } };
+    api.answer = () => ({ code: "query-failed", message: "The database refused the query." });
+    openDashboard(api);
+    const user = userEvent.setup();
+    const region = await screen.findByRole("region", { name: "Orders by status" });
+    await within(region).findByText(/The database refused the query/);
+    await user.click(within(region).getByRole("button", { name: "Options for Orders by status" }));
+    expect(screen.queryByRole("menuitem", { name: /^Show as/ })).toBeNull();
+    await user.click(await screen.findByRole("menuitem", { name: "Expand" }));
+    const dialog = await screen.findByRole("dialog", { name: "Orders by status" });
+    await within(dialog).findByText(/The database refused the query/);
+    expect(within(dialog).queryByRole("button", { name: "Show as table" })).toBeNull();
+  });
+
   it("is closed by Back, and opened again by Forward", async () => {
     const api = shop();
     const tab = openDashboard(api);

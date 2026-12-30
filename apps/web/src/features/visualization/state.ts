@@ -1,4 +1,4 @@
-import type { QueryColumn, ResultSet, Visualization } from "@novi/core";
+import type { ResultSet } from "@novi/core";
 import {
   type ResultStats,
   TABLE_VISUALIZATION,
@@ -7,7 +7,6 @@ import {
 } from "@novi/viz";
 import { t } from "../../i18n/index.ts";
 import type { VisualizationRun } from "./contracts.ts";
-import { expectedType } from "./expected.ts";
 import { statsOf } from "./loading.ts";
 
 /**
@@ -70,18 +69,17 @@ export function drawnType(
 }
 
 /**
- * The type a question draws as now, for what stands beside its drawing:
- * until there is an answer to choose for, the one its columns lead to
- * expect. Null while it is left to Novi and neither is known.
+ * The type a question draws as now, for what stands beside its drawing.
+ * `result` is the answer shown; without one, null where the type is left
+ * to Novi, which has nothing to choose for.
  */
 export function typeNow(
   registry: VisualizationRegistry,
-  visualization: Pick<Visualization, "type">,
+  type: string,
   result: ResultSet | null,
-  columns: readonly QueryColumn[] = [],
 ): string | null {
-  if (result === null) return expectedType(registry, visualization, columns);
-  return drawnType(registry, visualization.type, result);
+  if (result !== null) return drawnType(registry, type, result);
+  return type === "auto" ? null : type;
 }
 
 /** The state to show. */

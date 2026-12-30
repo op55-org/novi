@@ -270,7 +270,7 @@ export const QuestionCard = memo(function QuestionCard({
           search: { q: undefined },
         }),
     });
-    if (hasTable(typeNow(registry, { type }, answer.result), answer.result)) {
+    if (hasTable(typeNow(registry, type, answer.result), answer.result)) {
       menu.push({
         label: table ? t("Show as chart") : t("Show as table"),
         icon: table ? <ChartColumnBig aria-hidden /> : <Table2 aria-hidden />,

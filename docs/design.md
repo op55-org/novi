@@ -308,11 +308,12 @@ A question is shown, and edited, as a sentence of parts:
   starts as a chart only where that shows every row and column of it.
 - **One control says how the answer looks**: first in the bar over it, a
   button with the icon and the name of what is drawn now ("Line", "Table"),
-  whether a person chose it or Novi did. It opens the others, best fit
+  whether a person chose it or Novi did; with no answer on screen (none yet,
+  a failure, a run stopped) the one chosen, or "Automatic". It opens the others, best fit
   first; **Settings**, beside it, opens the settings of the one drawn. The
   two panels open in one place, at the right of the answer, one at a time,
   and closing one gives its button the keyboard back.
-- **Show as table**, beside them while a table is not what is drawn, shows
+- **Show as table**, beside them while an answer is drawn as anything else, shows
   the answer's rows, and is pressed for as long as it does. It is a way of
   looking, not a change: nothing is saved or undone, and choosing a
   visualization ends it.

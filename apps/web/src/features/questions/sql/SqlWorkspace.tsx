@@ -8,7 +8,6 @@ import {
   type Parameter,
   type ParameterValue,
   type ParameterValues,
-  type QueryColumn,
   type ResultSet,
   type SourceLanguage,
   type Visualization as StoredVisualization,
@@ -95,8 +94,6 @@ export interface SqlWorkspaceProps {
   answerKey: number;
   values: ParameterValues;
   onValues: (values: ParameterValues) => void;
-  /** The columns the saved question returned when it last ran. */
-  columns?: readonly QueryColumn[] | undefined;
   visualization: StoredVisualization;
   onVisualizationChange?:
     | ((visualization: StoredVisualization, merge?: string) => void)
@@ -148,7 +145,6 @@ export function SqlWorkspace({
   answerKey,
   values,
   onValues,
-  columns,
   visualization,
   onVisualizationChange,
   label,
@@ -475,7 +471,6 @@ export function SqlWorkspace({
         runner={runner}
         request={request}
         query={live}
-        columns={asSaved ? columns : undefined}
         visualization={visualization}
         onVisualizationChange={onVisualizationChange}
         label={label}

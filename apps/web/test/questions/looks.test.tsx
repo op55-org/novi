@@ -6,7 +6,7 @@ import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
-import { answerChart } from "./shop.tsx";
+import { answerChart, limitTo } from "./shop.tsx";
 
 /**
  * How a question with a name reads and looks: its name over what it asks,
@@ -104,14 +104,43 @@ describe("how an answer looks", () => {
     }
   });
 
-  it("names what its columns lead to expect while the answer is on its way", async () => {
+  /** What the bar says while no answer is on screen: the type chosen, or that Novi will choose. */
+  const nothingShown = async (says: string) => {
+    expect(await screen.findByRole("button", { name: says })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Show as table" })).toBeNull();
+  };
+
+  it("names nothing it does not draw yet, before the first answer and once it is stopped", async () => {
     const api = shop();
     api.runsGate.close();
     openQuestion(api, `/question/${ID}`);
-    expect(
-      await screen.findByRole("button", { name: "Visualization: Automatic, Bar" }),
-    ).toBeDefined();
+    await nothingShown("Visualization: Automatic");
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await screen.findByText("The run was stopped");
+    await nothingShown("Visualization: Automatic");
     api.runsGate.release();
+  });
+
+  it("speaks of the run on screen, not of the answer before a failure", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await answerChart();
+    const answers = api.answer;
+    api.answer = () => ({ code: "query-failed", message: "The database is away." });
+    await limitTo(user, 10);
+    await screen.findByText("The database is away.");
+    await nothingShown("Visualization: Automatic");
+    // One a person chose is still what they chose.
+    await user.click(button("Visualization: Automatic"));
+    const list = within(screen.getByRole("complementary", { name: "Visualizations" }));
+    await user.click(list.getByRole("button", { name: "Row" }));
+    await nothingShown("Visualization: Row");
+
+    api.answer = answers;
+    await user.click(button("Retry"));
+    await answerChart();
+    expect(asTable().getAttribute("aria-pressed")).toBe("false");
   });
 });
 
