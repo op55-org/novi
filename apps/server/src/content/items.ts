@@ -11,6 +11,7 @@ import {
   type Beside,
   type CandidateSource,
   cursorSeal,
+  firstJudged,
   judgedPart,
   type KeyPart,
   type Part,
@@ -448,7 +449,7 @@ export async function openedItems(
     inArray(recentViews.entityType, input.type ? [input.type] : ["dashboard", "question"]),
     input.except?.length ? notInArray(recentViews.entityId, [...input.except]) : undefined,
   );
-  const { items } = await judgedPart<View, OpenedItem>({
+  return firstJudged<View, OpenedItem>({
     parts,
     sources: [
       (cursor, limit) =>
@@ -466,7 +467,6 @@ export async function openedItems(
           limit,
         ),
     ],
-    cursor: undefined,
     limit: input.limit,
     judge: async (views) => {
       const byKey = await openedNow(services, checker, views);
@@ -475,9 +475,7 @@ export async function openedItems(
         return item && !item.archived ? { ...item, openedAt: view.viewedAt.toISOString() } : null;
       });
     },
-    seal: cursorSeal(services.secrets, checker.subject, `opened:${input.type ?? ""}`),
   });
-  return items;
 }
 
 /** What was opened, as it is now, by kind and id: what of it the person may see. */

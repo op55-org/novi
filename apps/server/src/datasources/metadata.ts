@@ -267,7 +267,6 @@ export function hasBuildableTable(
           (await seenAccess(checker, row))?.level === "query" ? true : null,
         ),
       ),
-    seal: cursorSeal(services.secrets, checker.subject, "any-table"),
   });
 }
 

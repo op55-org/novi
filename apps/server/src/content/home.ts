@@ -3,12 +3,21 @@ import { and, isNull, type SQL, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { onSteadyAccess } from "../access/steady.ts";
 import { onlySampleData } from "../datasources/sample.ts";
-import { type Beside, cursorSeal, judgedPart, type KeyPart, type Part } from "../db/pages.ts";
+import {
+  type Beside,
+  cursorSeal,
+  firstJudged,
+  type JudgedList,
+  judgedPart,
+  type KeyPart,
+  type Part,
+} from "../db/pages.ts";
 import { dashboards, questions, recentViews } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import {
   inSharedTree,
   judgeRows,
+  type ListedRow,
   listedSource,
   openedItems,
   placeAllows,
@@ -45,8 +54,8 @@ export const homeFor = (
 
 type Reading = Pick<Services, "db" | "secrets" | "logger">;
 
-/** The first things of one of Home's lists that the person may see. */
-const firstOf = (
+/** One of Home's lists, of what the person may see. */
+const listOf = (
   services: Reading,
   checker: AccessChecker,
   input: {
@@ -55,17 +64,14 @@ const firstOf = (
     /** What each source of the list chooses, and the key it is in order of. */
     sources: readonly { where: SQL | undefined; key: KeyPart[]; beside?: Beside }[];
   },
-): Promise<Part<Item>> =>
-  judgedPart({
-    parts: input.sources[0]?.key ?? [],
-    sources: input.sources.map(({ where, key, beside }) =>
-      listedSource(services, input.type, where, key, beside),
-    ),
-    cursor: undefined,
-    limit: input.limit,
-    judge: (rows) => judgeRows(services, checker, rows, (entry) => !entry.item.archived),
-    seal: cursorSeal(services.secrets, checker.subject, `home:${input.type}`),
-  });
+): JudgedList<ListedRow, Item> => ({
+  parts: input.sources[0]?.key ?? [],
+  sources: input.sources.map(({ where, key, beside }) =>
+    listedSource(services, input.type, where, key, beside),
+  ),
+  limit: input.limit,
+  judge: (rows) => judgeRows(services, checker, rows, (entry) => !entry.item.archived),
+});
 
 /**
  * The dashboards in shared collections: those the person opened, by when
@@ -90,7 +96,7 @@ async function sharedDashboards(
     { expr: at, kind: "instant", direction: "desc" },
     { expr: sql`${dashboards.id}`, kind: "text", direction: "desc" },
   ];
-  return firstOf(services, checker, {
+  const list = listOf(services, checker, {
     type: "dashboard",
     limit: HOME_DASHBOARDS,
     sources: [
@@ -105,6 +111,9 @@ async function sharedDashboards(
       },
     ],
   });
+  // Read to one more than is shown: whether there are more is said too.
+  const seal = cursorSeal(services.secrets, checker.subject, "home:dashboard");
+  return judgedPart({ ...list, cursor: undefined, seal });
 }
 
 /** The questions in shared collections, the last changed first. */
@@ -113,7 +122,7 @@ async function changedQuestions(
   checker: AccessChecker,
   untrashed: { trashed: readonly string[] },
 ): Promise<Item[]> {
-  const { items } = await firstOf(services, checker, {
+  const list = listOf(services, checker, {
     type: "question",
     limit: HOME_RECENT,
     sources: [
@@ -131,5 +140,5 @@ async function changedQuestions(
       },
     ],
   });
-  return items;
+  return firstJudged(list);
 }

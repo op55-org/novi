@@ -167,7 +167,6 @@ export async function hasQuestionToBuildOn(
         readKeyed<Row>(services.db, questions, COLUMNS, parts, where, cursor, limit),
     ],
     judge,
-    seal: cursorSeal(services.secrets, checker.subject, "any-question"),
   });
 }
 

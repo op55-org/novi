@@ -14,7 +14,11 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dashboards, recentViews } from "../src/db/schema.ts";
-import { type CountedDatabase, openCountedDatabase } from "./support/counted-database.ts";
+import {
+  type Counted,
+  type CountedDatabase,
+  openCountedDatabase,
+} from "./support/counted-database.ts";
 import type { TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -181,6 +185,44 @@ describe("a long past of openings", () => {
     expect([...opened].sort()).toEqual([...kept].sort());
     const picked = await seller.ok(searchRoutes.recents, { query: { type: "dashboard" } });
     expect(picked.items.map((item) => item.id).sort()).toEqual([...kept].sort());
+  });
+
+  it("is read no further once a list without a next part is full", async () => {
+    const { viewer, ids } = world;
+    const [template] = await world.server.services.db
+      .select()
+      .from(dashboards)
+      .where(eq(dashboards.id, ids.dashboard));
+    if (!template) throw new Error("Nothing to copy.");
+    // Twenty to see, the last opened, and more than one part of what is in the trash after them.
+    const collectionId = await personal(viewer);
+    const now = world.server.clock.now();
+    const many = Array.from({ length: 300 }, (_, n) => ({
+      ...template,
+      id: newId(),
+      collectionId,
+      name: `Own ${n}`,
+      archivedAt: n < 20 ? null : now,
+    }));
+    await world.server.services.db.insert(dashboards).values(many);
+    later();
+    const userId = (await viewer.me()).user.id;
+    const at = (from: number, to: number) => many.slice(from, to).map((row) => row.id);
+    await openedAt(userId, at(20, 300), world.server.clock.now());
+    later();
+    await openedAt(userId, at(0, 20), world.server.clock.now());
+
+    // Its own reading, not the lists that join or leave out what was opened.
+    const partsOf = (work: Counted) =>
+      work.queries.filter(({ text }) => /^select "entity_type"/.test(text)).length;
+    const shown = await counted.measure(() => home(viewer));
+    expect(shown.value.opened).toHaveLength(10);
+    expect(partsOf(shown)).toBe(1);
+    const picked = await counted.measure(() =>
+      viewer.ok(searchRoutes.recents, { query: { type: "dashboard" } }),
+    );
+    expect(picked.value.items).toHaveLength(20);
+    expect(partsOf(picked)).toBe(1);
   });
 
   it("is joined to the dashboards once, not looked up for each", async () => {

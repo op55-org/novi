@@ -245,53 +245,71 @@ export interface Part<I> {
  * may not see, so that the judge reads little else. See the module
  * comment for when a part ends and what its cursor says.
  */
-export async function judgedPart<R, I>(input: {
+export async function judgedPart<R, I>(
+  input: JudgedList<R, I> & { cursor: string | undefined; seal: CursorSeal },
+): Promise<Part<I>> {
+  const { parts, seal } = input;
+  const from = decodeCursor(parts, input.cursor, seal);
+  const { items, goesOn } = await readJudged(input, from, true);
+  return { items, nextCursor: goesOn && encodeCursor(goesOn, seal) };
+}
+
+/**
+ * The first `limit` things of a list that has no next part: reading stops
+ * at the last of them, where `judgedPart` looks for one more, which can be
+ * at the end of all there is.
+ */
+export const firstJudged = async <R, I>(input: JudgedList<R, I>): Promise<I[]> =>
+  (await readJudged(input, null, false)).items;
+
+/** Whether a list of what the person may see holds anything: read to the first thing `judge` lets through. */
+export const holdsAny = async <R, I>(input: Omit<JudgedList<R, I>, "limit">): Promise<boolean> =>
+  (await firstJudged({ ...input, limit: 1 })).length > 0;
+
+/** A list of what the person may see, and how much of it to read. */
+export interface JudgedList<R, I> {
   parts: readonly KeyPart[];
   sources: readonly CandidateSource<R>[];
-  cursor: string | undefined;
   limit: number;
   judge: (rows: readonly R[]) => Promise<(I | null)[]>;
-  seal: CursorSeal;
-}): Promise<Part<I>> {
-  const { parts, sources, limit, seal } = input;
-  let cursor = decodeCursor(parts, input.cursor, seal);
+}
+
+/**
+ * Up to `limit` things after `from`, and, asked to look `further`, the key
+ * the next part goes on from: that of the last thing given, once one more
+ * is found after it.
+ */
+async function readJudged<R, I>(
+  { parts, sources, limit, judge }: JudgedList<R, I>,
+  from: KeyValue[] | null,
+  further: boolean,
+): Promise<{ items: I[]; goesOn: KeyValue[] | null }> {
+  let cursor = from;
   const items: I[] = [];
   let lastGiven: KeyValue[] | null = null;
-  // The first read is what the part needs if everything is visible: its things and one more.
-  let size = limit + 1;
+  // The first read is what is needed if everything is visible.
+  let size = further ? limit + 1 : limit;
   for (;;) {
     const read = (await Promise.all(sources.map((source) => source(cursor, size)))).flat();
     const batch = read.sort((a, b) => compareKeys(parts, a.key, b.key)).slice(0, size);
-    if (batch.length === 0) return { items, nextCursor: null };
+    if (batch.length === 0) return { items, goesOn: null };
     // A source that gave fewer than asked has no more; together, fewer than asked is the end.
     const exhausted = batch.length < size;
-    const shown = await input.judge(batch.map((candidate) => candidate.row));
+    const shown = await judge(batch.map((candidate) => candidate.row));
     for (const [index, candidate] of batch.entries()) {
       const item = shown[index];
       if (item !== null && item !== undefined) {
         // One more visible thing follows the part: it goes on from the last thing given.
-        if (items.length === limit) {
-          return { items, nextCursor: encodeCursor(lastGiven ?? candidate.key, seal) };
-        }
+        if (items.length === limit) return { items, goesOn: lastGiven ?? candidate.key };
         items.push(item);
         lastGiven = candidate.key;
+        if (!further && items.length === limit) return { items, goesOn: null };
       }
       cursor = candidate.key;
     }
-    if (exhausted) return { items, nextCursor: null };
+    if (exhausted) return { items, goesOn: null };
     size = BATCH;
   }
-}
-
-/**
- * Whether a list of what the person may see holds anything: `judgedPart`'s
- * reading, which stops at the first thing `judge` lets through.
- */
-export async function holdsAny<R, I>(
-  input: Omit<Parameters<typeof judgedPart<R, I>>[0], "cursor" | "limit">,
-): Promise<boolean> {
-  // A part of nothing goes on exactly when something is there.
-  return (await judgedPart({ ...input, cursor: undefined, limit: 0 })).nextCursor !== null;
 }
 
 /**
