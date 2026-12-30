@@ -4486,6 +4486,7 @@ is what was on screen.
   | A number of at most 15 significant digits, or one the source holds as a double | A number |
   | A longer decimal or whole number, or one with zeros before it | Text, digit for digit: Excel shows and keeps 15 |
   | A day, a time | A date with a format that shows it, a time to the millisecond (cut, not rounded) and on the report zone's clock, as on screen |
+  | A time of day of whole milliseconds, without a zone | A fraction of a day with a format that shows it; any other is text |
   | A day or time outside 1900-03-01 to 9999-12-31 | Text, as in a CSV |
   | A boolean | A boolean |
   | Anything else | Text in the cell itself, so never a formula. A character XML refuses is escaped as the format says (`_x0001_`), and so is text that reads like such an escape |

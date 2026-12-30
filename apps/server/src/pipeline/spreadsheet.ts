@@ -26,6 +26,7 @@ import { bytePieces, PIECE_BYTES } from "./stream.ts";
  * | Any other number | Text, digit for digit: Excel shows and keeps 15 |
  * | A day | A date |
  * | A date and time | A date and time to the millisecond, on the report zone's clock as on screen: Excel has no zones |
+ * | A time of day of whole milliseconds, without a zone | A time: a fraction of a day |
  * | One Excel's calendar cannot hold (before 1900-03-01, past 9999) | Text, as a CSV has it |
  * | Yes and no | A boolean |
  * | Text, and all else | Text, never a formula: a formula is another element |
@@ -80,7 +81,16 @@ const MOST = 9.99999999999999e307;
 const DIGITS = 15;
 
 /** The cell formats, by their place in the styles' `cellXfs`. */
-const STYLE = { header: 1, text: 2, whole: 3, day: 4, time: 5, fineTime: 6 } as const;
+const STYLE = {
+  header: 1,
+  text: 2,
+  whole: 3,
+  day: 4,
+  time: 5,
+  fineTime: 6,
+  clock: 7,
+  fineClock: 8,
+} as const;
 /**
  * A text up to this long is formatted as Text, so that editing its cell
  * keeps it one (`007`, `=1+1`). Older Excels show `####` for a longer text
@@ -109,9 +119,11 @@ const CELL_FORMATS = [
   ` numFmtId="164" applyNumberFormat="1"`,
   ` numFmtId="165" applyNumberFormat="1"`,
   ` numFmtId="166" applyNumberFormat="1"`,
+  ` numFmtId="167" applyNumberFormat="1"`,
+  ` numFmtId="168" applyNumberFormat="1"`,
 ];
 const FONT = `<sz val="11"/><name val="Calibri"/><family val="2"/>`;
-const STYLES = `${XML}<styleSheet xmlns="${MAIN}"><numFmts count="3"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd\\ hh:mm:ss"/><numFmt numFmtId="166" formatCode="yyyy\\-mm\\-dd\\ hh:mm:ss.000"/></numFmts><fonts count="2"><font>${FONT}</font><font><b/>${FONT}</font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${CELL_FORMATS.length}">${CELL_FORMATS.map(
+const STYLES = `${XML}<styleSheet xmlns="${MAIN}"><numFmts count="5"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd\\ hh:mm:ss"/><numFmt numFmtId="166" formatCode="yyyy\\-mm\\-dd\\ hh:mm:ss.000"/><numFmt numFmtId="167" formatCode="hh:mm:ss"/><numFmt numFmtId="168" formatCode="hh:mm:ss.000"/></numFmts><fonts count="2"><font>${FONT}</font><font><b/>${FONT}</font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${CELL_FORMATS.length}">${CELL_FORMATS.map(
   (format) =>
     `<xf${format.includes("numFmtId") ? "" : ` numFmtId="0"`}${format.includes("fontId") ? "" : ` fontId="0"`} fillId="0" borderId="0" xfId="0"${format}/>`,
 ).join(
@@ -217,6 +229,20 @@ function numberOf(text: string, double: boolean): number | null {
   return whole.length + digits.length <= DIGITS ? value : null;
 }
 
+/** A time of day as engines write one, to its fraction of a second. */
+const TIME_OF_DAY = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.(\d+))?)?$/;
+
+/**
+ * The milliseconds from midnight of a time of day; null for one that says
+ * more than that (a finer fraction, a zone) and for a length of time past a day.
+ */
+function clockOf(text: string): number | null {
+  const [, hour, minute, second = "0", fraction = ""] = TIME_OF_DAY.exec(text) ?? [];
+  if (hour === undefined || /[1-9]/.test(fraction.slice(3))) return null;
+  const seconds = (Number(hour) * 60 + Number(minute)) * 60 + Number(second);
+  return seconds * 1000 + Number(fraction.slice(0, 3).padEnd(3, "0"));
+}
+
 const CLOCK = { clockStart, zonedParts, zonedToEpoch };
 
 /** Whether one cell holds `text`: its characters, and its lines. */
@@ -318,6 +344,13 @@ export function sheet({ columns, name, timeZone, sourceTimeZone }: SheetOptions)
     }
     if (typeof value !== "string") return null;
     const { baseType } = column;
+    if (baseType === "time") {
+      const clock = clockOf(value);
+      if (clock === null) return null;
+      const whole = clock % 1000 === 0;
+      const style = whole ? STYLE.clock : STYLE.fineClock;
+      return cell(index, ` s="${style}"`, `<v>${clock / DAY_MS}</v>`, whole ? 8 : 12);
+    }
     if (baseType !== "integer" && baseType !== "decimal" && baseType !== "float") return null;
     // Few enough characters to be few enough digits, and to need no exponent.
     if (value.length < 12 && SHORT_NUMBER.test(value)) return numberCell(index, value, 0);

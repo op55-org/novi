@@ -100,7 +100,11 @@ describe("a value in an Excel file", () => {
     ["string", "_x0041_"],
     ["string", "_x005F_x0041_x0042_"],
     ["string", "_x0041\u0001"],
-    ["time", "10:15:00"],
+    // More than a time of day to the millisecond, or none.
+    ["time", "10:15:00.123456"],
+    ["time", "10:15:00+02"],
+    ["time", "24:00:00"],
+    ["time", "-12:30:00"],
     ["json", `{"a":1}`],
     ["float", "NaN"],
     ["date", "infinity"],
@@ -182,6 +186,19 @@ describe("a value in an Excel file", () => {
     const cell = rows[0]?.[0];
     expect(cell).toMatchObject({ type: "number", format });
     expect(dayOf(cell?.value)).toBe(shown);
+  });
+
+  it.each([
+    ["00:00:00", 0, "hh:mm:ss"],
+    ["10:15", 36_900_000, "hh:mm:ss"],
+    ["10:15:30.000000", 36_930_000, "hh:mm:ss"],
+    ["23:59:59.999", 86_399_999, "hh:mm:ss.000"],
+    ["10:15:00.1", 36_900_100, "hh:mm:ss.000"],
+  ])("a time of day %s is a fraction of a day", async (value, clock, format) => {
+    const cell = await cellOf("time", value);
+    expect(cell).toMatchObject({ type: "number", format });
+    expect(Math.round(Number(cell?.value) * 86_400_000)).toBe(clock);
+    expect(Number(cell?.value)).toBeLessThan(1);
   });
 
   it("a day or a time Excel's calendar has not is text, as a CSV has it", async () => {
