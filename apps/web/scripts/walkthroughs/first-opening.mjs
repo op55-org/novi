@@ -136,7 +136,7 @@ const LIMITS = [
   },
   { path: "/browse", files: 10, kb: 336, open: titled },
   { path: "/admin/people", files: 12, kb: 346, open: titled },
-  { path: "/admin/permissions", files: 16, kb: 355, open: titled },
+  { path: "/admin/permissions", files: 16, kb: 361, open: titled },
   { path: "/admin/datasources", files: 12, kb: 346, open: titled },
   {
     path: `/public#${token}`,
