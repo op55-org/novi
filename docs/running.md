@@ -4106,8 +4106,8 @@ and messages.
 
 1. In **Share → Public links**, choose **Make a link**. The review says
    what visitors can change, which cards are left out and why, and which
-   need care: data that not everyone in Novi can see all of, single rows,
-   and SQL. Open **What this link shows** to check every destination, column and
+   need care: a dashboard, a question, or data that not everyone in Novi
+   can see all of, single rows, and SQL. Open **What this link shows** to check every destination, column and
    question, including the SQL and questions used as sources. Check this
    even when taking over a link without changes. Check each filter’s kind,
    comparison, defaults and where it applies on each card. A SQL field

@@ -869,7 +869,11 @@ function Summary({ preview }: { preview: PublicPreview }) {
           <p>{t("Nothing changed")}</p>
         )
       ) : null}
-      {care.restricted.length || care.rows.length || care.sql.length || care.broken.length ? (
+      {care.closed ||
+      care.restricted.length ||
+      care.rows.length ||
+      care.sql.length ||
+      care.broken.length ? (
         <div className="sharing__change sharing__care">
           <Line title={t("Not everyone in Novi can see all of")} names={care.restricted} />
           <Line title={t("Lists single rows")} names={care.rows} />
@@ -903,6 +907,7 @@ function Summary({ preview }: { preview: PublicPreview }) {
             <div key={query.id}>
               {(cards.length ? cards : [{ text: query.name }]).map((card, i) => (
                 <div key={i} className="sharing__label">
+          {care.closed ? <span>{t("Not everyone in Novi can open this dashboard")}</span> : null}
                   <strong>
                     <CardName card={card} />
                   </strong>

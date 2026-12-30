@@ -45,7 +45,7 @@ import {
   cannotPublish,
   publication,
   publicationChoices,
-  restrictedCards,
+  restrictedParts,
   reviewQueries,
 } from "./publication.ts";
 
@@ -236,6 +236,7 @@ async function openAddress(
   id: string,
 ) {
   await requireLinks(db, subject, "address");
+  // Held until the event is written, so none says it was given after it was stopped.
   const [row] = await db
     .select({
       ...linkFacts,
@@ -320,7 +321,7 @@ export function preview(
           previous?.copy,
           copy,
           context,
-          await restrictedCards(snapshot, subject, context.reads),
+          await restrictedParts(snapshot, subject, context),
         ),
         link: previous
           ? {

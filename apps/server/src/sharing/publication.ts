@@ -43,7 +43,7 @@ import {
 import { accessFor } from "../access/checker.ts";
 import { publishable } from "../access/public-links.ts";
 import { authorizeWire } from "../access/query-access.ts";
-import { seenByEveryone } from "../access/readers.ts";
+import { type Published, seenByEveryone } from "../access/readers.ts";
 import type { QuestionRow } from "../content/items.ts";
 import { querySentence } from "../content/query-sentence.ts";
 import { authorizeQueryChange } from "../content/questions.ts";
@@ -116,20 +116,35 @@ export interface ReviewContext {
   omitted: ReadonlyMap<string, { title: string; why: string }>;
   /** The columns each question returns, by the words a person knows them by. */
   labels: ReadonlyMap<string, ReadonlyMap<string, string>>;
-  /** All that each card included reads, its filters' choices too: a question alone is by its id. */
-  reads: ReadonlyMap<string, readonly SourceGraph[]>;
+  /**
+   * All that each card included reads, its filters' choices too, and where its question is, by
+   * card; a question alone is by its id. One of the dashboard's own is where the dashboard is,
+   * which `board` says for all of them.
+   */
+  reads: ReadonlyMap<string, Published>;
+  /** The dashboard itself. */
+  board: Published | null;
 }
 
-/** The cards included whose data not everyone who uses Novi can see all of. */
-export async function restrictedCards(
+/** What of a publication not everyone who uses Novi can see all of. */
+export interface Restricted {
+  /** Whether not everyone can open the dashboard. */
+  board: boolean;
+  /** The cards included, by id, whose question or data not everyone can see all of. */
+  cards: ReadonlySet<string>;
+}
+
+/** Judges a dashboard and its cards against who may open them and see their data in Novi. */
+export async function restrictedParts(
   services: Services,
   subject: UserSubject,
-  reads: ReviewContext["reads"],
-): Promise<ReadonlySet<string>> {
-  const graphs = [...new Set([...reads.values()].flat())];
-  const open = await seenByEveryone(services, accessFor(services, subject), graphs);
-  const closed = new Set(graphs.filter((_, i) => !open[i]));
-  return new Set([...reads].flatMap(([id, own]) => (own.some((g) => closed.has(g)) ? [id] : [])));
+  { reads, board }: Pick<ReviewContext, "reads" | "board">,
+): Promise<Restricted> {
+  const [shown = true, ...open] = await seenByEveryone(services, accessFor(services, subject), [
+    board ?? { graphs: [] },
+    ...reads.values(),
+  ]);
+  return { board: !shown, cards: new Set([...reads.keys()].filter((_, i) => !open[i])) };
 }
 
 /** Whether the question a graph is of lists single rows. */
@@ -234,8 +249,8 @@ export function reviewQueries(
   before: Publication | undefined,
   after: Publication,
   context?: ReviewContext,
-  /** The cards whose data not everyone can see (`restrictedCards`). */
-  restricted: ReadonlySet<string> = new Set(),
+  /** What of it not everyone can see (`restrictedParts`). */
+  restricted: Restricted = { board: false, cards: new Set() },
 ) {
   const prior = new Map(before?.questions.map((q) => [q.id, q]));
   const current = new Map(after.questions.map((q) => [q.id, q]));
@@ -345,7 +360,7 @@ export function reviewQueries(
   const left = omitted.map(([id, { why }]) => ({ ...nameOf(id), why }));
   const careFor = (holds: (id: string, reads: readonly SourceGraph[]) => boolean) =>
     cards.flatMap(({ id }) => {
-      const reads = context?.reads.get(id) ?? [];
+      const reads = context?.reads.get(id)?.graphs ?? [];
       return holds(id, reads) ? [nameOf(id)] : [];
     });
   const broken: PublicPreview["care"]["broken"] = [];
@@ -367,7 +382,8 @@ export function reviewQueries(
     contents,
     omitted: left,
     care: {
-      restricted: careFor((id) => restricted.has(id)),
+      closed: restricted.board,
+      restricted: careFor((id) => restricted.cards.has(id)),
       rows: careFor((_, [own]) => own !== undefined && listsSingleRows(own)),
       sql: careFor((_, [own]) => own?.readsNative === true),
       broken,
@@ -512,7 +528,7 @@ export async function publication(
   const wires = new Map<string, WireReview>();
   const leftOut = new Map<string, { title: string; why: string }>();
   const labels = new Map<string, ReadonlyMap<string, string>>();
-  const reads = new Map<string, readonly SourceGraph[]>();
+  const reads = new Map<string, Published>();
   // Use only the graphs of included cards. A later wire can still cause
   // the whole card to be omitted.
   function recordWire(
@@ -718,7 +734,11 @@ export async function publication(
         inspect(wire.graph);
         recordWire(wire.parameter, wire.target, wire.graph, card?.id ?? id, id);
       }
-      reads.set(card?.id ?? id, [graph, ...wired.map((wire) => wire.graph)]);
+      const { collectionId, dashboardId } = q;
+      reads.set(card?.id ?? id, {
+        place: board && dashboardId === target.id ? undefined : { collectionId, dashboardId },
+        graphs: [graph, ...wired.map((wire) => wire.graph)],
+      });
       if (card) cards.push(card);
     } catch (error) {
       if (!card || !isNoviError(error) || !cannotPublish(error)) throw error;
@@ -821,6 +841,10 @@ export async function publication(
     omitted: leftOut,
     labels,
     reads,
+    board: board && {
+      place: { collectionId: board.collectionId, dashboardId: null },
+      graphs: [],
+    },
     places: board && cardPlaces(board),
   };
   return { copy, preview, context };

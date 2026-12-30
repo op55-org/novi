@@ -79,7 +79,7 @@ const preview = {
   },
   tables: ["Shop · Orders"],
   omitted: [],
-  care: { restricted: [], rows: [], sql: [], broken: [] },
+  care: { closed: false, restricted: [], rows: [], sql: [], broken: [] },
   changes: [],
   seal: "a".repeat(64),
   queries: [{ id: target.id, name, native: true, before: null, after: "select 2" }],
@@ -691,6 +691,7 @@ describe("public links in Share", () => {
     expect(items("Visitors can change")).toEqual(["Area", "Status"]);
     expect(items("Left out")).toEqual([`Amounts${repair}`]);
     expect(items("Not everyone in Novi can see all of")).toEqual([
+      closed: true,
       "Salaries, by team",
       "Stock Card 2",
     ]);
@@ -707,6 +708,9 @@ describe("public links in Share", () => {
     const { state } = await share(true, { ...example, changed: false, hasSql: true });
     state.controls = [];
     state.unchanged = true;
+    expect(folded?.contains(screen.getByText("Not everyone in Novi can open this dashboard"))).toBe(
+      false,
+    );
     fireEvent.click(await screen.findByRole("button", { name: "Review SQL columns" }));
     await screen.findByText("Visitors can change nothing");
     expect(screen.getByText("Nothing changed")).toBeTruthy();

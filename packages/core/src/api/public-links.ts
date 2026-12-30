@@ -210,7 +210,9 @@ const preview = confirmation.extend({
   changes: z.array(reviewedChange),
   /** What to look at before anyone can open it, by the cards it is about. */
   care: z.strictObject({
-    /** Data that not everyone who uses Novi can see all of. */
+    /** Whether the dashboard itself is where not everyone who uses Novi can open it. */
+    closed: z.boolean(),
+    /** Questions, or data they read, that not everyone who uses Novi can see all of. */
     restricted: z.array(reviewedCard),
     /** Single rows of a table, or a question built on one, as opposed to a summary. */
     rows: z.array(reviewedCard),

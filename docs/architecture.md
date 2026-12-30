@@ -543,11 +543,14 @@ until an administrator reviews and publishes each one again.
   Show the tables and the sources of native queries (SQL can read any
   table there). Name omitted cards, each with why it is left out in the
   words its refusal has. Beside them, `care` names the included cards to
-  look at, worked out from the graphs of the same reading: those whose data
-  Everyone cannot see all of (`seenByEveryone`, by the rules a run has,
-  their filters' choices and a limit on rows included), those that list
+  look at, worked out from the same reading: those Everyone cannot see all
+  of (`seenByEveryone`: the card's question where it is, and by the rules a
+  run has the data it reads, its filters' choices and a limit on rows
+  included), those that list
   single rows (`listsRows`), those that read SQL, and the questions that
-  will not answer. It is said and not sealed: a permission changed
+  will not answer. It also says where Everyone cannot open the dashboard
+  itself (`closed`), which stands for the questions that are the
+  dashboard's own. It is said and not sealed: a permission changed
   meanwhile does not expire the review. Compare a replacement with the prior
   copy in history's words. Show link destinations as text, including both
   addresses when a destination changes. Every review, including a

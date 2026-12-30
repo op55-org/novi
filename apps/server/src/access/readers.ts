@@ -19,7 +19,7 @@ import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { graphTable, resolveSources, type SourceGraph } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
-import { type AccessChecker, type Openers, toDataGrant } from "./checker.ts";
+import { type AccessChecker, type Openers, type QuestionPlace, toDataGrant } from "./checker.ts";
 
 /**
  * Who of those who can open a thing can also see its data: the account
@@ -46,7 +46,7 @@ interface Reading {
   tables: { datasourceId: string; tableId: string; schema: string | null }[];
   /** The data sources a question in SQL of which it reads, which it then reads whole. */
   nativeSources: string[];
-  /** Where each saved question it is built on is: a collection, or null where it is nowhere. */
+  /** Where each saved question it is built on is, and `seenByEveryone`'s thing itself: a collection, or null where it is nowhere. */
   places: (string | null)[];
 }
 
@@ -184,20 +184,43 @@ async function judging(services: Services, checker: AccessChecker, readings: rea
   return { grants, places, sees };
 }
 
+/** Something about to be published, as far as who sees it in Novi goes. */
+export interface Published {
+  /** Where the thing itself is, where that decides who can open it. */
+  place?: QuestionPlace | undefined;
+  /** All it reads, resolved for whoever publishes it. */
+  graphs: readonly SourceGraph[];
+}
+
 /**
- * Of queries resolved for whoever is about to publish them, whether everyone
- * who uses Novi may see all that each reads, every row of it. One whose
- * reading cannot be decided is said not to be.
+ * Whether everyone who uses Novi may see all of each thing about to be
+ * published: open it where it is, and see every row of what it reads. One
+ * whose reading cannot be decided is said not to be.
  */
 export async function seenByEveryone(
   services: Services,
   checker: AccessChecker,
-  graphs: readonly SourceGraph[],
+  things: readonly Published[],
 ): Promise<boolean[]> {
-  const readings = await Promise.all(graphs.map((graph) => readingIn(checker, graph)));
-  const known = readings.filter((reading) => reading !== null);
+  const read = new Map<SourceGraph, Reading | null>();
+  for (const graph of new Set(things.flatMap(({ graphs }) => graphs)))
+    read.set(graph, await readingIn(checker, graph));
+  const all: (Reading | null)[][] = [];
+  for (const { place, graphs } of things) {
+    const own = graphs.map((graph) => read.get(graph) ?? null);
+    if (place)
+      own.push({
+        tables: [],
+        nativeSources: [],
+        places: [await checker.questionCollection(place)],
+      });
+    all.push(own);
+  }
+  const known = all.flat().filter((reading) => reading !== null);
   const { sees } = await judging(services, checker, known);
-  return readings.map((reading) => reading !== null && sees(EVERYONE_GROUP_ID, reading, true));
+  return all.map((own) =>
+    own.every((reading) => reading !== null && sees(EVERYONE_GROUP_ID, reading, true)),
+  );
 }
 
 /**

@@ -1,4 +1,5 @@
 import {
+  AUTO_VISUALIZATION,
   attr,
   call,
   col,
@@ -14,7 +15,9 @@ import {
   type Stage,
   type StructuredQuery,
 } from "@novi/core";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { dashboards } from "../src/db/schema.ts";
 import { documentOf } from "./support/dashboards.ts";
 import { sharing } from "./support/public-links.ts";
 import { runResult } from "./support/sample-world.ts";
@@ -23,7 +26,8 @@ import { buildWorld, type World } from "./support/world.ts";
 /**
  * What the review of a public link says to look at before anyone can open
  * it, by the names of its cards: data not everyone in Novi can see all of,
- * single rows, SQL, and what is left out with why.
+ * a question or a dashboard not everyone can open, single rows, SQL, and
+ * what is left out with why.
  */
 
 let w: World;
@@ -142,7 +146,65 @@ describe("what a review says to look at", () => {
       body: { kind: "question", id: w.ids.salariesQuestion },
     });
     const own = [{ text: "Salaries" }];
-    expect(care).toEqual({ restricted: own, rows: own, sql: [], broken: [] });
+    expect(care).toEqual({ closed: false, restricted: own, rows: own, sql: [], broken: [] });
+  });
+
+  it("counts where a card's question is, and where the dashboard is", async () => {
+    const { admin, ids } = w;
+    const mine = (await admin.me()).user.personalCollectionId;
+    const count_ = on(w.orders(), count);
+    const saved = async (name: string, collectionId: string) =>
+      (await admin.ok(questionRoutes.create, { body: { name, collectionId, query: count_ } })).id;
+    // One query, told apart by nothing but where each question is.
+    const shared = await saved("Shared", ids.shared);
+    const own = await saved("In my items", mine);
+    const finance = await saved("In Finance", ids.finance);
+    const board = await admin.ok(dashboardRoutes.create, {
+      body: { name: "Places", collectionId: ids.shared },
+    });
+    const owned = {
+      id: newId(),
+      name: "The dashboard's own",
+      description: null,
+      query: count_,
+      visualization: AUTO_VISUALIZATION,
+    };
+    await admin.ok(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: {
+        ...documentOf(board),
+        questions: [owned],
+        cards: [shared, own, finance, owned.id].map((questionId, i) => ({
+          id: newId(),
+          kind: "question" as const,
+          questionId,
+          tabId: null,
+          x: 0,
+          y: 4 * i,
+          w: 12,
+          h: 4,
+          wiring: [],
+        })),
+      },
+    });
+    const said = async (kind: "dashboard" | "question", id: string) => {
+      const { care } = await admin.ok(links.preview, { body: { kind, id } });
+      return { closed: care.closed, restricted: names(care.restricted) };
+    };
+    const elsewhere = ["In my items", "In Finance"];
+    expect(await said("dashboard", board.id)).toEqual({ closed: false, restricted: elsewhere });
+    expect(await said("question", shared)).toEqual({ closed: false, restricted: [] });
+    expect(await said("question", own)).toEqual({ closed: false, restricted: ["In my items"] });
+    // Its own question is where the dashboard is, which is said once.
+    await w.server.services.db
+      .update(dashboards)
+      .set({ collectionId: ids.finance })
+      .where(eq(dashboards.id, board.id));
+    expect(await said("dashboard", board.id)).toEqual({ closed: true, restricted: elsewhere });
+    expect(await said("question", owned.id)).toEqual({
+      closed: false,
+      restricted: ["The dashboard's own"],
+    });
   });
 
   it("gives why a card is left out, and names columns as the question's table does", async () => {

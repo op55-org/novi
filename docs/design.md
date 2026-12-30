@@ -540,8 +540,8 @@ Before publishing, say what decides whether to go on, each on a line of its
 own and none of it folded, in this order: the item and its card count; the
 filters a visitor can change; the cards left out, each with why and what to
 do; what changed since the link was published; and what needs care, by the
-names of the cards: data not everyone in Novi can see all of, single rows,
-SQL, and a question that will not answer. A line that has nothing to say is
+names of the cards: a dashboard not everyone in Novi can open, a question or
+data not everyone can see all of, single rows, SQL, and a question that will not answer. A line that has nothing to say is
 not there. Each name stands on a ground of its own, never in a list joined
 by commas. Everything else the link shows is one disclosure under them,
 closed, in the words a table's headings have ("Created at: Month"), with
