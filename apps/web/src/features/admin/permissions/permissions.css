@@ -270,6 +270,7 @@
 }
 
 .perm-gone__change,
+.perm-review__more,
 .perm-clashes__line {
   display: block;
 }

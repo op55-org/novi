@@ -105,17 +105,19 @@ export function WithEveryone({
   );
   if (got.length === 0) return null;
   return (
-    <span className="perm-effect">
+    <>
       {got.slice(0, SAID).map(({ on, access, groupIds }) => (
-        <span key={JSON.stringify([on, access])}>
+        <span key={JSON.stringify([on, access])} className="perm-review__more">
           {tRich("With Everyone's access, {effect}.", {
             effect: words(joinNames(groupIds.map(effects.groupName)), on, access),
           })}
         </span>
       ))}
       {got.length > SAID ? (
-        <span>{t("The same on {count} more places.", { count: got.length - SAID })}</span>
+        <span className="perm-review__more">
+          {t("The same on {count} more places.", { count: got.length - SAID })}
+        </span>
       ) : null}
-    </span>
+    </>
   );
 }

@@ -361,7 +361,7 @@ function DataGrantsEditor({
             words={(names, on, access) => accessWords(names, on, access, [access])}
           />
           {sqlNow ? (
-            <span className="perm-effect">
+            <span className="perm-review__more">
               {t("{group} {level} on {place}.", {
                 group: groupName(grant.groupId),
                 level: sqlAccessWords(sqlNow.is, sqlNow.was),
