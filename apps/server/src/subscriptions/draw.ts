@@ -14,6 +14,7 @@ import {
   type ToldAsTable,
   toHercegTable,
   type VisualizationRegistry,
+  visibleKey,
 } from "@novi/viz";
 import { Resvg } from "@resvg/resvg-js";
 import { createGridModel } from "herceg/grid/model";
@@ -75,7 +76,7 @@ export async function draw(
     const labelsFit = result.data.every((data, i) => {
       if (!shown.has(result.columns[i]?.name ?? "")) return true;
       return (Array.isArray(data) ? data : data.dictionary).every(
-        (value) => typeof value !== "string" || coveredText(coverage, value),
+        (value) => typeof value !== "string" || coveredText(coverage, visibleKey(value)),
       );
     });
     if (labelsFit && canDraw(coverage, picture.svg))
