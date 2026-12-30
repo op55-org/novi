@@ -392,6 +392,14 @@ A question is shown, and edited, as a sentence of parts:
 - **Saved questions** are offered beside tables wherever data is chosen.
   One in SQL whose columns are not known until it runs says so, and opens
   to be run first.
+- **Clicking a number** offers its rows first: "See these Orders", then the
+  same in a smaller period or bin, then "Split by…", then one entry, "Filter
+  by this value", which opens the comparisons (is, is not, less than, more
+  than) as "Split by…" opens its columns: in a menu beside it, and on a
+  phone in its place, with the way back first. A comparison that is the only one
+  stands by itself in its own words, and so do all of them where a click
+  offers nothing else, as on a cell of a table of rows. The order is the
+  query library's, so it is the same wherever a number is clicked.
 - **View the SQL** shows what the sentence compiles to. **Edit as SQL**,
   beside it for whoever may write SQL on that data source, opens a new SQL
   question of the statement; it no longer follows the sentence, and the
@@ -575,8 +583,10 @@ A question is shown, and edited, as a sentence of parts:
   default leaves it, so a reload shows what was on screen. It adds nothing
   to go Back through. Opened by its bare address, a question keeps that.
 - **Clicking a chart** opens a small menu at the point clicked: filter this
-  dashboard by the value first, then, for people who may build questions,
-  see the rows, zoom in, or split by another field.
+  dashboard by the value first, then, under a line, for people who may build
+  questions, what opens one: the [drills](#the-question-sentence) in their
+  order. There, the filter among them reads "Filter in a new question", so
+  it is not taken for one of the dashboard's.
 - A card that cannot load says why and offers Retry; it never blanks the
   dashboard. When the run itself failed (the server could not be
   reached, or the connection closed before the answers arrived), the page

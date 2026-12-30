@@ -116,6 +116,10 @@ export function rawRole(
   return typeFamily(baseType) === "number" ? "measure" : "dimension";
 }
 
+/** Whether a column's values name rows, its own table's or another's: they are told apart and counted, not added up. */
+export const isKey = ({ semanticType }: { semanticType?: string | null | undefined }): boolean =>
+  semanticType === "key" || semanticType === "foreign-key";
+
 /** The column an expression reads unchanged, truncated, or binned; undefined otherwise. */
 export function underlyingColumn(expr: ResolvedExpr): ScopeColumn | undefined {
   if (expr.kind === "column") return expr.column;

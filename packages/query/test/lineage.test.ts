@@ -1,6 +1,6 @@
 import { call, col, custom, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { drills, filterTargets, scope } from "../src/index.ts";
+import { drillChoices, drills, filterTargets, scope } from "../src/index.ts";
 import { metadata, ordersQuery } from "./fixtures.ts";
 
 const MARCH = Date.parse("2026-03-01T00:00:00Z");
@@ -34,14 +34,16 @@ describe("custom columns that are fields", () => {
   });
 
   it("are filtered as the field when drilled", () => {
-    const filters = drills(withCustom, [{ column: "state_again", value: "paid" }], metadata).map(
-      (drill) => drill.query?.stages[0]?.filters,
+    const [again] = drills(
+      withCustom,
+      [{ column: "state_again", value: "paid" }],
+      metadata,
+    ).flatMap(drillChoices);
+    expect(again?.query.stages[0]?.filters).toEqual([call("=", [col("status"), lit("paid")])]);
+    const [computed] = drills(withCustom, [{ column: "doubled", value: 4 }], metadata).flatMap(
+      drillChoices,
     );
-    expect(filters[0]).toEqual([call("=", [col("status"), lit("paid")])]);
-    const computed = drills(withCustom, [{ column: "doubled", value: 4 }], metadata);
-    expect(computed[0]?.query?.stages[0]?.filters).toEqual([
-      call("=", [custom("doubled"), lit(4)]),
-    ]);
+    expect(computed?.query.stages[0]?.filters).toEqual([call("=", [custom("doubled"), lit(4)])]);
 
     const summary = ordersQuery({
       custom: [

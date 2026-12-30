@@ -68,6 +68,37 @@ async function cell(text: string) {
   });
 }
 
+/** Orders by status, drawn as one bar of 7 paid ones. */
+function paid() {
+  const api = totals();
+  api.questions.set(ID, {
+    ...savedQuestion(ID, "Orders by status", {
+      ...ordersQuery(),
+      stages: [
+        {
+          breakouts: [{ name: "status", expr: col("status") }],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        },
+      ],
+    }),
+    visualization: { type: "bar", settings: {} },
+  });
+  api.answer = () =>
+    resultOf(
+      [
+        {
+          ...raw("status", "Status", "string"),
+          kind: "breakout",
+          role: "dimension",
+          encoding: "string",
+        },
+        { ...raw("count", "Count", "integer"), kind: "aggregation", role: "measure" },
+      ],
+      [["Paid", 7]],
+    );
+  return api;
+}
+
 describe("a click on an answer of rows", () => {
   useBoxes(1200, 800);
 
@@ -90,6 +121,59 @@ describe("a click on an answer of rows", () => {
         call("<", [col("total"), lit(expect.any(Number))]),
       ]),
     );
+  });
+
+  it("offers the rows behind a bar first, then a split, then the comparisons with its value as one", async () => {
+    const api = paid();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    (await answerChart()).focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    const menu = await screen.findByRole("menu", { name: "Explore this value" });
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["See these Orders", "Split by…", "Filter by this value"]);
+    // The keyboard goes through them as through the columns to split by.
+    await user.keyboard("{End}{ArrowRight}");
+    const less = await screen.findByRole("menuitem", { name: "Count is less than 7" });
+    expect(screen.getByRole("menuitem", { name: "Status is Paid" })).toBeDefined();
+    await user.click(less);
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    expect(api.runs.at(-1)?.query?.stages.at(-1)?.filters).toEqual([
+      call("<", [col("count"), lit(7)]),
+    ]);
+  });
+
+  it("opens a drill's choices in the menu's place on a phone, with the way back first", async () => {
+    const { happyDOM } = window as Window & {
+      happyDOM?: { setViewport(viewport: { width: number; height: number }): void };
+    };
+    happyDOM?.setViewport({ width: 390, height: 844 });
+    try {
+      const api = paid();
+      openQuestion(api, `/question/${ID}`);
+      const user = userEvent.setup();
+      (await answerChart()).focus();
+      await user.keyboard("{ArrowRight}{Enter}");
+      const menu = within(await screen.findByRole("menu", { name: "Explore this value" }));
+      const listed = () => menu.getAllByRole("menuitem").map((item) => item.textContent);
+      const before = listed();
+      await user.click(menu.getByRole("menuitem", { name: "Split by…" }));
+      expect(screen.getAllByRole("menu")).toHaveLength(1);
+      expect(listed()[0]).toBe("Split by…");
+      expect(document.activeElement?.textContent).toBe(listed()[1]);
+      await user.click(menu.getByRole("menuitem", { name: "Split by…" }));
+      expect(listed()).toEqual(before);
+      expect(document.activeElement?.textContent).toBe("Split by…");
+      await user.keyboard("{Enter}");
+      const [, first] = listed();
+      await user.click(menu.getByRole("menuitem", { name: first ?? "" }));
+      await waitFor(() => expect(api.runs).toHaveLength(2));
+    } finally {
+      happyDOM?.setViewport({ width: 1024, height: 768 });
+    }
   });
 
   it("opened from the keyboard, gives the focus back to the chart on Escape", async () => {

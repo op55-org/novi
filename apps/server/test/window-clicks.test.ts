@@ -14,7 +14,7 @@ import {
   toRelationInfo,
   type ViewWindowAnswer,
 } from "@novi/core";
-import { drills } from "@novi/query";
+import { drillChoices, drills } from "@novi/query";
 import {
   builtinVisualizations,
   clickedValues,
@@ -147,8 +147,9 @@ async function follow(query: StructuredQuery, values: ClickedValue[]): Promise<n
   const these =
     offered.find((drill) => drill.kind === "underlying") ??
     offered.find((drill) => drill.kind === "filter");
-  if (these?.query === undefined) throw new Error(`No drill shows rows: ${JSON.stringify(values)}`);
-  return selected(these.query);
+  const [opened] = these ? drillChoices(these) : [];
+  if (opened === undefined) throw new Error(`No drill shows rows: ${JSON.stringify(values)}`);
+  return selected(opened.query);
 }
 
 const ids = (rows: Row[]) => rows.map((row) => Number(row.id)).sort((a, b) => a - b);

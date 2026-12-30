@@ -1,9 +1,10 @@
 import "./drills.css";
 import type { StructuredQuery } from "@novi/core";
-import type { Drill } from "@novi/query";
-import { ChevronRight, Filter, RotateCw, Rows3, Split, ZoomIn } from "lucide-react";
+import { type Drill, drillChoices } from "@novi/query";
+import { ChevronLeft, ChevronRight, Filter, RotateCw, Rows3, Split, ZoomIn } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { PHONE, useMediaQuery } from "../../app/media.ts";
 import { t } from "../../i18n/index.ts";
 import { useEscape, useFloatingContainer, useItemsLoading } from "../../ui/index.ts";
 import type { ScreenRect } from "../visualization/index.ts";
@@ -40,6 +41,8 @@ export interface DrillMenuProps {
   actions?: readonly ClickAction[] | undefined;
   /** Where the click was, in the viewport. */
   anchor: ScreenRect | null;
+  /** The page is no question, so a drill leaves it for one: a filter among them says so. */
+  leaves?: boolean;
   /** Opens the question a drill leads to. */
   onDrill: (query: StructuredQuery) => void;
   onClose: () => void;
@@ -53,6 +56,28 @@ export interface DrillMenuProps {
   waiting?: boolean;
   /** What the click allows could not be worked out: why, and a way to try again. */
   failure?: { message: string; onRetry: () => void } | undefined;
+}
+
+/**
+ * What a menu lists for a click's drills. Its comparisons with the value
+ * are listed themselves where the click offers nothing else; on a page a
+ * drill leaves, what filters by the value says that it opens a question,
+ * so it is not taken for a filter of that page.
+ */
+function listed(drills: readonly Drill[], leaves: boolean): Drill[] {
+  const [only] = drills;
+  if (!leaves && drills.length === 1 && only?.kind === "filter")
+    return drillChoices(only).map((choice) => ({ kind: "filter", ...choice }));
+  return drills.map((drill) =>
+    leaves && drill.kind === "filter"
+      ? {
+          ...drill,
+          label: drill.options
+            ? t("Filter in a new question")
+            : t("{filter}, in a new question", { filter: drill.label }),
+        }
+      : drill,
+  );
 }
 
 const ICONS: Record<Drill["kind"], ReactNode> = {
@@ -151,10 +176,31 @@ function useTapEnded(anchor: ScreenRect | null) {
   }, [anchor, lifted]);
 }
 
+/** The options of a drill that has several, each opening its question. */
+function Options({
+  of,
+  onDrill,
+}: {
+  of: NonNullable<Drill["options"]>;
+  onDrill: DrillMenuProps["onDrill"];
+}) {
+  return of.map((option) => (
+    <DropdownMenu.Item
+      key={option.label}
+      className="ui-item"
+      data-option=""
+      onSelect={() => onDrill(option.query)}
+    >
+      <span className="ui-item__label">{option.label}</span>
+    </DropdownMenu.Item>
+  ));
+}
+
 /**
  * The menu a click on a result opens, at the place clicked: the page's own
- * actions, then filter by the value, see the rows, zoom in, split by
- * another column. Escape closes it and gives the focus back to what had it
+ * actions, then the drills in the query library's order: the rows, the
+ * value in smaller parts, split by another column, filter by the value.
+ * Escape closes it and gives the focus back to what had it
  * when the click came (the table's cell, the chart), as any close does
  * after a click from the keyboard; a click elsewhere leaves the focus where
  * it lands.
@@ -163,6 +209,7 @@ export function DrillMenu({
   drills,
   actions,
   anchor,
+  leaves = false,
   onDrill,
   onClose,
   returnTo,
@@ -171,6 +218,14 @@ export function DrillMenu({
 }: DrillMenuProps) {
   const open = drills !== null && anchor !== null;
   const own = actions ?? [];
+  // A phone has no room for a menu beside a menu: a drill's options take the place of the list.
+  const phone = useMediaQuery(PHONE);
+  const [entered, setEntered] = useState<number | null>(null);
+  useEffect(() => {
+    if (!open) setEntered(null);
+  }, [open]);
+  const shown = listed(drills ?? [], leaves);
+  const inside = phone && entered !== null ? shown[entered] : undefined;
   const container = useFloatingContainer();
   const content = useRef<HTMLDivElement>(null);
   const escaped = useRef(false);
@@ -183,6 +238,16 @@ export function DrillMenu({
   const giveBack = useRef(returnTo);
   if (returnTo !== null) giveBack.current = returnTo;
   useItemsLoading(content, waiting);
+  // What was chosen is gone from the menu: the first option has the focus, or on the way back the
+  // entry that opened them.
+  const last = useRef<number | null>(null);
+  useEffect(() => {
+    const from = last.current;
+    last.current = entered;
+    if (!open || from === entered) return;
+    const next = entered === null ? `[data-entry="${from}"]` : "[data-option]";
+    content.current?.querySelector<HTMLElement>(next)?.focus();
+  }, [open, entered]);
   useTapEnded(open ? anchor : null);
   return (
     <DropdownMenu.Root
@@ -258,59 +323,86 @@ export function DrillMenu({
               {t("Nothing to explore from here.")}
             </DropdownMenu.Label>
           ) : null}
-          {own.map((action, index) => (
-            <DropdownMenu.Item
-              key={`action-${index}`}
-              className="ui-item"
-              onSelect={() => action.onSelect()}
-            >
-              {action.icon ?? <Filter aria-hidden />}
-              <span className="ui-item__label">{action.label}</span>
-            </DropdownMenu.Item>
-          ))}
-          {own.length > 0 && (drills?.length ?? 0) > 0 ? (
-            <DropdownMenu.Separator className="ui-floating__separator" />
-          ) : null}
-          {drills?.map((drill, index) =>
-            drill.kind === "breakout" && drill.options ? (
-              <DropdownMenu.Sub key={`${drill.kind}-${index}`}>
-                <DropdownMenu.SubTrigger className="ui-item">
-                  {ICONS[drill.kind]}
-                  <span className="ui-item__label">{drill.label}</span>
-                  <span className="ui-item__end">
-                    <ChevronRight size={16} aria-hidden />
-                  </span>
-                </DropdownMenu.SubTrigger>
-                <DropdownMenu.Portal container={container}>
-                  <DropdownMenu.SubContent
-                    className="ui-floating drill-menu drill-menu__sub"
-                    sideOffset={2}
-                    collisionPadding={8}
-                  >
-                    {drill.options.map((option) => (
-                      <DropdownMenu.Item
-                        key={option.label}
-                        className="ui-item"
-                        onSelect={() => onDrill(option.query)}
-                      >
-                        <span className="ui-item__label">{option.label}</span>
-                      </DropdownMenu.Item>
-                    ))}
-                  </DropdownMenu.SubContent>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Sub>
-            ) : drill.query ? (
+          {inside?.options ? (
+            <>
               <DropdownMenu.Item
-                key={`${drill.kind}-${index}`}
                 className="ui-item"
-                onSelect={() => {
-                  if (drill.query) onDrill(drill.query);
+                onSelect={(event) => {
+                  event.preventDefault();
+                  setEntered(null);
                 }}
               >
-                {ICONS[drill.kind]}
-                <span className="ui-item__label">{drill.label}</span>
+                <ChevronLeft aria-hidden />
+                <span className="ui-item__label">{inside.label}</span>
               </DropdownMenu.Item>
-            ) : null,
+              <DropdownMenu.Separator className="ui-floating__separator" />
+              <Options of={inside.options} onDrill={onDrill} />
+            </>
+          ) : (
+            <>
+              {own.map((action, index) => (
+                <DropdownMenu.Item
+                  key={`action-${index}`}
+                  className="ui-item"
+                  onSelect={() => action.onSelect()}
+                >
+                  {action.icon ?? <Filter aria-hidden />}
+                  <span className="ui-item__label">{action.label}</span>
+                </DropdownMenu.Item>
+              ))}
+              {own.length > 0 && shown.length > 0 ? (
+                <DropdownMenu.Separator className="ui-floating__separator" />
+              ) : null}
+              {shown.map((drill, index) => {
+                const key = `${drill.kind}-${index}`;
+                const { options, query } = drill;
+                const words = (
+                  <>
+                    {ICONS[drill.kind]}
+                    <span className="ui-item__label">{drill.label}</span>
+                    {options ? (
+                      <span className="ui-item__end">
+                        <ChevronRight size={16} aria-hidden />
+                      </span>
+                    ) : null}
+                  </>
+                );
+                if (options && phone)
+                  return (
+                    <DropdownMenu.Item
+                      key={key}
+                      className="ui-item"
+                      data-entry={index}
+                      onSelect={(event) => {
+                        event.preventDefault();
+                        setEntered(index);
+                      }}
+                    >
+                      {words}
+                    </DropdownMenu.Item>
+                  );
+                if (options)
+                  return (
+                    <DropdownMenu.Sub key={key}>
+                      <DropdownMenu.SubTrigger className="ui-item">{words}</DropdownMenu.SubTrigger>
+                      <DropdownMenu.Portal container={container}>
+                        <DropdownMenu.SubContent
+                          className="ui-floating drill-menu drill-menu__sub"
+                          sideOffset={2}
+                          collisionPadding={8}
+                        >
+                          <Options of={options} onDrill={onDrill} />
+                        </DropdownMenu.SubContent>
+                      </DropdownMenu.Portal>
+                    </DropdownMenu.Sub>
+                  );
+                return query ? (
+                  <DropdownMenu.Item key={key} className="ui-item" onSelect={() => onDrill(query)}>
+                    {words}
+                  </DropdownMenu.Item>
+                ) : null;
+              })}
+            </>
           )}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

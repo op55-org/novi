@@ -3,6 +3,7 @@ import { call, col, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   describe as describeColumns,
+  drillChoices,
   drills,
   filterText,
   listsApart,
@@ -490,9 +491,9 @@ describe("a time in a filter's words", () => {
     const rows = ordersQuery({ fields: [col("id"), col("created_at")] });
     const timeZone = "America/New_York";
     const value = Date.parse("2026-03-05T02:15:00.000Z");
-    const filter = drills(rows, [{ column: "created_at", value }], metadata, { timeZone }).find(
-      (drill) => drill.kind === "filter" && drill.label.includes(" on "),
-    );
+    const filter = drills(rows, [{ column: "created_at", value }], metadata, { timeZone })
+      .flatMap(drillChoices)
+      .find((choice) => choice.label.includes(" on "));
     expect(filter?.label).toBe("Created at is on March 4, 2026 at 21:15");
     const said =
       filter?.query &&
@@ -510,7 +511,7 @@ describe("a time in a filter's words", () => {
     const said = times.map((time) => {
       // A click on the time in a row: the drill menu's words, and the sentence's for its question.
       const found = drills(rows, [{ column: "created_at", value: Date.parse(time) }], metadata);
-      const filter = found.find((drill) => drill.kind === "filter" && drill.label.includes(" on "));
+      const filter = found.flatMap(drillChoices).find((choice) => choice.label.includes(" on "));
       const words = filter?.query
         ? sentence(filter.query, metadata).find((part) => part.kind === "filter")?.text
         : undefined;

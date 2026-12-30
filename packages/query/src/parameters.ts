@@ -29,6 +29,7 @@ import {
   targetKey,
   typeFamily,
 } from "@novi/core";
+import { isKey } from "./columns.ts";
 import type { Diagnostic } from "./diagnostics.ts";
 import { buildFilter } from "./filters.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
@@ -92,7 +93,7 @@ const CATEGORIES = new Set(["category", "country", "region", "city"]);
  */
 export function filterRank(column: Pick<FilterTarget, "baseType" | "semanticType">): 0 | 1 | 2 {
   const { baseType, semanticType } = column;
-  if (semanticType === "key" || semanticType === "foreign-key") return 2;
+  if (isKey(column)) return 2;
   if (semanticType !== null && CATEGORIES.has(semanticType)) return 0;
   return typeFamily(baseType) === "temporal" ? 0 : 1;
 }

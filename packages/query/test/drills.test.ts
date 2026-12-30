@@ -15,6 +15,7 @@ import {
   canDrill,
   describe as columnsOf,
   type DrillOptions,
+  drillChoices,
   drills,
   filterText,
   readFilterExpr,
@@ -102,8 +103,15 @@ describe("what can be drilled", () => {
   });
 });
 
+/** Everything a click can open, what an entry offers to choose from in its place. */
+const choices = (
+  query: StructuredQuery,
+  clicked: Parameters<typeof drills>[1],
+  options?: DrillOptions,
+) => drills(query, clicked, metadata, options).flatMap(drillChoices);
+
 describe("drills", () => {
-  it("offer filters, the rows behind a bar, a zoom, and breakdowns", () => {
+  it("offer the rows behind a bar, a zoom, and breakdowns, then the filters by its values as one", () => {
     const result = drills(
       summary,
       [
@@ -114,19 +122,22 @@ describe("drills", () => {
       metadata,
     );
     expect(result.map((drill) => [drill.kind, drill.label])).toEqual([
-      ["filter", "Created at: Month is March 2026"],
-      ["filter", "Created at: Month is not March 2026"],
-      ["filter", "Created at: Month is before March 2026"],
-      ["filter", "Created at: Month is after March 2026"],
-      ["filter", "Product → Category is Gadgets"],
-      ["filter", "Product → Category is not Gadgets"],
-      ["filter", "Sum of Total is 120"],
-      ["filter", "Sum of Total is not 120"],
-      ["filter", "Sum of Total is less than 120"],
-      ["filter", "Sum of Total is more than 120"],
       ["underlying", "See these Orders"],
       ["zoom", "See this month by week"],
       ["breakout", "Split by…"],
+      ["filter", "Filter by this value"],
+    ]);
+    expect(result.at(-1)?.options?.map((option) => option.label)).toEqual([
+      "Created at: Month is March 2026",
+      "Created at: Month is not March 2026",
+      "Created at: Month is before March 2026",
+      "Created at: Month is after March 2026",
+      "Product → Category is Gadgets",
+      "Product → Category is not Gadgets",
+      "Sum of Total is 120",
+      "Sum of Total is not 120",
+      "Sum of Total is less than 120",
+      "Sum of Total is more than 120",
     ]);
     for (const drill of result) {
       if (drill.query) valid(drill.query);
@@ -136,24 +147,24 @@ describe("drills", () => {
 
   it("keep a clicked number a double would change exact", () => {
     const rows = ordersQuery({ fields: [col("id"), col("total")] });
-    const [id] = drills(rows, [{ column: "id", value: "9007199254740993" }], metadata);
-    expect(id?.query?.stages[0]?.filters).toEqual([
+    const [id] = choices(rows, [{ column: "id", value: "9007199254740993" }]);
+    expect(id?.query.stages[0]?.filters).toEqual([
       call("=", [col("id"), lit("9007199254740993", "number")]),
     ]);
     valid(id?.query);
-    const [total] = drills(rows, [{ column: "total", value: "0.12345678901234567891" }], metadata);
-    expect(total?.query?.stages[0]?.filters).toEqual([
+    const [total] = choices(rows, [{ column: "total", value: "0.12345678901234567891" }]);
+    expect(total?.query.stages[0]?.filters).toEqual([
       call("=", [col("total"), lit("0.12345678901234567891", "number")]),
     ]);
     // Digits a double holds stay a plain number.
-    const [small] = drills(rows, [{ column: "id", value: "42" }], metadata);
-    expect(small?.query?.stages[0]?.filters).toEqual([call("=", [col("id"), lit(42)])]);
+    const [small] = choices(rows, [{ column: "id", value: "42" }]);
+    expect(small?.query.stages[0]?.filters).toEqual([call("=", [col("id"), lit(42)])]);
   });
 
   it("filter a summary in a stage after it", () => {
-    const [equals] = drills(summary, [{ column: "sum_total", value: 120 }], metadata);
-    expect(equals?.query?.stages).toHaveLength(2);
-    expect(equals?.query?.stages[1]).toEqual({
+    const [equals] = choices(summary, [{ column: "sum_total", value: 120 }]);
+    expect(equals?.query.stages).toHaveLength(2);
+    expect(equals?.query.stages[1]).toEqual({
       filters: [call("=", [col("sum_total"), lit(120)])],
     });
   });
@@ -167,10 +178,10 @@ describe("drills", () => {
       });
     const click = [{ column: "count", value: 3 }];
     const kept = (query: StructuredQuery, options?: DrillOptions) => {
-      const [filter] = drills(query, click, metadata, options);
+      const [filter] = choices(query, click, options);
       valid(filter?.query);
-      expect(filter?.query?.stages[1]).toEqual({ filters: [call("=", [col("count"), lit(3)])] });
-      return filter?.query?.stages[0]?.breakouts?.[0]?.expr;
+      expect(filter?.query.stages[1]).toEqual({ filters: [call("=", [col("count"), lit(3)])] });
+      return filter?.query.stages[0]?.breakouts?.[0]?.expr;
     };
     // Read by a step, ten bins would divide the whole of the column again, and hold other rows.
     const narrow = bins([call("between", [col("total"), lit(0), lit(50)])]);
@@ -472,13 +483,32 @@ describe("drills", () => {
     expect(underlying?.query?.stages).toEqual([
       { filters: [call("=", [col("status"), lit("paid")])] },
     ]);
-    const filter = result.find((drill) => drill.kind === "filter");
-    expect(filter?.query?.stages[0]?.filters).toEqual([call("=", [col("status"), lit("paid")])]);
+    const filter = result.find((drill) => drill.kind === "filter")?.options?.[0];
+    expect(filter?.query.stages[0]?.filters).toEqual([call("=", [col("status"), lit("paid")])]);
   });
 
   it("filter rows of an unsummarized question by a cell", () => {
-    const result = drills(ordersQuery(), [{ column: "status", value: "paid" }], metadata);
-    expect(result.map((drill) => drill.label)).toEqual(["Status is paid", "Status is not paid"]);
+    const cell = [{ column: "status", value: "paid" }];
+    const [filter, ...others] = drills(ordersQuery(), cell, metadata);
+    expect(others).toEqual([]);
+    expect(filter?.options?.map((option) => option.label)).toEqual([
+      "Status is paid",
+      "Status is not paid",
+    ]);
+  });
+
+  it("say the one comparison there is by its own words", () => {
+    const cell = [{ column: "status", value: "paid" }];
+    // An engine that tells values equal and not unequal.
+    const supports = new Set(["="]);
+    expect(
+      drills(ordersQuery(), cell, metadata, { supports }).map(({ kind, label, options, query }) => [
+        kind,
+        label,
+        options,
+        query?.stages[0]?.filters,
+      ]),
+    ).toEqual([["filter", "Status is paid", undefined, [call("=", [col("status"), lit("paid")])]]]);
   });
 
   it("show the rows behind a bin a chart made of a grouping's numbers, its last bin holding its end", () => {
@@ -550,7 +580,7 @@ describe("drills", () => {
     ]);
     // One value is said by its filter.
     const cell = drills(rows, [{ column: "status", value: "paid" }], metadata);
-    expect(cell.map((drill) => drill.kind)).toEqual(["filter", "filter"]);
+    expect(cell.map((drill) => drill.kind)).toEqual(["filter"]);
   });
 
   it("filter the rows a click stands for after a limit that chose them", () => {
@@ -844,9 +874,9 @@ describe("a click on a grouping that leaves its unit to Novi", () => {
     const day = { column: "at", from: MARCH, to: MARCH + 86_400_000 };
     const found = drills(twoYears, [day], metadata, { answer: answered(twoYears, "day") });
     expect(found.find((drill) => drill.kind === "zoom")?.label).toBe("See this day by hour");
-    const [is] = drills(twoYears, [{ column: "at", value: MARCH }], metadata, {
+    const is = choices(twoYears, [{ column: "at", value: MARCH }], {
       answer: answered(twoYears, "quarter"),
-    });
+    }).find(({ label }) => label.includes(" is "));
     // The filter names the unit: it stays the same bucket whatever period is shown later.
     expect(is?.query?.stages[0]?.filters?.at(-1)).toEqual(
       call("=", [

@@ -12,7 +12,7 @@ import {
   type StructuredQuery,
   valueAt,
 } from "@novi/core";
-import { drills, resolve } from "@novi/query";
+import { drillChoices, drills, resolve } from "@novi/query";
 import { compile, sqlite } from "@novi/sql";
 import {
   builtinVisualizations,
@@ -228,8 +228,9 @@ function selectedBy(query: StructuredQuery, values: ClickedValue[]): Selected {
   const drill =
     offered.find((one) => one.kind === "underlying") ??
     offered.find((one) => one.kind === "filter");
-  if (drill?.query === undefined) return "nothing";
-  const rows = run(drill.query);
+  const [opened] = drill ? drillChoices(drill) : [];
+  if (opened === undefined) return "nothing";
+  const rows = run(opened.query);
   const ids = rows.data[rows.columns.findIndex(({ name }) => name === "id")];
   if (!Array.isArray(ids)) throw new Error("the drill's question shows no id");
   return ids.map(Number).sort((a, b) => a - b);

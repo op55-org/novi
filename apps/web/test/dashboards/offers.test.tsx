@@ -121,9 +121,17 @@ describe("what a card's answer offers", () => {
     api.questionReadsGate.release();
     const see = await within(menu).findByRole("menuitem", { name: "See these Orders" });
     expect(menu.getAttribute("aria-busy")).toBeNull();
+    // What filters the page itself comes first; what leaves it for a question says so.
     expect(
-      within(menu).getByRole("menuitem", { name: "Filter this dashboard by Status is Paid" }),
-    ).toBeDefined();
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "Filter this dashboard by Status is Paid",
+      "See these Orders",
+      "Split by…",
+      "Filter in a new question",
+    ]);
     await user.click(see);
 
     // The rows it opens are the rows the number counted: revision 2's filter, and the bar's.

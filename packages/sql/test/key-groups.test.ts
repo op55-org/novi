@@ -1,5 +1,13 @@
 import { call, col, custom, keyMatch, metadataFrom, type Stage } from "@novi/core";
-import { drills, joinCondition, joinSides, outputColumns, resolve, scope } from "@novi/query";
+import {
+  drillChoices,
+  drills,
+  joinCondition,
+  joinSides,
+  outputColumns,
+  resolve,
+  scope,
+} from "@novi/query";
 import { expect } from "vitest";
 import { compile } from "../src/index.ts";
 import { isLacking, storedNonFinite } from "./engines/descriptor.ts";
@@ -115,7 +123,7 @@ async function checkGroups(e: Engine, fold: string, folds: boolean, collate?: ()
       for (const query of [via, join]) {
         expect.soft(resolve(query, saved).diagnostics[0]?.message).toMatch(/exactly/);
         expect
-          .soft(drills(query, [{ column: "ref", value: "A" }], saved).filter((d) => d.query))
+          .soft(drills(query, [{ column: "ref", value: "A" }], saved).flatMap(drillChoices))
           .toEqual([]);
       }
     }

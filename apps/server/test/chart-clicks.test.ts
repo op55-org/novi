@@ -15,7 +15,7 @@ import {
   valueAt,
   viewGroups,
 } from "@novi/core";
-import { drills, resolve } from "@novi/query";
+import { drillChoices, drills, resolve } from "@novi/query";
 import { compile, sqlite } from "@novi/sql";
 import {
   builtinVisualizations,
@@ -867,7 +867,8 @@ function follow(query: StructuredQuery, values: readonly ClickedValue[]): number
     (named.length === 1 && "value" in (named[0] ?? {})
       ? offered.find((drill) => drill.kind === "filter")
       : undefined);
-  return these?.query === undefined ? undefined : selected(these.query);
+  const [opened] = these ? drillChoices(these) : [];
+  return opened && selected(opened.query);
 }
 
 /** Questions of the source, as people ask them: by one grouping, two, a place, a time, a bin. */

@@ -24,7 +24,7 @@ import {
   typeFamily,
 } from "@novi/core";
 import { unitsTaken, withUnitsTaken } from "./automatic.ts";
-import { rawRole } from "./columns.ts";
+import { isKey, rawRole } from "./columns.ts";
 import { hasErrors } from "./diagnostics.ts";
 import { bucketUnit, humanize } from "./display.ts";
 import type { FunctionRegistry } from "./functions/registry.ts";
@@ -42,10 +42,10 @@ import { numberLiteral } from "./types.ts";
 /**
  * Drills: the questions a click on a result can lead to. A click gives the
  * values the clicked item stands for, column by column: a value, or a range
- * for a time bucket or a bin. From those come filters by the value, the rows
- * behind a summary, a zoom into a time bucket or bin, a breakdown of a
- * summary by another column, and the rows a click on unsummarized rows
- * stands for where no one filter says them (a bin or a point a chart made).
+ * for a time bucket or a bin. From those come the rows behind a summary, or
+ * those a click on unsummarized rows stands for where no one filter says them
+ * (a bin or a point a chart made); a zoom into a time bucket or bin; a
+ * breakdown of a summary by another column; and filters by the value.
  *
  * A click on a number opens the rows that number counts, and no others: the
  * rows of the groups it is of (`ClickedValue`'s `of`), under the number's
@@ -54,17 +54,31 @@ import { numberLiteral } from "./types.ts";
  * lists. Where a click does not say which rows they are, no drill opens them.
  */
 
-export type DrillKind = "filter" | "underlying" | "zoom" | "breakout";
+export type DrillKind = "underlying" | "zoom" | "breakout" | "filter";
+
+/** A question a drill opens, and what the choice says: "Status", "Status is paid". */
+export interface DrillOption {
+  label: string;
+  query: StructuredQuery;
+}
 
 export interface Drill {
   kind: DrillKind;
-  /** What the action says: "Status is paid", "See these Orders", "Zoom in: by week". */
+  /** What the action says: "See these Orders", "See this month by week", "Status is paid". */
   label: string;
-  /** The question it opens; absent for `breakout`, whose choices each have one. */
+  /** The question it opens; absent where it has `options`, which each have one. */
   query?: StructuredQuery | undefined;
-  /** For `breakout`: the columns to break the summary down by. */
-  options?: { label: string; query: StructuredQuery }[] | undefined;
+  /**
+   * What it is chosen from: for `breakout`, the columns to break the summary
+   * down by; for `filter`, the comparisons with the value where there are
+   * several.
+   */
+  options?: DrillOption[] | undefined;
 }
+
+/** The questions a drill opens, each with what its choice says: its own, or its options'. */
+export const drillChoices = ({ label, query, options }: Drill): DrillOption[] =>
+  options ?? (query ? [{ label, query }] : []);
 
 interface Click {
   clicked: ClickedValue;
@@ -207,7 +221,9 @@ const limited = (query: StructuredQuery, clicks: readonly Click[]): boolean =>
     .some((stage) => stage.limit !== undefined);
 
 /**
- * The follow-up questions a click on a result of `query` allows. Only drills
+ * The follow-up questions a click on a result of `query` allows, in the order
+ * they are offered everywhere: the rows, then the value in smaller parts,
+ * then split by a column, then what filters by it. Only drills
  * whose question resolves without errors are offered, so a click on a broken
  * question offers what still applies (the rows behind a bar when only a
  * summary is broken), or nothing.
@@ -238,13 +254,16 @@ export function drills(
     return fine;
   };
 
-  // Filters by a clicked value.
-  for (const click of clicks) {
-    if (!("value" in click.clicked)) continue;
-    for (const drill of filterDrills(resolved, click, metadata, options)) {
-      if (drill.query && check(drill.query)) result.push(drill);
-    }
-  }
+  const comparisons = clicks
+    .flatMap((click) => comparisonsWith(resolved, click, metadata, options))
+    .filter((choice) => check(choice.query));
+  const [comparison, ...others] = comparisons;
+  const byValue: Drill[] =
+    comparison === undefined
+      ? []
+      : others.length === 0
+        ? [{ kind: "filter", ...comparison }]
+        : [{ kind: "filter", label: "Filter by this value", options: comparisons }];
 
   if (grouping !== undefined) {
     const dimensions = clicks.filter(
@@ -256,7 +275,7 @@ export function drills(
     // The groups clicked, as conditions on the rows they group. Where the
     // click does not say which they are, nothing below could show them.
     const filters = clickedGroups(query, clicksIn, grouping, dimensions, measures, timeZone);
-    if (filters === undefined) return result;
+    if (filters === undefined) return byValue;
 
     const counted = countedWhere(
       measures.flatMap(({ output }) =>
@@ -313,7 +332,7 @@ export function drills(
     if (rows && check(rows))
       result.push({ kind: "underlying", label: `See these ${sourceName(resolved)}`, query: rows });
   }
-  return result;
+  return [...result, ...byValue];
 }
 
 /** The stage the clicked groupings and summaries come from, when they all come from one. */
@@ -598,12 +617,13 @@ function withStepAfter(
 const binsOf = (named: ResolvedNamed | undefined): Binning | undefined =>
   named?.expr.kind === "call" ? named.expr.binning : undefined;
 
-function filterDrills(
+/** The filters a clicked value makes of its column: is, is not, and for a number or a time less and more. */
+function comparisonsWith(
   resolved: ResolvedQuery,
   click: Click,
   metadata: MetadataProvider,
   options: DrillOptions | undefined,
-): Drill[] {
+): DrillOption[] {
   const { query } = resolved;
   const entry = click.clicked;
   if (!("value" in entry)) return [];
@@ -636,7 +656,7 @@ function filterDrills(
     const next = withStage(base, target, addFilters(base.stages[target] ?? {}, [filter]));
     const words = resolve(next, metadata, options).stages[target]?.filters.at(-1);
     const label = words ? filterText(words, options?.timeZone) : fn;
-    return { kind: "filter", label, query: next };
+    return { label, query: next };
   });
 }
 
@@ -1018,20 +1038,20 @@ function breakoutChoices(
   metadata: MetadataProvider,
   timeZone: string,
   resolves: (query: StructuredQuery) => boolean,
-): { label: string; query: StructuredQuery }[] {
+): DrillOption[] {
   const stage = query.stages[grouping] ?? {};
   const used = new Set(
     (resolved.stages[grouping]?.breakouts ?? []).map((named) =>
       JSON.stringify(named.expr.kind === "column" ? named.expr.expr : null),
     ),
   );
-  const choices: { label: string; query: StructuredQuery }[] = [];
+  const choices: DrillOption[] = [];
   for (const group of scopeOf(resolved, grouping, "breakouts", metadata)) {
     for (const column of group.columns) {
       if (column.ref.type === "output" || column.visibility !== "visible") continue;
       if (used.has(JSON.stringify(column.ref))) continue;
       if (rawRole(column.baseType, column.semanticType) !== "dimension") continue;
-      if (column.semanticType === "key" || column.semanticType === "foreign-key") continue;
+      if (isKey(column)) continue;
       if (column.name === "id" || /_id$/i.test(column.name)) continue;
       const expr: Expr = isTemporal(column.baseType)
         ? call("time-bucket", [column.ref], { unit: AUTOMATIC_UNIT })

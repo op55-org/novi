@@ -2602,6 +2602,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
               : undefined
           }
           anchor={menuOffers ? (menu?.event.anchor ?? null) : null}
+          leaves
           returnTo={menu?.returnTo ?? null}
           onClose={() => setMenu(null)}
           onDrill={(query) => {

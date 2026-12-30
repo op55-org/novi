@@ -13,7 +13,7 @@ import {
   type StructuredQuery,
   type TemporalStorage,
 } from "@novi/core";
-import { type Drill, drills, resolve } from "@novi/query";
+import { type Drill, drillChoices, drills, resolve } from "@novi/query";
 import { compile, type Dialect, postgres, sqlite } from "@novi/sql";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -259,11 +259,12 @@ const ROWS: StructuredQuery = {
 };
 
 const offered = (found: readonly Drill[], label: string): StructuredQuery => {
-  const drill = found.find((each) => each.label === label);
-  if (!drill?.query) {
-    throw new Error(`No "${label}" among ${found.map((each) => each.label).join(", ")}.`);
+  const choices = found.flatMap(drillChoices);
+  const choice = choices.find((each) => each.label === label);
+  if (!choice) {
+    throw new Error(`No "${label}" among ${choices.map((each) => each.label).join(", ")}.`);
   }
-  return drill.query;
+  return choice.query;
 };
 
 /** The order ids of a question's rows, sorted. */
