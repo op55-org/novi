@@ -940,7 +940,7 @@ async function walk(viewport) {
     });
     await answers("0found", "0chosen");
     await orderFilter(() => button(view, "Clear").click());
-    await answers("\\d\\d,\\d{3}found", "cannot be shown");
+    await answers("\\d\\d,\\d{3}found", "Order needs a value");
     await shot(view, "cleared");
     await button(view, "Reset filters").click();
     await answers("1found", "2chosen");
