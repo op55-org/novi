@@ -139,12 +139,13 @@ describe("a download's outcome", () => {
     expect(outcome).toEqual({ state: "cut", rows: 1, cut: "format" });
   });
 
-  it.each([
-    [2_000_000, "format"],
-    [EXCEL_LIMITS.rows, "rows"],
+  it.each<[number, DriverValue, string]>([
+    [2_000_000, 1, "format"],
+    [EXCEL_LIMITS.rows, 1, "rows"],
+    [2_000_000, { oversize: 1e9 }, "value"],
   ])(
-    "xlsx: under a limit of %i rows ends at Excel's last, cut by %s",
-    async (downloadMaxRows, cut) => {
+    "xlsx: under a limit of %i rows, with %j after Excel's last, ends there, cut by %s",
+    async (downloadMaxRows, after, cut) => {
       const lease = await world.server.services.connections.lease(world.ids.source);
       const real = lease.connection.run.bind(lease.connection);
       const batch: DriverValue[][] = Array.from({ length: 1024 }, () => [1]);
@@ -152,13 +153,15 @@ describe("a download's outcome", () => {
       const spy = vi.spyOn(lease.connection, "run").mockImplementationOnce(async (...args) => {
         const handle = await real(...args);
         async function* batches(): AsyncGenerator<DriverValue[][], RunEnd> {
-          for (let given = 0; given < 1025; given++) yield batch;
+          for (let given = 0; given < 1023; given++) yield batch;
+          yield [...batch.slice(1), [after]];
+          yield batch;
           return { complete: true };
         }
         return { ...handle, batches: batches() };
       });
       try {
-        // At the same row both limits are met, and a CSV would end there too.
+        // Where a limit of the server's is met at the same row, a CSV would end there too.
         await under({ downloadMaxRows }, async () => {
           const response = await rawRequest(
             world.server,

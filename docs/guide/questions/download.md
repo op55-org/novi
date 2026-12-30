@@ -25,11 +25,13 @@ saved and shows a finished answer.
 - Numbers, dates, and text are what they are: a code such as `007` keeps its
   zeros, and text that begins with `=` is not a formula.
 - A number of more than 15 digits is text, because Excel would change its
-  last digits. A sum leaves it out.
+  last digits. A sum leaves it out. One your database keeps as a rounded
+  number (a float) stays a number.
 - Times are on the clock you see in Novi, to the thousandth of a second.
   Excel has no time zones.
-- A date before March 1900 is text, and so is a time of day finer than a
-  thousandth of a second.
+- What Excel cannot hold is text: a date before March 1900, a time of day
+  that has a time zone or is finer than a thousandth of a second, and a
+  number too large or too near zero.
 
 A sheet holds 1,048,575 rows under its header, 16,384 columns, and 32,767
 characters or 253 line breaks in a cell. Where an answer has more, Novi says so: take **CSV**,

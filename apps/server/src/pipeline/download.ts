@@ -340,10 +340,10 @@ function fileResponse(
             // A part of the batch at a time, so its text is never held whole.
             while (cut === null && next < batch.length && text.length < PIECE_BYTES) {
               const row = batch[next] as DriverValue[];
-              // The server's own limit first: past it another format holds no more either.
+              // The server's own limits first: past one, another format holds no more either.
               if (rows >= download.maxRows) cut = "rows";
-              else if (rows >= formatRows) cut = "format";
               else if (keptOut(row)) cut = cutBefore(row, pipeline.limits.downloadMaxRowBytes);
+              else if (rows >= formatRows) cut = "format";
               else {
                 const line = writer.row(row);
                 if (line === null) cut = "format";
