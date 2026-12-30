@@ -3,6 +3,7 @@ import {
   type DatasourceSummary,
   metadataRoutes,
   nativeQuerySchema,
+  type Place,
   type Question,
   searchRoutes,
   type TableMetadata,
@@ -187,12 +188,23 @@ export function tableFieldsAnswer(
   return ok({ tables: found.filter(seen).map(told) });
 }
 
+/** Where a thing in a collection is, as the server says it with the thing. */
+export function placeIn(
+  collections: readonly { id: string; name: string }[],
+  id: string | null,
+): Place | null {
+  if (id === null) return null;
+  return { type: "collection", id, name: collections.find((each) => each.id === id)?.name ?? null };
+}
+
 /** The saved questions the picker can build on, by name and description. */
 export function savedListAnswer(
   datasource: DatasourceSummary,
   tables: readonly TableMetadata[],
   questions: ReadonlyMap<string, Question>,
   call: Call,
+  /** The collections there are, which name where each question is. */
+  collections: readonly { id: string; name: string }[],
   options: PartOptions = {},
 ): Answer {
   function mayBuildOn(question: Question): boolean {
@@ -233,6 +245,7 @@ export function savedListAnswer(
       id: question.id,
       name: question.name,
       description: question.description,
+      place: placeIn(collections, question.collectionId),
       native: question.query.type === "native",
       columnsKnown: question.query.type !== "native" || question.resultColumns.length > 0,
     }));

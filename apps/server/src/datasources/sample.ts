@@ -2,8 +2,9 @@ import { access, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createSampleDatabase } from "@novi/connectors";
 import { isNoviError } from "@novi/core";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { accessFor } from "../access/checker.ts";
+import { type Executor, rowsOf } from "../db/database.ts";
 import { dataSources, settings } from "../db/schema.ts";
 import { systemSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
@@ -120,4 +121,22 @@ export async function ensureSampleDatasource(services: Services): Promise<void> 
       throw error;
     }
   }
+}
+
+/**
+ * Whether an installation holds nothing but the sample data it came with,
+ * or not even that: no other data source, and no uploaded table. Which
+ * source is the sample is what was recorded when it was offered, whatever
+ * it is called now.
+ */
+export async function onlySampleData(db: Executor): Promise<boolean> {
+  const [row] = rowsOf(
+    await db.execute(sql`
+      select not exists (
+          select 1 from data_sources d where d.id is distinct from (
+            select (s.value ->> 'datasourceId')::uuid from settings s where s.key = ${SAMPLE_SETTING})
+        ) and not exists (select 1 from tables t where t.uploaded_by is not null and t.active)
+        as only_sample`),
+  );
+  return row?.only_sample === true;
 }

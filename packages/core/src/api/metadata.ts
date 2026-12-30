@@ -17,6 +17,7 @@ import {
 } from "../metadata.ts";
 import { defineRoute } from "../route.ts";
 import { fieldDisplaySchema, semanticTypeSchema } from "../types.ts";
+import { placeSchema } from "./collections.ts";
 import {
   descriptionSchema,
   idParamsSchema,
@@ -142,6 +143,8 @@ export const sourceQuestionSchema = z.strictObject({
   id: idSchema,
   name: z.string(),
   description: z.string().nullable(),
+  /** The collection it is in. */
+  place: placeSchema,
   /** Whether it is written in SQL. */
   native: z.boolean(),
   /**

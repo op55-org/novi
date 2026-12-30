@@ -19,11 +19,16 @@ import {
   DEFAULT_INSTANCE_SETTINGS,
   type DeletionAccount,
   type DraftSummary,
+  HOME_DASHBOARDS,
+  HOME_RECENT,
+  type Home,
   type Item,
   isThisComputer,
   type Me,
   meRoutes,
   nameSortKey,
+  type OpenedItem,
+  type Place,
   type ProviderShape,
   type Question,
   ROOT_COLLECTION_ID,
@@ -226,8 +231,10 @@ export class FakeBrowserNovi {
   private session: { id: string; personId: string } | null = null;
   /** The server's clock, in milliseconds. */
   private clock = Date.parse(NOW);
-  /** What each person opened, newest first. */
-  recents = new Map<string, string[]>();
+  /** The questions and dashboards each person opened, newest first, with when. */
+  private readonly recents = new Map<string, { id: string; at: string }[]>();
+  /** The data source an installation came with, when it still has it. */
+  sampleId: string | null = null;
   /** The sign-in providers, by name; one without a shape is redirected to. */
   providers: { id: string; name: string; enabled: boolean; shape?: ProviderShape }[] = [];
   /** Who signs in with which name and password at the providers that check them. */
@@ -575,7 +582,18 @@ export class FakeBrowserNovi {
       timeZone: null,
       access: { sourceLevel: "query", canQuery: true, canWriteNative: true },
       sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: null, progress: null },
-      capabilities: null,
+      capabilities: {
+        structured: true,
+        native: true,
+        schemas: false,
+        foreignKeys: true,
+        cancellation: "abandon",
+        readOnly: "connection",
+        binds: true,
+        limits: { time: false, rows: false, bytes: false, read: false },
+        billsByRead: false,
+        resumesListing: true,
+      },
       tableCount: 1,
     };
     this.sources.push(source);
@@ -864,6 +882,7 @@ export class FakeBrowserNovi {
       description: row.description,
       collectionId: row.parentId,
       dashboardId: null,
+      place: row.parentId === null ? null : this.placeOf(personId, row.parentId),
       display: null,
       archived: this.inTrash(row.id),
       updatedAt: row.updatedAt,
@@ -880,6 +899,7 @@ export class FakeBrowserNovi {
       description: null,
       collectionId: row.collectionId,
       dashboardId: null,
+      place: this.placeOf(personId, row.collectionId),
       display: row.type === "question" ? "table" : null,
       archived: row.archived || this.inTrash(row.collectionId),
       updatedAt: row.updatedAt,
@@ -1280,19 +1300,12 @@ export class FakeBrowserNovi {
       return ok(this.me(person));
     }
     if (route === "GET /api/v1/recents") {
-      const items = (this.recents.get(who) ?? []).flatMap((id) => {
-        const collection = this.collections.get(id);
-        if (collection) {
-          return this.level(who, id) === "none" ? [] : [this.collectionItem(who, collection)];
-        }
-        const thing = this.things.get(id);
-        return thing && this.level(who, thing.collectionId) !== "none"
-          ? [this.thingItem(who, thing)]
-          : [];
-      });
+      const type = query?.get("type");
+      const items = this.openedItems(who).filter((item) => !type || item.type === type);
       return ok({ items });
     }
-    if (route === "GET /api/v1/search") return this.part([], query);
+    if (route === "GET /api/v1/home") return ok(this.home(who));
+    if (route === "GET /api/v1/search") return this.search(who, query);
     // No data source here has a table to find.
     if (route === "GET /api/v1/search/tables") {
       return tableSearchAnswer(who, [], { method, path, query, body });
@@ -1469,7 +1482,6 @@ export class FakeBrowserNovi {
     if (method === "GET") {
       if (level === "none") return this.refusal(level, "collection");
       if (action === undefined) {
-        this.opened(who, id);
         return ok(this.describe(who, id));
       }
       if (action === "children") {
@@ -1726,8 +1738,77 @@ export class FakeBrowserNovi {
   }
 
   /** Puts what someone opened first among their recent items. */
-  private opened(who: string, id: string): void {
-    this.recents.set(who, [id, ...(this.recents.get(who) ?? []).filter((each) => each !== id)]);
+  opened(who: string, id: string): void {
+    const before = (this.recents.get(who) ?? []).filter((each) => each.id !== id);
+    this.recents.set(who, [{ id, at: new Date(this.clock).toISOString() }, ...before]);
+  }
+
+  /** What a person opened that they may still see, newest first. */
+  private openedItems(who: string): OpenedItem[] {
+    return (this.recents.get(who) ?? []).flatMap(({ id, at }) => {
+      const thing = this.things.get(id);
+      if (!thing || this.level(who, thing.collectionId) === "none") return [];
+      const item = this.thingItem(who, thing);
+      return item.archived ? [] : [{ ...item, openedAt: at }];
+    });
+  }
+
+  /** The things of a kind a person may see where others can too, the last changed first. */
+  private sharedItems(who: string, type: "dashboard" | "question"): Item[] {
+    return [...this.things.values()]
+      .filter((row) => row.type === type && this.level(who, row.collectionId) !== "none")
+      .filter((row) => (this.path(row.collectionId).at(-1)?.ownerId ?? null) === null)
+      .map((row) => this.thingItem(who, row))
+      .filter((item) => !item.archived)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  /** What Home shows a person, as the server chooses and orders it. */
+  private home(who: string): Home {
+    const recent = this.openedItems(who);
+    const at = (item: Item) => recent.findIndex((each) => each.id === item.id);
+    const dashboards = this.sharedItems(who, "dashboard").sort(
+      (a, b) => (at(a) < 0 ? recent.length : at(a)) - (at(b) < 0 ? recent.length : at(b)),
+    );
+    const listed = dashboards.slice(0, HOME_DASHBOARDS);
+    const opened = recent.filter((item) => !listed.some((each) => each.id === item.id));
+    return {
+      dashboards: listed,
+      moreDashboards: dashboards.length > listed.length,
+      opened: opened.slice(0, HOME_RECENT),
+      changed: opened.length > 0 ? [] : this.sharedItems(who, "question").slice(0, HOME_RECENT),
+      connectData:
+        this.people.get(who)?.isAdmin === true &&
+        this.sources.every((source) => source.id === this.sampleId),
+    };
+  }
+
+  /** What a search finds: among equal matches dashboards before questions, shared before own. */
+  private search(who: string, query: URLSearchParams | undefined): Answer {
+    const words = query?.get("q")?.trim().toLowerCase();
+    const type = query?.get("type");
+    const rank = (item: Item) => {
+      const name = item.name.toLowerCase();
+      const match = !words || name === words ? 0 : name.startsWith(words) ? 1 : 2;
+      const own = (this.path(item.collectionId ?? "").at(-1)?.ownerId ?? null) !== null;
+      return match * 4 + (item.type === "question" ? 2 : 0) + (own ? 1 : 0);
+    };
+    const found = [...this.things.values()]
+      .filter((row) => this.level(who, row.collectionId) !== "none")
+      .map((row) => this.thingItem(who, row))
+      .filter((item) => !item.archived && (!type || item.type === type))
+      .filter((item) => !words || item.name.toLowerCase().includes(words))
+      .sort((a, b) =>
+        words
+          ? rank(a) - rank(b) || byName(a.name, b.name)
+          : b.updatedAt.localeCompare(a.updatedAt),
+      );
+    return this.part(found, query, `search:${words ?? ""}`);
+  }
+
+  private placeOf(personId: string, id: string): Place {
+    const seen = this.level(personId, id) !== "none";
+    return { type: "collection", id, name: seen ? (this.collections.get(id)?.name ?? null) : null };
   }
 
   private onThing(

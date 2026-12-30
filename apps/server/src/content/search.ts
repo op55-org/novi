@@ -1,5 +1,5 @@
 import type { CollectionMatch, Item } from "@novi/core";
-import { and, ilike, isNull, or, sql } from "drizzle-orm";
+import { and, ilike, isNull, or, type SQL, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { onSteadyAccess } from "../access/steady.ts";
 import {
@@ -17,6 +17,7 @@ import {
   type ItemType,
   inReadersTrees,
   judgeRows,
+  KIND_RANK,
   listedSource,
   placeAllows,
   readsAllow,
@@ -46,11 +47,31 @@ const TABLES: readonly [ItemType, Table][] = [
   ["question", questions],
 ];
 
+type Reader = AccessChecker["subject"];
+
 /**
- * The order of a search on a table: by how the name matches, then by name
- * as people read names (`core`'s `nameSortKey`); or the newest first.
+ * Whether a row is in the reader's own tree (1) rather than a shared
+ * collection (0): a search lists nothing in someone else's. Their own
+ * collections are read once for all the rows, not a row's for each.
  */
-function searchKey(table: Table, q: string | undefined): KeyPart[] {
+function ownRank(type: ItemType, reader: Reader): SQL {
+  // Written so, since a bare number in an order names a column.
+  if (reader.type !== "user") return sql`(case when true then 0 end)`;
+  const own = sql`${reader.userId}::uuid`;
+  const mine =
+    type === "collection"
+      ? sql`${collections.personalOwnerId} is not distinct from ${own}`
+      : sql`${(type === "dashboard" ? dashboards : questions).collectionId} in (
+          select c.id from collections c where c.personal_owner_id = ${own})`;
+  return sql`(case when ${mine} then 1 else 0 end)`;
+}
+
+/**
+ * The order of a search on a kind's table: by how the name matches, then by
+ * kind, what is shared before the person's own, and by name as people read
+ * names (`core`'s `nameSortKey`); or the newest first.
+ */
+function searchKey(type: ItemType, table: Table, q: string | undefined, reader: Reader): KeyPart[] {
   if (q === undefined) {
     return [
       { expr: sql`${table.updatedAt}`, kind: "instant", direction: "desc" },
@@ -64,6 +85,8 @@ function searchKey(table: Table, q: string | undefined): KeyPart[] {
       kind: "number",
       direction: "asc",
     },
+    { expr: sql`0`, constant: KIND_RANK[type], kind: "number", direction: "asc" },
+    { expr: ownRank(type, reader), kind: "number", direction: "asc" },
     { expr: byBytes(table.sortKey), kind: "text", direction: "asc" },
     { expr: sql`${table.id}`, kind: "text", direction: "asc" },
   ];
@@ -110,10 +133,10 @@ async function searchOnce(
           ? or(ilike(table.name, pattern), ilike(table.description, pattern))
           : ilike(table.name, pattern),
     );
-    sources.push(listedSource(services, type, where, searchKey(table, q)));
+    sources.push(listedSource(services, type, where, searchKey(type, table, q, checker.subject)));
   }
   return judgedPart({
-    parts: searchKey(collections, q),
+    parts: searchKey("collection", collections, q, checker.subject),
     sources,
     cursor: input.cursor,
     limit: input.limit ?? DEFAULT_PART,

@@ -801,7 +801,7 @@ export class FakeQuestionApi {
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
     if (route === `GET /api/v1/datasources/${DATASOURCE}/questions`) {
-      return savedListAnswer(this.datasource, this.tables, this.questions, call, {
+      return savedListAnswer(this.datasource, this.tables, this.questions, call, this.collections, {
         emptyFirst: this.savedEmptyFirst,
       });
     }

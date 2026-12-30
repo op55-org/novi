@@ -85,20 +85,25 @@ function selected(part: KeyPart): SQL {
 /**
  * The condition "comes after `cursor`" in a key's order, its values bound;
  * null when every row comes after it, `false` when none does. Constant
- * parts are decided here; the others, when they sort one way, are one row
+ * parts are decided here: one that differs from the cursor's value says
+ * where the rows equal to it in the parts before come, and what follows it
+ * no longer matters. The others, when they sort one way, are one row
  * comparison, which an index on them in that order begins its scan at.
  */
 export function after(parts: readonly KeyPart[], cursor: readonly KeyValue[]): SQL | null {
   const rest: { part: KeyPart; value: KeyValue | undefined }[] = [];
+  // Whether a row equal to the cursor in all of `rest` comes after it.
+  let withEqual = false;
   for (const [index, part] of parts.entries()) {
     const value = cursor[index];
     if (part.constant !== undefined) {
       const order = Math.sign(part.constant - Number(value));
       const beyond = part.direction === "asc" ? order : -order;
-      // Rows of this source come wholly after the cursor, or wholly before it.
-      if (beyond > 0) return null;
-      if (beyond < 0) return sql`false`;
-      continue;
+      if (beyond === 0) continue;
+      // With nothing before it, rows of this source come wholly after the cursor, or before it.
+      if (rest.length === 0) return beyond > 0 ? null : sql`false`;
+      withEqual = beyond > 0;
+      break;
     }
     rest.push({ part, value });
   }
@@ -113,19 +118,18 @@ export function after(parts: readonly KeyPart[], cursor: readonly KeyValue[]): S
       rest.map(({ part, value }) => bound(part, value)),
       sql`, `,
     );
-    return direction === "asc" ? sql`(${columns}) > (${values})` : sql`(${columns}) < (${values})`;
+    const beyond = sql.raw(`${direction === "asc" ? ">" : "<"}${withEqual ? "=" : ""}`);
+    return sql`(${columns}) ${beyond} (${values})`;
   }
+  const equals = rest.map(({ part, value }) => sql`${part.expr} = ${bound(part, value)}`);
   const terms = rest.map(({ part, value }, index) => {
     const beyond =
       part.direction === "asc"
         ? sql`${part.expr} > ${bound(part, value)}`
         : sql`${part.expr} < ${bound(part, value)}`;
-    const equal = rest
-      .slice(0, index)
-      .map((before) => sql`${before.part.expr} = ${bound(before.part, before.value)}`);
-    return and(...equal, beyond);
+    return and(...equals.slice(0, index), beyond);
   });
-  return or(...terms) ?? sql`false`;
+  return or(...terms, withEqual ? and(...equals) : undefined) ?? sql`false`;
 }
 
 /** Compares two keys as the database orders them. */

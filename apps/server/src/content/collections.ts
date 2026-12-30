@@ -34,10 +34,10 @@ import { Decided } from "./decided.ts";
 import {
   DEFAULT_PART,
   judgeRows,
+  KIND_RANK,
   listedSource,
   placeAllows,
   readsAllow,
-  recordView,
 } from "./items.ts";
 import { collectionFacts, collectionTrash, intoOf, makingOf } from "./placement.ts";
 import { writePlacedRevision } from "./revisions.ts";
@@ -170,13 +170,11 @@ async function requireSeen(checker: AccessChecker, id: string) {
 }
 
 export async function getCollection(
-  services: Services,
+  services: Pick<Services, "db">,
   checker: AccessChecker,
-  subject: UserSubject,
   id: string,
 ): Promise<Collection> {
   await requireSeen(checker, id);
-  await recordView(services, services.db, subject.userId, "collection", id);
   return describeCollection(services, checker, id);
 }
 
@@ -443,9 +441,6 @@ async function collectionItemsOnce(
     seal: cursorSeal(services.secrets, checker.subject, `items:${id}:${sort}:${direction}`),
   });
 }
-
-/** Where each kind comes when a collection's items are in order of kind. */
-const KIND_RANK = { collection: 0, dashboard: 1, question: 2 } as const;
 
 /**
  * Refuses unless the subject may put things in a collection: it exists, it

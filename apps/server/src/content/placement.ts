@@ -1,7 +1,7 @@
-import { ROOT_COLLECTION_ID } from "@novi/core";
+import { type Place, ROOT_COLLECTION_ID } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import type { ContentFacts, Making, TrashState } from "../access/actions.ts";
-import { type AccessChecker, unseen } from "../access/checker.ts";
+import { type AccessChecker, contentAllows, unseen } from "../access/checker.ts";
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { dashboards } from "../db/schema.ts";
@@ -24,6 +24,7 @@ export interface QuestionPlaceRow {
 
 /** The dashboard a question belongs to, as placement needs it. */
 export interface OwnerDashboard {
+  name: string;
   collectionId: string;
   archivedAt: Date | null;
 }
@@ -88,6 +89,7 @@ export async function ownerDashboards(
   const select = executor
     .select({
       id: dashboards.id,
+      name: dashboards.name,
       collectionId: dashboards.collectionId,
       archivedAt: dashboards.archivedAt,
     })
@@ -107,6 +109,17 @@ export const questionPlace = (
   row: Partial<Pick<QuestionPlaceRow, "collectionId" | "dashboardId">>,
   owners: ReadonlyMap<string, OwnerDashboard>,
 ): string | null => row.collectionId ?? owners.get(row.dashboardId ?? "")?.collectionId ?? null;
+
+/**
+ * A collection as the place of what is in it, for a list: named where the
+ * subject may see it. The checker has it at hand once it has decided on
+ * what is there.
+ */
+export async function collectionPlace(checker: AccessChecker, id: string): Promise<Place> {
+  const [node] = await checker.collectionPath(id);
+  const seen = contentAllows(await checker.collectionLevel(id), "view");
+  return { type: "collection", id, name: seen && node ? node.name : null };
+}
 
 /** The facts that decide what the subject may do to a collection; refuses one that does not exist. */
 export async function collectionFacts(

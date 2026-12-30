@@ -213,8 +213,22 @@ export const collectionMatchSchema = z.strictObject({
 export type CollectionMatch = z.infer<typeof collectionMatchSchema>;
 
 /**
+ * Where a thing is, by name, so that a list of things from many places can
+ * tell equal names apart: the collection it is in, or the dashboard a
+ * question belongs to. A page says a person's own collection as "My items"
+ * by its id (`Me.user.personalCollectionId`).
+ */
+export const placeSchema = z.strictObject({
+  type: z.enum(["collection", "dashboard"]),
+  id: idSchema,
+  /** Null for a collection the person may not see: the one above a collection that they may. */
+  name: z.string().nullable(),
+});
+export type Place = z.infer<typeof placeSchema>;
+
+/**
  * Something in a collection, in the trash, in search results, or among
- * recent items, with what the person may do to it.
+ * recent items, with where it is and what the person may do to it.
  */
 export const itemSchema = z.strictObject({
   type: z.enum(["collection", "question", "dashboard"]),
@@ -225,6 +239,8 @@ export const itemSchema = z.strictObject({
   collectionId: idSchema.nullable(),
   /** The dashboard a question belongs to, when it belongs to one. */
   dashboardId: idSchema.nullable(),
+  /** The collection or dashboard above, by name; null for the root and for personal collections. */
+  place: placeSchema.nullable(),
   /** For a question: its chart type (`auto` until someone picks one). */
   display: z.string().nullable(),
   archived: z.boolean(),

@@ -62,7 +62,7 @@ import { type Answer, type Call, me, ok, refuse } from "../admin/harness.tsx";
 import { type FakeFiles, LIMITS } from "../files.ts";
 import { BO, PASSWORD } from "../people.ts";
 import { customers, DATASOURCE, datasource, orders } from "../questions/fixtures.tsx";
-import { savedListAnswer, tableFieldsAnswer, tableListAnswer } from "../tables.ts";
+import { placeIn, savedListAnswer, tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { readOf, windowAsk, windowStream } from "../windows.ts";
 import { partOf, readRequest } from "../wire.ts";
@@ -939,12 +939,8 @@ export class FakeDashboardApi {
           );
     }
     if (route === `GET /api/v1/datasources/${DATASOURCE}/questions`) {
-      return savedListAnswer(this.datasource, this.tables, this.questions, {
-        method,
-        path: url.pathname,
-        query: url.searchParams,
-        body,
-      });
+      const call = { method, path: url.pathname, query: url.searchParams, body };
+      return savedListAnswer(this.datasource, this.tables, this.questions, call, this.collections);
     }
     if (route === `GET /api/v1/datasources/${DATASOURCE}/table-list`) {
       return tableListAnswer(this.tables, {
@@ -986,13 +982,14 @@ export class FakeDashboardApi {
           description: null,
           collectionId: each.collectionId,
           dashboardId: null,
+          place: placeIn(this.collections, each.collectionId),
           display: each.visualization.type,
           archived: false,
           updatedAt: NOW,
           revision: each.revision,
           actions: each.actions,
         }));
-      if (recent) return ok({ items });
+      if (recent) return ok({ items: items.map((item) => ({ ...item, openedAt: NOW })) });
       const part = partOf(items, url.searchParams, undefined, {
         emptyFirst: this.searchEmptyFirst,
       });
@@ -1163,6 +1160,7 @@ export class FakeDashboardApi {
           description: each.description,
           collectionId: each.collectionId,
           dashboardId: null,
+          place: placeIn(this.collections, each.collectionId),
           display: null,
           archived: false,
           updatedAt: each.updatedAt,

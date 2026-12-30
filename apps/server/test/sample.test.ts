@@ -1,14 +1,15 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnectContext } from "@novi/connectors";
-import { authRoutes, DEFAULT_CACHE_TTL_SECONDS, datasourceRoutes } from "@novi/core";
+import { authRoutes, DEFAULT_CACHE_TTL_SECONDS, datasourceRoutes, searchRoutes } from "@novi/core";
+import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { ensureSampleDatasource } from "../src/datasources/sample.ts";
 import type { DatabaseHandle } from "../src/db/database.ts";
-import { settings } from "../src/db/schema.ts";
+import { settings, tables } from "../src/db/schema.ts";
 import { builtinEngines } from "../src/engines.ts";
 import { ensureSetupLink } from "../src/identity/accounts.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
@@ -128,6 +129,52 @@ describe("the sample data source", () => {
       expect((await admin.ok(datasourceRoutes.list, {})).datasources).toHaveLength(0);
     } finally {
       await server.stop();
+    }
+  });
+
+  it("is all there is until something else is connected or uploaded, as Home says to administrators", async () => {
+    const files = mkdtempSync(join(tmpdir(), "novi-sample-alone-"));
+    const server = await realServer(files);
+    const { db } = server.novi.services;
+    try {
+      await ensureSampleDatasource(server.novi.services);
+      const admin = await server.admin();
+      const offered = async () => (await admin.ok(searchRoutes.home, {})).connectData;
+      expect(await offered()).toBe(true);
+
+      // It is told by what was recorded, not by what it is called.
+      const [sample] = (await admin.ok(datasourceRoutes.list, {})).datasources;
+      const { revision } = await admin.ok(datasourceRoutes.get, { params: { id: sample!.id } });
+      await admin.ok(datasourceRoutes.update, {
+        params: { id: sample!.id },
+        body: { revision, name: "Our shop" },
+      });
+      expect(await offered()).toBe(true);
+
+      // A table someone uploaded is data of their own, wherever it is.
+      await server.novi.services.jobs.runDue();
+      const { id: userId } = (await admin.me()).user;
+      const upload = (uploadedBy: string | null) =>
+        db.update(tables).set({ uploadedBy }).where(eq(tables.name, "reviews"));
+      await upload(userId);
+      expect(await offered()).toBe(false);
+      await upload(null);
+      expect(await offered()).toBe(true);
+
+      const second = join(server.config.filesDir, "second.sqlite");
+      copyFileSync(join(server.config.filesDir, "sample.sqlite"), second);
+      const other = await admin.ok(datasourceRoutes.create, {
+        body: { name: "Second", engine: "sqlite", settings: { path: second }, access: "none" },
+      });
+      expect(await offered()).toBe(false);
+
+      // With neither, there is nothing at all, and as much reason to connect something.
+      for (const { id } of [other, sample!])
+        await admin.ok(datasourceRoutes.delete, { params: { id } });
+      expect(await offered()).toBe(true);
+    } finally {
+      await server.stop();
+      rmSync(files, { recursive: true, force: true });
     }
   });
 

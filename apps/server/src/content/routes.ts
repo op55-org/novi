@@ -39,7 +39,8 @@ import {
   setDashboardTrashed,
 } from "./dashboards.ts";
 import { deleteForGood, previewDeletion } from "./deletion.ts";
-import { recentItems, trashItems } from "./items.ts";
+import { homeFor } from "./home.ts";
+import { openedItems, trashItems } from "./items.ts";
 import { previewMove } from "./moves.ts";
 import {
   createQuestion,
@@ -58,7 +59,10 @@ import {
   restoreQuestionVersion,
 } from "./versions.ts";
 
-/** Collections, questions, dashboards, search, recent items, the trash, and instance settings. */
+/** How many recent items a picker leads with. */
+const RECENTS = 20;
+
+/** Collections, questions, dashboards, Home, search, recent items, the trash, and instance settings. */
 export function registerContentRoutes(router: Router, services: Services): void {
   router.route(collectionRoutes.tree, async ({ subject }) =>
     collectionTops(services, accessFor(services, subject)),
@@ -68,7 +72,7 @@ export function registerContentRoutes(router: Router, services: Services): void 
     return { collections: part.items, nextCursor: part.nextCursor };
   });
   router.route(collectionRoutes.get, async ({ subject, params }) =>
-    getCollection(services, accessFor(services, subject), subject, params.id),
+    getCollection(services, accessFor(services, subject), params.id),
   );
   router.route(collectionRoutes.items, async ({ subject, params, query }) =>
     collectionItems(services, accessFor(services, subject), params.id, query),
@@ -214,6 +218,10 @@ export function registerContentRoutes(router: Router, services: Services): void 
     ),
   );
 
+  router.route(searchRoutes.home, async ({ subject, c }) => {
+    const waited = whileWaited(services, c.req.raw.signal);
+    return homeFor(waited, accessFor(waited, subject), subject.userId);
+  });
   router.route(searchRoutes.search, async ({ subject, query, c }) => {
     const waited = whileWaited(services, c.req.raw.signal);
     return search(waited, accessFor(waited, subject), query);
@@ -223,8 +231,11 @@ export function registerContentRoutes(router: Router, services: Services): void 
     const part = await searchCollections(waited, accessFor(waited, subject), query);
     return { collections: part.items, nextCursor: part.nextCursor };
   });
-  router.route(searchRoutes.recents, async ({ subject }) => ({
-    items: await recentItems(services, accessFor(services, subject), subject.userId),
+  router.route(searchRoutes.recents, async ({ subject, query }) => ({
+    items: await openedItems(services, accessFor(services, subject), subject.userId, {
+      ...query,
+      limit: RECENTS,
+    }),
   }));
 
   // The limits a page says, from what this server holds runs to.

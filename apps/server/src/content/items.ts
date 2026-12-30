@@ -1,5 +1,5 @@
-import { type Item, type Query, querySchema, type TrashedItem } from "@novi/core";
-import { and, desc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
+import { type Item, type OpenedItem, type Query, querySchema, type TrashedItem } from "@novi/core";
+import { and, desc, eq, inArray, isNotNull, isNull, notInArray, type SQL, sql } from "drizzle-orm";
 import { actionsOf, type ContentFacts, isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
 import { canSeeData, queryAccess } from "../access/query-access.ts";
@@ -19,7 +19,13 @@ import { collections, dashboards, questions, recentViews } from "../db/schema.ts
 import { scopeFor } from "../pipeline/scope.ts";
 import { givingWay } from "../services/give-way.ts";
 import type { Services } from "../services.ts";
-import { collectionFacts, dashboardFacts, ownerDashboards, questionFacts } from "./placement.ts";
+import {
+  collectionFacts,
+  collectionPlace,
+  dashboardFacts,
+  ownerDashboards,
+  questionFacts,
+} from "./placement.ts";
 import { noteLeftOut } from "./unreadable.ts";
 
 /**
@@ -29,6 +35,9 @@ import { noteLeftOut } from "./unreadable.ts";
  */
 
 export type ItemType = Item["type"];
+
+/** Where each kind comes in a list that is in order of kind. */
+export const KIND_RANK = { collection: 0, dashboard: 1, question: 2 } as const;
 
 export interface CollectionRow {
   id: string;
@@ -140,12 +149,12 @@ interface Entry {
   facts: ContentFacts;
 }
 
-/** A row as listings show it: what every kind has, and the `place` and drawing its kind has. */
+/** A row as listings show it: what every kind has, and of its kind's `own`, where it is and its drawing. */
 function entryOf(
   type: ItemType,
   row: Pick<DashboardRow, "id" | "name" | "description" | "revision" | "updatedAt">,
   facts: ContentFacts,
-  place: Pick<Item, "collectionId" | "dashboardId" | "display">,
+  own: Pick<Item, "collectionId" | "dashboardId" | "place" | "display">,
 ): Entry {
   return {
     facts,
@@ -154,7 +163,7 @@ function entryOf(
       id: row.id,
       name: row.name,
       description: row.description,
-      ...place,
+      ...own,
       archived: isTrashed(facts.trash),
       updatedAt: row.updatedAt.toISOString(),
       revision: row.revision,
@@ -191,6 +200,7 @@ async function visibleEntries(
       entryOf("collection", row, facts, {
         collectionId: row.parentId,
         dashboardId: null,
+        place: row.parentId === null ? null : await collectionPlace(checker, row.parentId),
         display: null,
       }),
     );
@@ -202,6 +212,7 @@ async function visibleEntries(
       entryOf("dashboard", row, facts, {
         collectionId: row.collectionId,
         dashboardId: null,
+        place: await collectionPlace(checker, row.collectionId),
         display: null,
       }),
     );
@@ -228,7 +239,14 @@ async function visibleEntries(
     await giveWay();
     if (!canSeeData(await queryAccess(services, checker, query))) continue;
     const { collectionId, dashboardId, display } = row;
-    entries.push(entryOf("question", row, facts, { collectionId, dashboardId, display }));
+    const owner = owners.get(dashboardId ?? "");
+    const place =
+      collectionId !== null
+        ? await collectionPlace(checker, collectionId)
+        : dashboardId !== null && owner
+          ? { type: "dashboard" as const, id: dashboardId, name: owner.name }
+          : null;
+    entries.push(entryOf("question", row, facts, { collectionId, dashboardId, place, display }));
   }
   return entries;
 }
@@ -368,18 +386,29 @@ export function inReadersTrees(
 }
 
 /**
- * Notes that a person opened something, for their recent items: only while
- * it is there, held against being deleted for good as it is written.
+ * The condition that a dashboard or a question is in a shared collection:
+ * in no one's personal tree, so that others can open it where it is.
+ */
+export function inSharedTree(type: "dashboard" | "question"): SQL {
+  const table = type === "dashboard" ? dashboards : questions;
+  return sql`exists (select 1 from ${collections} c
+    where c.id = ${table.collectionId} and c.personal_owner_id is null)`;
+}
+
+/**
+ * Notes that a person opened a dashboard or a question, for their recent
+ * items: only while it is there, held against being deleted for good as it
+ * is written.
  */
 export async function recordView(
   services: Pick<Services, "clock">,
   executor: Executor,
   userId: string,
-  type: ItemType,
+  type: "dashboard" | "question",
   id: string,
 ): Promise<void> {
   const now = services.clock.now();
-  const table = type === "collection" ? collections : type === "dashboard" ? dashboards : questions;
+  const table = type === "dashboard" ? dashboards : questions;
   await executor.execute(sql`
     insert into recent_views (user_id, entity_type, entity_id, viewed_at)
     select ${userId}::uuid, ${type}, id, ${now}::timestamptz from ${table}
@@ -387,27 +416,39 @@ export async function recordView(
     on conflict (user_id, entity_type, entity_id) do update set viewed_at = excluded.viewed_at`);
 }
 
-/** What a person opened recently that they may still see, newest first. */
-export async function recentItems(
+/** The openings looked through for those the person may still see. */
+const OPENINGS_READ = 50;
+
+/**
+ * The dashboards and questions (or those of one kind) a person opened
+ * recently that they may still see, newest first, each with when.
+ */
+export async function openedItems(
   services: Pick<Services, "db" | "logger">,
   checker: AccessChecker,
   userId: string,
-): Promise<Item[]> {
+  input: {
+    type?: "dashboard" | "question" | undefined;
+    /** The ids of what to leave out: what the page already shows. */
+    except?: readonly string[];
+    limit: number;
+  },
+): Promise<OpenedItem[]> {
   const views = await services.db
     .select()
     .from(recentViews)
-    .where(eq(recentViews.userId, userId))
+    .where(
+      and(
+        eq(recentViews.userId, userId),
+        inArray(recentViews.entityType, input.type ? [input.type] : ["dashboard", "question"]),
+        input.except?.length ? notInArray(recentViews.entityId, [...input.except]) : undefined,
+      ),
+    )
     .orderBy(desc(recentViews.viewedAt))
-    .limit(50);
+    .limit(OPENINGS_READ);
   const idsOf = (type: ItemType) =>
     views.filter((view) => view.entityType === type).map((view) => view.entityId);
-  const [collectionRows, dashboardRows, questionRows] = await Promise.all([
-    idsOf("collection").length === 0
-      ? []
-      : services.db
-          .select(listedColumns.collection)
-          .from(collections)
-          .where(inIds(collections.id, idsOf("collection"))),
+  const [dashboardRows, questionRows] = await Promise.all([
     idsOf("dashboard").length === 0
       ? []
       : services.db
@@ -422,15 +463,16 @@ export async function recentItems(
           .where(and(inIds(questions.id, idsOf("question")), isNull(questions.dashboardId))),
   ]);
   const items = await visibleItems(services, checker, {
-    collections: collectionRows,
     dashboards: dashboardRows,
     questions: questionRows,
   });
   const byKey = new Map(items.map((item) => [`${item.type}/${item.id}`, item]));
   return views
-    .flatMap((view) => byKey.get(`${view.entityType}/${view.entityId}`) ?? [])
-    .filter((item) => !item.archived)
-    .slice(0, 20);
+    .flatMap((view) => {
+      const item = byKey.get(`${view.entityType}/${view.entityId}`);
+      return item && !item.archived ? [{ ...item, openedAt: view.viewedAt.toISOString() }] : [];
+    })
+    .slice(0, input.limit);
 }
 
 /**

@@ -20,7 +20,7 @@ import {
   readsAllow,
   trashedCollections,
 } from "./items.ts";
-import { questionFacts } from "./placement.ts";
+import { collectionPlace, questionFacts } from "./placement.ts";
 import { noteLeftOut } from "./unreadable.ts";
 
 /**
@@ -149,12 +149,13 @@ async function questionSourcesOnce(
       return Promise.all(
         rows.map(async (row, index): Promise<SourceQuestion | null> => {
           const own = read[index] ?? null;
-          if (own === null) return null;
+          if (own === null || row.collectionId === null) return null;
           if (!canChangeQuery(await queryAccess(services, checker, own.query))) return null;
           return {
             id: row.id,
             name: row.name,
             description: row.description,
+            place: await collectionPlace(checker, row.collectionId),
             native: own.query.type === "native",
             columnsKnown: offersColumns({ id: row.id, ...own }),
           };

@@ -783,14 +783,14 @@ describe("search and recent items", () => {
     await world.viewer.ok(questionRoutes.get, { params: { id: world.ids.viaQuestion } });
     world.server.clock.advance(1000);
     await world.viewer.ok(dashboardRoutes.get, { params: { id: world.ids.dashboard } });
-    world.server.clock.advance(1000);
-    await world.viewer.ok(collectionRoutes.get, { params: { id: world.ids.shared } });
     const recents = await world.viewer.ok(searchRoutes.recents, {});
-    expect(recents.items.slice(0, 3).map((item) => item.type)).toEqual([
-      "collection",
-      "dashboard",
-      "question",
+    expect(recents.items.slice(0, 2).map((item) => item.id)).toEqual([
+      world.ids.dashboard,
+      world.ids.viaQuestion,
     ]);
+    const questions = await world.viewer.ok(searchRoutes.recents, { query: { type: "question" } });
+    expect(questions.items[0]?.id).toBe(world.ids.viaQuestion);
+    expect(questions.items.every((item) => item.type === "question")).toBe(true);
   });
 });
 

@@ -2,9 +2,41 @@ import { z } from "zod";
 import { idSchema } from "../ids.ts";
 import { defineRoute } from "../route.ts";
 import { collectionMatchSchema, itemSchema } from "./collections.ts";
-import { partQueryShape, partShape, searchWordsSchema } from "./common.ts";
+import { instantSchema, partQueryShape, partShape, searchWordsSchema } from "./common.ts";
 
-/** Search over what a person may see, and what they looked at recently. */
+/** Finding what there is: Home, search over what a person may see, and what they opened recently. */
+
+/** How many dashboards Home lists, and how many things under them. */
+export const HOME_DASHBOARDS = 8;
+export const HOME_RECENT = 10;
+
+/** Something the person opened at its own page, with when they last did. */
+export const openedItemSchema = itemSchema.extend({ openedAt: instantSchema });
+export type OpenedItem = z.infer<typeof openedItemSchema>;
+
+/** What Home shows a person, all of it among what they may see and nothing of it in the trash. */
+export const homeSchema = z.strictObject({
+  /**
+   * Dashboards in shared collections: those the person opened, the last
+   * opened first, then the rest, the last changed first.
+   */
+  dashboards: z.array(itemSchema).max(HOME_DASHBOARDS),
+  /** Whether there are more of those than `dashboards` lists. */
+  moreDashboards: z.boolean(),
+  /** Questions and dashboards the person opened, newest first, without those in `dashboards`. */
+  opened: z.array(openedItemSchema).max(HOME_RECENT),
+  /**
+   * Questions in shared collections, the last changed first: what to look
+   * at for someone with nothing in `opened`, and empty for anyone else.
+   */
+  changed: z.array(itemSchema).max(HOME_RECENT),
+  /**
+   * Whether the person may add a data source and there is nothing yet but
+   * the sample data Novi came with: no other data source, no uploaded table.
+   */
+  connectData: z.boolean(),
+});
+export type Home = z.infer<typeof homeSchema>;
 
 /** A table a search found: what names it, and the data source it is in. */
 export const tableMatchSchema = z.strictObject({
@@ -19,6 +51,13 @@ export const tableMatchSchema = z.strictObject({
 export type TableMatch = z.infer<typeof tableMatchSchema>;
 
 export const searchRoutes = {
+  home: defineRoute({
+    method: "GET",
+    path: "/api/v1/home",
+    response: homeSchema,
+    summary:
+      "What Home shows: the shared dashboards the person may see, those they opened last first; what else they opened, or, for someone with nothing there, the shared questions last changed; and whether to offer connecting data.",
+  }),
   search: defineRoute({
     method: "GET",
     path: "/api/v1/search",
@@ -34,7 +73,7 @@ export const searchRoutes = {
     }),
     response: z.strictObject({ items: z.array(itemSchema), ...partShape }),
     summary:
-      "Collections, dashboards, and questions whose name or description holds the words, among those the person may see, a part at a time: the name that is the words first, then names starting with them, then names holding them, then descriptions; without words, the most recently changed first.",
+      "Collections, dashboards, and questions whose name or description holds the words, among those the person may see, a part at a time: the name that is the words first, then names starting with them, then names holding them, then descriptions; among equals collections, then dashboards, then questions, and of each kind those in shared collections before the person's own; without words, the most recently changed first.",
   }),
   collections: defineRoute({
     method: "GET",
@@ -63,7 +102,9 @@ export const searchRoutes = {
   recents: defineRoute({
     method: "GET",
     path: "/api/v1/recents",
-    response: z.strictObject({ items: z.array(itemSchema) }),
-    summary: "What the person opened recently, newest first, among what they may still see.",
+    query: z.strictObject({ type: z.enum(["question", "dashboard"]).optional() }),
+    response: z.strictObject({ items: z.array(openedItemSchema) }),
+    summary:
+      "The questions and dashboards the person opened recently, or those of one kind, newest first, among what they may still see.",
   }),
 };
