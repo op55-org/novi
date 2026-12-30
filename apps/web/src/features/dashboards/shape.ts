@@ -1,6 +1,6 @@
 import type { QueryColumn, Visualization } from "@novi/core";
 import type { VisualizationRegistry } from "@novi/viz";
-import { expectedType } from "../visualization/index.ts";
+import { expectedType } from "../visualization/expected.ts";
 import type { DraftCard } from "./document.ts";
 import type { CardShape } from "./layout.ts";
 

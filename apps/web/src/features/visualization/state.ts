@@ -7,6 +7,7 @@ import {
 } from "@novi/viz";
 import { t } from "../../i18n/index.ts";
 import type { VisualizationRun } from "./contracts.ts";
+import { expectedType } from "./expected.ts";
 import { statsOf } from "./loading.ts";
 
 /**
@@ -66,33 +67,6 @@ export function drawnType(
   stats: ResultStats = statsOf(result),
 ): string {
   return type === "auto" ? automaticType(registry, result, stats) : type;
-}
-
-/** The visualization "automatic" will most likely draw a question's columns as, before any rows arrive. */
-export function likelyType(
-  registry: VisualizationRegistry,
-  columns: readonly QueryColumn[],
-): string | null {
-  if (columns.length === 0) return null;
-  // Without something to group by, a summary is one row; with it, several.
-  const grouped = columns.some((column) => column.role === "dimension");
-  return (
-    registry.automatic(columns, {
-      rowCount: grouped ? 2 : 1,
-      truncated: false,
-      columns: {},
-    }) ?? null
-  );
-}
-
-/** The visualization a question is drawn as before its answer arrives: its own, or the likely automatic one. */
-export function expectedType(
-  registry: VisualizationRegistry,
-  visualization: Pick<Visualization, "type">,
-  columns: readonly QueryColumn[],
-): string | null {
-  if (visualization.type !== "auto") return visualization.type;
-  return likelyType(registry, columns);
 }
 
 /**

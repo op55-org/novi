@@ -20,6 +20,7 @@ export type {
   VisualizationRendered,
   VisualizationRun,
 } from "./contracts.ts";
+export { expectedType, likelyType } from "./expected.ts";
 export { type KeptView, keptView } from "./keptView.ts";
 export { preloadDrawing } from "./loading.ts";
 export { VisualizationPicker, type VisualizationPickerProps } from "./Picker.tsx";
@@ -45,8 +46,6 @@ export {
 export {
   automaticType,
   drawnType,
-  expectedType,
-  likelyType,
   typeNow,
   type VisualizationState,
   visualizationState,
