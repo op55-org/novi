@@ -151,7 +151,7 @@ function Answer({
     useCallback((listener) => runner.subscribe(card.id, listener), [runner, card.id]),
     () => runner.snapshot(card.id),
   );
-  const answer = cardAnswer(card, state, planned, useVisualizationRegistry());
+  const answer = cardAnswer(card, state, planned, lack, useVisualizationRegistry());
   if (!card.question.available || !answer)
     return (
       <div className="dash-card">

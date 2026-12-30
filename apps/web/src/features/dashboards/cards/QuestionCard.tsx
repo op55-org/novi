@@ -96,6 +96,8 @@ export interface CardAnswer {
    * nothing, until it is run again.
    */
   outOfDate: boolean;
+  /** Whether its files and its picture are offered: they would hold what the card shows, an answer to what is asked now. */
+  files: boolean;
   /** The data it reads is not the person's to see. */
   refused: boolean;
   failure: unknown;
@@ -111,19 +113,21 @@ export interface CardAnswer {
 /**
  * A card's answer from its run state and what the page plans for it: one
  * reading for the card and its expanded view, so both draw the same answer
- * and offer the same things from it. Null for a question the person may
- * not see.
+ * and offer the same things from it. A card that waits for a value
+ * (`lack`) has no answer, nor the one it had with a value since cleared.
+ * Null for a question the person may not see.
  */
 export function cardAnswer(
   card: QuestionCardData,
   state: CardRunState,
   planned: string | null,
+  lack: CardLack | null,
   registry: VisualizationRegistry,
 ): CardAnswer | null {
   const question = card.question;
   if (!question.available) return null;
   const visualization = card.overrides.visualization ?? question.visualization;
-  const run = state.run ?? WAITING;
+  const run = (lack ? null : state.run) ?? WAITING;
   const result = run.status === "failed" ? undefined : run.result;
   // Until an answer arrives, the skeleton takes the shape of what will be drawn.
   const type =
@@ -142,6 +146,7 @@ export function cardAnswer(
     result: result ?? null,
     type,
     outOfDate,
+    files: !lack && !outOfDate,
     // A wire the person may not make names its filter, in the save's words: the card says them.
     refused:
       isNoviError(failure) &&
@@ -243,9 +248,9 @@ export const QuestionCard = memo(function QuestionCard({
     );
   }
 
-  const answer = cardAnswer(card, state, planned, registry);
+  const answer = cardAnswer(card, state, planned, lack, registry);
   if (!answer) return null;
-  const { title, visualization, run, type, outOfDate, refused, failure } = answer;
+  const { title, visualization, run, type, outOfDate, files, refused, failure } = answer;
   // The page says once that the cards' streams failed; this card stays quiet.
   const quiet = failure !== undefined && shared !== null && state.failedWithStream;
 
@@ -283,10 +288,11 @@ export const QuestionCard = memo(function QuestionCard({
       onSelect: () => runner.refreshCard(card.id),
     });
     // A download runs the card as the server has it now: offered only while the answer shown is
-    // the answer to the card as the page shows it. So is a picture of what the card draws.
+    // the answer to the card as the page shows it, and none while it waits for a value. So is a
+    // picture of what the card draws.
     const offers = downloadEntries(
-      saved && !outOfDate ? (format) => actions.download(card.id, format) : null,
-      picture.entries(!outOfDate),
+      saved && files ? (format) => actions.download(card.id, format) : null,
+      picture.entries(files),
       answer.result,
     );
     if (offers.length > 0) menu.push({ kind: "separator" }, ...offers);
@@ -354,8 +360,8 @@ export const QuestionCard = memo(function QuestionCard({
         onClick={editing || outOfDate || !takesClicks(card) ? undefined : onClick}
         takesClick={takesClick}
         onRetry={onRetry}
-        onDownload={saved && !editing && !outOfDate ? onDownload : undefined}
-        reads={saved && !editing && !outOfDate ? actions.reads(card.id) : undefined}
+        onDownload={saved && !editing && files ? onDownload : undefined}
+        reads={saved && !editing && files ? actions.reads(card.id) : undefined}
         onEditSettings={editing ? () => actions.openVisualization(card.id) : undefined}
         emptyDescription={filtered || undefined}
         onPicture={picture.onPicture}
@@ -363,7 +369,7 @@ export const QuestionCard = memo(function QuestionCard({
     );
   }
 
-  const running = state.startedAt !== null && run.status === "running" && !lack;
+  const running = state.startedAt !== null && run.status === "running";
   const status =
     running && state.startedAt !== null ? (
       <RunStatus startedAt={state.startedAt} phase={state.phase} />

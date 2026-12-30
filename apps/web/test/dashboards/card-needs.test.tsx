@@ -86,4 +86,41 @@ describe("a card whose SQL has no value for what it needs", () => {
     expect(api.runs[1]).toMatchObject({ cardIds: [CARD], parameters: { status: "paid" } });
     await waitFor(() => expect(shown.queryByRole("heading", { name: /needs a/ })).toBeNull());
   });
+
+  it("offers no file while it waits, on the card or opened large, and does once it has its answer", async () => {
+    const api = shop({ wiring: wired });
+    openDashboard(api);
+    const user = userEvent.setup();
+    const region = await card();
+    const files = /^(Excel|CSV|JSON lines|PNG|SVG)$/;
+    /** What its menu and the card opened large offer: how many files in one, and whether the other has any. */
+    async function offered() {
+      await user.click(within(region).getByRole("button", { name: "Options for Of a status" }));
+      const expand = await screen.findByRole("menuitem", { name: "Expand" });
+      const inMenu = screen.queryAllByRole("menuitem", { name: files }).length;
+      await user.click(expand);
+      const large = within(await screen.findByRole("dialog", { name: "Of a status" }));
+      const whenLarge = large.queryByRole("button", { name: "Download" }) !== null;
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      return { inMenu, whenLarge };
+    }
+    const waits = () => within(region).findByRole("heading", { name: "State needs a value" });
+    await waits();
+    expect(await offered()).toEqual({ inMenu: 0, whenLarge: false });
+    await user.click(within(region).getByRole("button", { name: "Choose a value" }));
+    await screen.findByRole("dialog", { name: "State" });
+    await user.keyboard("paid{Enter}");
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    await waitFor(() => expect(region.querySelector(".run-status")).toBeNull());
+    const { inMenu, whenLarge } = await offered();
+    expect(inMenu).toBeGreaterThan(0);
+    expect(whenLarge).toBe(true);
+    // The answer it had with a value is none for a card without one.
+    await user.click(screen.getByRole("button", { name: /^State/ }));
+    const control = within(await screen.findByRole("dialog", { name: "State" }));
+    await user.click(control.getByRole("button", { name: "Clear" }));
+    await waits();
+    expect(await offered()).toEqual({ inMenu: 0, whenLarge: false });
+  });
 });

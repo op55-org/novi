@@ -26,7 +26,7 @@ Each card's menu has:
 | **Open saved question** | Opens the question on its own page. |
 | **Show as table**, **Show as chart** | Switches, for you, for now. Not offered for a card that is a table. |
 | **Refresh** | Asks the database again, for this card. |
-| **Excel**, **CSV**, **JSON lines** | [Downloads](../questions/download.md) the rows, as the page is filtered. Offered once the card's answer is up to date. |
+| **Excel**, **CSV**, **JSON lines** | [Downloads](../questions/download.md) the rows, as the page is filtered. Offered while the card's answer is up to date, and not while it needs a value. |
 | **PNG**, **SVG** | Downloads a picture of the chart. |
 
 ## Keep it current

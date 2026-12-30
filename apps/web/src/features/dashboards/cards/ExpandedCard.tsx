@@ -64,15 +64,15 @@ export function ExpandedCard({
   useEffect(() => {
     runner.setVisibility(card.id, "visible");
   }, [runner, card.id]);
-  const answer = cardAnswer(card, state, planned, registry);
+  const answer = cardAnswer(card, state, planned, lack, registry);
   if (!answer) return null;
-  const { title, visualization, run, type, outOfDate, refused, dataAsOf, kept } = answer;
-  const downloads = saved && !outOfDate;
+  const { title, visualization, run, type, outOfDate, files, refused, dataAsOf, kept } = answer;
+  const downloads = saved && files;
   const running = state.startedAt !== null && run.status === "running";
   const offers = downloadEntries(
     downloads ? (format) => actions.download(card.id, format) : null,
     // A picture of what is drawn, while that answers the card as the page shows it.
-    picture.entries(!outOfDate),
+    picture.entries(files),
     answer.result,
   );
   return (

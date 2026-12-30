@@ -456,7 +456,8 @@ A question is shown, and edited, as a sentence of parts:
   answer's place, and nothing is asked: "Status needs a value" with
   **Choose a value** where a filter gives it. Where none does, whoever may
   edit the dashboard reads the variable's name and what mends it, and
-  anyone else "This question needs a value nobody set here".
+  anyone else "This question needs a value nobody set here". While it
+  waits it offers no file and no picture, on the card or opened large.
 - **A card's title and a section's heading can always be read whole**, to
   tell two cards apart. On a phone, where cards stand in one column, they
   take as many lines as they need, and the card grows by those lines: its
