@@ -121,6 +121,11 @@ export function readWorkbook(file: Buffer): Workbook {
   }));
   const sheet = xml(parts.get("xl/worksheets/sheet1.xml"), "the sheet");
 
+  const views = all(workbook, "workbookView").length;
+  if (!(Number(all(sheet, "sheetView")[0]?.getAttribute("workbookViewId")) < views)) {
+    throw new Error("The sheet's view is of a window the workbook has not.");
+  }
+
   const rows = all(sheet, "row").map((row, index) => {
     if (Number(row.getAttribute("r")) !== index + 1) throw new Error("The rows are out of order.");
     const cells: (Cell | null)[] = [];
