@@ -39,16 +39,16 @@ function shop(answer = resultOf([column("count", "Count", "aggregation", "intege
   return api;
 }
 
-/** Every limit that can end a file, as a server on its defaults holds downloads to them. */
-const LIMITS_SAID = "Download up to 1,000,000 rows, 1 GB (64 MB a row), in 30 min";
-
 type Format = "Excel" | "CSV" | "JSON lines";
 
-async function download(user: ReturnType<typeof userEvent.setup>, format: Format) {
+async function openMenu(user: ReturnType<typeof userEvent.setup>) {
   const answer = screen.getByRole("region", { name: "Answer" });
   await user.click(within(answer).getByRole("button", { name: "Download" }));
-  const menu = await screen.findByRole("menu");
-  expect(await within(menu).findByText(LIMITS_SAID)).toBeDefined();
+  return screen.findByRole("menu");
+}
+
+async function download(user: ReturnType<typeof userEvent.setup>, format: Format) {
+  const menu = await openMenu(user);
   await user.click(within(menu).getByRole("menuitem", { name: format }));
 }
 
@@ -105,18 +105,21 @@ describe("downloading a question's rows", () => {
     expect(api.downloads[0]?.body).toEqual({ format: "xlsx", revision: 1 });
   });
 
-  it("says every limit the server holds downloads to", async () => {
-    const api = shop();
+  it("says every limit the server holds downloads to, unless the answer on screen is whole", async () => {
+    const counted = (count: number) =>
+      resultOf([column("count", "Count", "aggregation", "integer")], [[count]]);
+    const api = shop({ ...counted(42), truncated: true, fromCache: true });
     api.files.limit = 2500;
     openQuestion(api, `/question/${ID}`);
     await screen.findByText("42");
     const user = userEvent.setup();
-    const answer = screen.getByRole("region", { name: "Answer" });
-    await user.click(within(answer).getByRole("button", { name: "Download" }));
-    const menu = await screen.findByRole("menu");
-    expect(
-      await within(menu).findByText("Download up to 2,500 rows, 1 GB (64 MB a row), in 30 min"),
-    ).toBeDefined();
+    const said = "Download up to 2,500 rows, 1 GB (64 MB a row), in 30 min";
+    expect(await within(await openMenu(user)).findByText(said)).toBeDefined();
+    await user.keyboard("{Escape}");
+    api.answer = () => counted(43);
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("43");
+    expect(within(await openMenu(user)).queryByText(said)).toBeNull();
   });
 
   it("names the revision shown, and says so when someone changed the question since", async () => {

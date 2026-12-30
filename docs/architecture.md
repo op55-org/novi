@@ -4461,10 +4461,11 @@ Exceeding either refuses the checked download before the first byte. See
 [temporary storage for downloads](running.md#temporary-storage-for-downloads).
 In the web app a
 dashboard's card and the question page offer the same menu (Excel, CSV, the
-chart's pictures, JSON lines; `useDownloadEntries`), headed by every limit that can end the file, "Download up to
+chart's pictures, JSON lines; `useDownloadEntries`). Unless the answer on
+screen is whole, every limit that can end the file heads it, "Download up to
 1,000,000 rows, 1 GB (64 MB a row), in 30 min", as the instance's
 settings say them (`GET /api/v1/settings`, `limits`), and a
-table cut short offers all its rows, as Excel: the question
+table cut short offers all its rows, as Excel. The question
 page downloads a saved question by its route, and a draft as the query
 it is. A download of a saved question names the revision the page shows,
 and a card's names the dashboard's and its question's; the server

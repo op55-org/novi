@@ -466,7 +466,11 @@ export function ResultArea({
             align="end"
             trigger={<BarButton icon={<Download />} label={t("Download")} iconAlone={tight} />}
             // A picture of what is drawn, while it answers the question as it stands.
-            entries={downloadEntries(downloadAs, picture.entries(current && !notice))}
+            entries={downloadEntries(
+              downloadAs,
+              picture.entries(current && !notice),
+              current ? shown : null,
+            )}
           />
         ) : null}
       </div>

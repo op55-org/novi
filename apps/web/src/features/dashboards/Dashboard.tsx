@@ -2091,6 +2091,14 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
         onClick={() => runner.refresh()}
         loading={refreshing}
       />
+      <IconButton
+        label={fullScreen.on ? t("Leave full screen") : t("Full screen")}
+        icon={fullScreen.on ? <Minimize /> : <Maximize />}
+        onClick={fullScreen.toggle}
+      />
+      <Button variant="quiet" icon={<Share2 aria-hidden />} onClick={() => setSharing(true)}>
+        {t("Share")}
+      </Button>
       <Menu
         align="end"
         onOpenChange={subscribe.onOpenChange}
@@ -2134,14 +2142,6 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
           },
         ]}
       />
-      <IconButton
-        label={fullScreen.on ? t("Leave full screen") : t("Full screen")}
-        icon={fullScreen.on ? <Minimize /> : <Maximize />}
-        onClick={fullScreen.toggle}
-      />
-      <Button variant="quiet" icon={<Share2 aria-hidden />} onClick={() => setSharing(true)}>
-        {t("Share")}
-      </Button>
       {dashboard.actions.edit ? (
         <Button
           icon={<Pencil aria-hidden />}

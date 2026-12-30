@@ -53,11 +53,7 @@ describe("a card's file a limit cut", () => {
     const card = await screen.findByRole("region", { name: "Orders by status" });
     const other = await screen.findByRole("region", { name: "Orders" });
     await user.click(within(card).getByRole("button", { name: "Options for Orders by status" }));
-    const menu = await screen.findByRole("menu");
-    expect(
-      await within(menu).findByText("Download up to 2 rows, 1 GB (64 MB a row), in 30 min"),
-    ).toBeDefined();
-    await user.click(within(menu).getByRole("menuitem", { name: "CSV" }));
+    await user.click(await screen.findByRole("menuitem", { name: "CSV" }));
     await waitFor(() => expect(api.callsTo("POST", /\/download$/)).toHaveLength(1));
     expect(lines(card)).toEqual([]);
     api.filesGate.release();
@@ -65,6 +61,10 @@ describe("a card's file a limit cut", () => {
     expect(lines(other)).toEqual([]);
     await user.click(within(card).getByRole("button", { name: "Dismiss" }));
     expect(lines(card)).toEqual([]);
+    // The answer on the card is whole: its menu says nothing of what can end a file.
+    await user.click(within(card).getByRole("button", { name: "Options for Orders by status" }));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByText(/^Download up to/)).toBeNull();
   });
 
   it("is not told of on the card once the card has run again", async () => {

@@ -542,7 +542,8 @@ A question is shown, and edited, as a sentence of parts:
 - **The header's buttons are whole**, in the page and full screen. Where
   they do not fit beside the name they stand on a line under it, and on
   more lines where one is too narrow for them all; a long name wraps
-  above them.
+  above them. Their order is one on every page: icons that act at once,
+  **Share**, the menu, and the page's main button (Edit) last.
 - **Share** is in the header while viewing, as on a saved question's
   page: who can open it, in one sentence, which also says who of them can
   see its data where some cannot ("Everyone can open this question, but

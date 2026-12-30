@@ -69,6 +69,7 @@ export function ExpandedCard({
     downloads ? (format) => actions.download(card.id, format) : null,
     // A picture of what is drawn, while that answers the card as the page shows it.
     picture.entries(!outOfDate),
+    answer.result,
   );
   return (
     <Dialog

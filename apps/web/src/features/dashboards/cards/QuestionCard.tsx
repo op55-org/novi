@@ -286,6 +286,7 @@ export const QuestionCard = memo(function QuestionCard({
     const offers = downloadEntries(
       saved && !outOfDate ? (format) => actions.download(card.id, format) : null,
       picture.entries(!outOfDate),
+      answer.result,
     );
     if (offers.length > 0) menu.push({ kind: "separator" }, ...offers);
   } else {
