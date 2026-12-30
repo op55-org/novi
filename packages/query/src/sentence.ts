@@ -15,6 +15,7 @@ import {
   formatNumber,
   humanize,
   literalText,
+  markBlanks,
   PLACEHOLDER,
   pairText,
   timeRangeText,
@@ -415,10 +416,28 @@ const isList = ({ fn }: ResolvedCall): boolean => fn.name === "in" || fn.name ==
 const listKey = (list: ResolvedCall): string =>
   `${list.fn.name} ${list.args[0] ? exprText(list.args[0]) : ""}`;
 
+/**
+ * What a text could be taken for more or less than itself by, among others:
+ * a comma, a quotation mark, "or", or the words that end a list folded; a
+ * blank at either end; nothing at all, or the word a missing value has.
+ */
+const UNCLEAR = /[",“”]|(?:^|\s)or(?:\s|$)|^[\d,]+ more$|^\s|\s$|^(?:empty)?$/;
+
+/**
+ * A text as one of several values: as it is, or in quotation marks where it
+ * would not be clear where it begins and ends ("France, Spain" is one value).
+ */
+export const listedText = (text: string): string =>
+  UNCLEAR.test(text) ? JSON.stringify(markBlanks(text)) : text;
+
 const listValues = (list: ResolvedCall, timeZone: string): string[] => {
   const [subject, ...values] = list.args;
   const unit = subject ? bucketUnit(subject) : undefined;
-  return values.map((value) => valueText(value, unit, timeZone));
+  return values.map((value) =>
+    value.kind === "literal" && value.as === undefined && typeof value.value === "string"
+      ? listedText(value.value)
+      : valueText(value, unit, timeZone),
+  );
 };
 
 /**

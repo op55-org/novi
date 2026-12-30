@@ -53,6 +53,7 @@ function shop() {
           sampledAt: "2026-12-04T08:00:00.000Z",
           sampleRows: 10_000,
           complete: false,
+          values: ["Paid", "Paid, late", "Open"],
         },
       }),
       field("created_at", {
@@ -380,6 +381,7 @@ describe("the data model", () => {
     await user.click(await screen.findByRole("button", { name: "More about Status" }));
     expect(screen.getByText(/^10,000 rows sampled /)).toBeTruthy();
     expect(screen.getByText("Different values").nextSibling?.textContent).toBe("3");
+    expect(screen.getByText('Its values: Paid, "Paid, late", Open')).toBeTruthy();
     expect(screen.getByText("Missing").nextSibling?.textContent).toBe("2%");
     // How a time column stores its times, each kind with an example.
     await user.click(screen.getByRole("button", { name: "More about Created at" }));

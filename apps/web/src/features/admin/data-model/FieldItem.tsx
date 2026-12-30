@@ -9,7 +9,7 @@ import {
   type TemporalStorage,
   typeFamily,
 } from "@novi/core";
-import { databaseName, keyMatch } from "@novi/query";
+import { databaseName, keyMatch, listedText } from "@novi/query";
 import { ChevronDown } from "lucide-react";
 import { memo, type ReactNode, useEffect, useId, useState } from "react";
 import { useListParts, useTables } from "../../../api/index.ts";
@@ -679,7 +679,10 @@ function Sample({ field }: { field: Field }) {
         <p className="dm-text">
           {t("Its values: {values}", {
             values:
-              listed.slice(0, 12).map(String).join(", ") +
+              listed
+                .slice(0, 12)
+                .map((each) => (typeof each === "string" ? listedText(each) : String(each)))
+                .join(", ") +
               (listed.length > 12 ? t(", and {count} more", { count: listed.length - 12 }) : ""),
           })}
         </p>

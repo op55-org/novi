@@ -3910,7 +3910,10 @@ reads the catalog and closes the connection when the request ends.
 - A value typed in that box is kept exactly as typed, blanks too; only
   numbers and the search's words are trimmed. Where a value is shown (a
   chip, the sentence, a dashboard's filter), a blank at either end is
-  written `␣`, so one typed by accident is seen.
+  written `␣`, so one typed by accident is seen. In a list written out, a
+  text that could be taken for more or less than itself (a comma, a
+  quotation mark, "or", a blank at an end, nothing at all) stands in
+  quotation marks (`listedText`).
 - A field whose profile lists every value of the whole table is answered
   from the profile, searched on the server, with no run, for someone who
   sees every row of the table. Anyone a row policy limits gets a run.

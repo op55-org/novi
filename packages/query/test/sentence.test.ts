@@ -525,6 +525,20 @@ describe("a time in a filter's words", () => {
   });
 });
 
+it("puts a value of a list in quotation marks where it could be taken for more or less than itself", () => {
+  const said = (...values: (string | null)[]) => {
+    const list = call("in", [col("status"), ...values.map((value) => lit(value))]);
+    return filterText(resolveTableExpression(list, orders).expr);
+  };
+  expect(said("France", "Spain", "Belgium")).toBe("Status is France, Spain, or Belgium");
+  expect(said("France, Spain", "Belgium")).toBe('Status is "France, Spain" or Belgium');
+  expect(said("France or Spain", 'the "north"')).toBe(
+    'Status is "France or Spain" or "the \\"north\\""',
+  );
+  expect(said("", " Peru", "Oregon")).toBe('Status is "", "␣Peru", or Oregon');
+  expect(said("empty", null, "9 more")).toBe('Status is "empty", empty, or "9 more"');
+});
+
 describe("versions of a filter side by side", () => {
   const said = (versions: Expr[]) => {
     const resolved = versions.map((expr) => resolveTableExpression(expr, orders).expr);

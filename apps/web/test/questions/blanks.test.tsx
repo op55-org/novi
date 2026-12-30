@@ -53,7 +53,7 @@ describe("blanks in a typed value", () => {
     expect(within(popover).getByText("␣␣␣")).toBeDefined();
     await user.click(within(popover).getByRole("button", { name: "Add filter" }));
 
-    await screen.findByRole("button", { name: "Filter: Name is ␣␣ACME␣␣ or ␣␣␣" });
+    await screen.findByRole("button", { name: 'Filter: Name is "␣␣ACME␣␣" or "␣␣␣"' });
     expect(view.query().stages[0]?.filters).toEqual([
       call("in", [col("name"), lit("  ACME  "), lit("   ")]),
     ]);
