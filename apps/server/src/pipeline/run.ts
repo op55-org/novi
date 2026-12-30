@@ -1351,7 +1351,8 @@ function invalidQuery(context: RunContext, graph: SourceGraph, bound: Bound): No
         lacking
           ? `This is built on “${node.row.name}”, whose variable “${lacking}” needs a default. Give it one and run it, then try again: its columns are read once it has run with that.`
           : `This is built on “${node.row.name}”, which is written in SQL and has not been run since its SQL changed. Run it, then try again.`,
-        { details: { questionId: id } },
+        // A page that finds each column missing says this instead (`columnsUnknown`).
+        { details: { questionId: id, columnsUnknown: true } },
       );
     }
   }

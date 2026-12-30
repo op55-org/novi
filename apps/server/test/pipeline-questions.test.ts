@@ -130,7 +130,7 @@ describe("a question built on SQL", () => {
       code: "invalid-query",
       message:
         "This is built on “Of a state”, whose variable “Order state” needs a default. Give it one and run it, then try again: its columns are read once it has run with that.",
-      details: { questionId: sql },
+      details: { questionId: sql, columnsUnknown: true },
     });
     // With one, what is missing is the run.
     await update(sql, world.native(text, [{ ...variable, default: "Completed" }]));

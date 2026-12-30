@@ -1333,6 +1333,11 @@ export function QuestionEditor({
     structured && metadata && !broken && !canQuery && !asSaved
       ? blockedTable(structured, metadata)
       : undefined;
+  // The columns of the SQL it is built on are not known: the page finds each missing, and the
+  // answer says why.
+  const failure = snapshot.run?.status === "failed" ? snapshot.run.error : undefined;
+  const columnsUnknown =
+    request !== null && isNoviError(failure) && failure.details?.columnsUnknown === true;
   let stageNotice: ReactNode;
   if (blocked !== undefined) {
     stageNotice = (
@@ -1345,7 +1350,13 @@ export function QuestionEditor({
         )}
       </p>
     );
-  } else if (structured && metadata && broken && !(request && runner.refused(request))) {
+  } else if (
+    structured &&
+    metadata &&
+    broken &&
+    !columnsUnknown &&
+    !(request && runner.refused(request))
+  ) {
     // A refusal has its own explanation in the answer. The subsequent
     // metadata check can only say the table is missing.
     stageNotice = (
@@ -1480,7 +1491,7 @@ export function QuestionEditor({
             label={name}
             onEdit={canQuery ? onEdit : undefined}
             onDrill={canQuery ? onDrill : undefined}
-            onDownload={request && !stageNotice ? onDownload : undefined}
+            onDownload={request && !stageNotice && !columnsUnknown ? onDownload : undefined}
             downloads={downloads}
             notice={stageNotice}
           />

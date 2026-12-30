@@ -25,6 +25,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const BUILT = "0193b000-0000-7000-8000-00000000f0b1";
 const WRITTEN = "0193b000-0000-7000-8000-00000000d002";
 const COUNTED = "0193b000-0000-7000-8000-00000000d003";
 
@@ -252,6 +253,33 @@ describe("data from another table", () => {
       expect(ran(api).stages[0]?.joins?.[0]?.source).toEqual({ type: "question", questionId: BIG }),
     );
     expect(said(api)).toBe("Orders with Big customers");
+  });
+
+  it("in a question built on SQL whose columns are not known: the server's reason, and no column to replace", async () => {
+    const api = shop();
+    const reads: StructuredQuery = {
+      ...ordersQuery(),
+      source: { type: "question", questionId: WRITTEN },
+      stages: [{ fields: [col("status")] }],
+    };
+    api.questions.set(WRITTEN, {
+      ...savedQuestion(WRITTEN, "Refunds by hand", {
+        type: "native",
+        version: 1,
+        datasourceId: DATASOURCE,
+        language: "sql",
+        text: "select status from refunds where area = {{area}}",
+        tags: [{ name: "area", kind: "value", type: "text" }],
+      }),
+      resultColumns: [],
+    });
+    api.questions.set(BUILT, savedQuestion(BUILT, "Refund states", reads));
+    openQuestion(api, `/question/${BUILT}`);
+    expect(
+      await screen.findByText(/^This is built on “Refunds by hand”, whose variable “Area” needs/),
+    ).toBeDefined();
+    expect(screen.queryByText(/Choose a replacement/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
   });
 
   it("from a saved question in SQL not run since it changed: says to run it first", async () => {

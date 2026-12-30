@@ -58,6 +58,7 @@ import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { FakeFiles, LIMITS } from "../files.ts";
 import { BO, PASSWORD } from "../people.ts";
+import { needsIn } from "../sql-variables.ts";
 import {
   savedListAnswer,
   tableFieldsAnswer,
@@ -125,6 +126,9 @@ export function savedQuestion(id: string, name: string, query: Query): Question 
     audience: { kind: "personal" },
   };
 }
+
+/** A question as the server answers it: with what its SQL cannot run without. */
+const told = (question: Question): Question => ({ ...question, ...needsIn(question.query) });
 
 /**
  * A run the page asked for: of a saved question by id, or of a query it
@@ -619,6 +623,20 @@ export class FakeQuestionApi {
           : "You do not have access to the data this reads. Ask an administrator for access.",
       );
     }
+    // As the server: before what the query's own parts are found to be.
+    for (const id of reads.questions) {
+      const read = this.questions.get(id);
+      if (read?.query.type !== "native" || read.resultColumns.length > 0) continue;
+      const lacking = needsIn(read.query).needs?.find((need) => !need.hasDefault);
+      return refuse(
+        400,
+        "invalid-query",
+        lacking
+          ? `This is built on “${read.name}”, whose variable “${lacking.label}” needs a default. Give it one and run it, then try again: its columns are read once it has run with that.`
+          : `This is built on “${read.name}”, which is written in SQL and has not been run since its SQL changed. Run it, then try again.`,
+        { questionId: id, columnsUnknown: true },
+      );
+    }
     const diagnostics = resolve(query, known.provider, known.calls).diagnostics;
     if (hasErrors(diagnostics)) {
       return refuse(
@@ -983,7 +1001,7 @@ export class FakeQuestionApi {
       const next = { ...found, ...changes, revision: found.revision + 1 } as Question;
       this.past.set(next.id, [found, ...(this.past.get(next.id) ?? [])]);
       this.questions.set(next.id, next);
-      return ok(next);
+      return ok(told(next));
     }
     const preview = /^GET \/api\/v1\/questions\/([^/]+)\/move-preview$/.exec(route);
     if (preview?.[1]) return this.previewMove(preview[1], call.query?.get("to") ?? "");
@@ -1222,7 +1240,7 @@ export class FakeQuestionApi {
       if (denied?.status === 403) return denied;
     }
     return found
-      ? ok(found)
+      ? ok(told(found))
       : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
   }
 
@@ -1250,7 +1268,7 @@ export class FakeQuestionApi {
       },
     };
     this.questions.set(question.id, question);
-    return ok(question);
+    return ok(told(question));
   }
 }
 
