@@ -4,13 +4,14 @@ Open **Download**, above the answer.
 
 | Choice | Gives |
 | --- | --- |
-| **CSV** | The rows, for a spreadsheet: all of them, up to [the limit of a file](#the-limit-of-a-file). |
-| **JSON lines** | The same rows, one JSON object on each line. |
-| **SVG** | The chart as drawn, which stays sharp at any size. |
+| **Excel** | The rows as a spreadsheet: all of them, up to [the limit of a file](#the-limit-of-a-file). |
+| **CSV** | The same rows as text, for other programs. |
 | **PNG** | The chart as an image. |
+| **SVG** | The chart as drawn, which stays sharp at any size. |
+| **JSON lines** | The rows for a program, one JSON object on each line. |
 
-- CSV and JSON lines run the question again without the page's limit on
-  rows. A **Row limit** of the question's own still holds.
+- Excel, CSV, and JSON lines run the question again without the page's limit
+  on rows. A **Row limit** of the question's own still holds.
 - What you download is what you may see: [row policies](../admin/permissions.md#limit-the-rows)
   hold in a file too. Whoever you send it to sees all that is in it.
 - A picture is of the chart, so there is none of a table.
@@ -18,6 +19,20 @@ Open **Download**, above the answer.
 
 On a dashboard, each card's menu has the same choices, once the card is
 saved and shows a finished answer.
+
+## What an Excel file holds
+
+- Numbers, dates, and text are what they are: a code such as `007` keeps its
+  zeros, and text that begins with `=` is not a formula.
+- A number of more than 15 digits is text, because Excel would change its
+  last digits. A sum leaves it out.
+- Times are on the clock you see in Novi, to the thousandth of a second.
+  Excel has no time zones.
+- A date before March 1900 is text.
+
+A sheet holds 1,048,575 rows under its header, 16,384 columns, and 32,767
+characters in a cell. Where an answer has more, Novi says so: take **CSV**,
+which has no such limits.
 
 ## The limit of a file
 

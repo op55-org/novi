@@ -77,7 +77,7 @@
 //          download=<selector> (clicks it, saves the file the page hands the
 //            browser in the output directory under its own name, and checks
 //            it: an .svg is one SVG document that runs and loads nothing, a
-//            .png a PNG image, anything else not empty),
+//            .png a PNG image, an .xlsx a whole Excel file, anything else not empty),
 //          download-has=<text> (the last file downloaded holds the text: an
 //            SVG's text, as a reader sees it),
 //          svg-title-has=<text> (an SVG title, such as a mark's tooltip,
@@ -356,7 +356,8 @@ function pair(value, step) {
 /**
  * What is wrong with a file the page handed the browser, or null: an SVG
  * must be one well-formed SVG document with nothing that runs or loads
- * (read by the page's own parser), a PNG must be a PNG with a size.
+ * (read by the page's own parser), a PNG must be a PNG with a size, an
+ * Excel file a ZIP file written to its end with a sheet in it.
  */
 async function downloadFault(page, path) {
   if (statSync(path).size === 0) return "it is empty";
@@ -368,6 +369,12 @@ async function downloadFault(page, path) {
     const height = bytes.readUInt32BE(20);
     console.log(`  ${path}: ${width} by ${height} pixels`);
     return width > 0 && height > 0 ? null : "it has no size";
+  }
+  if (path.endsWith(".xlsx")) {
+    const bytes = readFileSync(path);
+    const end = bytes.subarray(-22).toString("latin1");
+    const whole = bytes.toString("latin1", 0, 4) === "PK\x03\x04" && end.startsWith("PK\x05\x06");
+    return whole && bytes.includes("xl/worksheets/sheet1.xml") ? null : "it is no Excel file";
   }
   if (!path.endsWith(".svg")) return null;
   return page.evaluate(

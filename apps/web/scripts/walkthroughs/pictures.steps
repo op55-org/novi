@@ -2,10 +2,11 @@
 # a dashboard card's, and the card's expanded view's, as SVG and as PNG,
 # each file checked (an SVG is one document that runs and loads nothing
 # and says the chart's name and its notice; a PNG is an image with a
-# size); a file of rows that a limit cut, said whole under the answer; the
-# drawing kept in its box while the settings panel opens beside it, and
-# nothing closed in the panel taking room. Prepare first with
-# pictures-prepare.mjs, which prints the variables these steps read:
+# size); its rows as an Excel file; a file of rows that a limit cut, said
+# whole under the answer; the drawing kept in its box while the settings
+# panel opens beside it, and nothing closed in the panel taking room.
+# Prepare first with pictures-prepare.mjs, which prints the variables these
+# steps read:
 #
 #   node scripts/screenshot.mjs --base <url> --viewport-only \
 #     --script scripts/walkthroughs/pictures.steps
@@ -21,6 +22,8 @@
   download-has=Title could not be used as saved
   click=role=button[name="Download"]
   download=role=menuitem[name="PNG"]
+  click=role=button[name="Download"]
+  download=role=menuitem[name="Excel"]
   # A file that a limit cut: what is said of it shows under the answer to its last word.
   eval=(() => { const real = window.fetch; window.fetch = (input, init) => String(input).includes("/api/v1/downloads/") ? Promise.resolve(new Response(JSON.stringify({ state: "cut", rows: 5, cut: "rows" }), { headers: { "Content-Type": "application/json" } })) : real(input, init); })()
   click=role=button[name="Download"]

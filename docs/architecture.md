@@ -4428,13 +4428,13 @@ particular order, `someRows` ([Results](#results)).
 **Downloads** (`pipeline/download.ts`) are authorized and filtered exactly
 as running the same question, card, or query is. Most stream directly
 from the driver; rows from an engine host arrive already written
-([Engine hosts](#engine-hosts)), but for the JSON lines of SQL, whose keys
-are its columns' names, known once it runs, and for a file whose columns
-are checked first. The PostgreSQL driver writes a CSV's rows from the
+([Engine hosts](#engine-hosts)), but for an Excel file, for the JSON lines
+of SQL, whose keys are its columns' names, known once it runs, and for a
+file whose columns are checked first. The PostgreSQL driver writes a CSV's rows from the
 bytes the server sends (`postgres/csv-rows.ts`), once its first read has
 told the columns' types: numbers, booleans, dates, and text that needs
 no quotes are written as they come, and any other row from its values; a
-file most of whose rows are such goes on by values. Lines of JSON, a
+file most of whose rows are such goes on by values. Lines of JSON, an Excel file, a
 file with a column of any other type, and the drivers that only share
 PostgreSQL's protocol go by values throughout. When a final SQL column
 check is needed, batches wait encrypted in a private temporary file,
@@ -4448,20 +4448,20 @@ budget and a hard limit of 1 GiB on the sealed file both apply.
 Exceeding either refuses the checked download before the first byte. See
 [temporary storage for downloads](running.md#temporary-storage-for-downloads).
 In the web app a
-dashboard's card and the question page offer the same menu (CSV, JSON
-lines), headed by every limit that can end the file, "Download up to
+dashboard's card and the question page offer the same menu (Excel, CSV, the
+chart's pictures, JSON lines; `useDownloadEntries`), headed by every limit that can end the file, "Download up to
 1,000,000 rows, 1 GB (64 MB a row), in 30 min", as the instance's
 settings say them (`GET /api/v1/settings`, `limits`), and a
-table cut short offers all its rows: the question
+table cut short offers all its rows, as Excel: the question
 page downloads a saved question by its route, and a draft as the query
 it is. A download of a saved question names the revision the page shows,
 and a card's names the dashboard's and its question's; the server
 refuses it with `conflict` when one has changed, so what is downloaded
 is what was on screen.
 
-- `format` is `csv` (RFC 4180, UTF-8 with a byte order mark) or `jsonl`
-  (one object per row). CSV headings, including a report's attachment,
-  and JSON keys use the labels on screen. Repeated labels take the
+- `format` is `xlsx` (below), `csv` (RFC 4180, UTF-8 with a byte order
+  mark) or `jsonl` (one object per row). Headings, including those of a
+  report's attachment, and JSON keys use the labels on screen. Repeated labels take the
   first available suffix starting at `_2`, reserving all the original
   labels first. For example, `x, x, x_2` becomes `x, x_3, x_2`.
   The file is named after the question or the card's title.
@@ -4476,6 +4476,30 @@ is what was on screen.
   as text as written; a time sent as a number is written in ISO 8601.
 - A CSV cell that would start a formula (`=`, `+`, `-`, `@`, a tab, or a
   carriage return) gets a leading `'`, unless it is a plain number.
+- **An Excel file** (`pipeline/spreadsheet.ts`, ECMA-376) is a workbook of
+  one sheet, named after the question or the card as Excel allows. Its
+  header is bold and stays in view, and its columns are as wide as its
+  first 100 rows need.
+
+  | Value | Cell |
+  | --- | --- |
+  | A number of at most 15 significant digits, or one the source holds as a double | A number |
+  | A longer decimal or whole number, or one with zeros before it | Text, digit for digit: Excel shows and keeps 15 |
+  | A day, a time | A date with a format that shows it, a time to the millisecond (cut, not rounded) and on the report zone's clock, as on screen |
+  | A day or time outside 1900-03-01 to 9999-12-31 | Text, as in a CSV |
+  | A boolean | A boolean |
+  | Anything else | Text in the cell itself, so never a formula. A character XML refuses is escaped as the format says (`_x0001_`), and so is text that reads like such an escape |
+  | Nothing | No cell |
+
+  The sheet is compressed off the event loop as its rows are read, 64 KB at
+  a time, and nothing of it is held beyond the text of the rows its widths
+  are taken from. Its container is Novi's own (`platform/zip.ts`, over
+  Node's zlib): Excel opens a sheet past 4 GB only where the entry's header,
+  written before its size is known, says that 64-bit sizes may follow.
+  Excel's limits (`EXCEL_LIMITS`) act as the download's own do: the file
+  ends at 1,048,575 rows (`rows`) or before a row with more than 32,767
+  characters in a cell (`value`), and more than 16,384 columns are refused
+  before it starts, each in words that say to take CSV.
 - Limits of their own: 1,000,000 rows (`NOVI_DOWNLOAD_MAX_ROWS`), about
   1 GB read, and 30 minutes (`NOVI_DOWNLOAD_TIMEOUT_SECONDS`) from its
   start to its client's reading of its last byte, not counting its waits
@@ -7288,7 +7312,7 @@ It never carries a service address or credit.
 
 **A chart as a picture.** "Download" on a question's answer, on a
 dashboard card, and on a card's expanded view offers the drawing on
-screen as SVG and PNG beside its rows, made in the browser from the same implementation, result, and
+screen as PNG and SVG beside its rows, made in the browser from the same implementation, result, and
 settings, by the registry alone (`drawPicture`, `Visualization`'s
 `onPicture`):
 
@@ -9459,7 +9483,7 @@ another question too.
 | Password guessing, and limits turned on a victim | [Limits](#limits) by account and address, by account, and by address (IPv6 by /64), kept in the database so replicas share them, each attempt counted in one statement before its password is hashed, refused attempts counted nowhere; callbacks counted only once they match an attempt of their browser; forwarded addresses trusted only from configured proxies. |
 | Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. See [Large data](#large-data). |
 | Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text. A part given secrets (a channel, a sign-in provider, a driver) may quote them in what it throws: they are taken out, as those of [synced sources](#synced-sources) are, before it is answered, logged, or kept (`services/parts.ts`). A driver is connected in one place (`connectDriver`, `datasources/driver-words.ts`), whose connection passes on nothing the driver says but through that: what it throws as it connects, is tested, lists tables, runs, gives rows, or closes, why a stop was not confirmed, what a person waiting reads. A pool holds no other kind of connection, by its type, and `driver-words.test.ts` holds every engine in the list to it; database error text only for people with native access. Where a source is, and what its driver said of reaching it (a sync's failure and progress, a run that could not reach it, a connection test), only for administrators: anyone else gets the state alone. |
-| Formulas in exported files | Cells that start a formula are escaped in CSV. |
+| Formulas in exported files | Cells that start a formula are escaped in CSV. In an Excel file text is stored as text, which Excel never reads as a formula. |
 | An agent doing more than its person may | Decided as the person at each call, then narrowed by the token ([Who an agent is](#who-an-agent-is)); a test checks for every person and question of a sample that an agent's runs answer as the person's own or are refused. |
 | Text in data steering an agent | Others' text only under `data`; drafts instead of saves; publishing a separate scope, of the token's own drafts, at the revision read; scopes and limits; budgets; nothing that administers. |
 | Stolen tokens | Shown once, kept as hashes, with a recognisable prefix and checksum; lifetimes; revocation that holds at the next request on every server; tokens that are not valid answered alike and limited per address. |

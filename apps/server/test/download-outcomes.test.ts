@@ -26,7 +26,7 @@ import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { buildSampleWorld, rawRequest, type SampleWorld } from "./support/sample-world.ts";
 import { ORIGIN, type TestClient } from "./support/server.ts";
 import { waitFor } from "./support/waiting.ts";
-import { readWorkbook } from "./support/workbook.ts";
+import { readWorkbook, unzip } from "./support/workbook.ts";
 
 /**
  * How a download ended, which its file cannot say: whether it is all of
@@ -137,6 +137,44 @@ describe("a download's outcome", () => {
     const { rows, outcome } = await downloaded(sql, "xlsx");
     expect(rows.map((row) => row.length)).toEqual([most]);
     expect(outcome).toEqual({ state: "cut", rows: 1, cut: "value" });
+  });
+
+  it("xlsx: ends at Excel's last row, whatever the server allows", async () => {
+    const lease = await world.server.services.connections.lease(world.ids.source);
+    const real = lease.connection.run.bind(lease.connection);
+    const batch: DriverValue[][] = Array.from({ length: 1024 }, () => [1]);
+    // The database's part is played, for the rows are many and all alike.
+    const spy = vi.spyOn(lease.connection, "run").mockImplementationOnce(async (...args) => {
+      const handle = await real(...args);
+      async function* batches(): AsyncGenerator<DriverValue[][], RunEnd> {
+        for (let given = 0; given < 1025; given++) yield batch;
+        return { complete: true };
+      }
+      return { ...handle, batches: batches() };
+    });
+    try {
+      await under({ downloadMaxRows: 2_000_000 }, async () => {
+        const response = await rawRequest(
+          world.server,
+          world.clients.analyst,
+          runRoutes.downloadAdHoc,
+          { body: { query: world.native("SELECT 1 AS n"), format: "xlsx" } },
+        );
+        const sheet = unzip(Buffer.from(await response.arrayBuffer())).get(
+          "xl/worksheets/sheet1.xml",
+        );
+        expect(sheet?.subarray(-400).toString()).toContain('<row r="1048576"><c r="A1048576">');
+        expect(sheet?.includes("1048577")).toBe(false);
+        expect(await outcomeOf(world.clients.analyst, idOf(response))).toEqual({
+          state: "cut",
+          rows: EXCEL_LIMITS.rows,
+          cut: "rows",
+        });
+      });
+    } finally {
+      spy.mockRestore();
+      lease.release();
+    }
   });
 
   it("xlsx: is refused before it begins for a heading no cell holds, and gives its place back", async () => {
