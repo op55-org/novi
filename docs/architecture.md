@@ -9876,6 +9876,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   change (`9007199254740993`) is kept as the text it was written as, from
   the address (which reads such a number as its digits), the controls,
   and clicks, to the server.
+- A saved SQL question opens on the values its address gives its variables,
+  in the same form, each under the variable's name (one called `q` under
+  `~q`, since `q` is the page's own). The page does not write them there as
+  they change: Share does (`onScreen`), for a dashboard too, from the values
+  and not from the address, which also holds what is one person's alone.
 - A question runs one run at a time: every change of what should run, to
   nothing included (a draft that cannot run), stops the run under way at
   once. A change by itself runs at once, when the page has settled on it;

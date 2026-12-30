@@ -30,3 +30,8 @@ A public link is the other kind: it opens without signing in, and shows
 every visitor what the administrator who published it sees. Only
 administrators can make one, once public links are turned on.
 [How to make one, and what to check](../../running.md#public-links).
+
+Its address is a secret: whoever has it sees the page. An administrator can
+copy it again at any time, with **Copy** beside the link in **Share** or in
+**Admin → Public links**, for as long as the link works. **Stop sharing**
+closes it for everyone who has it.
