@@ -650,7 +650,6 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
           setTried(false);
           setCheck({ state: "idle" });
           unsaved = Object.keys(changesOf(engine, detail, onto(latest.current.draft))).length > 0;
-          leaving.settle(unsaved);
         },
         saved: (detail) => onSaved(detail, unsaved),
         failed: async (error, signal) => {

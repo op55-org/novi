@@ -323,16 +323,6 @@ export function QuestionEditor({
     }
   }, [baseKey]);
 
-  // A newer version read in the background is taken only when nothing is unsaved, or when it says
-  // what the draft says (a save whose answer the page never had, such as one on its way when the
-  // session ended); otherwise the draft keeps its revision, and saving meets the server's conflict.
-  useEffect(() => {
-    if (!question || !latest || present.revision === undefined) return;
-    if (question.revision <= present.revision) return;
-    const unchanged = saved !== undefined && sameContent(present, saved);
-    if (unchanged || sameContent(present, latest)) dispatch({ type: "reset", draft: latest });
-  }, [question, latest, present, saved]);
-
   // Herceg arrives while the first run goes.
   useEffect(() => {
     void preloadDrawing();
@@ -826,6 +816,18 @@ export function QuestionEditor({
       });
     },
   });
+  // A newer version read in the background is taken only when nothing is unsaved, or when it says
+  // what the draft says (a save whose answer the page never had, such as one on its way when the
+  // session ended); otherwise the draft keeps its revision, and saving meets the server's conflict.
+  // While changes are being saved, what the draft says of them is not known yet: one that took
+  // them back since looks like nothing unsaved, and would take them again.
+  useEffect(() => {
+    if (!question || !latest || present.revision === undefined || saveChanges.isPending) return;
+    if (question.revision <= present.revision) return;
+    const unchanged = saved !== undefined && sameContent(present, saved);
+    if (unchanged || sameContent(present, latest)) dispatch({ type: "reset", draft: latest });
+  }, [question, latest, present, saved, saveChanges.isPending]);
+
   // Leaving a saved question with unsaved changes, or while they are saved, asks first.
   const leave = useLeaving({
     unsaved: changed,

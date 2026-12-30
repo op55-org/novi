@@ -296,7 +296,6 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
           setHeld((current) => ({ base: provider, draft: onto(current.draft) }));
           setTried(false);
           unsaved = Object.keys(changesOf(spec, provider, onto(latest.current.draft))).length > 0;
-          leaving.settle(unsaved);
         },
         saved: (provider) => onSaved(provider, unsaved),
         failed: async (error, signal) => {

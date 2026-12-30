@@ -9812,7 +9812,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
     property at a time, are stopped with its screen and say nothing.
   - Leaving a page with changes asks first, in one dialog
     (`LeaveDialog`): what will be lost, or, with a save on its way, that it
-    may still finish. A form that makes a thing (a data source, a sign-in
+    may still finish. While one is, `useLeaving` has the page ask whatever
+    it holds: a change taken back since it was sent is saved all the same.
+    Nor does the page take a newer version it reads then, which would put
+    that change back. A form that makes a thing (a data source, a sign-in
     provider) goes to its page once it is made, unless something was
     changed meanwhile: that stays in the form, to be saved to it.
   - A page can stay on screen, and take edits, while the next one loads. A

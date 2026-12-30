@@ -839,26 +839,15 @@ export function useLeaving({
   unsaved,
   sent,
   leaves = anywhere,
-}: Omit<Leaving, "blocker"> & { leaves?: ShouldBlockFn }): Leaving & {
-  /**
-   * Says whether the page holds an unsaved change once a save's answer is
-   * taken, for a page that goes somewhere before it draws again.
-   */
-  settle: (unsaved: boolean) => void;
-} {
+}: Omit<Leaving, "blocker"> & { leaves?: ShouldBlockFn }): Leaving {
   const loses = unsaved || sent;
-  const losing = useRef(loses);
-  losing.current = loses;
   const blocker = useBlocker({
-    shouldBlockFn: (to) => losing.current && leaves(to),
+    shouldBlockFn: leaves,
     disabled: !loses,
-    enableBeforeUnload: () => losing.current,
+    enableBeforeUnload: loses,
     withResolver: true,
   });
-  const settle = useCallback((left: boolean) => {
-    losing.current = left;
-  }, []);
-  return { blocker, sent, unsaved, settle };
+  return { blocker, sent, unsaved };
 }
 
 const anywhere: ShouldBlockFn = () => true;

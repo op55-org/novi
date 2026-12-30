@@ -514,6 +514,8 @@ describe("a rename and Save changes of one question", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(held.count()).toBe(1));
     await user.click(screen.getByRole("button", { name: "Undo" }));
+    // The server has it already: a read in the background finds it before the save is answered.
+    await reload(app, api);
     void app.router.navigate({ to: "/" });
     await screen.findByRole("alertdialog", { name: "Leave while saving?" });
 
