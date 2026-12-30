@@ -238,7 +238,7 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
       {action ? (
         <Review
           action={action}
-          taken={list.data && links.map((link) => link.label)}
+          taken={list.data && !kept.unread ? links.map((link) => link.label) : undefined}
           close={(id) => {
             setAction(null);
             setMade(id);
@@ -257,7 +257,7 @@ function Review({
   refresh,
 }: {
   action: Action;
-  /** The labels of the links there are; undefined while they are not known. */
+  /** The labels of the links there are; undefined while they are not known, or were not read again. */
   taken: readonly string[] | undefined;
   /** `made` is the link the review made. */
   close: (made?: string) => void;
@@ -268,7 +268,11 @@ function Review({
   // Named already, so it can be made at once: unlike the links there are, once they are read. What
   // is typed over the name stays, and so does the name a link was asked for with.
   const [typed, setLabel] = useState<string>();
-  const label = typed ?? (taken ? uniqueName(t("Public link"), taken) : "");
+  // One suggested stays as it is when the links cannot be read again while the review is open.
+  const [suggested, setSuggested] = useState("");
+  const free = taken ? uniqueName(t("Public link"), taken) : suggested;
+  if (free !== suggested) setSuggested(free);
+  const label = typed ?? free;
   const end = useRef<HTMLInputElement>(null);
   const [endDay, setEndDay] = useState<string | null>(null);
   const [endError, setEndError] = useState<string>();

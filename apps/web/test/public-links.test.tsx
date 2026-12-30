@@ -780,6 +780,33 @@ describe("public links in Share", () => {
     expect(button("Make public link")).toHaveProperty("disabled", false);
   });
 
+  it("suggests no name again for a second link when the links were not read since the first", async () => {
+    const { wire } = await share(true, { ...example, label: "Public link" });
+    await screen.findByText("Public link");
+    fireEvent.click(button("Make a link"));
+    await screen.findByText("Shop · Orders");
+    expect(field("Label").value).toBe("Public link 2");
+    wire.failWhile("GET", /public-links$/, () => refuse(503, "unavailable", "Restarting."));
+    fireEvent.click(button("Make public link"));
+    await screen.findByText("Novi could not read these links again.");
+    await waitFor(() => expect(screen.queryByText("Shop · Orders")).toBeNull());
+    fireEvent.click(button("Make a link"));
+    await screen.findByText("Shop · Orders");
+    expect(field("Label").value).toBe("");
+    expect(button("Make public link")).toHaveProperty("disabled", true);
+  });
+
+  it("keeps the name suggested when the links are not read again under an open review", async () => {
+    const { wire, queryClient } = await share(true, { ...example, label: "Public link" });
+    await screen.findByText("Public link");
+    fireEvent.click(button("Make a link"));
+    await screen.findByText("Shop · Orders");
+    wire.failWhile("GET", /public-links$/, () => refuse(503, "unavailable", "Restarting."));
+    await act(() => queryClient.invalidateQueries({ queryKey: apiKey(manage.list) }));
+    await screen.findByText("Novi could not read these links again.");
+    expect(field("Label").value).toBe("Public link 2");
+  });
+
   it("names every value used to review a multiple SQL variable", async () => {
     const { state, wire } = await share();
     const user = userEvent.setup();
