@@ -7,7 +7,13 @@ import {
   type RouteInput,
   type RouteResponse,
 } from "@novi/core";
-import { QueryCache, QueryClient, queryOptions, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  QueryCache,
+  QueryClient,
+  queryOptions,
+  replaceEqualDeep,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { apiKey, call } from "./api.ts";
 import type { CallArgs } from "./client.ts";
 import { whyLost } from "./kept-read.ts";
@@ -43,8 +49,26 @@ export function isRefusal(error: unknown): boolean {
   return isNoviError(error) && error.status >= 400 && error.status < 500;
 }
 
+/** The counts an answer about one thing carries, each one higher at every change of what it counts. */
+const COUNTS = ["revision", "settingsVersion"] as const;
+
+/** Whether `read` is from before `held`, another answer about the same thing. */
+function isOlder(read: unknown, held: unknown): boolean {
+  if (typeof read !== "object" || typeof held !== "object" || !read || !held) return false;
+  const now = read as Partial<Record<string, unknown>>;
+  const before = held as Partial<Record<string, unknown>>;
+  return COUNTS.some((count) => {
+    const [a, b] = [now[count], before[count]];
+    return typeof a === "number" && typeof b === "number" && a < b;
+  });
+}
+
 /**
- * The app's query cache. Refusals (4xx) are not retried. Query results
+ * The app's query cache. Of two answers about one thing it keeps the later
+ * by the counts they carry, whichever came last: a save's answer that was
+ * long on its way, or a read begun before a change, never replaces what was
+ * read since. Whoever writes an answer to it and goes on from there takes
+ * what it then holds. Refusals (4xx) are not retried. Query results
  * (keys starting with `RUN_KEY`) are large and costly: they are not
  * refetched when the window regains focus, not compared for structural
  * sharing, and dropped soon after nothing shows them.
@@ -64,6 +88,8 @@ export function createQueryClient(): QueryClient {
     defaultOptions: {
       queries: {
         staleTime: 30_000,
+        structuralSharing: (held, read) =>
+          isOlder(read, held) ? held : replaceEqualDeep(held, read),
         retry: (failures, error) => !isRefusal(error) && failures < 2,
       },
       mutations: { retry: false },

@@ -9830,6 +9830,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   a time as the list scrolls or is searched, and every membership through
   one module (`features/admin/people/memberships.ts`), which tells an
   administrator's from a sign-in provider's.
+- Of two answers about one thing, the page's cache keeps the later by the
+  counts they carry (`revision`, `settingsVersion`), whichever came last
+  (`createQueryClient`): a save's answer that was long on its way never
+  replaces what was read since.
 - Saves go through the hooks of one module (`app/saving.tsx`), or, for
   the data model's, a store of their own (below). They run one at a time
   for each thing they change, each with its own answer.
