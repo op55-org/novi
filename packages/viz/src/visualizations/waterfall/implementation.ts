@@ -1,6 +1,5 @@
 import { NoviError } from "@novi/core";
 import {
-  axis,
   type ChartConfig,
   type ChartMark,
   type ColumnInput,
@@ -408,21 +407,6 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         ...(near ? { tooltipFormat: near.tooltipFormat } : {}),
         ...wholeTicks([y]),
       },
-      // Every step is named, its name turned where the names would meet; of more steps than
-      // names fit beside each other turned, those that would still meet are left out.
-      ...(settings.showXAxis
-        ? {
-            guides: [
-              axis({
-                scale: "x",
-                labels: {
-                  overlap: steps.length > NAMED_STEPS ? "hide" : "show",
-                  rotation: { candidates: [0, -45, -90] },
-                },
-              }),
-            ],
-          }
-        : {}),
       marks: [
         waterfall(rows, {
           id: "waterfall",
@@ -460,9 +444,6 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     };
   },
 };
-
-/** The most steps whose names all stand along the axis. */
-const NAMED_STEPS = 60;
 
 /** Where a step's body reaches: the higher of the balances before and after it. */
 const topOf = ({ before, after }: { before: string; after: string }): string =>

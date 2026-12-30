@@ -78,13 +78,6 @@
                 "match": "line"
               }
             ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
-              }
-            ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
             "marks": [
@@ -311,13 +304,6 @@
                   { "text": "(empty)", "value": "(empty)" }
                 ],
                 "match": "line"
-              }
-            ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
               }
             ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
@@ -548,13 +534,6 @@
                 "match": "line"
               }
             ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
-              }
-            ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
             "marks": [
@@ -781,13 +760,6 @@
                   { "text": "(empty)", "value": "(empty)" }
                 ],
                 "match": "line"
-              }
-            ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
               }
             ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
@@ -1018,13 +990,6 @@
                 "match": "line"
               }
             ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
-              }
-            ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
             "marks": [
@@ -1250,13 +1215,6 @@
               { "label": "Amount", "match": "amount" },
               { "expectMissing": true, "match": "amount" }
             ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
-              }
-            ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
             "marks": [
@@ -1461,13 +1419,6 @@
               { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
               { "label": "Amount", "match": "amount" },
               { "expectMissing": true, "match": "amount" }
-            ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
-              }
             ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
@@ -1683,13 +1634,6 @@
                 "match": "line"
               }
             ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
-              }
-            ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
             "marks": [
@@ -1871,13 +1815,6 @@
                   { "text": "(empty)", "value": "(empty)" }
                 ],
                 "match": "line"
-              }
-            ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
               }
             ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
@@ -2108,13 +2045,6 @@
                 "match": "line"
               }
             ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
-              }
-            ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
             "marks": [
@@ -2341,13 +2271,6 @@
                   { "text": "(empty)", "value": "(empty)" }
                 ],
                 "match": "line"
-              }
-            ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
               }
             ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
@@ -2578,13 +2501,6 @@
                 "match": "line"
               }
             ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
-              }
-            ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
             "marks": [
@@ -2811,13 +2727,6 @@
                   { "text": "(empty)", "value": "(empty)" }
                 ],
                 "match": "line"
-              }
-            ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
               }
             ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
@@ -3048,13 +2957,6 @@
                 "match": "line"
               }
             ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
-              }
-            ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
             "marks": [
@@ -3281,13 +3183,6 @@
                   { "text": "(empty)", "value": "(empty)" }
                 ],
                 "match": "line"
-              }
-            ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
               }
             ],
             "legend": { "maxShare": 0.5, "place": { "side": "bottom" } },
@@ -3518,13 +3413,6 @@
                 "match": "line"
               }
             ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
-              }
-            ],
             "legend": { "maxShare": 0.5, "place": { "side": "right" } },
             "locale": "en-US",
             "marks": [
@@ -3753,13 +3641,6 @@
                 "match": "line"
               }
             ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
-              }
-            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -3986,13 +3867,6 @@
                   { "text": "(empty)", "value": "(empty)" }
                 ],
                 "match": "line"
-              }
-            ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
               }
             ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
@@ -4451,13 +4325,6 @@
                 "match": "line"
               }
             ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
-              }
-            ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
             "marks": [
@@ -4684,13 +4551,6 @@
                   { "text": "(empty)", "value": "(empty)" }
                 ],
                 "match": "line"
-              }
-            ],
-            "guides": [
-              {
-                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
-                "scale": "x",
-                "type": "axis"
               }
             ],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },

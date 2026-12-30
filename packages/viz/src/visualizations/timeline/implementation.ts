@@ -1,5 +1,5 @@
 import { bucketEnd, SERIES_SETTINGS_KEY } from "@novi/core";
-import { type ChartConfig, category, custom, estimateText, time } from "herceg";
+import { axis, type ChartConfig, category, custom, estimateText, time } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import {
   baseOptions,
@@ -11,7 +11,7 @@ import {
   withNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
-import { besidePlot, NAME_FONT, NAME_HEIGHT, namedLines, plotRoom } from "../../charts/room.ts";
+import { NAME_FONT, NAME_HEIGHT, plotRoom } from "../../charts/room.ts";
 import { colorScale, inkOver } from "../../colors.ts";
 import {
   columnNamed,
@@ -275,10 +275,7 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
       above += count;
       return Array.from({ length: count }, (_, line) => ({
         key: lineOf({ lane: at, line }),
-        text:
-          clear && line === middle
-            ? besidePlot(laneName(spans.lanes[at] ?? ""), context.width)
-            : "",
+        text: clear && line === middle ? laneName(spans.lanes[at] ?? "") : "",
       }));
     });
     fields = [
@@ -412,10 +409,8 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
         ...(drawn.length > 0 ? { domain: [scale.from, scale.to] } : {}),
       },
       y: { domain: lines.map(({ key }) => key) },
-      ...namedLines(
-        lines.map(({ text }) => text),
-        plot.height,
-      ),
+      // The names are clear of each other already (`lines`), on lines thinner than one.
+      guides: [axis({ scale: "y", labels: { overlap: "show" } })],
     };
     const dimensions = [lane, ...(color ? [color] : []), ...(label ? [label] : []), start, end]
       .filter(isDimension)

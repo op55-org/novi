@@ -13,7 +13,7 @@ import {
   withNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
-import { besidePlot, NAME_FONT, NAME_HEIGHT, namedLines, plotRoom } from "../../charts/room.ts";
+import { NAME_FONT, NAME_HEIGHT, plotRoom } from "../../charts/room.ts";
 import { colorScale } from "../../colors.ts";
 import { isDimension, isMeasure, type VizColumn } from "../../columns.ts";
 import type {
@@ -273,7 +273,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
       name.name,
       moves.slice(drawn.length).reduce((sum, { rows }) => sum + rows.length, 0),
     );
-    const lines = drawn.map((move) => besidePlot(nameOf(move.key), context.width));
+    const lines = drawn.map((move) => nameOf(move.key));
 
     const head = Math.max(
       LEAST_HEAD,
@@ -366,7 +366,6 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
         ...wholeTicks(compared.measures),
       },
       y: { domain: drawn.map((move) => move.key) },
-      ...namedLines(lines, plot.height),
       marks: [
         segment(rows, {
           id: "arrows",

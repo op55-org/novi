@@ -112,13 +112,6 @@
                 "match": "line"
               }
             ],
-            "guides": [
-              {
-                "labels": { "duplicates": "show", "overlap": "show" },
-                "scale": "y",
-                "type": "axis"
-              }
-            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -360,13 +353,6 @@
                   { "text": "Beauty", "value": "Beauty" }
                 ],
                 "match": "line"
-              }
-            ],
-            "guides": [
-              {
-                "labels": { "duplicates": "show", "overlap": "show" },
-                "scale": "y",
-                "type": "axis"
               }
             ],
             "legend": false,
@@ -612,13 +598,6 @@
                 "match": "line"
               }
             ],
-            "guides": [
-              {
-                "labels": { "duplicates": "show", "overlap": "show" },
-                "scale": "y",
-                "type": "axis"
-              }
-            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -860,13 +839,6 @@
                   { "text": "Beauty", "value": "Beauty" }
                 ],
                 "match": "line"
-              }
-            ],
-            "guides": [
-              {
-                "labels": { "duplicates": "show", "overlap": "show" },
-                "scale": "y",
-                "type": "axis"
               }
             ],
             "legend": false,
@@ -1112,13 +1084,6 @@
                 "match": "line"
               }
             ],
-            "guides": [
-              {
-                "labels": { "duplicates": "show", "overlap": "show" },
-                "scale": "y",
-                "type": "axis"
-              }
-            ],
             "legend": false,
             "locale": "en-US",
             "marks": [
@@ -1360,13 +1325,6 @@
                   { "text": "Clothing", "value": "Clothing" }
                 ],
                 "match": "line"
-              }
-            ],
-            "guides": [
-              {
-                "labels": { "duplicates": "show", "overlap": "show" },
-                "scale": "y",
-                "type": "axis"
               }
             ],
             "legend": false,

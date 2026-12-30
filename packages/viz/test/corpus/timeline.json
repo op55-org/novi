@@ -156,13 +156,7 @@
               },
               { "label": "Ends on", "match": "last" }
             ],
-            "guides": [
-              {
-                "labels": { "duplicates": "show", "overlap": "show" },
-                "scale": "y",
-                "type": "axis"
-              }
-            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
             "marks": [
@@ -492,13 +486,7 @@
               },
               { "label": "Ends on", "match": "last" }
             ],
-            "guides": [
-              {
-                "labels": { "duplicates": "show", "overlap": "show" },
-                "scale": "y",
-                "type": "axis"
-              }
-            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
             "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
             "marks": [
@@ -828,13 +816,7 @@
               },
               { "label": "Ends on", "match": "last" }
             ],
-            "guides": [
-              {
-                "labels": { "duplicates": "show", "overlap": "show" },
-                "scale": "y",
-                "type": "axis"
-              }
-            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
             "legend": { "maxShare": 0.5, "place": { "side": "bottom" } },
             "locale": "en-US",
             "marks": [
@@ -1164,13 +1146,7 @@
               },
               { "label": "Ends on", "match": "last" }
             ],
-            "guides": [
-              {
-                "labels": { "duplicates": "show", "overlap": "show" },
-                "scale": "y",
-                "type": "axis"
-              }
-            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
             "legend": { "maxShare": 0.5, "place": { "side": "right" } },
             "locale": "en-US",
             "marks": [
@@ -1500,13 +1476,7 @@
               },
               { "label": "Ends on", "match": "last" }
             ],
-            "guides": [
-              {
-                "labels": { "duplicates": "show", "overlap": "show" },
-                "scale": "y",
-                "type": "axis"
-              }
-            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
             "legend": false,
             "locale": "en-US",
             "marks": [

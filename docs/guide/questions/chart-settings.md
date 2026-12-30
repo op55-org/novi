@@ -21,6 +21,15 @@ visualization**.
 | **Show values** | Write each value on the chart. |
 | **Legend** | Place it above, below, or beside, or leave it out. |
 
+### Names along an axis
+
+Names under a chart that do not fit side by side are written on several
+lines, or turned. A name too long for its place is cut with "…", at its end or,
+where two would then read alike, in its middle: point at its
+bar to read it whole. Some are left out only where there are more bars than
+lines of text have room for. Where many names are long, a **Row** chart has
+the most room for them.
+
 ### Which measures get an axis of their own
 
 On a line or a combo, Novi separates measures of very different sizes. It

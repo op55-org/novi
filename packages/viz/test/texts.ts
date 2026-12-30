@@ -155,20 +155,25 @@ function categoryAxes(mark: DataMark, result: ResultSet): { field: string; side:
   return out;
 }
 
-/** The ticks an axis writes: beside the plot below it, or down its left side. */
+/**
+ * The ticks an axis writes: beside the plot below it, or down its left
+ * side; one broken at a blank into lines as the name it is.
+ */
 export function ticksOf(read: DrawingRead, side: boolean): Writing[] {
   const plot = read.plots[0];
   if (plot === undefined) return [];
   // Ticks stand clear of the plot, beside the stretch of it they name.
-  return read.writings.filter(
-    (writing) =>
-      writing.axis &&
-      !writing.own &&
-      !writing.turned &&
-      (side
-        ? writing.x < plot.x0 - 1 && writing.y >= plot.y0 - 1 && writing.y <= plot.y1 + 1
-        : writing.y > plot.y1 + 1 && writing.x >= plot.x0 - 1 && writing.x <= plot.x1 + 1),
-  );
+  return read.writings
+    .filter(
+      (writing) =>
+        writing.axis &&
+        !writing.own &&
+        !writing.turned &&
+        (side
+          ? writing.x < plot.x0 - 1 && writing.y >= plot.y0 - 1 && writing.y <= plot.y1 + 1
+          : writing.y > plot.y1 + 1 && writing.x >= plot.x0 - 1 && writing.x <= plot.x1 + 1),
+    )
+    .map((writing) => ({ ...writing, text: writing.text.replaceAll("\n", " ") }));
 }
 
 /** A category's keys in the result's order: as rows first hold them, the empty group last. */

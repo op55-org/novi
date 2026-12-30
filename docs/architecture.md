@@ -6694,9 +6694,8 @@ says how.
   up to the row limit (`ColumnStats.unique`), where the count of a column's
   values stops at 1,000: a daily line over ten years fits as one over a
   month does. So do a trend, whose last period has one before it, and a
-  waterfall, whose running total is read as a line once its steps are thin;
-  past 60 steps its axis leaves out the names that would meet. A funnel is
-  not drawn along an axis: its steps share the chart's height, so past
+  waterfall, whose running total is read as a line once its steps are thin.
+  A funnel is not drawn along an axis: its steps share the chart's height, so past
   eight it ranks below a table. One a person chose is drawn however long
   where its number adds up, and to 1,000 steps where it does not. Several
   numbers split by a grouping draw a series for each pair of number and
@@ -6708,12 +6707,14 @@ says how.
   side by side, along names, times, and numbers alike. Bars and areas start at zero,
   which a logarithmic axis does not have: an axis with either on it stays
   linear, and the settings say so.
-- **Horizontal bars** of 13 pixels or more are each named beside the plot.
-  A name longer than three tenths of the drawing's width is shortened.
-  Closer than 21 pixels, Herceg names every bar only on an axis that does
-  not shorten: where most names are too long, every other bar is named,
-  shortened, and where fewer are, every bar is, those few past the
-  drawing's edge (`namedByField` in `charts/room.ts`).
+- **Names along an axis are Herceg's to lay out**: under a plot flat, then on
+  up to three lines, then turned, some left out only where bands are thinner
+  than a line of text; beside a plot one above the other, shortened to three
+  tenths of the drawing's width. They are shortened at their ends, or in the
+  middle where two would read alike. A tooltip and the keyboard read each whole.
+  A chart whose axis is one of its own (`guides`) takes that over, so one of
+  names has none, but a timeline: its lanes have several lines, thinner than a
+  name, and it chooses the ones that carry one.
 - **Measures of sizes far apart can have separate axes.** A combo or line
   chart ranks unsplit measures by their largest absolute value. A jump of
   tenfold or more between neighbours starts a group. With two groups the
@@ -7134,7 +7135,7 @@ far.
 | Colors | A rise and a fall take the colors of a waterfall's, which a person may set. A number that stayed is a gray dot, and no other is: a change too small to see is drawn as long as its arrowhead. An arrow points the way its color says, so there is no legend. |
 | The change | Is worked out from the digits of both numbers, orders the names, and is written in the tooltip as the number after is, a rise with a plus sign. |
 | The axis | Runs over the numbers, its ends rounded to ticks. It need not start at zero: an arrow's length is a difference, not an amount. Its title names both ends, in the arrows' direction ("Revenue: 2025 to 2026"), on a phone too, in words an emailed picture's fonts can write. |
-| Room | A line is at least 13 pixels high, so every arrow is named. The names past those that fit are left out and counted, the last of the order chosen. |
+| Room | A line is at least 14 pixels high, so every arrow is named. The names past those that fit are left out and counted, the last of the order chosen. |
 | A click | Stands for its name and the number after; of an arrow between two rows, for both, by their name. |
 
 It is offered where a result has a grouping with a row for each value and

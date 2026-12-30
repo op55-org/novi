@@ -379,15 +379,17 @@ describe("the names of a timeline's lanes", () => {
     }
   });
 
-  it("are shortened where they are longer than their room, each in its own lane", async () => {
+  it("are shortened where they are longer than their room, and still tell their lanes apart", async () => {
     const result = tasks([
       ["A", "A team with a name of many words, the first", 1, 5],
       ["B", "A team with a name of many words, the second", 2, 6],
     ]);
     const { read } = await seen(result, { lane: "team", label: "task" });
     const written = lanes(read).map((label) => label.text);
-    expect(written).toHaveLength(2);
-    for (const text of written) expect(text).toMatch(/^A team with .*…$/);
+    expect(written).toEqual([
+      expect.stringMatching(/^A team with .*….* first$/),
+      expect.stringMatching(/^A team with .*….* second$/),
+    ]);
   });
 
   it("are numbers as their column writes them", async () => {
