@@ -3,10 +3,11 @@ import * as fixtures from "../src/fixtures.ts";
 import { chartToSVG, type StoredSettings } from "../src/index.ts";
 import { readDrawing } from "./drawn.ts";
 import { chartOf, draw, staticContext } from "./helpers.ts";
+import { ticksOf } from "./texts.ts";
 
 /**
- * Every chart along an axis of categories names each of them where its
- * band has room for a line of text. Herceg lays the names out; an axis of
+ * Every chart along an axis of categories names each of them, at its own
+ * band, where that has room for a line of text. Herceg lays the names out; an axis of
  * a chart's own (`guides`), or a setting of its labels, takes that over.
  */
 
@@ -46,14 +47,17 @@ describe("twelve names on a phone", () => {
   ];
   it.each(CHARTS)("are all written by a %s", async (type, settings, rows) => {
     const { drawing } = await draw(type, table(rows), settings, { ...staticContext(), ...PHONE });
-    const written = readDrawing(chartToSVG(chartOf(drawing), PHONE)).writings.map(({ text }) =>
-      text.replaceAll("\n", " "),
+    const side = type === "row";
+    const names = ticksOf(readDrawing(chartToSVG(chartOf(drawing), PHONE)), side)
+      .sort((one, other) => (side ? one.y - other.y : one.x - other.x))
+      .map(({ text }) => text);
+    // Each at its own band, before what a chart adds after them; a long one may be shortened,
+    // never left out.
+    const cut = (text: string, name: string) =>
+      text.endsWith("…") && name.startsWith(text.slice(0, -1));
+    const twelve = names.slice(0, TWELVE.length);
+    expect(twelve.map((text, at) => (cut(text, TWELVE[at] ?? "") ? TWELVE[at] : text))).toEqual(
+      TWELVE,
     );
-    // A long one may be shortened, never left out.
-    const named = (name: string) =>
-      written.some(
-        (text) => text === name || (/…$/.test(text) && name.startsWith(text.slice(0, -1))),
-      );
-    expect(TWELVE.filter((name) => !named(name))).toEqual([]);
   });
 });

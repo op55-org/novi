@@ -156,8 +156,9 @@ function categoryAxes(mark: DataMark, result: ResultSet): { field: string; side:
 }
 
 /**
- * The ticks an axis writes: beside the plot below it, or down its left
- * side; one broken at a blank into lines as the name it is.
+ * The ticks an axis writes: below the plot, flat or turned, or down its
+ * left side, where only the axis' title is turned; one broken at a blank
+ * into lines as the name it is.
  */
 export function ticksOf(read: DrawingRead, side: boolean): Writing[] {
   const plot = read.plots[0];
@@ -168,9 +169,11 @@ export function ticksOf(read: DrawingRead, side: boolean): Writing[] {
       (writing) =>
         writing.axis &&
         !writing.own &&
-        !writing.turned &&
         (side
-          ? writing.x < plot.x0 - 1 && writing.y >= plot.y0 - 1 && writing.y <= plot.y1 + 1
+          ? !writing.turned &&
+            writing.x < plot.x0 - 1 &&
+            writing.y >= plot.y0 - 1 &&
+            writing.y <= plot.y1 + 1
           : writing.y > plot.y1 + 1 && writing.x >= plot.x0 - 1 && writing.x <= plot.x1 + 1),
     )
     .map((writing) => ({ ...writing, text: writing.text.replaceAll("\n", " ") }));
