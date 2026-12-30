@@ -33,8 +33,11 @@
   box-shadow: var(--focus-ring);
 }
 
+/* The columns of the page's grids give way to a phone's width: a long level takes a second line
+   before it makes the page wider than the screen. */
 .perm-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
 
@@ -63,6 +66,7 @@
 
 .perm-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--line);
@@ -122,6 +126,21 @@
   line-height: normal;
 }
 
+/* A level is read whole, on as many lines as it takes. */
+.perm-level.ui-input {
+  height: auto;
+}
+
+/* On its own, so that the taller least height controls take under a finger wins over it. */
+.perm-level {
+  min-height: var(--control-height);
+}
+
+.perm-level > :first-child {
+  text-align: left;
+  white-space: normal;
+}
+
 .perm-level.ui-input:hover {
   border-color: var(--line);
 }
@@ -129,6 +148,7 @@
 /* Under a data source, where a long list has a search over it and more to show under it. */
 .perm-differs {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
 }
 
@@ -138,6 +158,7 @@
 
 .perm-exceptions {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   margin: 0;
   padding: 0 0 0 var(--space-5);
@@ -146,6 +167,7 @@
 
 .perm-exception {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
 }
 

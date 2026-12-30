@@ -104,6 +104,26 @@ try {
     { ...(await send("public-links/settings")), enabled: true },
     "PUT",
   );
+  // A group whose name is one run, given the level that takes the most words to say.
+  const group = await send("groups", { name: name("G") });
+  const { revision: grantsRevision, grants } = await send(`permissions/data/${sample.id}`);
+  await send(
+    `permissions/data/${sample.id}`,
+    {
+      revision: grantsRevision,
+      grants: [
+        ...grants,
+        {
+          groupId: group.id,
+          datasourceId: sample.id,
+          scope: { kind: "source" },
+          level: "query",
+          native: true,
+        },
+      ],
+    },
+    "PUT",
+  );
   const target = { kind: "dashboard", id: board.id };
   const { seal, revision } = await send("public-links/preview", target);
   const link = await madeLink(send, {
@@ -207,6 +227,15 @@ try {
     await trail(page, "dashboard", name("F"));
     if ((await lines(heading)) < 2) {
       faults.push(`${viewport.width}: the dashboard's name is cut to one line`);
+    }
+
+    await page.goto(`/admin/permissions?source=${sample.id}`);
+    const level = page
+      .getByRole("combobox", { name: /^What G+ may do/ })
+      .getByText("can build questions and write SQL");
+    await fits(page, "permissions", level);
+    if (await level.evaluate((each) => each.scrollWidth > each.clientWidth)) {
+      faults.push(`${viewport.width}: what a group may do is cut short`);
     }
     await page.context().close();
 
