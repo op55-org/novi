@@ -702,14 +702,22 @@ it("keeps generated keys out of publication review and a missing builder's diagn
     source: { type: "question", questionId },
     stages: [stage],
   });
-  const all = await save("All sales", built(source, {}));
+  const all = await save(
+    "All sales",
+    built(source, { aggregations: [{ name: "sales", expr: call("count", []) }] }),
+  );
+  const link = await makeLink(world.clients.admin, { kind: "question", id: all });
+  await edit(all, built(source, {}));
   await refresh(all);
   const report = await save("Selected", built(all, { fields: [col(key)] }));
   const preview = await world.clients.admin.ok(publicLinkRoutes.preview, {
-    body: { kind: "question", id: all },
+    body: { kind: "question", id: all, linkId: link.id },
   });
   expect(preview.contents.questions.find((q) => q.id === all)?.outputs).toEqual(["amount"]);
-  expect(preview.changes).toContainEqual({ text: "Shows All sales", names: ["amount"] });
+  expect(preview.changes).toContainEqual({
+    text: "Shows a column added to All sales",
+    names: ["amount"],
+  });
   expect(JSON.stringify([preview.contents.questions, preview.changes])).not.toContain("__novi_");
   await edit(source, world.native("SELECT 1 AS rid"));
   await refresh(source);
