@@ -148,6 +148,34 @@ describe("the link to a dashboard", () => {
     expect(await navigator.clipboard.readText()).toBe(bare);
   });
 
+  it("says nothing of a copy that ends after another was pressed", async () => {
+    openDashboard(shop([status]), `/dashboard/${DASHBOARD_ID}?status=Sent`);
+    const user = userEvent.setup();
+    const dialog = await openShare(user);
+    const keep = await within(dialog).findByRole("checkbox", { name: /^Keep the filters/ });
+    let end = () => {};
+    const written = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            end = () => resolve();
+          }),
+      )
+      .mockRejectedValueOnce(new Error("Not allowed."));
+    const copy = () => user.click(within(dialog).getByRole("button", { name: "Copy" }));
+    await copy();
+    await user.click(keep);
+    await copy();
+    const refused = "Novi could not copy the link. Select it and copy it.";
+    await within(dialog).findByText(refused);
+    expect(written).toHaveBeenCalledTimes(2);
+    // The clipboard holds the filters now, and the link shown is the one without them.
+    await act(async () => end());
+    expect(within(dialog).queryByRole("button", { name: "Copied" })).toBeNull();
+    expect(within(dialog).getByText(refused)).toBeTruthy();
+  });
+
   it("offers nothing to keep where nothing was chosen, and only the tab where that is all", async () => {
     const api = shop([status]);
     const { router } = openDashboard(

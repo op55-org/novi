@@ -766,6 +766,20 @@ describe("public links in Share", () => {
     expect(field("Label").value).toBe("");
   });
 
+  it("names none where the links there are cannot be read, and takes a name typed", async () => {
+    const { wire, queryClient } = await share(true, { ...example, label: "Public link" });
+    await screen.findByText("Public link");
+    wire.failWhile("GET", /public-links$/, () => refuse(503, "unavailable", "Restarting."));
+    act(() => void queryClient.resetQueries({ queryKey: apiKey(manage.list) }));
+    await screen.findByText("Restarting.");
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("Shop · Orders");
+    expect(field("Label").value).toBe("");
+    expect(button("Make public link")).toHaveProperty("disabled", true);
+    fireEvent.change(field("Label"), { target: { value: "Board" } });
+    expect(button("Make public link")).toHaveProperty("disabled", false);
+  });
+
   it("names every value used to review a multiple SQL variable", async () => {
     const { state, wire } = await share();
     const user = userEvent.setup();
@@ -1265,6 +1279,33 @@ describe("public links in Share", () => {
     expect(document.activeElement).toBe(shown);
     expect(screen.queryByText(why)).toBeNull();
     expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+    await user.click(button("Hide"));
+    expect(screen.queryByLabelText("Select the address and copy it")).toBeNull();
+    expect(document.activeElement).toBe(button(copy));
+  });
+
+  it("shows one address at most to copy by hand, until another Copy is pressed", async () => {
+    const second = { ...example, id: newId(), label: "Second", reference: linkReference(2) };
+    await share(true, [
+      { ...example, hasAddress: true },
+      { ...second, hasAddress: true },
+    ]);
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, "write").mockRejectedValue(new Error("Not allowed."));
+    const written = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValue(new Error("Not allowed."));
+    const shown = () =>
+      screen.queryAllByLabelText<HTMLInputElement>("Select the address and copy it");
+    await user.click(await screen.findByRole("button", { name: "Copy the address of “Website”" }));
+    await waitFor(() => expect(shown()).toHaveLength(1));
+    const [first] = shown().map((each) => each.value);
+    await user.click(button("Copy the address of “Second”"));
+    await waitFor(() => expect(shown().map((each) => each.value === first)).toEqual([false]));
+    written.mockResolvedValue();
+    await user.click(button("Copy"));
+    await screen.findByRole("button", { name: "Copied" });
+    expect(shown()).toEqual([]);
   });
 
   it.each(["Share", "Admin"])(

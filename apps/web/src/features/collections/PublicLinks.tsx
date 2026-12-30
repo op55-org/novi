@@ -238,7 +238,7 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
       {action ? (
         <Review
           action={action}
-          taken={kept.state === "pending" ? undefined : links.map((link) => link.label)}
+          taken={list.data && links.map((link) => link.label)}
           close={(id) => {
             setAction(null);
             setMade(id);
@@ -257,7 +257,7 @@ function Review({
   refresh,
 }: {
   action: Action;
-  /** The labels of the links there are; undefined until they are read. */
+  /** The labels of the links there are; undefined while they are not known. */
   taken: readonly string[] | undefined;
   /** `made` is the link the review made. */
   close: (made?: string) => void;

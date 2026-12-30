@@ -1,26 +1,42 @@
-import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+/** How a press on a Copy went: on its way still, on the clipboard, or refused by the browser. */
+type Outcome = "asking" | "copied" | "refused";
 
 interface Copying {
-  /** The control pressed last, and whether what it copies is on the clipboard yet. */
-  last: { control: string; done: boolean } | null;
-  press: (control: string) => void;
-  finish: (control: string) => void;
+  /** The press made last: of which control, and how it went. */
+  last: { control: string; attempt: number; outcome: Outcome } | null;
+  press: (control: string) => number;
+  finish: (attempt: number, outcome: Outcome) => void;
 }
 
 const LastCopied = createContext<Copying | null>(null);
 
 /**
- * Holds which control inside it was the last to copy. There is one
- * clipboard, so one control at most says "Copied". It knows the control and
- * never what was copied: an address can be a secret.
+ * Holds how the last press on a Copy inside it went. There is one
+ * clipboard, so one control at most says "Copied", and a press that ends
+ * after another was made, of the same control too, says nothing. It knows
+ * the control and never what was copied: an address can be a secret.
  */
 export function OneCopied({ children }: { children: ReactNode }) {
   const [last, setLast] = useState<Copying["last"]>(null);
-  const press = useCallback((control: string) => setLast({ control, done: false }), []);
-  // One that ends after another was pressed says nothing.
+  const attempts = useRef(0);
+  const press = useCallback((control: string) => {
+    attempts.current += 1;
+    setLast({ control, attempt: attempts.current, outcome: "asking" });
+    return attempts.current;
+  }, []);
   const finish = useCallback(
-    (control: string) =>
-      setLast((now) => (now?.control === control ? { control, done: true } : now)),
+    (attempt: number, outcome: Outcome) =>
+      setLast((now) => (now?.attempt === attempt ? { ...now, outcome } : now)),
     [],
   );
   const value = useMemo(() => ({ last, press, finish }), [last, press, finish]);
@@ -34,11 +50,12 @@ export function useCopied(control: string) {
   const { last, press, finish } = copying;
   const own = last?.control === control;
   return {
-    /** Whether what it copied is the last thing copied. */
-    copied: own && last.done,
+    /** How its last press went; null where it was not the last pressed. */
+    outcome: own ? last.outcome : null,
     /** Whether another control was pressed since: what this one still waits for is not wanted. */
     passed: last !== null && !own,
+    /** Says that it was pressed, and gives what `finish` tells the press by. */
     press: useCallback(() => press(control), [press, control]),
-    finish: useCallback(() => finish(control), [finish, control]),
+    finish,
   };
 }

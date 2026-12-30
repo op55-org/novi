@@ -381,9 +381,9 @@ const KINDS: Record<AuditAction, Kind> = {
       t("{who} made the public link “{label}”", { who: who(e), label: publicLink(e) }),
   },
   "public-link.copy": {
-    label: () => t("Address of a public link copied"),
+    label: () => t("Address of a public link given"),
     sentence: (e) =>
-      t("{who} copied the address of the public link “{label}”", {
+      t("{who} was given the address of the public link “{label}”", {
         who: who(e),
         label: publicLink(e),
       }),

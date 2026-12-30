@@ -32,9 +32,9 @@ export function SharedLink({
 }) {
   const router = useRouter();
   const [keep, setKeep] = useState(true);
-  const { copied, press, finish } = useCopied("link");
-  // The address pressed last, and whether it could not be copied: said of that one alone.
-  const [pressed, setPressed] = useState<{ url: string; refused: boolean } | null>(null);
+  const { outcome, press, finish } = useCopied("link");
+  // The address its last press was for: how that went is said of this one alone.
+  const [pressed, setPressed] = useState<string | null>(null);
   if (shown === undefined) return <Skeleton height={56} />;
 
   const to = kind === "dashboard" ? "/dashboard/$id" : "/question/$id";
@@ -43,16 +43,16 @@ export function SharedLink({
   const whole = shown && address(shown.search);
   const tooLong = whole !== null && whole.length > LONGEST_ADDRESS;
   const url = whole !== null && keep && !tooLong ? whole : address({});
-  const same = pressed?.url === url;
+  const said = pressed === url ? outcome : null;
 
   const copy = async () => {
-    press();
-    setPressed({ url, refused: false });
+    const attempt = press();
+    setPressed(url);
     try {
       await navigator.clipboard.writeText(url);
-      finish();
+      finish(attempt, "copied");
     } catch {
-      setPressed({ url, refused: true });
+      finish(attempt, "refused");
     }
   };
 
@@ -77,11 +77,11 @@ export function SharedLink({
             spellCheck={false}
           />
           <Button icon={<Copy aria-hidden />} onClick={() => void copy()}>
-            <span aria-live="polite">{same && copied ? t("Copied") : t("Copy")}</span>
+            <span aria-live="polite">{said === "copied" ? t("Copied") : t("Copy")}</span>
           </Button>
         </div>
       </Field>
-      {same && pressed.refused ? (
+      {said === "refused" ? (
         <p className="app-share__line" role="alert">
           {t("Novi could not copy the link. Select it and copy it.")}
         </p>

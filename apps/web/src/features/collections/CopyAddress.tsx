@@ -21,24 +21,29 @@ async function copyLater(text: Promise<string>): Promise<void> {
 /**
  * Copies the address of one public link. It is asked for at each press and
  * kept nowhere: not among what the page has read, and on screen only where
- * the browser refuses to copy, for the person to copy it by hand.
+ * the browser refuses to copy, for the person to copy it by hand, until
+ * they are done or press another Copy.
  */
 export function CopyAddress({ link, focused }: { link: PublicLink; focused: boolean }) {
   const asking = useSubmit();
   const button = useRef<HTMLButtonElement>(null);
-  const { copied, passed, press, finish } = useCopied(link.id);
+  const { outcome, passed, press, finish } = useCopied(link.id);
+  const copied = outcome === "copied";
   const [byHand, setByHand] = useState<string | null>(null);
   useEffect(() => {
     if (focused) button.current?.focus();
   }, [focused]);
-  // Something else was copied meanwhile: an address still on its way must not take its place.
+  // Something else was copied meanwhile: an address still on its way must not take its place, and
+  // one shown to copy by hand goes.
   const { end } = asking;
   useEffect(() => {
-    if (passed) end();
+    if (!passed) return;
+    end();
+    setByHand(null);
   }, [passed, end]);
 
   const copy = () => {
-    press();
+    const attempt = press();
     setByHand(null);
     void asking.run(
       async ({ signal }) => {
@@ -53,7 +58,12 @@ export function CopyAddress({ link, focused }: { link: PublicLink; focused: bool
         );
         return { address: await address, done: await done };
       },
-      { done: ({ address, done }) => (done ? finish() : setByHand(address)) },
+      {
+        done: ({ address, done }) => {
+          finish(attempt, done ? "copied" : "refused");
+          if (!done) setByHand(address);
+        },
+      },
     );
   };
 
@@ -71,13 +81,23 @@ export function CopyAddress({ link, focused }: { link: PublicLink; focused: bool
       </Button>
       {byHand !== null ? (
         <Field label={t("Select the address and copy it")} className="sharing__by-hand">
-          <TextField
-            readOnly
-            autoFocus
-            value={byHand}
-            onFocus={(event) => event.currentTarget.select()}
-            spellCheck={false}
-          />
+          <div>
+            <TextField
+              readOnly
+              autoFocus
+              value={byHand}
+              onFocus={(event) => event.currentTarget.select()}
+              spellCheck={false}
+            />
+            <Button
+              onClick={() => {
+                setByHand(null);
+                button.current?.focus();
+              }}
+            >
+              {t("Hide")}
+            </Button>
+          </div>
         </Field>
       ) : null}
       <DialogError error={asking.error} />

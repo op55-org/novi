@@ -7,7 +7,7 @@ who, what, and when. Only administrators see it.
   done to them.
 - **Kind** narrows it to one kind of event, such as **Signed in** or
   **Sign-ins paused**, which names the address the wrong passwords came
-  from, or **Address of a public link copied**.
+  from, or **Address of a public link given**.
 
 It covers people, groups, permissions, sign-in, data sources, collections,
 questions, dashboards, public links, subscriptions, agents, and settings.
