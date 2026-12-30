@@ -980,33 +980,47 @@ describe("the values of a SQL question's variables", () => {
     expect(view.state.doc.toString()).toContain("{{area}}");
   });
 
-  it("stay away from a variable given a default of its own while it was saved, though that was cleared", async () => {
-    const { api, user } = await withArea();
-    await user.click(tagHead("Area"));
-    const usual = async (now: RegExp) => {
-      await user.click(within(variables()).getByRole("button", { name: now }));
-      return within(await screen.findByRole("dialog", { name: "Default" }));
-    };
-    const held = api.wire.hold("PATCH", /questions\/[^/]+$/);
-    await user.click(saveChanges());
-    await waitFor(() => expect(held.count()).toBe(1));
-    await user.type((await usual(/^None/)).getByRole("combobox"), "South{Enter}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Default" })).toBeNull());
-    await user.click((await usual(/^South/)).getByRole("button", { name: "Clear" }));
-    held.end();
-    expect(await screen.findByText("Area starts as North")).toBeDefined();
-    // None is a change of the person's own, over what the save made.
-    await waitFor(() => expect(saveChanges().getAttribute("aria-busy")).toBeNull());
-    await user.click(saveChanges());
-    await waitFor(() => expect(api.updates).toHaveLength(2));
-    expect(api.updates[0]?.query).toMatchObject(startsAs("North"));
-    const { query } = api.updates[1] as { query: NativeQuery };
-    expect(query.tags.find(({ name }) => name === "area")).toEqual({
-      name: "area",
-      kind: "value",
-      type: "text",
-    });
-  });
+  it.each([
+    ["though that was cleared", false],
+    ["though it was cleared and the variable taken out until then", true],
+  ])(
+    "stay away from a variable given a default of its own while it was saved, %s",
+    async (_, out) => {
+      const { api, user, view } = await withArea();
+      await user.click(tagHead("Area"));
+      const usual = async (now: RegExp) => {
+        await user.click(within(variables()).getByRole("button", { name: now }));
+        return within(await screen.findByRole("dialog", { name: "Default" }));
+      };
+      const held = api.wire.hold("PATCH", /questions\/[^/]+$/);
+      await user.click(saveChanges());
+      await waitFor(() => expect(held.count()).toBe(1));
+      await user.type((await usual(/^None/)).getByRole("combobox"), "South{Enter}");
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Default" })).toBeNull());
+      await user.click((await usual(/^South/)).getByRole("button", { name: "Clear" }));
+      const named = async (from: string, to: string, label: string) => {
+        change(view, `{{${from}}}`, `{{${to}}}`);
+        await waitFor(() => expect(tagLabels()).toEqual(["Status", label]));
+        // Longer than typing takes to rest: the draft has the new name.
+        await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+      };
+      if (out) await named("area", "city", "City");
+      held.end();
+      expect(await screen.findByText("Area starts as North")).toBeDefined();
+      if (out) await named("city", "area", "Area");
+      // None is a change of the person's own, over what the save made.
+      await waitFor(() => expect(saveChanges().getAttribute("aria-busy")).toBeNull());
+      await user.click(saveChanges());
+      await waitFor(() => expect(api.updates).toHaveLength(2));
+      expect(api.updates[0]?.query).toMatchObject(startsAs("North"));
+      const { query } = api.updates[1] as { query: NativeQuery };
+      expect(query.tags.find(({ name }) => name === "area")).toEqual({
+        name: "area",
+        kind: "value",
+        type: "text",
+      });
+    },
+  );
 
   it("come back with a variable taken out while it was saved, and typed again", async () => {
     const { api, user, view } = await withArea();

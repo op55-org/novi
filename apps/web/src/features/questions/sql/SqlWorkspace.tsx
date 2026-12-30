@@ -15,7 +15,7 @@ import {
   storedName,
   type TemplateTag,
 } from "@novi/core";
-import { hasValue, textPlace } from "@novi/query";
+import { hasValue, sameExpr, textPlace } from "@novi/query";
 import { Play, TableProperties, X } from "lucide-react";
 import {
   lazy,
@@ -201,16 +201,24 @@ export function SqlWorkspace({
   // Every variable as the draft last had it, for as long as the question is being changed: one
   // renamed and named back, or taken out and typed again, is what it was.
   const settled = useRef(new Map<string, TemplateTag>());
-  for (const tag of query.tags) settled.current.set(tag.name, tag);
+  // Those whose default changed while the page is open, though it is back to what it was: what
+  // the draft last had is what they are.
+  const redefined = useRef(new Set<string>());
+  for (const tag of query.tags) {
+    const before = settled.current.get(tag.name);
+    if (before && !sameExpr(before.default ?? null, tag.default ?? null))
+      redefined.current.add(tag.name);
+    settled.current.set(tag.name, tag);
+  }
   // One taken out while a save was on its way, and typed again after, has the default the save
   // gave it (`withStarts`), as it would have had it stayed.
   const known = useRef(savedQuery);
   if (known.current !== savedQuery) {
     known.current = savedQuery;
     for (const { default: usual, ...tag } of savedQuery?.type === "native" ? savedQuery.tags : []) {
-      const held = query.tags.some(({ name }) => name === tag.name)
-        ? undefined
-        : settled.current.get(tag.name);
+      const isThere = query.tags.some(({ name }) => name === tag.name);
+      if (isThere || redefined.current.has(tag.name)) continue;
+      const held = settled.current.get(tag.name);
       if (held && hasValue(usual) && takesDefault(held, tag))
         settled.current.set(tag.name, { ...held, default: usual });
     }
