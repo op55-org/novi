@@ -435,8 +435,9 @@ A question is shown, and edited, as a sentence of parts:
   tables of one name say their data source or schema, or, where the person
   knows neither, a question that reads them: "Orders (Shop)".
 - **A filter's settings** begin with its name and its **Column**, which
-  opens the same list. Another column rewires every card at once. The
-  condition stays where the column takes it; a default and a list of its
+  opens the same list. Another column rewires every card at once, and so
+  does its own chosen again. The condition stays where the cards the list
+  counts for the column take it; a default and a list of its
   own go, but for periods and days, which mean the same on any date; the
   name follows unless a person gave it. A date is asked for as a period or
   as a day under **Condition**. Where a saved filter may be on a card the

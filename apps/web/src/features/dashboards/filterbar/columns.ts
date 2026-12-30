@@ -385,8 +385,9 @@ function namedAfter(name: string, column: DashboardColumn): boolean {
 }
 
 /**
- * What changes of a filter as it is put on another column (or on its own
- * again, which wires every card to it and changes nothing else):
+ * What changes of a filter as it is put on another column, or on its own
+ * again, which wires every card to it and changes nothing else of a filter
+ * a card takes as it is:
  *
  * - It asks what it asked where a card takes that. A period or a day means
  *   the same on any date, so its default and list stay; any other default
@@ -410,12 +411,15 @@ export function filterMoved(
     saved: boolean;
   },
 ): { change: FilterChange; keepsList: boolean } {
-  if (from.column === column) return { change: {}, keepsList: true };
+  const own = from.column === column;
+  if (own && kept) return { change: {}, keepsList: true };
   const others = parameters.filter((each) => each.id !== parameter.id);
   // One no card is wired to any more is still called after the column it was on.
-  const named = (from.columns.length > 0 ? from.columns : columns).some((each) =>
-    namedAfter(parameter.name, each),
-  );
+  const named =
+    !own &&
+    (from.columns.length > 0 ? from.columns : columns).some((each) =>
+      namedAfter(parameter.name, each),
+    );
   const change: FilterChange = {};
   if (named) {
     change.name = uniqueName(

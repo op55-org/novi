@@ -313,6 +313,30 @@ describe("a filter put on another column", () => {
     });
   });
 
+  it("asks what its row counts, on its own column too", () => {
+    const field = { schema: null, table: "orders", column: "status" };
+    const cards = [
+      bySql("a", { kind: "field-filter", field }, [
+        { parameterId: "status", target: { type: "tag", name: "state" } },
+      ]),
+    ];
+    const filter = { ...status, multiple: undefined, operator: "not-equals" as const };
+    const columns = dashboardColumns(cards);
+    const from = filteredBy(filter, cards, columns);
+    expect([from.column?.name, from.count]).toEqual(["Status", 0]);
+    const [offer] = offeredColumns(columns, filter);
+    if (!offer) throw new Error("There is no column.");
+    expect(offer.wiring.size).toBe(1);
+    const { change } = filterMoved(filter, offer, {
+      from,
+      columns,
+      parameters: [filter],
+      saved: false,
+    });
+    expect(filteredBy({ ...filter, ...change }, cards, columns).count).toBe(1);
+    expect(change).not.toHaveProperty("name");
+  });
+
   it("changes nothing but the wires where it is its own column", () => {
     expect(moved({ ...status, default: ["Paid"] }, "Status")).toEqual({
       change: {},
