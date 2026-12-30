@@ -13,7 +13,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "../../../ui/index.ts";
-import { movedOn } from "../../../ui/returnFocus.ts";
+import { menuButton, movedOn } from "../../../ui/returnFocus.ts";
 import type { ValuesSource } from "../../filters/index.ts";
 import { currentValue, needsValue } from "../filters.ts";
 import { FilterControl, type OpenControl } from "./FilterControl.tsx";
@@ -45,12 +45,13 @@ export interface FilterBarProps {
   /**
    * For a page with actions that take what an open control holds: given
    * the control that is open. Pressing one marked `TAKES_VALUES` leaves it
-   * open for the action to take or to send the person back to.
+   * open for the action to take or to send the person back to, and so does
+   * opening a menu whose button is marked, for its entries.
    */
   taking?: RefObject<OpenFilter | null> | undefined;
 }
 
-/** Marks the button of an action that takes what an open control holds (`FilterBarProps.taking`). */
+/** Marks the button of an action, or of a menu of them, that takes what an open control holds (`FilterBarProps.taking`). */
 export const TAKES_VALUES = { "data-takes-values": "" } as const;
 
 /** The control open in the bar: what it holds, as the bar would give it to `onChange`. */
@@ -134,7 +135,7 @@ function FilterChip({
   const takes = (target: EventTarget | null) =>
     taking !== undefined &&
     target instanceof Element &&
-    target.closest("[data-takes-values]") !== null;
+    (menuButton(target) ?? target).closest("[data-takes-values]") !== null;
   const value = currentValue(parameter, values);
   const words = valueWords(parameter, value, timeZone);
   const missing = needsValue(parameter, values);

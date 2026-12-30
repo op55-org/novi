@@ -546,6 +546,16 @@ export function QuestionEditor({
     const held = acting.current ? acting.current.take() : values;
     if (held !== null) act(held);
   };
+  // The same for an entry of the menu: once the menu has closed, which keeps the keyboard until
+  // then, so that a control it goes back to can have it.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [chosen, setChosen] = useState<{ act: () => void } | null>(null);
+  const fromMenu = (act: () => void) => () => setChosen({ act });
+  useEffect(() => {
+    if (!chosen || menuOpen) return;
+    setChosen(null);
+    withValues(chosen.act);
+  }, [chosen, menuOpen]);
   const request = useMemo<RunRequest | null>(() => {
     if (strayLanguage) return null;
     if (question !== null && saved !== undefined && asSaved) {
@@ -1109,7 +1119,12 @@ export function QuestionEditor({
   const placed = question !== null && question.collectionId !== null && !forDashboard;
   const mayPlace = placed && !question.archived;
   const cramped = useMediaQuery(CRAMPED);
-  const reports = useSubscriptionEntries("question", question?.id, () => setDialog("subscribe"));
+  const reports = useSubscriptionEntries(
+    "question",
+    question?.id,
+    // It is sent with the values that are on screen.
+    fromMenu(() => setDialog("subscribe")),
+  );
   const reported = question !== null && !forDashboard && !question.archived;
   const addToDashboard = {
     label: t("Add to dashboard"),
@@ -1117,7 +1132,9 @@ export function QuestionEditor({
     onSelect: () => setDialog("add-to-dashboard"),
   };
   const moreEntries: MenuEntry[] = [];
-  if (mayPlace && cramped) moreEntries.push(addToDashboard);
+  if (mayPlace && cramped) {
+    moreEntries.push({ ...addToDashboard, onSelect: fromMenu(addToDashboard.onSelect) });
+  }
   // A report is of the question as saved: with unsaved changes it would not be what is on screen.
   if (reported && !dirty) moreEntries.push(...reports.subscribe);
   // A built question's SQL, for someone who may write SQL on its source; a SQL question's text,
@@ -1163,7 +1180,8 @@ export function QuestionEditor({
       moreEntries.push({
         label: t("Make a copy"),
         icon: <Copy aria-hidden />,
-        onSelect: () => setCopying({ question, draft: saved }),
+        // The copy opens on the values that are on screen.
+        onSelect: fromMenu(() => setCopying({ question, draft: saved })),
       });
     }
     if (question?.actions.trash) {
@@ -1240,7 +1258,11 @@ export function QuestionEditor({
       {moreEntries.length > 0 ? (
         <Menu
           align="end"
-          trigger={<IconButton label={t("More")} icon={<Ellipsis />} variant="quiet" />}
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          trigger={
+            <IconButton {...TAKES_VALUES} label={t("More")} icon={<Ellipsis />} variant="quiet" />
+          }
           entries={moreEntries}
         />
       ) : null}

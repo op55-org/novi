@@ -29,10 +29,16 @@ if (typeof document !== "undefined") {
 function openerOf(active: Element | null): HTMLElement | null {
   if (!(active instanceof HTMLElement) || active === document.body) return lastFocused;
   const passing = active.closest(PASSING);
-  if (!passing) return active;
-  const label = passing.getAttribute("aria-labelledby");
-  const button = label ? document.getElementById(label) : null;
-  return button ?? lastFocused;
+  return passing ? (labelOf(passing) ?? lastFocused) : active;
+}
+
+const labelOf = (passing: Element): HTMLElement | null =>
+  document.getElementById(passing.getAttribute("aria-labelledby") ?? "");
+
+/** The button of the menu an element is in, which labels it; null outside a menu. */
+export function menuButton(element: Element): HTMLElement | null {
+  const menu = element.closest('[role="menu"]');
+  return menu && labelOf(menu);
 }
 
 /**

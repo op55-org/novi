@@ -947,6 +947,51 @@ describe("the values of a SQL question's variables", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull());
   });
 
+  it.each(["Add to dashboard", "Make a copy"])(
+    "stay typed as the menu opens, and are taken by its %s",
+    async (entry) => {
+      const api = shop();
+      api.questions.set(
+        ID,
+        savedQuestion(ID, "Large orders", {
+          ...byStatus(),
+          text: "SELECT id, total FROM orders [[WHERE total > {{least}}]]",
+          tags: [{ name: "least", kind: "value", type: "number" }],
+        }),
+      );
+      openQuestion(api, `/question/${ID}`);
+      const user = userEvent.setup();
+      await within(await answer()).findByText("120");
+      await user.click(chip("Least"));
+      const control = within(await screen.findByRole("dialog", { name: "Least" }));
+      const field = control.getByRole<HTMLInputElement>("combobox");
+      await user.type(field, "12x");
+      const choose = async (name: string) => {
+        // The page beside an open control is not hidden, and beside an open menu it is.
+        await user.click(await screen.findByRole("button", { name: "More" }));
+        await user.click(await screen.findByRole("menuitem", { name }));
+      };
+      await choose(entry);
+      await waitFor(() => expect(document.activeElement).toBe(field));
+      expect(field.value).toBe("12x");
+      expect(control.getByRole("alert").textContent).toMatch(/fits this filter/);
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+
+      await user.keyboard("{Backspace}");
+      await user.click(screen.getByRole("button", { name: "More" }));
+      await screen.findByRole("menu");
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+      expect(field.value).toBe("12");
+      expect(lastRun(api)?.parameters).toEqual({});
+      await choose(entry);
+      const name = entry === "Make a copy" ? "Copy “Large orders”" : entry;
+      expect(await screen.findByRole("dialog", { name })).toBeDefined();
+      await waitFor(() => expect(lastRun(api)?.parameters).toEqual({ least: "12" }));
+    },
+  );
+
   it("count as typed for every save, and one that is no value yet keeps the caret and saves nothing", async () => {
     const { api, user } = await withArea();
     await typeArea(user, "South");
