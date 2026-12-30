@@ -2,9 +2,9 @@ import { ROOT_COLLECTION_ID } from "@novi/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { ANSWER_WAIT_MS } from "../../src/app/saving.tsx";
+import { answerWaits } from "../answer-waits.ts";
 import { changedRows } from "../conflict.ts";
-import { pickCollection } from "../pick.ts";
+import { pickCollection, pressReady } from "../pick.ts";
 import { ok, refuse } from "../wire.ts";
 import { FakeBrowserNovi } from "./fake.ts";
 import { openTab, type Tab } from "./harness.tsx";
@@ -21,21 +21,6 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.restoreAllMocks());
-
-/** From here on, a wait for an answer is over when the returned function is called, not by the clock. */
-function answerWaits() {
-  const real = globalThis.setTimeout;
-  const waits: (() => void)[] = [];
-  vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
-    if (ms !== ANSWER_WAIT_MS) return real(run, ms);
-    waits.push(run);
-    return real(() => {}, 0);
-  }) as typeof setTimeout);
-  return () =>
-    act(() => {
-      for (const over of waits.splice(0)) over();
-    });
-}
 
 function office() {
   const api = new FakeBrowserNovi();
@@ -951,12 +936,41 @@ describe("the collection picker", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Move" }));
     const dialog = await screen.findByRole("dialog", { name: "Move “Bo's numbers”" });
     await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    const held = api.wire.hold("GET", /\/move-preview$/);
     await pickCollection(user, ["Our analytics", "Finance"]);
+    // Not before what it does is known.
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(within(dialog).getByRole("button", { name: "Move" })).toHaveProperty("disabled", true);
+    held.end();
     expect(await within(dialog).findByText("Bo will no longer be able to open it.")).toBeTruthy();
     expect(within(dialog).getByText("There, only administrators could see its data.")).toBeTruthy();
     // The administrator may still make the move.
     await user.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(api.things.get(theirs)?.collectionId).toBe(finance));
+  });
+
+  it("makes no move it could not check, and checks it again on Retry", async () => {
+    const user = userEvent.setup();
+    const { api, sales, finance } = office();
+    const chart = api.addThing("question", "Weekly totals", sales);
+    const tab = openTab(api, `/collection/${sales}`);
+    await user.click(await tab.page().findByRole("button", { name: "Actions for Weekly totals" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move “Weekly totals”" });
+    const works = api.wire.failWhile("GET", /\/move-preview$/, () =>
+      refuse(503, "unavailable", "Try later."),
+    );
+    await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    await pickCollection(user, ["Our analytics", "Finance"]);
+    const retry = await within(dialog).findByRole("button", { name: "Retry" });
+    expect(within(dialog).getByRole("alert").textContent).toContain(
+      "Novi could not check this move",
+    );
+    expect(within(dialog).getByRole("button", { name: "Move" })).toHaveProperty("disabled", true);
+    works();
+    await user.click(retry);
+    await pressReady(user, dialog, "Move");
+    await waitFor(() => expect(api.things.get(chart)?.collectionId).toBe(finance));
   });
 
   it("says where it was chosen that only the person who made it may make it private", async () => {

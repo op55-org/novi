@@ -521,8 +521,7 @@ export function MoveDialog({
   // Where it is now is no choice, but it opens: what it holds may be.
   const here = item.collectionId;
   // The server's account of the move chosen: why it may not be made, and whose items it is taken from.
-  const account = useMovePreview(item.type, item.id, target, open).data;
-  const refused = account?.allowed === false;
+  const there = useMovePreview(item.type, item.id, target, open);
 
   return (
     <SavingDialog
@@ -575,7 +574,7 @@ export function MoveDialog({
             noneText={t("No other collection you can add to.")}
           />
         </Field>
-        {account && target !== null ? <ThereLines kind={item.type} account={account} /> : null}
+        <ThereLines kind={item.type} known={there} />
         <DialogError error={move.error ? withWhoCanChange(move.error) : null} />
         <DialogFooter>
           <Button disabled={move.busy} onClick={close}>
@@ -585,7 +584,7 @@ export function MoveDialog({
             type="submit"
             variant="primary"
             loading={move.busy}
-            disabled={target === null || refused}
+            disabled={!there.account?.allowed}
           >
             {t("Move")}
           </Button>

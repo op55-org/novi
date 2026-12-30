@@ -461,6 +461,10 @@ export class FakeDashboardApi {
   runsGate = new Gate();
   /** Closed: saves, and changes of the dashboard's place, answer once it is released. */
   savesGate = new Gate();
+  /** Closed: what a move would do is answered once it is released, as it was when asked. */
+  previewsGate = new Gate();
+  /** Closed: the collections are listed once it is released. */
+  treeGate = new Gate();
   /** Closed: reads of the dashboard answer once it is released. */
   readsGate = new Gate();
   /** Closed: reads of a question answer once it is released. */
@@ -660,6 +664,7 @@ export class FakeDashboardApi {
     )
       await this.savesGate.pass(signal);
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) await this.readsGate.pass(signal);
+    if (route === "GET /api/v1/collections") await this.treeGate.pass(signal);
     const questionIds = readIds({ method, path: url.pathname, body });
     if (questionIds.length > 0) {
       await this.questionReadsGate.pass(signal);
@@ -670,6 +675,7 @@ export class FakeDashboardApi {
     }
     if (route === "GET /api/v1/datasources") await this.sourcesGate.pass(signal);
     const answer = this.route(method, url, route, body ?? {});
+    if (route.endsWith("/move-preview")) await this.previewsGate.pass(signal);
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,
       headers: { "Content-Type": "application/json" },

@@ -1,7 +1,8 @@
 import type { CollectionNode, Question } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { answerWaits } from "../answer-waits.ts";
 import { pickCollection, pressReady } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DASHBOARD_ID, dashboard, questionCard } from "./fixtures.ts";
@@ -61,6 +62,8 @@ function office(where: "mine" | "team") {
   return { api, orders, customers };
 }
 
+afterEach(() => vi.restoreAllMocks());
+
 describe("sharing a dashboard", () => {
   useBoxes(1200, 800);
 
@@ -105,6 +108,114 @@ describe("sharing a dashboard", () => {
     expect(api.board.collectionId).toBe(TEAM);
   });
 
+  /** Opens Share by the page's own button, not the notice's. */
+  async function openShare(user: ReturnType<typeof userEvent.setup>) {
+    const [share] = await screen.findAllByRole("button", { name: "Share" });
+    await user.click(share as HTMLElement);
+    return screen.findByRole("dialog", { name: "Share “Shop overview”" });
+  }
+
+  /** Share, on a dashboard of the person's own, with Team chosen to move it to. */
+  async function choosingTeam(api: FakeDashboardApi) {
+    openDashboard(api);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Share" }));
+    const dialog = await screen.findByRole("dialog", { name: "Share “Shop overview”" });
+    await user.click(await within(dialog).findByRole("button", { name: /Move it to/ }));
+    await pickCollection(user, ["Team"]);
+    await within(dialog).findByRole("group");
+    return { user, dialog };
+  }
+
+  it("says nothing of its questions after a move until that is read anew", async () => {
+    const { api } = office("mine");
+    const { user, dialog } = await choosingTeam(api);
+    const unsaid = () => {
+      expect(within(dialog).queryByRole("group")).toBeNull();
+      expect(within(dialog).queryByText(/can open this dashboard/)).toBeNull();
+      expect(within(dialog).queryByRole("button", { name: "Move them to Team" })).toBeNull();
+    };
+    // The page reads the dashboard where it now is before the rest that follows a move.
+    api.treeGate.close();
+    api.previewsGate.close();
+    await pressReady(user, dialog, "Move");
+    await waitFor(() =>
+      expect(within(dialog).queryByRole("button", { name: /Move it to/ })).toBeNull(),
+    );
+    unsaid();
+    api.treeGate.release();
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Done" })).toHaveProperty(
+        "disabled",
+        false,
+      ),
+    );
+    unsaid();
+    api.previewsGate.release();
+    await within(dialog).findByText("Everyone can open this dashboard.");
+    expect(within(dialog).queryByRole("group")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Move them to Team" })).toBeNull();
+  });
+
+  it.each(["answered", "on its way"])(
+    "offers questions as the dashboard has them when Share is opened again, what was asked before %s",
+    async (before) => {
+      const { api, customers } = office("team");
+      openDashboard(api);
+      const user = userEvent.setup();
+      const open = async () => {
+        const [share] = await screen.findAllByRole("button", { name: "Share" });
+        await user.click(share as HTMLElement);
+        return screen.findByRole("dialog", { name: "Share “Shop overview”" });
+      };
+      if (before === "on its way") api.previewsGate.close();
+      let dialog = await openShare(user);
+      if (before === "answered") await within(dialog).findByRole("checkbox", { name: "Customers" });
+      await pressReady(user, dialog, "Done");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      api.board = {
+        ...api.board,
+        cards: api.board.cards.filter(
+          (card) => card.kind !== "question" || card.questionId !== customers.id,
+        ),
+      };
+      api.previewsGate.close();
+      dialog = await openShare(user);
+      expect(within(dialog).queryByRole("group")).toBeNull();
+      expect(within(dialog).queryByRole("button", { name: "Move them to Team" })).toBeNull();
+      api.previewsGate.release();
+      expect(await within(dialog).findByRole("checkbox", { name: "Orders" })).toBeTruthy();
+      expect(within(dialog).queryByRole("checkbox", { name: "Customers" })).toBeNull();
+    },
+  );
+
+  it.each(["answered", "on its way"])(
+    "no longer offers questions a late move took along, what Share asked when opened again %s",
+    async (asked) => {
+      const { api } = office("team");
+      openDashboard(api);
+      const user = userEvent.setup();
+      let dialog = await openShare(user);
+      const move = await within(dialog).findByRole("button", { name: "Move them to Team" });
+      api.savesGate.close();
+      const waitOver = answerWaits();
+      await user.click(move);
+      waitOver();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      if (asked === "on its way") api.previewsGate.close();
+      dialog = await openShare(user);
+      if (asked === "answered")
+        await within(dialog).findByRole("button", { name: "Move them to Team" });
+      api.savesGate.release();
+      expect(await screen.findByText("Moved the questions of “Shop overview”")).toBeTruthy();
+      api.previewsGate.release();
+      await within(dialog).findByText("Everyone can open this dashboard.");
+      await waitFor(() => expect(within(dialog).queryByRole("group")).toBeNull());
+      expect(within(dialog).queryByRole("button", { name: "Move them to Team" })).toBeNull();
+    },
+  );
+
   it("leaves a question unchecked where it is", async () => {
     const { api, customers } = office("mine");
     openDashboard(api);
@@ -118,6 +229,11 @@ describe("sharing a dashboard", () => {
     await within(dialog).findByText("Everyone can open this dashboard.");
     expect(api.questions.get(customers.id)?.collectionId).toBe(MINE);
     // Its author is told, once it is shared, and offered the move again.
+    const unseen = await within(dialog).findByRole("group", {
+      name: "People who open it cannot see these questions:",
+    });
+    expect(within(unseen).getAllByRole("checkbox")).toHaveLength(1);
+    expect(within(unseen).getByRole("checkbox", { name: "Customers" })).toBeTruthy();
     await pressReady(user, dialog, "Done");
     expect(
       await screen.findByText("People who open it cannot see 1 of its questions."),
@@ -138,6 +254,12 @@ describe("sharing a dashboard", () => {
     await user.click(within(dialog).getByRole("button", { name: "Move them to Team" }));
     await waitFor(() => expect(api.questions.get(orders.id)?.collectionId).toBe(TEAM));
     expect(api.questions.get(customers.id)?.collectionId).toBe(TEAM);
+    // And the dialog no longer says it.
+    await waitFor(() =>
+      expect(within(dialog).queryByRole("button", { name: "Move them to Team" })).toBeNull(),
+    );
+    await within(dialog).findByText("Everyone can open this dashboard.");
+    expect(within(dialog).queryByRole("group")).toBeNull();
     // One request, which leaves the dashboard where it already was.
     expect(api.board.collectionId).toBe(TEAM);
     expect(

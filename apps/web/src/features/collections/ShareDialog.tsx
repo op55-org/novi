@@ -26,7 +26,7 @@ import { CollectionPicker, type PickedCollection } from "./CollectionPicker.tsx"
 import { invalidateContent, withWhoCanChange } from "./dialogs.tsx";
 import { collectionName, collectionParam } from "./items.tsx";
 import { PublicLinks } from "./PublicLinks.tsx";
-import { losesWords, ThereLines, useMovePreview } from "./preview.tsx";
+import { askMovePreview, losesWords, ThereLines, useMovePreview } from "./preview.tsx";
 
 /** A question moved with a dashboard, at the revision the server's account read it at. */
 export interface MovedAlong {
@@ -137,7 +137,7 @@ export function ShareDialog({
   const shared = audience !== undefined && isShared(audience);
   // The account whose questions are offered: where it would go, while only its owner can open it;
   // where it is, once shared, for its questions its readers cannot open.
-  const account = shared ? atHere.data : target ? atTarget.data : undefined;
+  const account = shared ? atHere.account : target ? atTarget.account : undefined;
   const listed = account?.questions ?? [];
   const takes = (question: MovePreview["questions"][number]) =>
     question.allowed && (chosen.get(question.id) ?? question.offered);
@@ -152,12 +152,16 @@ export function ShareDialog({
       {
         settle: () => invalidateContent(queryClient),
         done: (where) => {
+          // Another place is asked about as the dialog turns to it; the same one only when told to.
+          if (where === here) askMovePreview(queryClient, { kind, id, to: where });
           setMovedTo(where);
           setTarget(null);
           setChosen(new Map());
         },
         left: (end) => {
           void invalidateContent(queryClient);
+          // Share may be open again by now, with what was so before.
+          askMovePreview(queryClient, { kind, id, to });
           say(
             {
               saved: () =>
@@ -183,9 +187,9 @@ export function ShareDialog({
   // once are inside. The server decides each act by itself.
   const publicLinks = open && allowed.data?.allowed;
   const sentence =
-    place.data === undefined || (atHere.isPending && !atHere.isError) ? null : (
+    place.data === undefined || atHere.asking ? null : (
       <p className="app-share__who" role="status">
-        {readersSentence(kind, place.data, atHere.data?.data ?? null, me)}
+        {readersSentence(kind, place.data, atHere.account?.data ?? null, me)}
       </p>
     );
 
@@ -205,7 +209,6 @@ export function ShareDialog({
         </p>
       );
     } else if (tree.data !== undefined) {
-      const there = target ? atTarget.data : undefined;
       act = (
         <>
           <Field label={t("Move it to")}>
@@ -218,17 +221,13 @@ export function ShareDialog({
               noneText={t("No shared collection you can add to.")}
             />
           </Field>
-          {there ? <ThereLines kind={kind} account={there} /> : null}
+          <ThereLines kind={kind} known={atTarget} />
         </>
       );
       primary = (
         <Button
           variant="primary"
-          disabled={
-            target === null ||
-            (atTarget.isPending && !atTarget.isError) ||
-            atTarget.data?.allowed === false
-          }
+          disabled={!atTarget.account?.allowed}
           loading={move.busy}
           onClick={() => (target ? void send(target.id) : undefined)}
         >
