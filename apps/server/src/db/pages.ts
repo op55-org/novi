@@ -284,6 +284,17 @@ export async function judgedPart<R, I>(input: {
 }
 
 /**
+ * Whether a list of what the person may see holds anything: `judgedPart`'s
+ * reading, which stops at the first thing `judge` lets through.
+ */
+export async function holdsAny<R, I>(
+  input: Omit<Parameters<typeof judgedPart<R, I>>[0], "cursor" | "limit">,
+): Promise<boolean> {
+  // A part of nothing goes on exactly when something is there.
+  return (await judgedPart({ ...input, cursor: undefined, limit: 0 })).nextCursor !== null;
+}
+
+/**
  * The ids of the first `limit` rows of `table` that `where` chooses, after
  * `cursor` in the key's order, as a statement. A list of rows that any of
  * several conditions chooses reads `id in` the union of theirs: each finds
@@ -309,6 +320,12 @@ function keyValue(part: KeyPart, value: unknown): KeyValue {
   return part.kind === "text" ? String(value) : Number(value);
 }
 
+/** A table read beside a list's own, one row of it at most for each of the list's. */
+export interface Beside {
+  table: PgTable;
+  on: SQL;
+}
+
 /**
  * Up to `limit` rows of `table` that `where` chooses, after `cursor` in the
  * key's order: the `columns` asked for, and each row's key. With `beside`,
@@ -321,13 +338,8 @@ export async function readKeyed<R>(
   parts: readonly KeyPart[],
   where: SQL | undefined,
   cursor: readonly KeyValue[] | null,
-/** A table read beside a list's own, one row of it at most for each of the list's. */
-export interface Beside {
-  table: PgTable;
-  on: SQL;
-}
-
   limit: number,
+  beside?: Beside,
 ): Promise<{ row: R; key: KeyValue[] }[]> {
   const beyond = cursor === null ? null : after(parts, cursor);
   const keyed: SelectedFields = { ...columns };
@@ -338,7 +350,6 @@ export interface Beside {
   const rows = (await (beside ? from.innerJoin(beside.table, beside.on) : from)
     .where(and(where, beyond ?? undefined))
     .orderBy(...orderOf(parts))
-  beside?: Beside,
     .limit(limit)) as Record<string, unknown>[];
   return rows.map((read) => {
     const row: Record<string, unknown> = {};

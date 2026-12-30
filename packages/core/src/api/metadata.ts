@@ -199,6 +199,21 @@ export const metadataRoutes = {
     summary:
       "The saved questions of a data source that the person may build a question on, by name, a part at a time: those they may see that are in a collection and not in the trash, with `query` on everything they read, and SQL on the source for one that reads SQL.",
   }),
+  anyToAsk: defineRoute({
+    method: "GET",
+    path: "/api/v1/question-data",
+    response: z.strictObject({
+      /**
+       * Whether a new question has anything to start from: a table or a
+       * saved question that `tableList` (with `buildable`) or `questions`
+       * gives them on some data source, or a source of theirs whose first
+       * sync has not ended, so that its tables are still to come.
+       */
+      any: z.boolean(),
+    }),
+    summary:
+      "Whether there is any data the person may build a question on: a table, a saved question, or a data source whose tables are still being read for the first time.",
+  }),
   table: defineRoute({
     method: "GET",
     path: "/api/v1/tables/:id",

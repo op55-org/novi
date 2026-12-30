@@ -263,6 +263,7 @@ export class FakeNovi {
       return this.isAdmin
         ? ok({ engines: this.engines, fileRoots: this.fileRoots, syncLoopback: this.syncLoopback })
         : adminOnly();
+    if (route === "GET /api/v1/question-data") return ok({ any: this.sources.size > 0 });
     if (route === "GET /api/v1/datasources") {
       return ok({
         datasources: [...this.sources.values()].map((detail) => summary(detail, this.isAdmin)),

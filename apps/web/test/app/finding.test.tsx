@@ -2,6 +2,7 @@ import { ROOT_COLLECTION_ID } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import { refuse } from "../wire.ts";
 import { FakeBrowserNovi } from "./fake.ts";
 import { openTab, type Tab } from "./harness.tsx";
 
@@ -25,6 +26,8 @@ function office(options: { isAdmin?: boolean } = {}) {
   api.signedIn = bo.id;
   return { api, bo, shop };
 }
+
+const ANY_TO_ASK = /^\/api\/v1\/question-data$/;
 
 const main = (tab: Tab) => within(tab.page().getByRole("main"));
 
@@ -128,10 +131,21 @@ describe("Home", () => {
       expect(offers()).toEqual(offered);
     });
 
-    it("waits to know whether they may build one, and offers nothing meanwhile", async () => {
+    it("offers a question where whether there is data could not be read", async () => {
+      const { api } = office();
+      // It is asked again, and that answer does not come.
+      api.wire.interrupt("GET", ANY_TO_ASK, () => {
+        setTimeout(() => api.wire.hold("GET", ANY_TO_ASK));
+        return refuse(503, "unavailable", "Try again.");
+      });
+      const tab = openTab(api, "/");
+      expect(await tab.page().findByRole("link", { name: "New question" })).toBeTruthy();
+    });
+
+    it("waits for the answer to whether there is data, rather than change what it says", async () => {
       const { api } = office();
       api.addSource("Shop data");
-      const held = api.wire.hold("GET", /^\/api\/v1\/datasources$/);
+      const held = api.wire.hold("GET", ANY_TO_ASK);
       const tab = openTab(api, "/");
       await tab.page().findByRole("heading", { name: "Hello, Bo" });
       await waitFor(() => expect(api.callsTo("GET", /^\/api\/v1\/home$/)).toHaveLength(1));
@@ -182,15 +196,31 @@ describe("Home", () => {
 });
 
 describe("a new question", () => {
+  /** What makes the answer to whether there is any data; Bo may build on a source in each but the first. */
+  const WAYS: Record<string, (api: FakeBrowserNovi) => void> = {
+    "to no one without a data source": () => {},
+    "to no one whose data sources hold nothing": (api) => {
+      api.empty.add(api.addSource("Nothing yet").id);
+    },
+    "to someone with data": (api) => void api.addSource("Shop data"),
+    "while whether there is any is not known": (api) => void api.wire.hold("GET", ANY_TO_ASK),
+    "where that could not be read": (api) =>
+      api.wire.failWhile("GET", ANY_TO_ASK, () => refuse(503, "unavailable", "Try again.")),
+  };
   it.each([
-    [true, "to someone with data to ask about"],
-    [false, "to no one else"],
-  ])("is offered in New and in search (%s) %s", async (builds) => {
+    ["to no one without a data source", false],
+    ["to no one whose data sources hold nothing", false],
+    ["to someone with data", true],
+    ["while whether there is any is not known", true],
+    ["where that could not be read", true],
+  ])("is offered in New and in search %s: %s", async (way, builds) => {
     const user = userEvent.setup();
-    const { api } = office();
-    if (builds) api.addSource("Shop data");
+    const { api, shop } = office();
+    api.addThing("dashboard", "Shop this year", shop);
+    WAYS[way]?.(api);
     const { tab } = await home(api);
-    await main(tab).findByRole("heading", { level: 2 });
+    await waitFor(() => expect(listed(tab, "Dashboards")).toHaveLength(1));
+    await waitFor(() => expect(api.callsTo("GET", ANY_TO_ASK)).not.toHaveLength(0));
     await user.click(tab.page().getByRole("button", { name: "New" }));
     await screen.findByRole("menuitem", { name: "Dashboard" });
     expect(screen.queryByRole("menuitem", { name: "Question" }) !== null).toBe(builds);

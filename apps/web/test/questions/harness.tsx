@@ -773,6 +773,7 @@ export class FakeQuestionApi {
     const restore = /^POST \/api\/v1\/questions\/([^/]+)\/restore-version$/.exec(route);
     if (restore?.[1]) return this.history(call, restore[1], Number(body.version), true);
     if (route === "GET /api/v1/me") return ok(this.person);
+    if (route === "GET /api/v1/question-data") return ok({ any: true });
     if (route === "GET /api/v1/datasources") {
       return ok({ datasources: [this.datasource, ...this.others.map((other) => other.source)] });
     }

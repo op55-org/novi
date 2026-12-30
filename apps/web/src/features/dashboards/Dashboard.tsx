@@ -72,6 +72,7 @@ import {
   isRefusal,
   type ReadAgain,
 } from "../../api/index.ts";
+import { useOffersQuestion } from "../../app/building.ts";
 import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
 import {
@@ -1780,6 +1781,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
     }),
     [],
   );
+  const offersQuestion = useOffersQuestion();
   const {
     data: listed,
     isError: unlisted,
@@ -1987,12 +1989,16 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
       icon: <Search aria-hidden />,
       onSelect: () => setPicker({ mode: "add" }),
     },
-    {
-      label: t("New question"),
-      icon: <ChartColumnBig aria-hidden />,
-      onSelect: newQuestion,
-      disabled: save.isPending || arrivalWaits || !!finished,
-    },
+    ...(offersQuestion
+      ? [
+          {
+            label: t("New question"),
+            icon: <ChartColumnBig aria-hidden />,
+            onSelect: newQuestion,
+            disabled: save.isPending || arrivalWaits || !!finished,
+          },
+        ]
+      : []),
     { kind: "separator" },
     { label: t("Text"), icon: <Text aria-hidden />, onSelect: () => addContent("text") },
     { label: t("Heading"), icon: <Heading aria-hidden />, onSelect: () => addContent("heading") },

@@ -219,3 +219,20 @@ describe("a question built for a dashboard stays the dashboard's", () => {
     staysIts(opened);
   });
 });
+
+it.each([
+  ["is offered", true],
+  ["is not offered where the person has no data to ask of", false],
+])("a new question %s in Add", async (_, any) => {
+  const api = new FakeDashboardApi();
+  api.anyToAsk = any;
+  openDashboard(api);
+  const user = userEvent.setup();
+  await screen.findByRole("heading", { name: "Nothing here yet." });
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  await user.click(await screen.findByRole("button", { name: "Add" }));
+  await screen.findByRole("menuitem", { name: "Saved question" });
+  await waitFor(() =>
+    expect(screen.queryByRole("menuitem", { name: "New question" }) !== null).toBe(any),
+  );
+});

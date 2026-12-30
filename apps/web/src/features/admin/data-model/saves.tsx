@@ -334,6 +334,7 @@ export class ModelSaves {
   }
 
   #refreshLinks(id: string): void {
+    void this.#queryClient.invalidateQueries({ queryKey: apiKey(metadataRoutes.anyToAsk) });
     void this.#queryClient.invalidateQueries({
       queryKey: apiKey(metadataRoutes.table, { params: { id } }),
     });

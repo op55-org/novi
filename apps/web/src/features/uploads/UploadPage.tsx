@@ -239,6 +239,7 @@ function Work({
     async (source?: string) => {
       await Promise.all([
         client.invalidateQueries({ queryKey: apiKey(datasourceRoutes.list) }),
+        client.invalidateQueries({ queryKey: apiKey(metadataRoutes.anyToAsk) }),
         client.invalidateQueries({ queryKey: apiKey(uploadRoutes.manage) }),
         client.invalidateQueries({ queryKey: apiKey(uploadRoutes.mine) }),
         source

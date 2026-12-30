@@ -28,7 +28,7 @@ import { rememberTable } from "../../features/questions/recent.ts";
 import { newQuestionSearch } from "../../features/questions/start.ts";
 import { t } from "../../i18n/index.ts";
 import { type Command, CommandPalette, type CommandSearch } from "../../ui/index.ts";
-import { useCanBuildQuestions } from "../building.ts";
+import { useOffersQuestion } from "../building.ts";
 import { useCanWriteSql } from "../sql.ts";
 import { setThemePreference } from "../theme.ts";
 import { useShell } from "./context.ts";
@@ -66,7 +66,7 @@ export function SearchPalette({
   const navigate = useNavigate();
   const me = useMe();
   const shell = useShell();
-  const builds = useCanBuildQuestions();
+  const builds = useOffersQuestion();
   const sql = useCanWriteSql();
 
   const commands = useMemo<Command[]>(() => {

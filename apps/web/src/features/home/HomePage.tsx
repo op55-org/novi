@@ -3,7 +3,7 @@ import { type Home, type Item, searchRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useId } from "react";
 import { apiQuery, keptRead, useMe } from "../../api/index.ts";
-import { useCanBuildQuestions } from "../../app/building.ts";
+import { anyToAskQuery, useOffersQuestion } from "../../app/building.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
@@ -52,14 +52,17 @@ export function HomePage() {
 }
 
 function HomeContents({ home }: { home: Home }) {
-  const builds = useCanBuildQuestions();
+  const builds = useOffersQuestion();
+  // Not answered yet, nor failed once, now or before: what there is to press may still change.
+  const { isPending, failureCount, errorUpdateCount } = useQuery(anyToAskQuery());
+  const waits = isPending && failureCount + errorUpdateCount === 0;
   const { dashboards, opened, changed } = home;
   const nothing = dashboards.length + opened.length + changed.length === 0;
   // Only the starts below differ by whether the person may build a question.
-  if ((nothing || home.connectData) && builds === undefined) return <HomeLoading />;
+  if ((nothing || home.connectData) && waits) return <HomeLoading />;
   return (
     <div className="home">
-      {home.connectData ? <ConnectData builds={builds === true} /> : null}
+      {home.connectData ? <ConnectData builds={builds} /> : null}
       {dashboards.length > 0 ? (
         <Section
           title={t("Dashboards")}

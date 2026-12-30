@@ -4,6 +4,7 @@ import {
   dashboardRoutes,
   type Item,
   isNoviError,
+  metadataRoutes,
   NoviError,
   questionRoutes,
   ROOT_COLLECTION_ID,
@@ -48,12 +49,13 @@ export function invalidateContent(queryClient: QueryClient): Promise<void> {
     [
       collectionRoutes.tree,
       collectionRoutes.children,
-      collectionRoutes.get,
       collectionRoutes.node,
+      collectionRoutes.get,
       collectionRoutes.items,
       trashRoutes.list,
       searchRoutes.recents,
       searchRoutes.search,
+      metadataRoutes.anyToAsk,
     ].map((contract) => queryClient.invalidateQueries({ queryKey: apiKey(contract) })),
   ).then(() => undefined);
 }

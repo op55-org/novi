@@ -201,6 +201,8 @@ export class FakeBrowserNovi {
     ],
   ]);
   things = new Map<string, StoredThing>();
+  /** Data sources that hold no table, nor a saved question, to build on. */
+  empty = new Set<string>();
   /**
    * Who of those who can open a question or dashboard (by id) in a
    * collection (by id) can see its data, keyed `"<thing> <collection>"`,
@@ -1326,6 +1328,10 @@ export class FakeBrowserNovi {
         ? ok({ collections: part.items, nextCursor: part.nextCursor })
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
+    if (route === "GET /api/v1/question-data") {
+      const any = this.sources.some(({ access, id }) => access.canQuery && !this.empty.has(id));
+      return ok({ any });
+    }
     if (route === "GET /api/v1/datasources") return ok({ datasources: this.sources });
     if (route === "GET /api/v1/settings") {
       return ok(
@@ -1486,12 +1492,6 @@ export class FakeBrowserNovi {
       if (action === undefined) {
         return ok(this.describe(who, id));
       }
-      if (action === "children") {
-        const shown = this.visibleChildren(who, id).map((child) => this.node(who, child));
-        const part = partOf(shown, query, "children");
-        return part
-          ? ok({ collections: part.items, nextCursor: part.nextCursor })
-          : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
       if (action === "node") {
         if (this.inTrash(row.id)) {
           return refuse(
@@ -1502,6 +1502,12 @@ export class FakeBrowserNovi {
         }
         return ok(this.node(who, row));
       }
+      if (action === "children") {
+        const shown = this.visibleChildren(who, id).map((child) => this.node(who, child));
+        const part = partOf(shown, query, "children");
+        return part
+          ? ok({ collections: part.items, nextCursor: part.nextCursor })
+          : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
       }
       const children = [...this.collections.values()]
         .filter((child) => child.parentId === id && !child.archived)

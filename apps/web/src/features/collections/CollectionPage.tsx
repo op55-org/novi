@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { allUnread, apiQuery, call, keptRead, useListParts, useMe } from "../../api/index.ts";
-import { useCanBuildQuestions } from "../../app/building.ts";
+import { useOffersQuestion } from "../../app/building.ts";
 import { useSaveMutation } from "../../app/saving.tsx";
 import { useShell } from "../../app/shell/context.ts";
 import { LostPage } from "../../app/shell/LostPage.tsx";
@@ -169,7 +169,7 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
   const me = useMe();
   const shell = useShell();
   const sql = useCanWriteSql();
-  const builds = useCanBuildQuestions();
+  const builds = useOffersQuestion();
   const navigate = useNavigate();
   const toast = useToast();
   const queryClient = useQueryClient();

@@ -1,5 +1,6 @@
 import { datasourceRoutes, metadataRoutes, searchRoutes } from "@novi/core";
 import { accessFor } from "../access/checker.ts";
+import { anyToAsk } from "../content/building.ts";
 import { questionSources } from "../content/sources.ts";
 import { whileWaited } from "../db/waited.ts";
 import type { Router } from "../http/router.ts";
@@ -87,6 +88,10 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
   router.route(metadataRoutes.questions, async ({ subject, params, query, c }) => {
     const waited = whileWaited(services, c.req.raw.signal);
     return questionSources(waited, accessFor(waited, subject), params.id, query);
+  });
+  router.route(metadataRoutes.anyToAsk, async ({ subject, c }) => {
+    const waited = whileWaited(services, c.req.raw.signal);
+    return { any: await anyToAsk(waited, accessFor(waited, subject)) };
   });
   router.route(metadataRoutes.table, async ({ subject, params }) =>
     tableWithFields(services, accessFor(services, subject), params.id),

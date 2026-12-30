@@ -233,6 +233,10 @@ async function tableCounts(
   return new Map(rows.map((row) => [row.datasourceId, row.tables]));
 }
 
+/** Whether the subject may build questions on some of a source, so far as their grants say. */
+export const queriesSource = async (checker: AccessChecker, id: string): Promise<boolean> =>
+  checker.isAdmin || (await checker.dataGrants(id)).grants.some((grant) => grant.level === "query");
+
 async function summarize(
   services: Pick<Services, "engines" | "pipeline" | "secrets">,
   checker: AccessChecker,
@@ -243,7 +247,6 @@ async function summarize(
   const driver = engine?.driver;
   const combining = services.engines.combining();
   const source = await checker.sourceAccess(row.id);
-  const grants = checker.isAdmin ? [] : (await checker.dataGrants(row.id)).grants;
   return {
     id: row.id,
     name: row.name,
@@ -254,7 +257,7 @@ async function summarize(
     timeZone: row.timeZone,
     access: {
       sourceLevel: source.level,
-      canQuery: checker.isAdmin || grants.some((grant) => grant.level === "query"),
+      canQuery: await queriesSource(checker, row.id),
       canWriteNative: source.native,
     },
     sync: syncState(services, row, checker.isAdmin, known.syncs.get(syncKey(row.id))),

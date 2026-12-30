@@ -119,6 +119,7 @@ export function invalidateDatasources(queryClient: QueryClient): Promise<void> {
     [
       datasourceRoutes.list,
       datasourceRoutes.get,
+      metadataRoutes.anyToAsk,
       metadataRoutes.tableList,
       metadataRoutes.table,
       metadataRoutes.tableFields,
@@ -142,6 +143,7 @@ export function useSyncEnd(id: string | undefined, sync: SyncState | undefined):
     const another = before.startedAt !== sync.startedAt;
     if ((isFollowing(before) || another) && !isFollowing(sync)) {
       void queryClient.invalidateQueries({ queryKey: apiKey(datasourceRoutes.list) });
+      void queryClient.invalidateQueries({ queryKey: apiKey(metadataRoutes.anyToAsk) });
       void endSourceTables(queryClient, id);
     }
   }, [id, sync, queryClient]);

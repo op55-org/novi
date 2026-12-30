@@ -832,6 +832,7 @@ export class FakePeopleNovi {
         return ok({ ok: true });
       }
     }
+    if (route === "GET /api/v1/question-data") return ok({ any: this.sources.length > 0 });
     if (route === "GET /api/v1/datasources") return ok({ datasources: this.sources });
     const tableList = /^\/api\/v1\/datasources\/([^/]+)\/table-list$/.exec(path);
     if (method === "GET" && tableList?.[1]) {

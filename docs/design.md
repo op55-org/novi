@@ -236,10 +236,12 @@ stairs, and Novi turns a cell of a table into a point.
   on narrow windows and hides on phones behind a menu button.
 - **New** is the one filled button in the sidebar: a question, a SQL
   query, a dashboard, or a collection. A question is offered, there and
-  wherever else one is started, only to someone with data to ask it of.
-  What is made from a collection's page, from there, the sidebar, or the
-  palette, is offered to be saved in it when the person may add to it, and
-  in their own collection otherwise.
+  wherever else one is started, except to someone with no data to ask it
+  of: no table and no saved question they may build on, and none to come
+  from a first sync. Until the server has said so, it is offered. What is
+  made from a collection's page, from there, the sidebar, or the palette,
+  is offered to be saved in it when the person may add to it, and in their
+  own collection otherwise.
 - The header holds the trail back (breadcrumbs) and search. A trail shows
   only when it has somewhere to go back to: a page one level down shows
   none, since its title already says where you are. A question, a

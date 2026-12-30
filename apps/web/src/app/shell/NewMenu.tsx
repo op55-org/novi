@@ -10,19 +10,19 @@ import {
 import { useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { Button, Menu, type MenuEntry, Tooltip } from "../../ui/index.ts";
-import { useCanBuildQuestions } from "../building.ts";
+import { useOffersQuestion } from "../building.ts";
 import { useCanWriteSql } from "../sql.ts";
 import { useShell } from "./context.ts";
 
 /**
- * The one filled button in the sidebar: a question (for someone with data
- * to build one on), a SQL query (for someone who may write SQL on a data
+ * The one filled button in the sidebar: a question (unless there is no
+ * data for them to build one on), a SQL query (for someone who may write SQL on a data
  * source), a dashboard, or a collection.
  */
 export function NewMenu() {
   const me = useMe();
   const shell = useShell();
-  const builds = useCanBuildQuestions();
+  const builds = useOffersQuestion();
   const sql = useCanWriteSql();
   const button = (
     <Button

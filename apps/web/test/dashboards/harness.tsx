@@ -478,6 +478,8 @@ export class FakeDashboardApi {
   sourcesGate = new Gate();
   /** Answers the list of data sources with this instead, when set. */
   refuseSources: Answer | null = null;
+  /** Whether there is any data a new question could be built on. */
+  anyToAsk = true;
   /** The statement a built query compiles to, for "View the SQL". */
   statement: SqlStatement = { text: 'SELECT count(*) AS "count" FROM "orders"', params: [] };
   /** The data source's tables, as the person may see them. */
@@ -926,6 +928,7 @@ export class FakeDashboardApi {
       return ok({ ok: true });
     }
     if (route === "GET /api/v1/me" && this.person) return ok(this.person);
+    if (route === "GET /api/v1/question-data") return ok({ any: this.anyToAsk });
     if (route === "GET /api/v1/datasources") {
       return this.refuseSources ?? ok({ datasources: [this.datasource] });
     }

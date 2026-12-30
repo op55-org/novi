@@ -41,7 +41,14 @@ import { canUpload } from "../access/uploads.ts";
 import { queueReads } from "../content/reads.ts";
 import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
-import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
+import {
+  cursorSeal,
+  holdsAny,
+  judgedPart,
+  type KeyPart,
+  likeLiteral,
+  readKeyed,
+} from "../db/pages.ts";
 import { dataSources, fields, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
@@ -221,6 +228,49 @@ async function seenAccess(
   return access;
 }
 
+/** The condition that a table is active, and one the subject may see, or build a question on. */
+const tableListed = async (checker: AccessChecker, buildable: boolean) =>
+  and(
+    eq(tables.active, true),
+    buildable ? eq(tables.visible, true) : undefined,
+    tableAllows(await checker.dataReach(buildable ? "query" : "view"), {
+      id: sql`${tables.id}`,
+      datasourceId: sql`${tables.datasourceId}`,
+      schema: sql`${tables.schema}`,
+    }),
+  );
+
+/** Whether a table of any of `sourceIds` is one the subject may build a question on, as `tableList` lists them. */
+export function hasBuildableTable(
+  services: Pick<Services, "db" | "secrets">,
+  checker: AccessChecker,
+  sourceIds: readonly string[],
+): Promise<boolean> {
+  const parts: KeyPart[] = [{ expr: sql`${tables.id}`, kind: "text", direction: "asc" }];
+  return holdsAny<TableRow, true>({
+    parts,
+    sources: [
+      async (cursor, limit) =>
+        readKeyed<TableRow>(
+          services.db,
+          tables,
+          getTableColumns(tables),
+          parts,
+          and(inIds(tables.datasourceId, [...sourceIds]), await tableListed(checker, true)),
+          cursor,
+          limit,
+        ),
+    ],
+    judge: (rows) =>
+      Promise.all(
+        rows.map(async (row) =>
+          (await seenAccess(checker, row))?.level === "query" ? true : null,
+        ),
+      ),
+    seal: cursorSeal(services.secrets, checker.subject, "any-table"),
+  });
+}
+
 /**
  * The active tables of a source the subject may see, without their fields,
  * a part at a time by schema and name: those they may not see are left out
@@ -272,15 +322,9 @@ async function tableListOnce(
   // Tables the person may not see (or, for a picker, not build on) are not read.
   const where = and(
     eq(tables.datasourceId, datasourceId),
-    eq(tables.active, true),
+    await tableListed(checker, buildable),
     matches(tables.schema, input.schema),
     matches(tables.name, input.name),
-    buildable ? eq(tables.visible, true) : undefined,
-    tableAllows(await checker.dataReach(buildable ? "query" : "view"), {
-      id: sql`${tables.id}`,
-      datasourceId: sql`${tables.datasourceId}`,
-      schema: sql`${tables.schema}`,
-    }),
     pattern === undefined
       ? undefined
       : or(ilike(tables.name, pattern), ilike(tables.displayName, pattern)),
@@ -381,15 +425,9 @@ export async function searchTables(
     .filter((engine) => engine.driver.capabilities.structured)
     .map((engine) => engine.driver.id);
   const where = and(
-    eq(tables.active, true),
-    eq(tables.visible, true),
+    await tableListed(checker, true),
     or(ilike(tables.displayName, `%${starts}`), ilike(tables.name, `%${starts}`)),
     sql`${tables.datasourceId} in (select ${dataSources.id} from ${dataSources} where ${inTexts(dataSources.engine, building)})`,
-    tableAllows(await checker.dataReach("query"), {
-      id: sql`${tables.id}`,
-      datasourceId: sql`${tables.datasourceId}`,
-      schema: sql`${tables.schema}`,
-    }),
   );
   const part = await judgedPart<TableRow, TableRow>({
     parts,
