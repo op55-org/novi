@@ -9,7 +9,7 @@ Choose **New**, then **SQL query**. It is there if you
 3. Choose **Run**, or press Control+Enter, or Command+Enter on a Mac. With
    part of the text selected, only that part runs. **Run** always asks the
    database, never [an answer kept](../questions/read-an-answer.md#how-old-a-number-may-be).
-4. The answer is drawn as the chart that suits it, or as a table.
+4. The answer is a table, or a chart where one shows all of it.
    [Choose another](../questions/charts.md) above it.
 5. **Save** it. It goes on dashboards, is shared, and is downloaded like
    any other.

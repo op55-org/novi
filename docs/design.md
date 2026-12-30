@@ -304,8 +304,8 @@ A question is shown, and edited, as a sentence of parts:
   take, by name: from a minute for a time, a day for a date. One a person
   names stays whatever period is shown.
 - The result is drawn under the sentence and updates as the sentence
-  changes. A visualization is suggested from the result, one written in SQL
-  included.
+  changes. A visualization is suggested from the result; one written in SQL
+  starts as a chart only where that shows every row and column of it.
 - **One control says how the answer looks**: first in the bar over it, a
   button with the icon and the name of what is drawn now ("Line", "Table"),
   whether a person chose it or Novi did. It opens the others, best fit

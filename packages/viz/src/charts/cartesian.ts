@@ -66,7 +66,7 @@ import {
   seriesSection,
   titleSection,
 } from "../settings.ts";
-import { oneRowAValue, type ResultStats, statsOf } from "../stats.ts";
+import { bySize, oneRowAValue, type ResultStats, statsOf } from "../stats.ts";
 import {
   axisGrouping,
   barsAlong,
@@ -1615,9 +1615,6 @@ const VALUES = "values";
  */
 type Continuity = { maxGap?: { milliseconds: number } };
 
-/** Group measures by jumps of at least this factor in their largest absolute values. */
-const SECOND_AXIS = 10;
-
 /**
  * Each measure's choice, or the automatic groups where none was chosen.
  * A split, or a logarithmic scale, needs no automatic separation.
@@ -1643,24 +1640,8 @@ function automaticAxes(
   measures: readonly string[],
   stats: ResultStats,
 ): Map<string, SeriesAxis> | undefined {
-  const peaks = measures
-    .map((name) => {
-      const { min, max } = statsOf(stats, name);
-      const peak = Math.max(
-        Math.abs(typeof min === "number" ? min : 0),
-        Math.abs(typeof max === "number" ? max : 0),
-      );
-      return { name, peak };
-    })
-    .sort((a, b) => a.peak - b.peak);
-  const groups: string[][] = [];
-  let previous = 0;
-  for (const { name, peak } of peaks) {
-    if (!(peak > 0)) return;
-    if (previous === 0 || peak / previous >= SECOND_AXIS) groups.push([]);
-    groups.at(-1)?.push(name);
-    previous = peak;
-  }
+  const groups = bySize(measures, stats);
+  if (groups === undefined) return;
   const axes = new Map<string, SeriesAxis>();
   if (groups.length === 3) {
     const single = groups.findIndex((group) => group.length === 1);

@@ -9,14 +9,17 @@ import {
   fit,
   GROUPS,
   misfit,
+  PALETTE_SIZE,
   PREFERRED,
   preferring,
+  resultKind,
   resultStats,
   VISUALIZATION_GROUPS,
   type VisualizationDefinition,
   type VizColumn,
 } from "../src/index.ts";
-import { draw, interactiveContext, registry, render } from "./helpers.ts";
+import { draw, interactiveContext, registry, render, staticContext } from "./helpers.ts";
+import { reported } from "./omissions.ts";
 
 const auto = (result: ResultSet) => registry.automatic(result.columns, resultStats(result));
 
@@ -64,53 +67,132 @@ describe("the automatic choice", () => {
     ),
   });
 
+  const name = { name: "name", baseType: "string" } as const;
+  const day = { name: "day", baseType: "date" } as const;
+  const at = { name: "at", baseType: "datetime" } as const;
+  const number = (called: string) => ({ name: called, baseType: "float" }) as const;
+  const [amount, goal] = [number("amount"), number("goal")];
+  const rowsOf = (count: number, row: (index: number) => (string | number | null)[]) =>
+    Array.from({ length: count }, (_, index) => row(index));
+  const DAY = 86_400_000;
+  /** A palette's worth of numbers of one size, or one more. */
+  const many = (count: number) => [
+    [name, ...rowsOf(count, (i) => [`n${i}`]).map(([each]) => number(String(each)))],
+    rowsOf(3, (i) => [`Name ${i}`, ...rowsOf(count, (j) => [i + j + 1]).flat()]),
+  ];
+  type Written = readonly (readonly unknown[])[];
+  const written = ([columns, rows]: Written) =>
+    byHand(fixtures.makeResult(...([columns, rows] as Parameters<typeof fixtures.makeResult>)));
+
   it.each([
-    ["one number", fixtures.totalRevenue],
-    ["a number by month", () => fixtures.revenueByMonth()],
-    ["a number by month and category", () => fixtures.revenueByMonthAndCategory()],
-    ["a number by category", fixtures.revenueByCategory],
-    ["products within their categories", fixtures.revenueByProduct],
-    ["places", fixtures.customersByCity],
-    ["two groupings of names and two numbers", fixtures.revenueByCategoryAndStatus],
-  ] as const)("draws %s written by hand as the same columns of a question", (_, make) => {
-    const result = make();
-    expect(auto(byHand(result))).toBe(auto(result));
+    ["one number", "number", [[amount], [[42]]]],
+    ["few names", "bar", [[name, amount], rowsOf(12, (i) => [`Name ${i}`, i - 6])]],
+    [
+      "names, one of them missing",
+      "bar",
+      [
+        [name, amount],
+        [
+          ["A", 1],
+          ["", 2],
+          [null, 3],
+        ],
+      ],
+    ],
+    ["60 names", "row", [[name, amount], rowsOf(60, (i) => [`Name ${i}`, i])]],
+    ["numbers of one size", "bar", [[name, amount, goal], rowsOf(5, (i) => [`Name ${i}`, i, 9])]],
+    ["a number for each color", "bar", many(PALETTE_SIZE)],
+    ["days", "line", [[day, amount], rowsOf(400, (i) => [i * DAY, i - 6])]],
+    ["hours", "line", [[at, amount], rowsOf(48, (i) => [(i * DAY) / 24, i])]],
+    [
+      "days, numbers of two sizes",
+      "line",
+      [[day, amount, goal], rowsOf(30, (i) => [i * DAY, i, i * 900])],
+    ],
+  ] as [string, string, Written][])(
+    "draws %s written by hand as a %s, which leaves nothing out",
+    async (_, type, rows) => {
+      const result = written(rows);
+      expect(auto(result)).toBe(type);
+      for (const width of [640, 330]) {
+        const drawn = await draw(type, result, {}, { ...staticContext(), width });
+        expect(drawn.notices).toEqual([]);
+        if (drawn.drawing.kind !== "chart") continue;
+        const { report } = reported(drawn.drawing, { width, height: 360 });
+        expect(report?.marks.flatMap((mark) => mark.omissions)).toEqual([]);
+      }
+    },
+  );
+
+  it.each([
+    ["more names than a chart reads well", [[name, amount], rowsOf(61, (i) => [`Name ${i}`, i])]],
+    ["names that come back", [[name, amount], rowsOf(12, (i) => [`Name ${i % 3}`, i])]],
+    [
+      "two groupings",
+      [
+        [name, { name: "team", baseType: "string" }, amount],
+        rowsOf(12, (i) => [`Name ${i % 3}`, `Team ${i % 4}`, i]),
+      ],
+    ],
+    [
+      "periods of several groups",
+      [[day, name, amount], rowsOf(24, (i) => [(i >> 1) * DAY, `Name ${i % 2}`, i])],
+    ],
+    [
+      "places",
+      [[name, number("lat"), number("lon")], rowsOf(3, (i) => [`City ${i}`, 45 + i, 16 + i])],
+    ],
+    ["things with a key", [[name, number("customer_id")], rowsOf(5, (i) => [`Name ${i}`, i + 1])]],
+    ["moments", [[at, amount], rowsOf(20, (i) => [1_700_000_000_000 + i * 7_919_000, i])]],
+    [
+      "a period with no date",
+      [
+        [day, amount],
+        [
+          [0, 1],
+          [DAY, 2],
+          [null, 3],
+        ],
+      ],
+    ],
+    [
+      "a missing number",
+      [
+        [name, amount],
+        [
+          ["A", 1],
+          ["B", null],
+        ],
+      ],
+    ],
+    ["no number", [[amount], [[null]]]],
+    [
+      "an infinite number",
+      [
+        [name, amount],
+        [
+          ["A", 1],
+          ["B", Number.POSITIVE_INFINITY],
+        ],
+      ],
+    ],
+    ["bars of two sizes", [[name, amount, goal], rowsOf(5, (i) => [`Name ${i}`, i + 1, 900])]],
+    [
+      "lines of three sizes",
+      [[day, amount, goal, number("total")], rowsOf(5, (i) => [i * DAY, 1, 90, 9000])],
+    ],
+    ["more numbers than colors", many(PALETTE_SIZE + 1)],
+  ] as [string, Written][])("keeps rows written by hand a table: %s", (_, rows) => {
+    const result = written(rows);
+    expect(auto(result)).toBe("table");
+    // Nor is it called anything a visualization from outside could ask to draw as a summary.
+    expect(["rows", "other"]).toContain(resultKind(result.columns, resultStats(result)));
   });
 
-  const name = { name: "name", baseType: "string" } as const;
-  const amount = { name: "amount", baseType: "integer" } as const;
-  const rowsOf = (count: number, row: (index: number) => (string | number)[]) =>
-    Array.from({ length: count }, (_, index) => row(index));
-  const SECOND = 1000;
-  it.each([
-    ["more names than a chart reads well", [name, amount], rowsOf(1500, (i) => [`Name ${i}`, i])],
-    [
-      "names that come back together",
-      [name, { name: "team", baseType: "string" }, amount, { name: "goal", baseType: "integer" }],
-      rowsOf(12, (i) => [`Name ${i % 3}`, `Team ${i % 2}`, i, 10]),
-    ],
-    [
-      "things with a key",
-      [{ name: "customer_id", baseType: "integer" }, name, amount],
-      rowsOf(5, (i) => [i, `Name ${i}`, i * 10]),
-    ],
-    [
-      "moments",
-      [{ name: "at", baseType: "datetime" }, amount],
-      rowsOf(20, (i) => [1_700_000_000_000 + i * 7919 * SECOND, i]),
-    ],
-    [
-      "two names that are each a row's own",
-      [name, { name: "email", baseType: "string" }, amount],
-      rowsOf(8, (i) => [`Name ${i}`, `${i}@example.com`, i]),
-    ],
-    [
-      "many names beside another",
-      [name, { name: "team", baseType: "string" }, amount],
-      rowsOf(200, (i) => [`Name ${i % 100}`, `Team ${i < 100 ? 1 : 2}`, i]),
-    ],
-  ] as const)("keeps rows written by hand a table: %s", (_, columns, rows) => {
-    expect(auto(byHand(fixtures.makeResult(columns, rows)))).toBe("table");
+  it("keeps an answer to a query written by hand a table when it is cut short", () => {
+    const result = byHand(fixtures.revenueByCategory());
+    expect(auto(result)).toBe("bar");
+    expect(auto({ ...result, truncated: true })).toBe("table");
   });
 
   it("keeps a question's own rows a table, however few and different", () => {

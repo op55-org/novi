@@ -323,12 +323,18 @@ suitability: (columns, stats) =>
 ```
 
 A question written by hand (SQL) says what its columns are called and hold,
-and not which it grouped by. `resultKind` reads that from the rows: text
-and times are groupings and numbers are measures, and the result is the
-kind the same columns are when the builder groups them, where each row has
-a place of its own and its times are the starts of periods. It is `rows`
-where a number is a key by its name (`id`, `customer_id`), where names come
-back or are too many to read, and where two names are each a row's own.
+and not which it grouped by. Its result is `rows`, a table, unless a chart
+shows every row and every column of it and adds nothing up:
+
+- one number alone;
+- one text column (up to 60 names) or one of times that are the starts of
+  periods, no value twice, with one number or several: up to eight, of one
+  size beside names and of two beside times, where the second has an axis
+  of its own.
+
+Whatever is in doubt stays a table, for the person to choose a chart: two
+groupings, places, a number that is a key by its name (`id`,
+`customer_id`), a number missing, and an answer cut short.
 
 The built-in visualizations ask at `PREFERRED` (0.9) for the kinds they
 are drawn for, one each, and the table at `FALLBACK` for everything, so

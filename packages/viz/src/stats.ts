@@ -283,3 +283,30 @@ export function oneRowAValue(stats: ResultStats, name: string): boolean {
 export function statsOf(stats: ResultStats, name: string): ColumnStats {
   return ownValue(stats.columns, name) ?? emptyStats(stats.rowCount);
 }
+
+/** Numbers are of one size while their largest amounts are within this factor of the next. */
+const SIZE = 10;
+
+/**
+ * Numbers in groups of one size, the smallest first, by their largest
+ * absolute values: those of a group can be read against one axis, where
+ * smaller ones would disappear. Undefined where one has no amount to go by.
+ */
+export function bySize(names: readonly string[], stats: ResultStats): string[][] | undefined {
+  const amount = (value: ColumnStats["min"]) => (typeof value === "number" ? Math.abs(value) : 0);
+  const peaks = names
+    .map((name) => {
+      const { min, max } = statsOf(stats, name);
+      return { name, peak: Math.max(amount(min), amount(max)) };
+    })
+    .sort((a, b) => a.peak - b.peak);
+  const groups: string[][] = [];
+  let previous = 0;
+  for (const { name, peak } of peaks) {
+    if (!(peak > 0)) return undefined;
+    if (previous === 0 || peak / previous >= SIZE) groups.push([]);
+    groups.at(-1)?.push(name);
+    previous = peak;
+  }
+  return groups;
+}

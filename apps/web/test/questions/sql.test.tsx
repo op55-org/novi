@@ -163,7 +163,7 @@ describe("a new SQL query", () => {
     expect(within(await answer()).queryByRole("button", { name: "Show as table" })).toBeNull();
   });
 
-  it("draws a summary written in SQL as the builder draws the same columns", async () => {
+  it("draws a summary written in SQL as a chart where one shows the whole of it", async () => {
     const api = shop();
     api.answer = () =>
       resultOf(

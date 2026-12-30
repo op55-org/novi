@@ -36,7 +36,7 @@
   expect=text=Date range filter on orders.created_at
   shot=04-field-filter
   click=role=button[name="Run" s]
-  # A summary is drawn as the builder draws the same columns; its rows are a press away.
+  # A summary a chart shows whole starts as one; its rows are a press away.
   expect=role=button[name="Visualization: Automatic, Bar"]
   expect=css=.viz-chart
   click=role=button[name="Show as table"]
