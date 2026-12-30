@@ -134,6 +134,8 @@ export class QuestionRunner {
   #snapshot: RunSnapshot;
   #listeners = new Set<() => void>();
   #controller: AbortController | null = null;
+  /** The key of what the page asks that the run under way is for. */
+  #standsFor: string | null = null;
   /** What ran last; the page's own reading of it, once its access is another. */
   #last: RunRequest | null = null;
   /** Whether that was asked past the cache. */
@@ -213,6 +215,11 @@ export class QuestionRunner {
    * what a page asks first: what it reads as it opens may still take it back.
    */
   ask(request: RunRequest | null): void {
+    if (request !== null && this.#controller && requestKey(request) === this.#standsFor) {
+      // Run by hand as the page came to ask it: that is its run.
+      this.#askedAt = Date.now();
+      return;
+    }
     this.abandon();
     const settling = this.#settling;
     this.#stopWaiting();
@@ -238,15 +245,18 @@ export class QuestionRunner {
   /**
    * Runs `request`, cancelling the run under way. `fresh` asks past the
    * cache: for a run the person asked for by hand (Run, Refresh), who may
-   * have changed the data a moment ago.
+   * have changed the data a moment ago. `asked` is what the page asks from
+   * now on where the run is of something else (a selection): the page's
+   * asking it does not put another run in this one's place.
    */
-  run(request: RunRequest, fresh = false): void {
+  run(request: RunRequest, fresh = false, asked: RunRequest | null = request): void {
     this.#stopWaiting();
     this.#controller?.abort();
     const controller = new AbortController();
     this.#controller = controller;
     this.#last = request;
     this.#lastFresh = fresh;
+    this.#standsFor = asked === null ? null : requestKey(asked);
     this.#refused = null;
     const previous = this.#snapshot.result;
     this.#set({

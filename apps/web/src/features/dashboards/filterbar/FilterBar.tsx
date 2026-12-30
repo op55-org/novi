@@ -43,18 +43,15 @@ export interface FilterBarProps {
   /** The report's zone, the one its answers are in: dates and times are written in it. */
   timeZone: string;
   /**
-   * For a page with an action that takes what an open control holds (Run):
-   * `button` finds its button, whose press leaves the control open, and
-   * `open` is given the control that is, by its filter.
+   * For a page with actions that take what an open control holds: given
+   * the control that is open. Pressing one marked `TAKES_VALUES` leaves it
+   * open for the action to take or to send the person back to.
    */
-  taking?: Taking | undefined;
+  taking?: RefObject<OpenFilter | null> | undefined;
 }
 
-/** What a bar shares with an action that takes what an open control holds. */
-export interface Taking {
-  button: RefObject<HTMLElement | null>;
-  open: RefObject<OpenFilter | null>;
-}
+/** Marks the button of an action that takes what an open control holds (`FilterBarProps.taking`). */
+export const TAKES_VALUES = { "data-takes-values": "" } as const;
 
 /** The control open in the bar: what it holds, as the bar would give it to `onChange`. */
 export interface OpenFilter {
@@ -129,13 +126,15 @@ function FilterChip({
       },
       close: () => setOpen(false),
     };
-    taking.open.current = own;
+    taking.current = own;
     return () => {
-      if (taking.open.current === own) taking.open.current = null;
+      if (taking.current === own) taking.current = null;
     };
   }, [open, parameter, taking]);
   const takes = (target: EventTarget | null) =>
-    target instanceof Node && taking?.button.current?.contains(target) === true;
+    taking !== undefined &&
+    target instanceof Element &&
+    target.closest("[data-takes-values]") !== null;
   const value = currentValue(parameter, values);
   const words = valueWords(parameter, value, timeZone);
   const missing = needsValue(parameter, values);

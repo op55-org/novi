@@ -20,6 +20,7 @@ import {
 } from "@novi/core";
 import {
   hasErrors,
+  neededVariables,
   requiredMetadata,
   resolve,
   sameExpr,
@@ -91,6 +92,7 @@ import { collectionParam } from "../collections/items.tsx";
 import { ShareDialog } from "../collections/ShareDialog.tsx";
 import { useTrail } from "../collections/trail.tsx";
 import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
+import { TAKES_VALUES } from "../dashboards/filterbar/FilterBar.tsx";
 import { PAGE_KEYS, readValues } from "../dashboards/filters.ts";
 import { onScreen } from "../dashboards/on-screen.ts";
 import {
@@ -159,13 +161,24 @@ import {
   useQuestionRun,
 } from "./runs.ts";
 import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
-import { SqlWorkspace } from "./sql/SqlWorkspace.tsx";
+import { SqlWorkspace, type ValuesHeld } from "./sql/SqlWorkspace.tsx";
 import { useSqlSources } from "./sql/source.ts";
-import { startsOf, withStarts } from "./sql/starts.tsx";
+import { type Start, startsOf, withStarts } from "./sql/starts.tsx";
 import { inLanguage, languageOf, languagesOf, sqlOf } from "./sql/syntax.ts";
 import { valuesFor, waitingTags } from "./sql/tags.ts";
 import { DescriptionField, type TextSaved, TitleField, textOf } from "./TitleField.tsx";
 import { addressVariables, namesValues, withVariables } from "./variables.ts";
+
+/**
+ * Puts the starts a save added to `sent` into a draft: it has them once the
+ * server has, on top of whatever was changed while the save was on its way.
+ */
+const startedBy =
+  (sent: QuestionDraft, starts: readonly Start[]) =>
+  (draft: QuestionDraft): QuestionDraft => ({
+    ...draft,
+    query: withStarts(draft.query, starts, sent.query),
+  });
 
 export interface QuestionEditorProps {
   /**
@@ -522,6 +535,16 @@ export function QuestionEditor({
       replace: true,
     });
   };
+  const acting = useRef<ValuesHeld | null>(null);
+  /**
+   * Every action that uses the variables' values, but Run, which is the
+   * workspace's own: goes on with what the person has in front of them, or
+   * not at all while a control holds no value yet (`ValuesHeld.take`).
+   */
+  const withValues = (act: (held: ParameterValues) => void) => {
+    const held = acting.current ? acting.current.take() : values;
+    if (held !== null) act(held);
+  };
   const request = useMemo<RunRequest | null>(() => {
     if (strayLanguage) return null;
     if (question !== null && saved !== undefined && asSaved) {
@@ -659,7 +682,12 @@ export function QuestionEditor({
   // turn may have moved on from the one it was asked from: a choice carries the draft from there.
   const refusedAt = useRef(new WeakMap<object, number>());
   const sendChange = useCallback(
-    (from: number, change: (revision: number) => Promise<ChangedQuestion>, sent?: QuestionDraft) =>
+    (
+      from: number,
+      change: (revision: number) => Promise<ChangedQuestion>,
+      sent?: QuestionDraft,
+      starts: readonly Start[] = [],
+    ) =>
       inTurn.run(from, async (revision) => {
         let answer: ChangedQuestion;
         try {
@@ -679,6 +707,7 @@ export function QuestionEditor({
             from: revision,
             sent: sent ?? versionDraft(before),
             saved: versionDraft(version),
+            added: sent && startedBy(sent, starts),
           });
         }
         return answer;
@@ -850,7 +879,10 @@ export function QuestionEditor({
     if (!question || !latest || present.revision === undefined || saveChanges.isPending) return;
     if (question.revision <= present.revision) return;
     const unchanged = saved !== undefined && sameContent(present, saved);
-    if (unchanged || sameContent(present, latest)) dispatch({ type: "reset", draft: latest });
+    // A save whose answer never came wrote the starts of that moment too.
+    const starts = saved ? startsOf(present.query, values, "UTC", saved.query) : [];
+    if (unchanged || sameContent(startedBy(present, starts)(present), latest))
+      dispatch({ type: "reset", draft: latest });
   }, [question, latest, present, saved, saveChanges.isPending]);
 
   // Leaving a saved question with unsaved changes, or while they are saved, asks first.
@@ -1175,11 +1207,21 @@ export function QuestionEditor({
       ) : null}
       {mayPlace ? (
         <>
-          <Button variant="quiet" icon={<Share2 aria-hidden />} onClick={() => setDialog("share")}>
+          <Button
+            variant="quiet"
+            icon={<Share2 aria-hidden />}
+            {...TAKES_VALUES}
+            onClick={() => withValues(() => setDialog("share"))}
+          >
             {t("Share")}
           </Button>
           {cramped ? null : (
-            <Button variant="quiet" icon={addToDashboard.icon} onClick={addToDashboard.onSelect}>
+            <Button
+              variant="quiet"
+              icon={addToDashboard.icon}
+              {...TAKES_VALUES}
+              onClick={() => withValues(addToDashboard.onSelect)}
+            >
               {addToDashboard.label}
             </Button>
           )}
@@ -1198,7 +1240,8 @@ export function QuestionEditor({
             // On a SQL query, Run is the filled button: saving comes after.
             variant={native ? "secondary" : "primary"}
             disabled={broken}
-            onClick={() => setDialog(forDashboard ? "dashboard" : "save")}
+            {...TAKES_VALUES}
+            onClick={() => withValues(() => setDialog(forDashboard ? "dashboard" : "save"))}
           >
             {forDashboard ? (owned ? t("Apply to dashboard") : t("Add to dashboard")) : t("Save")}
           </Button>
@@ -1209,7 +1252,8 @@ export function QuestionEditor({
             <Button
               variant={mayEditSaved || native ? "secondary" : "primary"}
               disabled={broken}
-              onClick={() => setDialog("save-as")}
+              {...TAKES_VALUES}
+              onClick={() => withValues(() => setDialog("save-as"))}
             >
               {t("Save as new")}
             </Button>
@@ -1219,22 +1263,19 @@ export function QuestionEditor({
               variant={native ? "secondary" : "primary"}
               disabled={broken}
               loading={saveChanges.isPending}
-              onClick={() => {
-                // A variable new since the last save starts with the value it has: a change like
-                // any other, so what is changed while it is saved is changed on top of it.
-                const starts = saved
-                  ? startsOf(present.query, values, timeZone ?? "UTC", saved.query)
-                  : [];
-                const query = withStarts(present.query, starts);
-                if (query.type === "native" && query !== present.query) {
-                  dispatch({ type: "sql", query });
-                }
-                saveChanges.mutate({
-                  draft: { ...present, query },
-                  revision: present.revision ?? question.revision,
-                  starts,
-                });
-              }}
+              {...TAKES_VALUES}
+              onClick={() =>
+                withValues((held) =>
+                  saveChanges.mutate({
+                    draft: present,
+                    revision: present.revision ?? question.revision,
+                    // A variable new since the last save starts with the value it has now.
+                    starts: saved
+                      ? startsOf(present.query, held, timeZone ?? "UTC", saved.query)
+                      : [],
+                  }),
+                )
+              }
             >
               {t("Save changes")}
             </Button>
@@ -1335,6 +1376,7 @@ export function QuestionEditor({
         onDownload={downloadRequest}
         downloads={downloads}
         timeZone={timeZone}
+        acting={acting}
       />
     ) : native && sql.loaded && !sql.source ? (
       <EmptyState
@@ -1512,13 +1554,14 @@ export function QuestionEditor({
               : undefined
           }
           starts={startsOf(present.query, values, timeZone ?? "UTC")}
-          onSaved={(created, sent) => {
+          onSaved={(created, sent, starts) => {
             toast({ title: t("Saved"), tone: "success" });
             leaveTo(created);
             // The answer acts on what was sent: what changed since, by any path, stays a change of
             // the new question.
             const savedAs = savedDraft(created);
-            const kept = savedAs ? carry(sent, latestPresent.current, savedAs) : null;
+            const added = startedBy(sent, starts);
+            const kept = savedAs ? carry(added(sent), added(latestPresent.current), savedAs) : null;
             void navigate({
               to: "/question/$id",
               params: { id: created.id },
@@ -1581,6 +1624,7 @@ export function QuestionEditor({
                 visualization: sent.visualization,
               },
               resultColumns: draftColumns(sent, metadata),
+              needs: neededVariables(sent.query, language?.syntax),
             });
             if (kept === null) {
               toast({

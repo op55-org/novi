@@ -79,8 +79,11 @@ export interface SaveDialogProps {
   unchanged?: Pick<Question, "description"> | undefined;
   /** The variables of SQL that will start with the value they have, unless the person leaves one out. */
   starts?: readonly Start[] | undefined;
-  /** Saved, while the page that asked is still there: the question, and the draft that was sent. */
-  onSaved: (question: Question, sent: QuestionDraft) => void;
+  /**
+   * Saved, while the page that asked is still there: the question, the
+   * draft it was made from, and the starts that were sent with it.
+   */
+  onSaved: (question: Question, sent: QuestionDraft, starts: readonly Start[]) => void;
 }
 
 /**
@@ -151,11 +154,12 @@ export function SaveDialog({
     setTried(true);
     if (name.trim() === "" || collection === null || place.shown === null) return;
     const sent = draft;
+    const added = keptStarts(starts, left);
     const body = {
       name: name.trim(),
       description: description.trim() || null,
       collectionId: collection,
-      query: withStarts(sent.query, keptStarts(starts, left)),
+      query: withStarts(sent.query, added),
       visualization: sent.visualization,
       ...(sent.fromDraft === undefined ? {} : { draftId: sent.fromDraft }),
       ...(copyOf === undefined ? {} : { copyOf }),
@@ -166,7 +170,7 @@ export function SaveDialog({
       settle: () => invalidateContent(queryClient),
       done: (question) => {
         close();
-        onSaved(question, sent);
+        onSaved(question, sent, added);
       },
       left: (end) => {
         void invalidateContent(queryClient);
@@ -313,7 +317,11 @@ export function DashboardQuestionDialog({
   );
 }
 
-/** Changes sent to be saved, with the variables of SQL that start with a value from now on. */
+/**
+ * Changes sent to be saved: the draft as it was, and the values its
+ * variables start with from now on, which are sent with it and come into
+ * the draft only once they are saved.
+ */
 interface SentChanges {
   draft: QuestionDraft;
   revision: number;
@@ -333,6 +341,7 @@ export function useSaveChanges(
     from: number,
     change: (revision: number) => Promise<ChangedQuestion>,
     sent: QuestionDraft,
+    starts: readonly Start[],
   ) => Promise<unknown>,
   {
     onSaved,
@@ -351,7 +360,7 @@ export function useSaveChanges(
     mutationFn: (input: SentChanges) => {
       if (!question) throw new Error("There is no saved question to change.");
       const body = {
-        query: input.draft.query,
+        query: withStarts(input.draft.query, input.starts),
         visualization: input.draft.visualization,
         ...(input.draft.fromDraft === undefined ? {} : { draftId: input.draft.fromDraft }),
       };
@@ -365,6 +374,7 @@ export function useSaveChanges(
           });
         },
         input.draft,
+        input.starts,
         // Sent until the page has taken the answer: until then it cannot tell what is unsaved.
       ).finally(() => setSending(false));
     },

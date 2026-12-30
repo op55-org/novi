@@ -59,9 +59,17 @@ export type EditorAction =
    * The person's own save or rename, sent from revision `from`, made
    * `saved` at its revision: every draft started from `from` is carried
    * onto it, keeping what it changed since `sent` (`app/drafts.ts`). Drafts
-   * started from another revision keep theirs.
+   * started from another revision keep theirs. `added` puts into a draft
+   * what the save added to what was sent, which is no change the person
+   * made: it comes into every draft carried.
    */
-  | { type: "carried"; from: number; sent: QuestionDraft; saved: QuestionDraft }
+  | {
+      type: "carried";
+      from: number;
+      sent: QuestionDraft;
+      saved: QuestionDraft;
+      added?: ((draft: QuestionDraft) => QuestionDraft) | undefined;
+    }
   /** Clears the notice. */
   | { type: "dismiss" };
 
@@ -139,8 +147,11 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
     case "reset":
       return initialEditor(action.draft);
     case "carried": {
+      const added = action.added ?? ((draft) => draft);
       const onto = (draft: QuestionDraft): QuestionDraft =>
-        draft.revision === action.from ? carry(action.sent, draft, action.saved) : draft;
+        draft.revision === action.from
+          ? carry(added(action.sent), added(draft), action.saved)
+          : draft;
       return {
         ...state,
         past: state.past.map(onto),

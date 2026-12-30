@@ -19,10 +19,12 @@ import { Play, TableProperties, X } from "lucide-react";
 import {
   lazy,
   type ReactNode,
+  type Ref,
   Suspense,
   useCallback,
   useEffect,
   useId,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -42,7 +44,7 @@ import {
   Skeleton,
 } from "../../../ui/index.ts";
 import { useLatest } from "../../../ui/refs.ts";
-import { FilterBar, type OpenFilter, type Taking } from "../../dashboards/filterbar/FilterBar.tsx";
+import { FilterBar, type OpenFilter, TAKES_VALUES } from "../../dashboards/filterbar/FilterBar.tsx";
 import { fieldValuesSource, type ValuesSource } from "../../filters/index.ts";
 import type { DownloadSort, Downloads } from "../../runs/index.ts";
 import { ResultArea } from "../result/ResultArea.tsx";
@@ -117,6 +119,18 @@ export interface SqlWorkspaceProps {
   downloads: Downloads;
   /** The report's zone, the one answers are in. */
   timeZone: string;
+  /** Given while the workspace is shown: the values, for the page's own actions. */
+  acting?: Ref<ValuesHeld> | undefined;
+}
+
+/** What an action that uses the variables' values goes on with. */
+export interface ValuesHeld {
+  /**
+   * The values as the person has them in front of them: a value typed in
+   * the open control is applied and counts. Null where that is none yet:
+   * the control then says so and has the keyboard, and the action stops.
+   */
+  take: () => ParameterValues | null;
 }
 
 /**
@@ -158,6 +172,7 @@ export function SqlWorkspace({
   onDownload,
   downloads,
   timeZone,
+  acting,
 }: SqlWorkspaceProps) {
   const phone = useMediaQuery(PHONE);
   const languages = languagesOf(source);
@@ -277,9 +292,7 @@ export function SqlWorkspace({
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
   const openControl = (id: string) =>
     setOpened((before) => ({ id, nonce: (before?.nonce ?? 0) + 1 }));
-  const runButton = useRef<HTMLButtonElement>(null);
   const openFilter = useRef<OpenFilter | null>(null);
-  const taking = useRef<Taking>({ button: runButton, open: openFilter }).current;
   // The variables the text as typed cannot run without, which have no value.
   const uses = found?.uses ?? [];
   const waiting = waitingTags(tags, uses, values);
@@ -291,7 +304,8 @@ export function SqlWorkspace({
    * it reads the data source (`fresh`), as Refresh does; a value set may be
    * answered from the cache, as a change of the question is. Where a
    * variable it needs has no value it runs nothing, and `lead` takes the
-   * person to that variable's control.
+   * person to that variable's control. The saved question runs as itself,
+   * and once: the page asks for it too as its values change.
    */
   const run = (withValues: ParameterValues, fresh: boolean, lead: boolean) => {
     if (!editable) return;
@@ -299,10 +313,11 @@ export function SqlWorkspace({
     flush();
     let part = tags;
     let partUses = uses;
+    const saved = asSaved && { ...asSaved, parameters: valuesFor(query, withValues) };
     let next: RunRequest;
     if (chosen === null) {
       if (text.trim() === "") return;
-      next = asSaved && withValues === values ? asSaved : asking(live, withValues);
+      next = saved ?? asking(live, withValues);
     } else {
       if (!syntax) return;
       const read = tagsInText(chosen.text, syntax);
@@ -321,7 +336,7 @@ export function SqlWorkspace({
     }
     setStopped(null);
     setRan({ key: asked, request: next, from: chosen?.from });
-    runner.run(next, fresh);
+    runner.run(next, fresh, saved ?? next);
   };
 
   /** Values the person gave: they run the query, once it ran or was meant to; the saved question as saved runs by itself. */
@@ -341,24 +356,32 @@ export function SqlWorkspace({
   const applyValue = (parameter: Parameter, value: ParameterValue | undefined) =>
     giveValues(valuesWith(parameter, value), hasValue(value));
 
-  // Run, by its button or its keys: what an open control holds counts, and is not lost for having
-  // no Apply pressed; one that holds no value yet keeps the keyboard and nothing runs.
-  const runLatest = useLatest(() => {
+  // One way for every action that uses the values, Run and the page's: what an open control holds
+  // counts, and is not lost for having no Apply pressed; one that holds no value yet keeps the
+  // keyboard, and the action stops (null). `stays` names what an empty control may stay open for.
+  const takeOpen = (stays?: (parameter: Parameter) => boolean) => {
     const open = openFilter.current;
     const held = open?.take() ?? "nothing";
-    if (held === "unfinished") return;
+    if (held === "unfinished") return null;
     if (open === null || held === "nothing") {
-      if (!waiting.some(({ id }) => id === open?.parameter.id)) open?.close();
-      run(values, true, true);
-      return;
+      if (open && !stays?.(open.parameter)) open.close();
+      return { values, taken: false };
     }
     open.close();
-    const next = valuesWith(open.parameter, held.value);
-    if (asSaved && !editor.current?.selection()) giveValues(next, true);
-    else {
-      onValues(next);
-      run(next, true, true);
-    }
+    return { values: valuesWith(open.parameter, held.value), taken: true };
+  };
+  const takeLatest = useLatest(() => {
+    const held = takeOpen();
+    if (held?.taken) giveValues(held.values, false);
+    return held?.values ?? null;
+  });
+  useImperativeHandle(acting, () => ({ take: () => takeLatest.current() }), []);
+  // Run, by its button or its keys: past the cache, with the values taken.
+  const runLatest = useLatest(() => {
+    const held = takeOpen(({ id }) => waiting.some((needed) => needed.id === id));
+    if (held === null) return;
+    if (held.taken) onValues(held.values);
+    run(held.values, true, true);
   });
   const onRun = useCallback(() => runLatest.current(), []);
 
@@ -521,7 +544,7 @@ export function SqlWorkspace({
       onReset={() => giveValues({}, false)}
       sourceFor={sourceFor}
       opened={opened}
-      taking={taking}
+      taking={openFilter}
       editing={false}
       timeZone={timeZone}
     />
@@ -656,7 +679,7 @@ export function SqlWorkspace({
           {t("Tables")}
         </Button>
         <Button
-          ref={runButton}
+          {...TAKES_VALUES}
           size="compact"
           variant="primary"
           icon={<Play aria-hidden />}

@@ -657,7 +657,9 @@ until an administrator reviews and publishes each one again.
   a copy or stopping an address also requires its link revision.
 - **Visit.** Check the address and publisher again for every request.
   Return a projection for drawing, without queries, wires, people or
-  collection paths. The card and choice requests must name that publication.
+  collection paths. A value a card's SQL cannot do without is told by the
+  ids of the filters that give it, so the page asks for it and requests
+  nothing meanwhile; one no filter gives is not told of. The card and choice requests must name that publication.
   After republication a card or choice conflict cancels outstanding
   requests and triggers one fresh document read. Keep compatible choices
   by filter id. A failed read or another conflict waits for Reload.
@@ -7736,7 +7738,9 @@ too, for scheduled reports, and titles a chart's items the same way.
   whole; while editing, a question read anew reaches every card that
   shows it, but for one of the dashboard's own questions the person
   changed, and the person's changes stay theirs. Only the cards of the tab
-  shown run, and none while a required filter is empty; other tabs'
+  shown run, and none while a required filter is empty or while its SQL
+  lacks a value: with a card's question comes what its SQL cannot run
+  without (`needs`), so the page knows before it asks; other tabs'
   answers are kept, and shown again without a run when their tab comes
   back. Scrolling never runs a card again; a filter change runs again
   only the cards wired to it, and a save the cards it changed, cancelling
@@ -10134,8 +10138,11 @@ those.
   as cleared; one that equals the default is sent as left alone, so the
   answer is the one the question has as saved. While a tag that needs a
   value has none, nothing is sent: the page says which one, where the
-  answer would be, and marks its control. Run takes what is typed in an
-  open control, or opens the first one that is missing a value. A run
+  answer would be, and marks its control. Every action that uses the
+  values (Run, each way of saving, Share) first takes what is typed in an
+  open control, as Apply does; where that is no value yet, the caret goes
+  there and the action does not go on. Run then opens the first control
+  that is missing a value, or runs once, past the cache. A run
   refused for a tag's value opens its control, once nothing lies over the
   page: it takes focus, so it never opens over a dialog or the search
   while something is typed there.
@@ -10148,7 +10155,10 @@ those.
   so the question answers whoever opens it: for every tag of a question
   saved the first time or as a new one, whose dialog lists them to be left
   out, and for the tags new since the last save when changes are saved. A
-  tag saved without a default stays so. The page then keeps its values and
+  tag saved without a default stays so. These defaults are worked out for
+  each request and come into the draft once the server has taken them, on
+  top of what was changed meanwhile, so a save that fails leaves nothing.
+  The page then keeps its values and
   its answer, and runs the question as saved, with no values: the run the
   server keeps a SQL question's columns from, so it is offered as data and
   to join at once.

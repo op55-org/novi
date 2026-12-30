@@ -51,8 +51,8 @@ discount.
 | **Required** | The query does not run without a value. |
 | **Default** | The value when nobody chose one. |
 
-Type a value in a control and press Enter, or choose **Run**, which takes
-what is typed. Where a value is missing, the page says which one and marks
+Type a value in a control and press Enter. **Run** and saving also take what
+is typed. Where a value is missing, the page says which one and marks
 its control.
 
 ## What it starts with
@@ -71,6 +71,9 @@ types cannot change the query.
 [A dashboard's filter](../dashboards/filters.md) connects to a variable of
 the same type. Where people may choose several values, the variable has to
 take several too, and a field filter has to have the same **Condition**.
+
+A variable that needs a value has to get one: connect a filter to it, or
+give it a **Default**. Until then its card says that the value is missing.
 
 A filter someone cleared stays clear: the variable's **Default** does not
 come back. It counts only for a filter nobody has set.

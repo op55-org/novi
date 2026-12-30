@@ -7,7 +7,7 @@ import {
   type ResultColumn,
 } from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
@@ -871,6 +871,127 @@ describe("the values of a SQL question's variables", () => {
       await waitFor(() => expect(lastRun(api)?.parameters).toEqual({ status: "paid" }));
     } finally {
       happyDOM?.setViewport({ width: 1024, height: 768 });
+    }
+  });
+
+  /** A saved question whose Status has "paid", with an Area added that has "North". */
+  async function withArea() {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", byStatus()));
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) });
+    type(view, " AND area = {{area}}");
+    await waitFor(() => expect(tagLabels()).toEqual(["Status", "Area"]));
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await screen.findByRole("dialog", { name: "Area" });
+    await user.keyboard("North{Enter}");
+    await waitFor(() => expect(lastRun(api)?.parameters).toEqual({ area: "North" }));
+    return { api, tab, user, view };
+  }
+  const startsAs = (area: string) => ({
+    tags: [
+      { name: "status", default: "paid" },
+      { name: "area", default: area },
+    ],
+  });
+  const saveChanges = () => screen.getByRole("button", { name: "Save changes" });
+  /** Another value typed for the area, and not applied. */
+  async function typeArea(user: ReturnType<typeof userEvent.setup>, value: string) {
+    await user.click(chip("Area"));
+    const control = within(await screen.findByRole("dialog", { name: "Area" }));
+    await user.type(control.getByRole("combobox"), value);
+  }
+
+  it("leave nothing in the question where a save fails: the next one sends what they are then", async () => {
+    const { api, user } = await withArea();
+    const recover = api.wire.failWhile("PATCH", /questions\/[^/]+$/, () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    await user.click(saveChanges());
+    expect(await screen.findByText("Novi could not save your changes")).toBeDefined();
+    recover();
+    await typeArea(user, "South{Enter}");
+    await waitFor(() => expect(lastRun(api)?.parameters).toEqual({ area: "South" }));
+    await user.click(saveChanges());
+    expect(await screen.findByText("Area starts as South")).toBeDefined();
+    expect(api.updates).toHaveLength(1);
+    expect(api.questions.get(ID)?.query).toMatchObject(startsAs("South"));
+  });
+
+  it("come into a question changed while it was saved, and are no change of their own", async () => {
+    const { api, user, view } = await withArea();
+    const held = api.wire.hold("PATCH", /questions\/[^/]+$/);
+    await user.click(saveChanges());
+    await waitFor(() => expect(held.count()).toBe(1));
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) });
+    type(view, " LIMIT 10");
+    held.end();
+    expect(await screen.findByText("Area starts as North")).toBeDefined();
+    await waitFor(() => expect(saveChanges().getAttribute("aria-busy")).toBeNull());
+    await user.click(saveChanges());
+    await waitFor(() => expect(api.updates).toHaveLength(2));
+    expect(api.updates[1]).toMatchObject({
+      revision: 2,
+      query: { text: expect.stringMatching(/LIMIT 10$/), ...startsAs("North") },
+    });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull());
+  });
+
+  it("count as typed for every save, and one that is no value yet keeps the caret and saves nothing", async () => {
+    const { api, user } = await withArea();
+    await typeArea(user, "South");
+    await user.click(saveChanges());
+    await waitFor(() => expect(api.updates).toHaveLength(1));
+    expect(api.updates[0]?.query).toMatchObject(startsAs("South"));
+    expect(chip("Area").textContent).toContain("South");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull());
+
+    // Saved for the first time: the dialog says the value just taken.
+    cleanup();
+    const first = shop();
+    openQuestion(first, NEW_SQL);
+    type(await sqlEditor(), "SELECT id FROM orders WHERE total > {{least}}");
+    await waitFor(() => expect(tagLabels()).toEqual(["Least"]));
+    await user.click(tagHead("Least"));
+    await user.click(within(variables()).getByRole("combobox", { name: "Type" }));
+    await user.click(await screen.findByRole("option", { name: "Number" }));
+    await user.click(chip("Least"));
+    const field = within(await screen.findByRole("dialog", { name: "Least" })).getByRole(
+      "combobox",
+    );
+    await user.type(field, "12x");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.queryByRole("dialog", { name: "Save question" })).toBeNull();
+    expect(document.activeElement).toBe(field);
+    await user.keyboard("{Backspace}");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Save question" }));
+    expect(dialog.getByRole("checkbox", { name: "Least starts as 12" })).toBeDefined();
+  });
+
+  it("typed and run on a saved question ask the database once, past what is kept", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", byStatus()));
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await within(await answer()).findByText("120");
+    for (const [value, sent] of [
+      ["shipped", { status: "shipped" }],
+      ["paid", {}],
+    ] as const) {
+      const before = api.runs.length;
+      await user.click(chip("Status"));
+      const control = within(await screen.findByRole("dialog", { name: "Status" }));
+      await user.type(control.getByRole("combobox"), `{Backspace}${value}`);
+      await user.click(screen.getByRole("button", { name: "Run" }));
+      await waitFor(() => expect(chip("Status").textContent).toContain(value));
+      // Longer than a page rests before it runs what it asks.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+      expect(api.runs.slice(before)).toMatchObject([
+        { questionId: ID, parameters: sent, fresh: true },
+      ]);
     }
   });
 
