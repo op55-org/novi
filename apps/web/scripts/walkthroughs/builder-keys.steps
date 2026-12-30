@@ -203,7 +203,7 @@
 /question/new
   expect-focus=role=combobox[name="Search tables and saved questions"]
   type=by keyboard
-  expect=role=group[name=/^Saved questions/] >> role=option[name="Net per order by month, by keyboard"]
+  expect=role=group[name=/^Saved questions/] >> role=option[name="Net per order by month, by keyboard My items"]
   tree=15-data-with-saved::role=listbox[name="Data"]
   press=Enter
   expect=role=button[name="Data: Net per order by month, by keyboard"]

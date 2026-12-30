@@ -110,7 +110,7 @@
 /question/new
   expect=role=group[name=/^Saved questions/]
   shot=10-data-with-saved
-  click=role=group[name=/^Saved questions/] >> role=option[name="Net per order by month"]
+  click=role=group[name=/^Saved questions/] >> role=option[name="Net per order by month My items"]
   expect=role=button[name="Data: Net per order by month"]
   expect=css=.viz-chart, .viz-grid
   shot=11-on-saved

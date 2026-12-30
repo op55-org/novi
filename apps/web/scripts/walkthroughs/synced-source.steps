@@ -34,7 +34,7 @@
   |click=role=dialog >> role=button[name="Save"]|expect-none=role=dialog[name="Save question"]
   |eval=(async () => { const me = await (await fetch("/api/v1/me")).json(); const made = await (await fetch("/api/v1/dashboards", { method: "POST", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ name: "Boards", collectionId: me.user.personalCollectionId }) })).json(); location.assign(`/dashboard/${made.id}`); })()
   |expect=text=Nothing here yet.|click=role=button[name="Add a question"]
-  |fill=role=combobox[name="Search questions"]::Board items ${NOVI_WALKTHROUGH_SIZE}|click=role=option[name="Board items ${NOVI_WALKTHROUGH_SIZE}" s]
+  |fill=role=combobox[name="Search questions"]::Board items ${NOVI_WALKTHROUGH_SIZE}|click=role=option[name="Board items ${NOVI_WALKTHROUGH_SIZE} My items" s]
   |click=role=dialog >> role=button[name="Add 1"]|expect=role=region[name="Board items ${NOVI_WALKTHROUGH_SIZE}" s]
   |click=role=button[name="Save" s]|expect-none=role=button[name="Discard"]
   |expect=role=region[name="Board items ${NOVI_WALKTHROUGH_SIZE}" s] >> css=.viz-grid

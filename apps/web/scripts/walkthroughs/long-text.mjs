@@ -169,7 +169,8 @@ try {
     await page.goto("/question/new");
     const choices = page.getByRole("combobox", { name: "Search tables and saved questions" });
     await fits(page, "new-question", page.getByText(words("T")).first());
-    await choices.fill("QQQQ");
+    // Found by its description alone, a question shows it, after where it is.
+    await choices.fill("AAAA");
     await fits(page, "new-question-search", page.getByText(words("A")).first());
     await page.goto(`/question/${question.id}`);
     await fits(page, "question", page.getByRole("textbox", { name: "Question description" }));

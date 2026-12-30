@@ -20,10 +20,10 @@
   shot=01-empty
   # Add a question: the editor, and the questions to choose from, two checked at once.
   click=role=button[name="Add a question"]
-  expect=role=option[name="Orders" s]
-  click=role=option[name="Orders" s]
+  expect=role=option[name="Orders My items" s]
+  click=role=option[name="Orders My items" s]
   fill=role=combobox[name="Search questions"]::Revenue
-  click=role=option[name="Revenue" s]
+  click=role=option[name="Revenue My items" s]
   shot=02-add-question
   click=role=dialog >> role=button[name="Add 2"]
   expect=role=region[name="Orders" s]
@@ -36,9 +36,9 @@
   click=role=button[name="Add" s]
   click=role=menuitem[name="Saved question"]
   fill=role=combobox[name="Search questions"]::Orders by month
-  click=role=option[name="Orders by month" s]
+  click=role=option[name="Orders by month My items" s]
   fill=role=combobox[name="Search questions"]::Revenue by channel
-  click=role=option[name="Revenue by channel" s]
+  click=role=option[name="Revenue by channel My items" s]
   click=role=dialog >> role=button[name="Add 2"]
   expect=role=region[name="Revenue by channel" s]
   click=role=button[name="Add" s]
@@ -47,11 +47,11 @@
   type=Products and customers
   click=role=button[name="Add" s]
   click=role=menuitem[name="Saved question"]
-  click=role=option[name="Orders by status" s]
-  click=role=option[name="Items sold by category" s]
-  click=role=option[name="Customers by country" s]
-  click=role=option[name="Average rating by category" s]
-  click=role=option[name="Latest orders" s]
+  click=role=option[name="Orders by status My items" s]
+  click=role=option[name="Items sold by category My items" s]
+  click=role=option[name="Customers by country My items" s]
+  click=role=option[name="Average rating by category My items" s]
+  click=role=option[name="Latest orders My items" s]
   click=role=dialog >> role=button[name="Add 5"]
   expect=role=region[name="Latest orders" s]
   settle
