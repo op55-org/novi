@@ -536,6 +536,9 @@ it("puts a value of a list in quotation marks where it could be taken for more o
     'Status is "France or Spain" or "the \\"north\\""',
   );
   expect(said("", " Peru", "Oregon")).toBe('Status is "", "␣Peru", or Oregon');
+  expect(said("\tPeru", "␣Peru", "Peru\u00a0")).toBe(
+    'Status is "\\tPeru", "\\u2423Peru", or "Peru\\u00a0"',
+  );
   expect(said("empty", null, "9 more")).toBe('Status is "empty", empty, or "9 more"');
 });
 

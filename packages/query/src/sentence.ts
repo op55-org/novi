@@ -10,12 +10,12 @@ import { AUTOMATIC_UNIT, typeFamily } from "@novi/core";
 import { automaticUnit, unitsTaken } from "./automatic.ts";
 import { type Diagnostic, formatPath, pathWithin } from "./diagnostics.ts";
 import {
+  BLANK_MARK,
   bucketUnit,
   exprText,
   formatNumber,
   humanize,
   literalText,
-  markBlanks,
   PLACEHOLDER,
   pairText,
   timeRangeText,
@@ -419,16 +419,23 @@ const listKey = (list: ResolvedCall): string =>
 /**
  * What a text could be taken for more or less than itself by, among others:
  * a comma, a quotation mark, "or", or the words that end a list folded; a
- * blank at either end; nothing at all, or the word a missing value has.
+ * blank at either end, or the mark of one; a tab or a line's end; nothing at
+ * all, or the word a missing value has.
  */
-const UNCLEAR = /[",“”]|(?:^|\s)or(?:\s|$)|^[\d,]+ more$|^\s|\s$|^(?:empty)?$/;
+const UNCLEAR = /[",“”\u2423\p{Cc}]|(?:^|\s)or(?:\s|$)|^[\d,]+ more$|^\s|\s$|^(?:empty)?$/u;
 
 /**
  * A text as one of several values: as it is, or in quotation marks where it
  * would not be clear where it begins and ends ("France, Spain" is one value).
+ * There a space at an end is `␣`, and any other blank, or that mark itself,
+ * its escape, so two texts that differ in one are not written alike.
  */
 export const listedText = (text: string): string =>
-  UNCLEAR.test(text) ? JSON.stringify(markBlanks(text)) : text;
+  UNCLEAR.test(text)
+    ? JSON.stringify(text)
+        .replace(/[^\S ]|\u2423/g, (one) => `\\u${one.charCodeAt(0).toString(16).padStart(4, "0")}`)
+        .replace(/(?<=^") +| +(?="$)/g, (spaces) => BLANK_MARK.repeat(spaces.length))
+    : text;
 
 const listValues = (list: ResolvedCall, timeZone: string): string[] => {
   const [subject, ...values] = list.args;
