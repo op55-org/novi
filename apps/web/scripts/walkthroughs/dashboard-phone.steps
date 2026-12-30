@@ -24,6 +24,10 @@
   # What stands around a card's drawing is a finger's size: its menu, and the bar over it at full size.
   targets=44::.dash-card__actions
   click=role=button[name=/^Options for Orders/]
+  # A card's menu is longer than the room above or below its button: it scrolls, whole on the screen.
+  expect=role=menuitem[name="JSON lines"]
+  settle
+  eval=(() => { const { top, bottom } = document.querySelector("[role=menu]").getBoundingClientRect(); if (!(top >= 0 && bottom <= innerHeight)) throw new Error(`The menu stands from ${top} to ${bottom} on a screen of ${innerHeight}.`); })()
   click=role=menuitem[name="Expand"]
   expect=css=.dash-expanded__bar
   targets=44::.dash-expanded__bar

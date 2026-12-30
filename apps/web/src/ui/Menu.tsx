@@ -173,7 +173,7 @@ export function Menu({
       <Primitive.Portal container={container}>
         <Primitive.Content
           ref={content}
-          className="ui-floating"
+          className="ui-floating ui-menu"
           align={align}
           side={side}
           sideOffset={4}
@@ -207,7 +207,12 @@ export function ContextMenu({ entries, children }: ContextMenuProps) {
     <ContextPrimitive.Root open={open} onOpenChange={setOpen}>
       <ContextPrimitive.Trigger asChild>{children}</ContextPrimitive.Trigger>
       <ContextPrimitive.Portal container={container}>
-        <ContextPrimitive.Content ref={content} className="ui-floating" collisionPadding={8} loop>
+        <ContextPrimitive.Content
+          ref={content}
+          className="ui-floating ui-menu"
+          collisionPadding={8}
+          loop
+        >
           {renderEntries(entries, ContextPrimitive as unknown as Parts)}
         </ContextPrimitive.Content>
       </ContextPrimitive.Portal>
