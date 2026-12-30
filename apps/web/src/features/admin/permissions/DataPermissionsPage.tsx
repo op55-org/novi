@@ -93,11 +93,10 @@ import {
   ConditionWords,
   PolicyChange,
   PolicyWords,
-  sqlReachWords,
   versionOf,
 } from "./PolicyWords.tsx";
 import { policyWords, RowPolicy } from "./RowPolicy.tsx";
-import { shownChoice, sqlLine } from "./sql.ts";
+import { shownChoice, sqlChanges, sqlLine } from "./sql.ts";
 import { UploadPermissions } from "./UploadPermissions.tsx";
 import { useGrantDraft, useWhileHeld } from "./useGrantDraft.ts";
 import { WithEveryone } from "./WithEveryone.tsx";
@@ -108,6 +107,7 @@ import {
   scopeChoices,
   sourceChoices,
   sourceChoiceWords,
+  sqlAccessWords,
 } from "./words.ts";
 
 /** What each group may see and build on a data source, and within it on schemas and tables. */
@@ -321,6 +321,7 @@ function DataGrantsEditor({
 
   // Listed by group, and within a group from the source down to its tables.
   const gone = new Set(draft.gone);
+  const sql = sqlChanges(savedGrants, effects.grants, changes, source.id);
   const changeWords = changes
     .filter((change) => !gone.has(change))
     .sort((a, b) => {
@@ -332,7 +333,7 @@ function DataGrantsEditor({
         scopeOrder(one.scope, schemaOf).localeCompare(scopeOrder(two.scope, schemaOf))
       );
     })
-    .map((change) => {
+    .map((change, at, sorted) => {
       const grant = change.after ?? change.before;
       const said = describeChange(change, groupName, placeName);
       if (!grant) return said;
@@ -345,6 +346,9 @@ function DataGrantsEditor({
             table={tableOf(grant)}
           />
         );
+      // SQL follows from all of a group's changes together: said once, under the last of them.
+      const isLast = !sorted.slice(at + 1).some((later) => groupOf(later) === grant.groupId);
+      const sqlNow = isLast ? sql.get(grant.groupId) : undefined;
       // What it does, over the grants as they would be after the save, against them without it.
       return (
         <>
@@ -356,6 +360,15 @@ function DataGrantsEditor({
             changes={changes}
             words={(names, on, access) => accessWords(names, on, access, [access])}
           />
+          {sqlNow ? (
+            <span className="perm-effect">
+              {t("{group} {level} on {place}.", {
+                group: groupName(grant.groupId),
+                level: sqlAccessWords(sqlNow.is, sqlNow.was),
+                place: source.name,
+              })}
+            </span>
+          ) : null}
         </>
       );
     });
@@ -406,7 +419,10 @@ function DataGrantsEditor({
     },
     reach: ({ groupId, ...reach }, side) => {
       const group = groupName(groupId);
-      if (reach.on === "sql") return sqlReachWords(group, source.name, reach.gets[side]);
+      if (reach.on === "sql") {
+        const level = sqlAccessWords(reach.gets[side]);
+        return t("{group} {level} on {place}", { group, level, place: source.name });
+      }
       return accessWords(group, reach.on, reach.gets[side], Object.values(reach.gets));
     },
   };
@@ -463,6 +479,9 @@ function DataGrantsEditor({
     </GrantsEditor>
   );
 }
+
+/** Whose grant a change is of. */
+const groupOf = ({ before, after }: GrantChange<DataGrant>) => (after ?? before)?.groupId;
 
 /** A change as a sentence for the list before saving. */
 function describeChange(

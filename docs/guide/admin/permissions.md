@@ -134,7 +134,8 @@ line says, such as "cannot see".
 ## Save, and check
 
 Changes under **Data** and **Collections** wait until **Save changes**,
-which lists them, with what limited rows were and become. The two are saved
+which lists them, with what limited rows were and become, and whether SQL opens
+or closes with them. The two are saved
 apart: save one before you go to the other. Novi asks before you leave with changes, and leaving drops them.
 
 - **Discard** drops them too, with **Undo** for a moment, or until you change

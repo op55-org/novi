@@ -300,6 +300,29 @@ describe("a group is judged with what everyone has", () => {
     expect(clashes).toMatchObject([{ kind: "together", groupIds: [GROUP, SALES] }]);
   });
 
+  it("asks of SQL only where what they may do in it differs", () => {
+    // Both tables lose what kept them below the source; Everyone builds on both already.
+    const three = (native: boolean): Three => {
+      const wide = [
+        source("query", native),
+        ...["customers", "orders"].map((id) => everyone(table("query", undefined, id))),
+      ];
+      const orders = table("view", undefined, "orders");
+      return [
+        [...wide, table("view"), orders],
+        [...wide, table("query"), orders],
+        [...wide, table("view"), table("query", undefined, "orders")],
+      ];
+    };
+    expect(merge(three(false)).clashes).toEqual([]);
+    expect(merge(three(true)).clashes).toMatchObject([
+      {
+        kind: "together",
+        reach: [{ on: "sql", gets: { mine: "see", theirs: "see", both: "write" } }],
+      },
+    ]);
+  });
+
   it("asks of Everyone alone what everyone gets by its own grants", () => {
     const { clashes } = merge([
       [table("none"), everyone(table("view", all(SPAIN, PAID)))],

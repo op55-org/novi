@@ -1,4 +1,4 @@
-import type { Expr, SourceAccess, TableAccess, TableSummary } from "@novi/core";
+import type { Expr, TableAccess, TableSummary } from "@novi/core";
 import type { ReactNode } from "react";
 import { addressOf, keptRead, useTables } from "../../../api/index.ts";
 import { useFunctions } from "../../../functions.tsx";
@@ -6,7 +6,7 @@ import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import { useReportZone } from "../../filters/index.ts";
 import { policyText } from "./RowPolicy.tsx";
-import { dataLevelWords, sqlWords } from "./words.ts";
+import { dataLevelWords } from "./words.ts";
 
 /**
  * Row policies in words where versions of them stand side by side: every
@@ -99,7 +99,3 @@ export function AccessWords({
     conditions: <ConditionWords policies={rows} {...said} />,
   });
 }
-
-/** What SQL a group's people get of a data source: "Support: Can write SQL on Shop.". */
-export const sqlReachWords = (group: string, place: string, access: SourceAccess): string =>
-  t("{group}: {access}", { group, access: sqlWords(access, place) });

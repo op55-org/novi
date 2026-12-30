@@ -5,19 +5,18 @@ import {
   type DataGrant,
   DataGrantIndex,
   type DataScope,
-  dataLevels,
   decidingTables,
   EVERYONE_GROUP_ID,
   type Expr,
   resolveContentLevel,
   resolveSourceAccess,
   resolveTableAccess,
-  type SourceAccess,
   type TableAccess,
 } from "@novi/core";
 import { sameExpr } from "@novi/query";
 import { contentKey, dataKey, type GrantMap, sameGrant } from "./draft.ts";
 import { conditionChanges, conditionsOf, givesAtMost, isPlainList, policyOf } from "./rules.ts";
+import { type SqlAccess, sqlAccessOf, sqlAtMost } from "./sql.ts";
 
 /**
  * One administrator's changes to grants put together with another's, from
@@ -54,7 +53,7 @@ export type OfEach<V> = Readonly<Record<Side, V>>;
 /** What the people of a group get on a place, or of SQL on the whole source, by each version. */
 export type Reach = { groupId: string } & (
   | { on: DataScope; gets: OfEach<TableAccess> }
-  | { on: "sql"; gets: OfEach<SourceAccess> }
+  | { on: "sql"; gets: OfEach<SqlAccess> }
 );
 
 interface On<G> {
@@ -285,19 +284,17 @@ function judgeData(
     }
   }
   // SQL needs the whole source, which a narrower grant takes away and removing it gives back.
-  const sql = each((index) => resolveSourceAccess(index, people, datasourceId));
-  const everyones = each((index) => resolveSourceAccess(index, everyone, datasourceId)).both;
+  const sqlFor = (ids: ReadonlySet<string>) =>
+    each((index) => sqlAccessOf(resolveSourceAccess(index, ids, datasourceId)));
+  const sql = sqlFor(people);
   const moreSql = [sql.mine, sql.theirs].every((other) => !sqlAtMost(sql.both, other));
-  if (moreSql && (groupId === EVERYONE_GROUP_ID || !sqlAtMost(sql.both, everyones))) {
+  if (moreSql && (groupId === EVERYONE_GROUP_ID || !sqlAtMost(sql.both, sqlFor(everyone).both))) {
     given.push(["sql", sql.both]);
     reach.push({ groupId, on: "sql", gets: sql });
     for (const { groupId: id, scope } of grants) keys.add(dataKey({ groupId: id, scope }));
   }
   return given.length === 0 ? null : { keys, reach, given: JSON.stringify([groupId, given]) };
 }
-
-const sqlAtMost = (access: SourceAccess, other: SourceAccess): boolean =>
-  dataLevels.allows(other.level, access.level) && (!access.native || other.native);
 
 const mergeDataGrant: Kind<DataGrant>["merge"] = ({ base, mine, theirs }, key, ask) => {
   const grant = mine ?? theirs ?? base;

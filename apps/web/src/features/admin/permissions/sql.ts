@@ -1,13 +1,79 @@
 import {
+  type DataGrant,
   type DataGrants,
   EVERYONE_GROUP_ID,
   type GroupSourceAccess,
   groupGrantAt,
   resolveGroupSourceAccess,
+  resolveSourceAccess,
+  type SourceAccess,
 } from "@novi/core";
 import { t } from "../../../i18n/index.ts";
-import { type SourceChoice, sourceChoiceOf } from "./draft.ts";
+import { type GrantChange, type SourceChoice, sourceChoiceOf } from "./draft.ts";
 import { sourceChoiceWords, sqlWords } from "./words.ts";
+
+/** What access to a whole source comes to in SQL: seeing questions written in it, and writing it. */
+export type SqlAccess = "none" | "see" | "write";
+
+export const sqlAccessOf = ({ level, native }: SourceAccess): SqlAccess =>
+  level === "none" ? "none" : native ? "write" : "see";
+
+const SQL_ACCESS: readonly SqlAccess[] = ["none", "see", "write"];
+
+/** Whether one access to SQL gives no more than another. */
+export const sqlAtMost = (access: SqlAccess, other: SqlAccess): boolean =>
+  SQL_ACCESS.indexOf(access) <= SQL_ACCESS.indexOf(other);
+
+/** What a group's people come to in SQL, and what they had or were to have by the group's choice. */
+export interface SqlChange {
+  was: SqlAccess;
+  is: SqlAccess;
+}
+
+/**
+ * The groups whose changes give their people other access to SQL than the
+ * changes say, by the group's grants and Everyone's together: SQL needs the
+ * whole source, so a change on one table can close it or open it again.
+ * Beside a new choice for the whole source, that is less than the choice
+ * gives; else, other than they have now, unless it comes of Everyone's
+ * grants, and is said of Everyone.
+ */
+export function sqlChanges(
+  saved: DataGrants,
+  proposed: DataGrants,
+  changes: readonly GrantChange<DataGrant>[],
+  datasourceId: string,
+): Map<string, SqlChange> {
+  const of = (...groupIds: string[]): SqlChange => {
+    const get = (grants: DataGrants) =>
+      sqlAccessOf(resolveSourceAccess(grants, new Set(groupIds), datasourceId));
+    return { was: get(saved), is: get(proposed) };
+  };
+  const everyones = of(EVERYONE_GROUP_ID);
+  const said = new Map<string, SqlChange>();
+  const places = changes.flatMap(({ before, after }) => {
+    const grant = after ?? before;
+    return grant ? [{ grant, after }] : [];
+  });
+  for (const groupId of new Set(places.map(({ grant }) => grant.groupId))) {
+    const { was, is } = of(groupId, EVERYONE_GROUP_ID);
+    const chosen = places.find(
+      ({ grant }) => grant.groupId === groupId && grant.scope.kind === "source",
+    );
+    if (chosen) {
+      const { level = "none", native = false } = chosen.after ?? {};
+      const promised = sqlAccessOf({ level, native });
+      if (!sqlAtMost(promised, is)) said.set(groupId, { was: promised, is });
+      continue;
+    }
+    const isEveryones =
+      groupId !== EVERYONE_GROUP_ID &&
+      everyones.is === is &&
+      (everyones.was === was || sqlAtMost(was, is));
+    if (was !== is && !isEveryones) said.set(groupId, { was, is });
+  }
+  return said;
+}
 
 /**
  * The choice a group's sentence on a source shows: writing SQL only while

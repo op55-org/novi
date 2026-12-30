@@ -8,7 +8,16 @@ import {
   resolveSourceAccess,
 } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { sqlLine } from "../../../src/features/admin/permissions/sql.ts";
+import {
+  changesBetween,
+  dataKey,
+  grantMap,
+} from "../../../src/features/admin/permissions/draft.ts";
+import {
+  type SqlChange,
+  sqlChanges,
+  sqlLine,
+} from "../../../src/features/admin/permissions/sql.ts";
 
 /**
  * The line under a group's sentence on a source, for each setting of the
@@ -152,5 +161,53 @@ describe("the line on SQL under a group's sentence", () => {
     const grants = setting("writes", "a table closed")(EVERYONE_GROUP_ID);
     expect(lineOf(grants, everyone)).toBe(TABLE_BOTH);
     expect(resolveGroupSourceAccess(grants, EVERYONE_GROUP_ID, SOURCE.id).native).toBe(false);
+  });
+});
+
+describe("the SQL that changes to grants open or close without saying so", () => {
+  const own = (...given: Parameters<typeof setting>) => setting(...given)(SUPPORT.id);
+  const every = (...given: Parameters<typeof setting>) => setting(...given)(EVERYONE_GROUP_ID);
+  const CASES: [
+    what: string,
+    saved: DataGrant[],
+    proposed: DataGrant[],
+    said: [groupId: string, SqlChange][],
+  ][] = [
+    [
+      "a table's exception gone opens writing",
+      own("writes", "only sees a table"),
+      own("writes"),
+      [["support", { was: "see", is: "write" }]],
+    ],
+    [
+      "a table closed closes seeing",
+      own("builds"),
+      own("builds", "a table closed"),
+      [["support", { was: "see", is: "none" }]],
+    ],
+    ["no SQL to write", own("builds", "only sees a table"), own("builds"), []],
+    ["the choice for the source says it", own("sees"), own("writes"), []],
+    [
+      "the choice for the source gives less than it says",
+      own("sees", "a table closed"),
+      own("writes", "a table closed"),
+      [["support", { was: "write", is: "none" }]],
+    ],
+    [
+      "Everyone writes it whatever Support does",
+      [...every("writes"), ...own("writes")],
+      [...every("writes"), ...own("writes", "a table closed")],
+      [],
+    ],
+    [
+      "both get it by Everyone's change, which is said of Everyone",
+      [...every("writes", "a table closed"), ...own(undefined, "a table closed")],
+      [...every("writes"), ...own(undefined, "only sees a table")],
+      [[EVERYONE_GROUP_ID, { was: "none", is: "write" }]],
+    ],
+  ];
+  it.each(CASES)("%s", (_, saved, proposed, said) => {
+    const changes = changesBetween(grantMap(saved, dataKey), grantMap(proposed, dataKey));
+    expect([...sqlChanges(saved, proposed, changes, SOURCE.id)]).toEqual(said);
   });
 });

@@ -379,7 +379,8 @@ describe("data permissions", () => {
         .map((item) => item.textContent),
     ).toEqual([
       "Analysts can build questions and write SQL on Warehouse.",
-      "Analysts can see saved questions on Orders.",
+      // The table's exception takes the SQL just chosen away again.
+      "Analysts can see saved questions on Orders.Analysts cannot write SQL on Warehouse.",
     ]);
     expect(api.callsTo("PUT", /permissions/)).toHaveLength(0);
     await user.click(within(review).getByRole("button", { name: "Save changes" }));

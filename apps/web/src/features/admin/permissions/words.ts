@@ -1,6 +1,7 @@
 import type { ContentLevel, DataGrant, DataLevel, SourceAccess } from "@novi/core";
 import { t } from "../../../i18n/index.ts";
 import type { SourceChoice } from "./draft.ts";
+import type { SqlAccess } from "./sql.ts";
 
 /**
  * What a group may do, as the middle of a sentence: "Analysts **can build
@@ -35,6 +36,16 @@ export function sqlWords(access: SourceAccess, place: string): string {
   return access.level === "none"
     ? t("Cannot see questions written in SQL on {place}.", { place })
     : t("Can see questions written in SQL on {place}.", { place });
+}
+
+/**
+ * Access to SQL as a verb phrase. `was` is what it was: those who could
+ * write it and now can only see it are said to lose that.
+ */
+export function sqlAccessWords(access: SqlAccess, was?: SqlAccess): string {
+  if (access === "write") return t("can write SQL");
+  if (access === "none") return t("cannot see questions written in SQL");
+  return was === "write" ? t("cannot write SQL") : t("can see questions written in SQL");
 }
 
 /** Why adding different access to a place changed nothing, and went to what someone else gave there. */

@@ -232,6 +232,30 @@ it("says of a change to Everyone's access what other groups get by it", async ()
   expect(lines(await review("Save 2 changes?"))).toEqual([false, true]);
 });
 
+it("says before saving, once, that a change on a table opens or closes writing SQL", async () => {
+  const { user, review } = onPage();
+  const { api, support, source, customers, orders } = warehouse();
+  const held = api.dataGrants.get(source.id);
+  if (!held) throw new Error("No grants");
+  const grant = (scope: DataGrant["scope"], level: DataGrant["level"]): DataGrant => ({
+    groupId: support.id,
+    datasourceId: source.id,
+    scope,
+    level,
+  });
+  held.grants = [
+    { ...grant({ kind: "source" }, "query"), native: true },
+    grant({ kind: "table", tableId: customers }, "view"),
+    grant({ kind: "table", tableId: orders }, "view"),
+  ];
+  openApp("/admin/permissions", api);
+  await screen.findByRole("list", { name: "Groups on Warehouse" });
+  await choose(user, "What Support may do on Customers", "can build questions");
+  await choose(user, "What Support may do on Orders", "can build questions");
+  const shown = await review("Save 2 changes?");
+  expect(within(shown).getAllByText("Support can write SQL on Warehouse.")).toHaveLength(1);
+});
+
 it("says of a table closed only that it is, whatever rows were seen", async () => {
   const { user, review } = onPage();
   await limited(country("=", "Spain"));

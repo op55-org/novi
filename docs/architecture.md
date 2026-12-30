@@ -9900,6 +9900,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   by one grant of Everyone's are asked about once. The list before a save
   says what each row policy was and becomes, and what a group's people get
   where its grants and Everyone's give more than either (`WithEveryone`).
+  It says too, once for a group, where its changes open or close seeing
+  questions written in SQL, or writing it, without saying so themselves
+  (`sqlChanges`): on one table, or beside a choice for the source that an
+  exception lowers. The merge compares SQL by the same two things.
   Versions of a policy side by side write the values of a list out
   (`listsApart`): past 30, only values that every version has are counted.
   A change for a
