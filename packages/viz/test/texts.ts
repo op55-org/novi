@@ -109,13 +109,11 @@ export function says(written: { value: number; half: number }, value: number): b
 /** Whether what is written is `name`: in full, or cut with "…", at its end or in its middle. */
 export function names(text: string, name: string): boolean {
   if (text === name) return true;
-  const [start = "", end] = text.split("…");
-  return (
-    end !== undefined &&
-    name.length >= start.length + end.length &&
-    name.startsWith(start) &&
-    name.endsWith(end)
-  );
+  // A name may hold a "…" of its own: any of them can be the cut.
+  return [...text.matchAll(/…/g)].some(({ index }) => {
+    const [start, end] = [text.slice(0, index), text.slice(index + 1)];
+    return name.length >= start.length + end.length && name.startsWith(start) && name.endsWith(end);
+  });
 }
 
 /** The result's column a field of a mark's own holds the keys of, row for row: the names an axis writes shorter. */
