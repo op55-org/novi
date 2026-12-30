@@ -927,6 +927,8 @@ describe("the values of a SQL question's variables", () => {
     await waitFor(() => expect(held.count()).toBe(1));
     view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) });
     type(view, " LIMIT 10");
+    // Longer than typing takes to rest: the draft has it before the save is answered.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
     held.end();
     expect(await screen.findByText("Area starts as North")).toBeDefined();
     await waitFor(() => expect(saveChanges().getAttribute("aria-busy")).toBeNull());
