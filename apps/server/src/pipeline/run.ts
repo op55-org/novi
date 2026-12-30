@@ -117,12 +117,10 @@ import {
 } from "../db/result-columns.ts";
 import {
   dashboards,
-  dataSources,
   publicLinks,
   queryExecutionInputs,
   queryExecutions,
   questions,
-  syncedCopies,
 } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { languageNames, queryLanguage, readingRevision } from "../engines.ts";
@@ -218,7 +216,7 @@ import {
   writtenStatement,
 } from "./readings.ts";
 import { type Attempt, readied, withRoom } from "./room.ts";
-import { calendarOf, type QueryScope } from "./scope.ts";
+import { calendarOf, type QueryScope, readRunSource } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
 import {
   asSource,
@@ -1043,7 +1041,7 @@ export async function openDownload(
 export async function authorizeOnly(env: RunEnvironment, spec: RunSpec): Promise<SourceGraph> {
   const context = newContext(env, spec);
   try {
-    await load(context);
+    await load(context, true);
     await resolveGraph(context);
     await authorize(context);
     return need(context.graph, "resolve");
@@ -1075,7 +1073,8 @@ export function checkWork(context: RunContext, signal: AbortSignal): void {
   if (Date.now() >= context.deadline) throw timedOut();
 }
 
-async function load(context: RunContext): Promise<void> {
+/** `deciding`: nothing is run after, so the data source's row may be one its request has read. */
+async function load(context: RunContext, deciding = false): Promise<void> {
   const { services, scope } = context.env;
   const { spec } = context;
   const rootId = spec.source.type === "question" ? spec.source.questionId : undefined;
@@ -1123,21 +1122,9 @@ async function load(context: RunContext): Promise<void> {
       : unseenSource();
   }
   const forgotten = services.pipeline.cache.forgotten(query.datasourceId);
-  const [source] = await services.db
-    .select({
-      id: dataSources.id,
-      engine: dataSources.engine,
-      timeZone: dataSources.timeZone,
-      cacheTtlSeconds: dataSources.cacheTtlSeconds,
-      settingsVersion: dataSources.settingsVersion,
-      metadataGeneration: dataSources.metadataGeneration,
-      statementLimit: dataSources.statementLimit,
-      revision: dataSources.revision,
-      copy: syncedCopies.file,
-    })
-    .from(dataSources)
-    .leftJoin(syncedCopies, eq(syncedCopies.datasourceId, dataSources.id))
-    .where(eq(dataSources.id, query.datasourceId));
+  const source = deciding
+    ? await scope.runSource(query.datasourceId)
+    : await readRunSource(services.db, query.datasourceId);
   if (!source) throw unseenSource();
   const engine = services.engines.get(source.engine);
   const driver = engine?.driver;

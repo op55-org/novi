@@ -14,7 +14,7 @@ import { newerVersion } from "../content/unreadable.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { readEachRow } from "../db/each-row.ts";
-import { dataSources, questions } from "../db/schema.ts";
+import { dataSources, questions, syncedCopies } from "../db/schema.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import { SourceMetadata, type TableRef } from "./metadata.ts";
 
@@ -31,6 +31,26 @@ const SOURCE_COLUMNS = {
 
 /** A data source as resolving a query reads it. */
 export type ScopeSource = Pick<typeof dataSources.$inferSelect, keyof typeof SOURCE_COLUMNS>;
+
+/** What a run reads of its data source's row as it starts; undefined when there is none. */
+export async function readRunSource(db: Executor, id: string) {
+  const [source] = await db
+    .select({
+      id: dataSources.id,
+      engine: dataSources.engine,
+      timeZone: dataSources.timeZone,
+      cacheTtlSeconds: dataSources.cacheTtlSeconds,
+      settingsVersion: dataSources.settingsVersion,
+      metadataGeneration: dataSources.metadataGeneration,
+      statementLimit: dataSources.statementLimit,
+      revision: dataSources.revision,
+      copy: syncedCopies.file,
+    })
+    .from(dataSources)
+    .leftJoin(syncedCopies, eq(syncedCopies.datasourceId, dataSources.id))
+    .where(eq(dataSources.id, id));
+  return source;
+}
 
 /**
  * The zone a query's times are reported in, which cuts its days and in
@@ -58,6 +78,7 @@ export class QueryScope {
   readonly db: Executor;
   readonly checker: AccessChecker;
   readonly #sources = new Map<string, Promise<ScopeSource | undefined>>();
+  readonly #runSources = new Map<string, ReturnType<typeof readRunSource>>();
   readonly #metadata = new Map<string, SourceMetadata>();
   /** Saved questions as read, by id: null for one that does not exist. */
   readonly #read = new Map<string, ReadQuestion | null>();
@@ -94,6 +115,21 @@ export class QueryScope {
         .where(eq(dataSources.id, id))
         .then(([row]) => row);
       this.#sources.set(id, source);
+    }
+    return source;
+  }
+
+  /**
+   * What a run would read of a data source's row, as it was when this scope
+   * first asked: for deciding whether queries may run (`authorizeOnly`),
+   * where it says that the source is there and what its engine takes. It
+   * says nothing of access: ask the checker. What runs reads its own.
+   */
+  runSource(id: string): ReturnType<typeof readRunSource> {
+    let source = this.#runSources.get(id);
+    if (!source) {
+      source = readRunSource(this.db, id);
+      this.#runSources.set(id, source);
     }
     return source;
   }

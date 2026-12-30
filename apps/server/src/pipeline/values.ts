@@ -32,6 +32,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { dataAllows } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import { dashboardCards, fields, tables } from "../db/schema.ts";
+import { givingWay } from "../services/give-way.ts";
 import { inTurns, visibleDashboard } from "./operations.ts";
 import {
   authorizeOnly,
@@ -651,7 +652,10 @@ async function planValues(
       cards.flatMap((card) => (card.questionId && wiresOf(card).length > 0 ? card.questionId : [])),
     );
   }
+  const giveWay = givingWay();
   for (const card of cards) {
+    // With the questions read, little of it waits for the database.
+    await giveWay();
     if (card.questionId === null) continue;
     const wires = wiresOf(card);
     if (wires.length === 0) continue;

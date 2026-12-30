@@ -206,6 +206,12 @@ describe("what a dashboard asks of the application database", () => {
     );
     expect(read.value.values.length).toBeGreaterThan(0);
     expect(read.byTable.questions?.statements).toBe(1);
+    // Once to decide every card, and once for each list that is run.
+    const sources = read.queries.filter(({ text }) =>
+      /"statement_limit".* from "data_sources"/s.test(text),
+    );
+    const lists = read.queries.filter(({ text }) => /^insert into "query_executions"/.test(text));
+    expect(sources).toHaveLength(1 + lists.length);
   });
 
   it("writes to a question when its columns changed, and not when a run finds them as they were", async () => {

@@ -39,7 +39,7 @@ import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
 import { readEachRow } from "../db/each-row.ts";
-import { dataSources, questions, users } from "../db/schema.ts";
+import { questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { columnsFor } from "../pipeline/choices.ts";
@@ -322,11 +322,7 @@ export async function authorizeQueryChange(
 ): ReturnType<typeof authorizeQuery> {
   // A source the subject may not use answers as one that does not exist.
   if (!(await checker.hasAnyDataAccess(query.datasourceId))) throw unseenSource();
-  const [source] = await services.db
-    .select({ id: dataSources.id })
-    .from(dataSources)
-    .where(eq(dataSources.id, query.datasourceId));
-  if (!source) throw unseenSource();
+  if (!(await scopeFor(services, checker).source(query.datasourceId))) throw unseenSource();
   return authorizeQuery(services, checker, query, questionId);
 }
 
