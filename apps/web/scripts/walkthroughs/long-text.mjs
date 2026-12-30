@@ -165,6 +165,21 @@ try {
         return Math.round(each.getBoundingClientRect().height / Number.parseFloat(lineHeight));
       });
 
+    /** Says where the page's trail is not whole, or, without the room for it, one link back in the bar. */
+    const trail = async (page, screen, place) => {
+      const bar = page.getByRole("navigation", { name: "Breadcrumbs" });
+      const back = bar.getByRole("link", { name: place });
+      await back.waitFor();
+      const [links, room, edge] = [
+        await bar.getByRole("link").count(),
+        await bar.evaluate((each) => each.getBoundingClientRect().right),
+        await back.evaluate((each) => each.getBoundingClientRect().right),
+      ];
+      if (links !== 1 || (await bar.getByRole("list").count()) !== 0 || edge > room) {
+        faults.push(`${viewport.width} ${screen}: the trail is not one link back within the bar`);
+      }
+    };
+
     const page = await open(storageState);
     await page.goto("/question/new");
     const choices = page.getByRole("combobox", { name: "Search tables and saved questions" });
@@ -181,12 +196,15 @@ try {
     if (await title.evaluate((each) => each.scrollHeight > each.clientHeight + 1)) {
       faults.push(`${viewport.width}: the question's name is taller than its field`);
     }
+    await trail(page, "question", name("F"));
     await page.goto(`/collection/${shelf.id}`);
     await fits(page, "collection", page.getByRole("heading", { name: name("F") }));
+    await trail(page, "collection", "Our analytics");
 
     await page.goto(`/dashboard/${board.id}`);
     const heading = page.getByRole("heading", { level: 1, name: name("D") });
     await fits(page, "dashboard", heading);
+    await trail(page, "dashboard", name("F"));
     if ((await lines(heading)) < 2) {
       faults.push(`${viewport.width}: the dashboard's name is cut to one line`);
     }

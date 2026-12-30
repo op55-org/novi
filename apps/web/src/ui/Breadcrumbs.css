@@ -1,25 +1,34 @@
 .ui-breadcrumbs {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
 }
 
-.ui-breadcrumbs > ol {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
+/* Measured, and neither seen, read out, nor reached: the step back is there in its place. */
+.ui-breadcrumbs__path[data-unseen] {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 
-.ui-breadcrumbs li {
+.ui-breadcrumbs__path > ol {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  min-width: 0;
+  width: max-content;
+}
+
+.ui-breadcrumbs__step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   color: var(--ink-2);
 }
 
-.ui-breadcrumbs li > a,
-.ui-breadcrumbs li > span {
+.ui-breadcrumbs__step > a,
+.ui-breadcrumbs__step > span {
   overflow: hidden;
   padding: 2px 4px;
   border-radius: var(--radius-chip);
@@ -27,21 +36,12 @@
   white-space: nowrap;
 }
 
-/* Steps above the page give way first; the page's own name keeps more of its room. */
-.ui-breadcrumbs li:not(:last-child) {
-  flex-shrink: 3;
-}
-
-.ui-breadcrumbs li:last-child {
-  flex-shrink: 1;
-}
-
-.ui-breadcrumbs li > a {
+.ui-breadcrumbs__step > a {
   color: var(--ink-2);
   text-decoration: none;
 }
 
-.ui-breadcrumbs li > a:hover {
+.ui-breadcrumbs__step > a:hover {
   background: var(--stone-2);
   color: var(--ink);
 }
@@ -56,4 +56,26 @@
   width: 14px;
   height: 14px;
   color: var(--ink-3);
+}
+
+.ui-breadcrumbs__back {
+  position: relative;
+}
+
+/* The arrow is drawn over the link, which is pressed there too. */
+.ui-breadcrumbs__back > .ui-breadcrumbs__separator {
+  position: absolute;
+  left: 2px;
+  pointer-events: none;
+}
+
+.ui-breadcrumbs__back > :is(a, span) {
+  min-width: 0;
+  padding-left: 20px;
+}
+
+@media (pointer: coarse) {
+  .ui-breadcrumbs__back > a {
+    padding-block: 12px;
+  }
 }
