@@ -109,6 +109,14 @@ describe("a tooltip", () => {
     expect(tooltip()).toBeNull();
     expect(screen.queryByRole("menu")).toBeNull();
 
+    // Another finger lifted elsewhere ends nothing: this one still rests there.
+    fireEvent.pointerDown(control, { ...finger, pointerId: 1 });
+    fireEvent.pointerUp(document.body, { ...finger, pointerId: 2 });
+    expect(await screen.findByRole("tooltip")).toBeTruthy();
+    fireEvent.pointerUp(control, { ...finger, pointerId: 1 });
+    expect(tooltip()).toBeNull();
+    fireEvent.click(control);
+
     // A tap opens the menu, as the finger lifts and not before: it may be the start of a scroll.
     fireEvent.pointerDown(control, finger);
     expect(screen.queryByRole("menu")).toBeNull();

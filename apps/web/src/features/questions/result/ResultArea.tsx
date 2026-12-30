@@ -121,7 +121,7 @@ export interface ResultAreaProps {
  * words of all it holds, and Download is its icon alone; under the second,
  * Settings is too.
  */
-const TIGHT = "(max-width: 479px)";
+const TIGHT = "(max-width: 639px)";
 const NARROWER = "(max-width: 379px)";
 
 /** What stands beside the answer, one at a time: the visualizations, or the settings of the one drawn. */
@@ -501,7 +501,7 @@ export function ResultArea({
           >
             {open === "picker" ? (
               <VisualizationPicker
-                result={result ?? undefined}
+                result={shown ?? undefined}
                 value={visualization.type}
                 onValueChange={onTypeChange}
               />

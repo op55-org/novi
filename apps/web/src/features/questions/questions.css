@@ -752,24 +752,14 @@
     display: none;
   }
 
+  /* It takes one line (ResultArea's TIGHT): the longest names of visualizations end in "…". */
   .question-result__bar {
     position: relative;
+    flex-wrap: nowrap;
   }
 
   .question-result__bar > button:last-of-type {
     margin-left: auto;
-  }
-}
-
-/* The bar takes one line (ResultArea's TIGHT): the longest names of visualizations end in "…". */
-@media (max-width: 479px) {
-  .question-result__bar {
-    flex-wrap: nowrap;
-    gap: 2px;
-  }
-
-  .question-result__bar > button:not([data-icon-only]) {
-    padding: 0 3px;
   }
 
   .question-result__bar > button:first-of-type {
@@ -780,6 +770,16 @@
   .question-result__bar > button:first-of-type > span {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 479px) {
+  .question-result__bar {
+    gap: 2px;
+  }
+
+  .question-result__bar > button:not([data-icon-only]) {
+    padding: 0 3px;
   }
 }
 

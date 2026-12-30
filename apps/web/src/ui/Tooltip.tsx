@@ -75,15 +75,19 @@ function useHold(control: RefObject<HTMLElement | null>, show: (open: boolean) =
         element.addEventListener("click", swallow, true);
         element.addEventListener("contextmenu", swallow, true);
       }, HOLD_MS);
-      const lift = () => {
+      const lift = ({ pointerId }: PointerEvent) => {
+        // Another finger's: this one still rests here.
+        if (pointerId !== event.pointerId) return;
+        page.removeEventListener("pointerup", lift);
+        page.removeEventListener("pointercancel", lift);
         clearTimeout(timer);
         show(false);
         // The click of this press, where there is one, comes shortly after the finger lifts.
         setTimeout(end, HOLD_MS);
       };
       const { ownerDocument: page } = element;
-      page.addEventListener("pointerup", lift, { once: true });
-      page.addEventListener("pointercancel", lift, { once: true });
+      page.addEventListener("pointerup", lift);
+      page.addEventListener("pointercancel", lift);
       end = () => {
         clearTimeout(timer);
         page.removeEventListener("pointerup", lift);

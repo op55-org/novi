@@ -155,7 +155,8 @@ describe("how an answer looks", () => {
   });
 
   it.each([
-    { width: 1200, download: "Download", settings: "Settings" },
+    { width: 640, download: "Download", settings: "Settings" },
+    { width: 639, download: "", settings: "Settings" },
     { width: 390, download: "", settings: "Settings" },
     { width: 360, download: "", settings: "" },
   ])("keeps the bar's names at $width px, where its words have no room", async (bar) => {
@@ -197,6 +198,7 @@ describe("how an answer looks", () => {
     // One a person chose is still what they chose.
     await user.click(button("Visualization: Automatic"));
     const list = within(screen.getByRole("complementary", { name: "Visualizations" }));
+    expect(list.getByRole("button", { name: /^Automatic/ }).textContent).toBe("Automatic");
     await user.click(list.getByRole("button", { name: "Row" }));
     await nothingShown("Visualization: Row");
 
