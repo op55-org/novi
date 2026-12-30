@@ -3,7 +3,6 @@ import type { VisualizationRegistry } from "@novi/viz";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ChartColumnBig,
-  Download,
   ExternalLink,
   History,
   Maximize2,
