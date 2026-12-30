@@ -12,8 +12,10 @@ import {
   textCard,
 } from "./fixtures.ts";
 import {
+  addFilter,
   column,
   FakeDashboardApi,
+  filterQuestions,
   openDashboard,
   QUESTIONS,
   question,
@@ -367,17 +369,15 @@ describe("editing a dashboard", () => {
     expect(app.router.state.location.search).toMatchObject({ dashboard: DASHBOARD_ID });
   });
 
-  it("adds a filter wired at once to the column most questions have, card by card", async () => {
+  it("adds a filter on a column, wired at once to every card that has it", async () => {
     const api = shop();
     const { user } = await editing(api);
     // What each question offers is read while editing.
     // A card reads each table: one request reads them both, and no second round is needed.
     await waitFor(() => expect(tableReads(api)).toEqual([["orders", "customers"]]));
 
-    await user.click(screen.getByRole("button", { name: "Add a filter" }));
-    await user.click(screen.getByRole("menuitem", { name: "Date range" }));
-    const drawer = await screen.findByRole("dialog", { name: "Created at" });
-    const choice = (card: string) => within(drawer).getByRole("combobox", { name: card });
+    const drawer = await addFilter(user, "Created at");
+    const choice = await filterQuestions(user, drawer);
     expect(choice("Orders").textContent).toContain("Created at");
     expect(choice("Orders by status").textContent).toContain("Created at");
     expect(choice("Customers").textContent).toContain("No matching column");
@@ -614,10 +614,10 @@ describe("placing a question on a dashboard that has filters", () => {
   it("adds a filter of text that the only card's SQL takes, which Save takes too", async () => {
     const api = bySql();
     const { user } = await editing(api);
-    await user.click(screen.getByRole("button", { name: "Add a filter" }));
-    await user.click(screen.getByRole("menuitem", { name: "Category or text" }));
-    const settings = within(await screen.findByRole("dialog", { name: "state" }));
-    const choices = () => settings.getByRole("combobox", { name: "Orders" });
+    const drawer = await addFilter(user, "Status");
+    const settings = within(drawer);
+    const card = await filterQuestions(user, drawer);
+    const choices = () => card("Orders");
     expect(choices().textContent).toContain("{{state}}");
     const several = settings.getByRole("switch", { name: "Several values" });
     expect(several.getAttribute("aria-checked")).toBe("false");
@@ -625,7 +625,7 @@ describe("placing a question on a dashboard that has filters", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByRole("button", { name: "Edit" });
     const [filter] = api.board.parameters;
-    expect(filter).toMatchObject({ name: "state", type: "text", values: { source: "targets" } });
+    expect(filter).toMatchObject({ name: "Status", type: "text", values: { source: "targets" } });
     expect(filter?.multiple).toBeUndefined();
     expect(cardIn(saved(api).cards, ORDERS)).toMatchObject({
       wiring: [{ parameterId: filter?.id, target: { type: "tag", name: "state" } }],
@@ -634,8 +634,8 @@ describe("placing a question on a dashboard that has filters", () => {
     // Asked for several, it is marked, and Save is refused as the server refuses it.
     await user.click(screen.getByRole("button", { name: "Edit" }));
     await screen.findByRole("button", { name: "Save" });
-    await user.click(screen.getByRole("button", { name: /^state/ }));
-    const again = within(await screen.findByRole("dialog", { name: "state" }));
+    await user.click(screen.getByRole("button", { name: /^Status/ }));
+    const again = within(await screen.findByRole("dialog", { name: "Status" }));
     await user.click(again.getByRole("switch", { name: "Several values" }));
     expect(again.getByRole("combobox", { name: "Orders" }).textContent).toContain(
       "No longer matches",
@@ -643,7 +643,7 @@ describe("placing a question on a dashboard that has filters", () => {
     await user.click(again.getByRole("button", { name: "Close" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(
-      (await screen.findAllByText(/The filter “state” can ask for more than one value/)).length,
+      (await screen.findAllByText(/The filter “Status” can ask for more than one value/)).length,
     ).toBeGreaterThan(0);
     expect(api.board.revision).toBe(2);
   });
@@ -652,8 +652,10 @@ describe("placing a question on a dashboard that has filters", () => {
     const wiring = [{ parameterId: status.id, target: { type: "tag" as const, name: "state" } }];
     const { user } = await editing(bySql({ parameters: [status], wiring }));
     await user.click(screen.getByRole("button", { name: /^Status/ }));
-    const settings = within(await screen.findByRole("dialog", { name: "Status" }));
-    const choices = () => settings.getByRole("combobox", { name: "Orders" });
+    const drawer = await screen.findByRole("dialog", { name: "Status" });
+    const settings = within(drawer);
+    const card = await filterQuestions(user, drawer);
+    const choices = () => card("Orders");
     await waitFor(() => expect(choices().textContent).toContain("{{state}}"));
     await user.click(settings.getByRole("combobox", { name: "Condition" }));
     await user.click(await screen.findByRole("option", { name: "Is not" }));

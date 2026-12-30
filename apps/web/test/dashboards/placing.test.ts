@@ -12,6 +12,7 @@ import { DATASOURCE } from "../questions/fixtures.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DASHBOARD_ID, dashboard, id, questionCard, textCard } from "./fixtures.ts";
 import {
+  addFilter,
   FakeDashboardApi,
   Gate,
   openDashboard,
@@ -306,9 +307,7 @@ for (const fresh of [true, false])
       const { made, gate } = held(api);
       try {
         await addSaved(state, "Revenue");
-        await user.click(await screen.findByRole("button", { name: "Add a filter" }));
-        await user.click(await screen.findByRole("menuitem", { name: "Date range" }));
-        const drawer = await screen.findByRole("dialog", { name: "Created at" });
+        const drawer = await addFilter(user, "Created at");
         await user.click(within(drawer).getByRole("button", { name: "Close" }));
         await user.click(screen.getByRole("tab", { name: "Detail" }));
         await screen.findByRole("tab", { name: "Detail", selected: true });

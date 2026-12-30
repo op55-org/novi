@@ -5,15 +5,21 @@ import type {
   Parameter,
   ParameterKind,
   ParameterTarget,
+  ParameterType,
   ParameterValue,
   Question,
+  RelationInfo,
   ResultColumn,
 } from "@novi/core";
 import {
+  columnAcross,
+  filterRank,
   filterTargets,
+  humanize,
   outsideList,
+  parameterFits,
+  parameterTypeOf,
   rangeIsBuckets,
-  sameColumnAcross,
   sameExpr,
   sameField,
   tagMismatch,
@@ -30,24 +36,29 @@ import type { CardQuestion } from "./questions.ts";
  * the filters wired to it. Nothing here decides what fits: the library does.
  */
 
+/** What a new filter asks at first. */
+export type FilterStart = Pick<Parameter, "type" | "operator" | "values" | "multiple">;
+
 /** A column or SQL variable a filter can be wired to on one card. */
 export interface TargetChoice {
   target: ParameterTarget;
   /** "Product → Category", "Created at (step 2)", "{{status}}". */
   label: string;
+  /** Its own name, as its table has it: "Category"; a variable's, as its author has it. */
+  name: string;
+  /** The table it is of, and that table's data source, as people read them; undefined where not known. */
+  table?: { name: string; source: string | undefined } | undefined;
   /** The field the column's values come from, when it comes from one. */
   field?: FieldOrigin | undefined;
   /** The data source of the card's question: a field that names none is of it. */
   datasourceId: string;
-  /** How a new filter prefers it: a category first, an identifier last. */
+  /** Its place among the columns a filter can be made on (`filterRank`). */
   rank: number;
+  /** What a new filter on it may ask, best first. */
+  starts: readonly FilterStart[];
+  /** Whether a filter that asks this can be wired to it. */
+  fits: (parameter: ParameterKind) => boolean;
 }
-
-/**
- * What a filter is wired to on another card, to find on this one: a field
- * of a data source (`sameColumnAcross`), or a SQL variable by name.
- */
-export type WiredLike = { field: FieldOrigin; datasourceId: string } | { tag: string };
 
 export { targetKey } from "@novi/core";
 
@@ -57,52 +68,109 @@ export function sameTarget(a: ParameterTarget, b: ParameterTarget): boolean {
 }
 
 /**
- * The targets a filter can be wired to on a card's question: the
- * columns `filterTargets` offers for a structured question (by step), or
- * the SQL variables it fits (`tagMismatch`) for one written in SQL. A field filter
- * names its field, so a filter on that field wires to it as it does to
- * the field's column on a built question.
+ * What a filter of a type may ask at first, best first: text chosen from its
+ * columns' values, several of them, or one where every card takes only one.
  */
+function startsOf(type: ParameterType): FilterStart[] {
+  const values = { source: "targets" as const };
+  if (type === "text") {
+    return [
+      { type, values, multiple: true },
+      { type, values },
+    ];
+  }
+  return [type === "number" ? { type, values } : { type }];
+}
+
+/**
+ * Everything a card's question can be filtered by: the columns
+ * `filterTargets` offers for a structured question (by step), or the
+ * variables of one written in SQL that a filter can fill. A field filter
+ * names its field, so a filter on that field wires to it as it does to the
+ * field's column on a built question; it compares by itself, so a filter
+ * may start with its comparison.
+ */
+export function cardTargets(
+  question: Pick<Question, "query">,
+  metadata: QuestionMetadata | undefined,
+): TargetChoice[] {
+  const query = question.query;
+  const { datasourceId } = query;
+  if (query.type === "native") {
+    return query.tags.flatMap((tag): TargetChoice[] => {
+      const field = tag.kind === "field-filter" ? tag.field : undefined;
+      const fits = (parameter: ParameterKind) => tagMismatch(parameter, tag) === null;
+      const [best] = startsOf(tag.type);
+      const own: FilterStart = {
+        ...best,
+        type: tag.type,
+        operator: field ? tag.operator : undefined,
+        multiple: tag.multiple,
+      };
+      const starts = [...startsOf(tag.type), own].filter(fits);
+      if (starts.length === 0) return [];
+      return [
+        {
+          target: { type: "tag", name: tag.name },
+          label: tag.displayName ?? `{{${tag.name}}}`,
+          name: field ? humanize(field.column) : (tag.displayName ?? tag.name),
+          ...(field
+            ? { field: { schema: field.schema, table: field.table, column: field.column } }
+            : {}),
+          datasourceId,
+          rank: 1,
+          starts,
+          fits,
+        },
+      ];
+    });
+  }
+  if (!metadata) return [];
+  const steps = query.stages.length;
+  const { provider, functions } = metadata;
+  // What each table calls its columns: a step's own name for one ("Created at: Month") says more.
+  const named = new Map<RelationInfo, ReadonlyMap<string, string>>();
+  const nameIn = (relation: RelationInfo, column: string) => {
+    const names =
+      named.get(relation) ?? new Map(relation.columns.map((each) => [each.name, each.displayName]));
+    named.set(relation, names);
+    return names.get(column);
+  };
+  return filterTargets(query, provider, undefined, { functions }).flatMap((entry) => {
+    const type = parameterTypeOf(entry.baseType);
+    if (type === undefined) return [];
+    const { field } = entry;
+    const source = field?.datasourceId ? provider.source?.(field.datasourceId) : undefined;
+    const relation = field && (field.datasourceId ? source : provider)?.table(field);
+    return [
+      {
+        target: { type: "column", stage: entry.stage, column: entry.column },
+        label:
+          steps > 1 && entry.stage > 0
+            ? t("{column} (step {step})", { column: entry.label, step: entry.stage + 1 })
+            : entry.label,
+        name: (relation && nameIn(relation, field.column)) ?? entry.displayName,
+        table: relation && {
+          name: relation.displayName,
+          source: field?.datasourceId ? source?.name : metadata.datasource?.name,
+        },
+        field,
+        datasourceId,
+        rank: filterRank(entry),
+        starts: startsOf(type),
+        fits: (parameter: ParameterKind) => parameterFits(parameter.type, entry.baseType),
+      },
+    ];
+  });
+}
+
+/** What of a card's question a filter that asks this can be wired to (`cardTargets`). */
 export function targetsFor(
   question: Pick<Question, "query">,
   metadata: QuestionMetadata | undefined,
   parameter: ParameterKind,
 ): TargetChoice[] {
-  const query = question.query;
-  if (query.type === "native") {
-    return query.tags
-      .filter((tag) => tagMismatch(parameter, tag) === null)
-      .map((tag): TargetChoice => {
-        const field = tag.kind === "field-filter" ? tag.field : undefined;
-        return {
-          target: { type: "tag", name: tag.name },
-          label: tag.displayName ?? `{{${tag.name}}}`,
-          ...(field
-            ? { field: { schema: field.schema, table: field.table, column: field.column } }
-            : {}),
-          datasourceId: query.datasourceId,
-          rank: 1,
-        };
-      });
-  }
-  if (!metadata) return [];
-  const steps = query.stages.length;
-  const { provider, functions } = metadata;
-  return filterTargets(query, provider, parameter.type, { functions }).map((entry) => ({
-    target: { type: "column", stage: entry.stage, column: entry.column },
-    label:
-      steps > 1 && entry.stage > 0
-        ? t("{column} (step {step})", { column: entry.label, step: entry.stage + 1 })
-        : entry.label,
-    field: entry.field,
-    datasourceId: query.datasourceId,
-    rank:
-      entry.semanticType === "category"
-        ? 0
-        : entry.semanticType === "key" || entry.semanticType === "foreign-key"
-          ? 2
-          : 1,
-  }));
+  return cardTargets(question, metadata).filter((choice) => choice.fits(parameter));
 }
 
 /**
@@ -143,49 +211,25 @@ export function filtersLost(
   );
 }
 
-/** A card's question and what it offers, for wiring a new filter. */
-export interface CardTargets {
-  cardId: string;
-  targets: readonly TargetChoice[];
-}
-
-/** The filter "Add a filter" makes: its name, and the target it is wired to on each card. */
-export interface AutoWiring {
-  name: string;
-  wiring: Map<string, ParameterTarget>;
+/**
+ * What a target reads, as text equal on every card that reads the same: a
+ * column of a table by any path (`columnAcross`), or a SQL variable by its
+ * name. Undefined for a column that is of its question alone (a
+ * calculation, a summary).
+ */
+export function readsOf(choice: TargetChoice): string | undefined {
+  if (choice.field) return columnAcross(choice.field, choice.datasourceId);
+  return choice.target.type === "tag" ? `{{${choice.target.name}}}` : undefined;
 }
 
 /**
- * Whether a target, of one card, offers the column another card's field
- * reads, of the same table of the same data source by any path; or the SQL
- * variable `tag`.
+ * The target a card wires a filter to, of those that read one thing
+ * (`readsOf`), which may be reached on the card more than one way: its own
+ * column, or the one reached through the fewest foreign keys. Two ways
+ * equally near (a shipping and a billing address) are left for the person
+ * to choose, so a filter never quietly filters the wrong one.
  */
-function offers(choice: TargetChoice, like: WiredLike): boolean {
-  if ("field" in like) {
-    return sameColumnAcross(choice.field, choice.datasourceId, like.field, like.datasourceId);
-  }
-  return choice.target.type === "tag" && choice.target.name === like.tag;
-}
-
-/** What a target is to find on other cards: its field, or its SQL variable; null for neither. */
-function likeOf(choice: TargetChoice): WiredLike | null {
-  if (choice.field) return { field: choice.field, datasourceId: choice.datasourceId };
-  return choice.target.type === "tag" ? { tag: choice.target.name } : null;
-}
-
-/**
- * The target a card wires a filter to, for a column of a table that may
- * be reached on the card more than one way: its own column, or the one
- * reached through the fewest foreign keys. Two ways equally near (a
- * shipping and a billing address) are left for the person to choose, so
- * a filter never quietly filters the wrong one. A SQL variable is matched
- * by name.
- */
-export function targetFor(
-  targets: readonly TargetChoice[],
-  like: WiredLike,
-): TargetChoice | undefined {
-  const matching = targets.filter((choice) => offers(choice, like));
+export function nearestOf(matching: readonly TargetChoice[]): TargetChoice | undefined {
   const steps = (choice: TargetChoice) => choice.field?.via?.length ?? 0;
   const fewest = Math.min(...matching.map(steps));
   const nearest = matching.filter((choice) => steps(choice) === fewest);
@@ -196,121 +240,12 @@ export function targetFor(
   return one ? first : undefined;
 }
 
-/**
- * Wires a new filter at once: to the field the most cards have as a column
- * of their own (then the most that reach it through a foreign key; among
- * those, a category first and an identifier last; one another filter
- * already filters, after the rest), on every card that offers it, the same
- * field or a field one foreign key away (`targetFor`). A SQL question's
- * variables are matched by name. A field is of one data source: a table
- * another data source has of the same name is another table, and one a
- * card joins from another data source is that data source's
- * (`sameColumnAcross`). The filter is named after that field's column.
- * Cards in reading order break ties.
- */
-export function autoWire(
-  cards: readonly CardTargets[],
-  fallbackName: string,
-  /** Targets other filters are wired to already, by card: their fields come last. */
-  taken: ReadonlyMap<string, readonly ParameterTarget[]> = new Map(),
-): AutoWiring {
-  interface Group {
-    like: WiredLike;
-    own: number;
-    count: number;
-    rank: number;
-    label: string;
-    order: number;
-  }
-  const used: TargetChoice[] = [];
-  for (const card of cards) {
-    for (const target of taken.get(card.cardId) ?? []) {
-      const choice = card.targets.find((each) => sameTarget(each.target, target));
-      if (choice) used.push(choice);
-    }
-  }
-  const isUsed = (group: Group) => used.some((choice) => offers(choice, group.like));
-  const groups: Group[] = [];
-  for (const card of cards) {
-    for (const choice of card.targets) {
-      const like = likeOf(choice);
-      if (like === null || groups.some((group) => offers(choice, group.like))) continue;
-      groups.push({
-        like,
-        own: 0,
-        count: 0,
-        rank: choice.rank,
-        label: choice.label,
-        order: groups.length,
-      });
-    }
-  }
-  for (const group of groups) {
-    for (const card of cards) {
-      const chosen = targetFor(card.targets, group.like);
-      if (!chosen) continue;
-      group.count += 1;
-      // A card's own column counts first: a field one foreign key away is a second choice.
-      if ((chosen.field?.via?.length ?? 0) === 0) group.own += 1;
-    }
-  }
-  const best = groups
-    .filter((group) => group.count > 0)
-    .sort(
-      (a, b) =>
-        Number(isUsed(a)) - Number(isUsed(b)) ||
-        b.own - a.own ||
-        b.count - a.count ||
-        a.rank - b.rank ||
-        a.order - b.order,
-    )[0];
-  const wiring = new Map<string, ParameterTarget>();
-  if (!best) return { name: fallbackName, wiring };
-  for (const card of cards) {
-    const chosen = targetFor(card.targets, best.like);
-    if (chosen) wiring.set(card.cardId, chosen.target);
-  }
-  return { name: columnName(best.label), wiring };
-}
-
-/** What a filter added from the menu asks at first. */
-export type FilterStart = Pick<Parameter, "type" | "values" | "multiple">;
-
-/**
- * What a new filter of a type may start as, best first: text chosen from its
- * columns' values, several of them, or one where every card takes only one.
- */
-function startsOf(type: Parameter["type"]): [FilterStart, ...FilterStart[]] {
-  const values = { source: "targets" as const };
-  if (type === "text") {
-    return [
-      { type, values, multiple: true },
-      { type, values },
-    ];
-  }
-  return [type === "number" ? { type, values } : { type }];
-}
-
-/**
- * A new filter of a type and its wires (`autoWire`). What it asks is settled
- * before its targets are looked for, so each card is wired to one that takes
- * it, and the save does too: the best start that fits any card, or the best
- * of all where none does. `offered` gives what each card offers a start.
- */
-export function startFilter(
-  type: Parameter["type"],
-  offered: (start: FilterStart) => readonly CardTargets[],
-  fallbackName: string,
-  taken?: ReadonlyMap<string, readonly ParameterTarget[]>,
-): AutoWiring & { start: FilterStart } {
-  const [best, ...others] = startsOf(type);
-  const wired = (start: FilterStart) => ({
-    start,
-    ...autoWire(offered(start), fallbackName, taken),
-  });
-  const first = wired(best);
-  if (first.wiring.size > 0) return first;
-  return others.map(wired).find(({ wiring }) => wiring.size > 0) ?? first;
+/** The target a card wires a filter to for what `reads` names (`readsOf`, `nearestOf`). */
+export function targetFor(
+  targets: readonly TargetChoice[],
+  reads: string,
+): TargetChoice | undefined {
+  return nearestOf(targets.filter((choice) => readsOf(choice) === reads));
 }
 
 /**
@@ -326,28 +261,22 @@ export function wiringForQuestion(
 ): CardWiring[] {
   const wires: CardWiring[] = [];
   for (const parameter of parameters) {
-    const likes = wired.flatMap(({ entry, wiring }): WiredLike[] => {
+    const read = wired.flatMap(({ entry, wiring }): string[] => {
       const wire = wiring.find((each) => each.parameterId === parameter.id);
       if (!wire) return [];
       const choice = targetsFor(entry.question, entry.metadata, parameter).find((each) =>
         sameTarget(each.target, wire.target),
       );
-      const like = choice ? likeOf(choice) : null;
-      return like ? [like] : [];
+      const reads = choice && readsOf(choice);
+      return reads === undefined ? [] : [reads];
     });
     const offered = targetsFor(added.question, added.metadata, parameter);
-    const mine = likes
-      .map((like) => targetFor(offered, like))
+    const mine = read
+      .map((reads) => targetFor(offered, reads))
       .find((choice) => choice !== undefined);
     if (mine) wires.push({ parameterId: parameter.id, target: mine.target });
   }
   return wires;
-}
-
-/** A target's label without the path to it: "Product → Category" is "Category". */
-export function columnName(label: string): string {
-  const last = label.split("→").pop()?.trim() ?? label;
-  return last.replace(/^\{\{(.+)\}\}$/, "$1") || label;
 }
 
 /** What a click on a card sets: a filter, and its value. */

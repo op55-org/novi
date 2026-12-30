@@ -65,6 +65,9 @@ export interface EditorState {
   fromDraft: string | null;
 }
 
+/** What changes of a filter. One of another type keeps nothing it asked (`changeFilter`). */
+export type FilterChange = Partial<Omit<Parameter, "id">>;
+
 /** A card to add, before it has a place. */
 export type NewCard =
   | {
@@ -147,15 +150,35 @@ export type EditorAction =
   /** Removes a tab; its cards go to `destination`, or are removed when it is null. */
   | { type: "remove-tab"; id: string; destination: string | null }
   /** A filter added, wired to the cards given. */
-  | { type: "add-parameter"; parameter: Parameter; wiring: ReadonlyMap<string, ParameterTarget> }
   | {
-      type: "change-parameter";
+      type: "add-parameter";
+      parameter: Parameter;
+      wiring: ReadonlyMap<string, ParameterTarget>;
+      merge?: string;
+    }
+  | { type: "change-parameter"; id: string; change: FilterChange; merge?: string }
+  /**
+   * A filter put on another column: `wiring` is all it is wired to, by card
+   * id, and `change` what it asks and is called now. Its own list, left for
+   * another source, is not offered again where `keepsList` is false: its
+   * values were the other column's.
+   */
+  | {
+      type: "filter-column";
       id: string;
-      change: Partial<Omit<Parameter, "id" | "type">>;
+      change: FilterChange;
+      wiring: ReadonlyMap<string, ParameterTarget>;
+      keepsList: boolean;
       merge?: string;
     }
   /** Wires a filter to a card, or unwires it (`target` null). */
-  | { type: "wire"; parameterId: string; cardId: string; target: ParameterTarget | null }
+  | {
+      type: "wire";
+      parameterId: string;
+      cardId: string;
+      target: ParameterTarget | null;
+      merge?: string;
+    }
   | { type: "move-parameter"; id: string; to: number }
   | { type: "remove-parameter"; id: string }
   | { type: "rename"; name: string; merge?: string }
@@ -543,7 +566,8 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
         if (card.kind !== "question" || !target) return card;
         return { ...card, wiring: [...card.wiring, { parameterId: action.parameter.id, target }] };
       }).cards;
-      return step(state, { ...draft, parameters: [...draft.parameters, action.parameter], cards });
+      const parameters = [...draft.parameters, cleanParameter(action.parameter)];
+      return step(state, { ...draft, parameters, cards }, action.merge);
     }
     case "change-parameter": {
       const next = changeFilter(draft, action.id, action.change);
@@ -554,6 +578,26 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
         next,
         action.merge === undefined ? undefined : `parameter:${action.id}:${action.merge}`,
       );
+    }
+    case "filter-column": {
+      const changed = changeFilter(draft, action.id, action.change);
+      const aside = changed.setAside?.[action.id];
+      const forgotten =
+        aside && !action.keepsList
+          ? { setAside: { ...changed.setAside, [action.id]: { ...aside, list: undefined } } }
+          : {};
+      const next = mapCards({ ...changed, ...forgotten }, (card) => {
+        if (card.kind !== "question") return card;
+        const target = action.wiring.get(card.id);
+        const wire = target && { parameterId: action.id, target };
+        const at = card.wiring.findIndex((each) => each.parameterId === action.id);
+        if (!wire && at === -1) return card;
+        const wiring = card.wiring.filter((each) => each.parameterId !== action.id);
+        // In the place of the first it had, so a card wired as before is not changed.
+        if (wire) wiring.splice(at === -1 ? wiring.length : at, 0, wire);
+        return { ...card, wiring };
+      });
+      return sameDraft(next, draft) ? state : step(state, next, action.merge);
     }
     case "wire": {
       const next = mapCards(draft, (card) => {
@@ -571,7 +615,7 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
             : [...card.wiring, wire],
         };
       });
-      return sameDraft(next, draft) ? state : step(state, next);
+      return sameDraft(next, draft) ? state : step(state, next, action.merge);
     }
     case "move-parameter":
       return step(state, { ...draft, parameters: moved(draft.parameters, action.id, action.to) });
@@ -669,20 +713,26 @@ function cleanOverrides(overrides: CardOverrides): CardOverrides {
  * not use (choices read from the data, several values) is set aside, and
  * is the filter's again when a comparison uses it, so a comparison changed
  * away and back loses nothing. A list of its own left for another source is
- * set aside too, for the settings to offer when a list is chosen again.
+ * set aside too, for the settings to offer when a list is chosen again. A
+ * filter of another type takes other values: it keeps its name, its address
+ * and whether it must have one, and nothing is set aside of what it asked.
  */
 export function changeFilter(
   draft: DashboardDraft,
   id: string,
-  change: Partial<Omit<Parameter, "id" | "type">>,
+  change: FilterChange,
 ): DashboardDraft {
   const { [id]: before, ...setAside } = draft.setAside ?? {};
   const parameters = draft.parameters.map((parameter) => {
     if (parameter.id !== id) return parameter;
-    const { list: left, ...unasked } = before ?? {};
-    const whole = { ...unasked, ...parameter, ...change };
+    const { name, slug, type, required } = parameter;
+    const same = (change.type ?? type) === type;
+    const { list: left, ...unasked } = (same && before) || {};
+    const whole: Parameter = same
+      ? { ...unasked, ...parameter, ...change }
+      : { id, name, slug, type, required, ...change };
     const next = cleanParameter(whole);
-    const list = ownList(parameter) ?? left;
+    const list = same ? (ownList(parameter) ?? left) : undefined;
     const unused: SetAside = {
       ...(whole.values && !next.values ? { values: whole.values } : {}),
       ...(whole.multiple && !next.multiple ? { multiple: true } : {}),

@@ -1,14 +1,7 @@
 import "./filterbar.css";
 import type { Parameter, ParameterValue, ParameterValues } from "@novi/core";
 import { hasValue, parameterValuesFor } from "@novi/query";
-import {
-  ChevronDown,
-  ChevronLeft,
-  ListFilter,
-  Plus,
-  RotateCcw,
-  SlidersHorizontal,
-} from "lucide-react";
+import { ChevronDown, ChevronLeft, ListFilter, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { PHONE, useMediaQuery } from "../../../app/media.ts";
 import { t } from "../../../i18n/index.ts";
@@ -16,13 +9,12 @@ import {
   Button,
   Count,
   Dialog,
-  Menu,
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "../../../ui/index.ts";
 import type { ValuesSource } from "../../filters/index.ts";
-import { currentValue, filterKinds, needsValue } from "../filters.ts";
+import { currentValue, needsValue } from "../filters.ts";
 import { FilterControl } from "./FilterControl.tsx";
 import { valueWords } from "./words.ts";
 
@@ -43,8 +35,8 @@ export interface FilterBarProps {
   editing: boolean;
   /** While editing: opens a filter's settings. */
   onEdit?: ((id: string) => void) | undefined;
-  /** While editing: adds a filter of a kind. */
-  onAdd?: ((type: Parameter["type"]) => void) | undefined;
+  /** While editing: what adds a filter, after the filters. */
+  add?: ReactNode;
   /** While editing: why saving refused a filter, by its id. */
   errors?: ReadonlyMap<string, string>;
   /** The report's zone, the one its answers are in: dates and times are written in it. */
@@ -54,32 +46,17 @@ export interface FilterBarProps {
 /**
  * The dashboard's filters, under its title: each a button that says its
  * value and opens its control. "Reset filters" puts back the defaults.
- * While editing, each opens its settings instead, and "Add a filter" asks
- * what kind. On a phone the bar is one button that opens a sheet.
+ * While editing, each opens its settings instead. On a phone the bar is one button that opens a sheet.
  */
 export function FilterBar(props: FilterBarProps) {
   const phone = useMediaQuery(PHONE);
-  const { parameters, values, editing, onAdd, onReset } = props;
+  const { parameters, values, editing, add, onReset } = props;
   const changed = parameters.some(
     (parameter) =>
       Object.hasOwn(values, parameter.id) &&
       applied(parameter, values[parameter.id] ?? null) !== undefined,
   );
   if (parameters.length === 0 && !editing) return null;
-
-  const add = onAdd ? (
-    <Menu
-      trigger={
-        <Button size="compact" variant="quiet" icon={<Plus aria-hidden />}>
-          {t("Add a filter")}
-        </Button>
-      }
-      entries={filterKinds().map((kind) => ({
-        label: kind.label,
-        onSelect: () => onAdd(kind.type),
-      }))}
-    />
-  ) : null;
 
   if (phone && !editing) return <FilterSheet {...props} changed={changed} />;
   return (
@@ -265,5 +242,3 @@ function FilterSheet(props: FilterBarProps & { changed: boolean }) {
     </div>
   );
 }
-
-/** The kinds of filter, for a menu of "Add a filter" elsewhere. */

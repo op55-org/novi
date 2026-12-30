@@ -12,12 +12,14 @@ import {
   applyParameters,
   buildFilter,
   controlParameter,
+  filterRank,
   filterTargets,
   listsTargets,
   outsideColumns,
   type ParameterSource,
   parameterComparisons,
   parameterFilter,
+  parameterTypeOf,
   parameterValuesFor,
   resolve,
   resolveRelativeTimes,
@@ -170,6 +172,30 @@ describe("filterTargets", () => {
     ]);
     expect(filterTargets(query, metadata).length).toBeGreaterThan(text.length);
   });
+});
+
+it("gives each column the kind of filter made on it, categories and dates before others, keys last", () => {
+  const offered = (stage: number) =>
+    filterTargets(ordersQuery({}), metadata)
+      .filter((target) => target.stage === stage && !target.field?.via)
+      .map((target) => [target.displayName, parameterTypeOf(target.baseType), filterRank(target)]);
+  expect(offered(0)).toEqual([
+    ["ID", "number", 2],
+    ["Product ID", "number", 2],
+    ["User ID", "number", 2],
+    ["Total", "number", 1],
+    ["Quantity", "number", 1],
+    ["Status", "text", 0],
+    ["Created at", "date-range", 0],
+    ["Note", "text", 1],
+  ]);
+  expect(parameterTypeOf("boolean")).toBe("boolean");
+  expect(parameterTypeOf("json")).toBeUndefined();
+  // Its own name, without the key that leads to it.
+  expect(
+    filterTargets(ordersQuery({}), metadata, "text").find((target) => target.field?.via)
+      ?.displayName,
+  ).toBe("Title");
 });
 
 describe("parameterFilter", () => {

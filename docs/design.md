@@ -423,10 +423,31 @@ A question is shown, and edited, as a sentence of parts:
   An empty dashboard offers "Add a question" at every size to whoever may
   edit it.
 - **Filters** sit in a bar under the title, each a button that says its
-  value; on a phone they are one button that opens a sheet. Adding one
-  asks only its kind; it is named and wired at once, and its settings show
-  card by card the column it filters, "Not filtered", or "No matching
-  column".
+  value; on a phone they are one button that opens a sheet. **A filter is
+  a column.** "Add a filter" lists the columns the dashboard's questions
+  have, by table, each with how many questions it would filter ("7 of 8"):
+  what most questions read first, keys last in their table, then what one
+  question alone calculates, and the variables of SQL. Choosing one makes
+  the filter in one step of Undo: named after the column, of the kind its
+  type gives, and wired to every card that has it. The list says that
+  questions are still being read, or could not be, with Retry; a card
+  whose question comes later is wired as it comes, in the same step.
+- **A filter's settings** begin with its name and its **Column**, which
+  opens the same list. Another column rewires every card at once. The
+  condition stays where the column takes it; a default and a list of its
+  own go, but for periods and days, which mean the same on any date; the
+  name follows unless a person gave it. A date is asked for as a period or
+  as a day under **Condition**. Where a saved filter may be on a card the
+  person cannot see, whose wires a save keeps, **Column** stays shut and
+  says so.
+- **What it filters card by card** is folded under **Questions**, with how
+  many of them it filters. It opens by itself when a card stands out: one
+  on another column, which is named with its table; one that reaches the
+  column in more than one way, which is not filtered until a way is
+  chosen; one that no longer matches; or one that could not be read. Each
+  card is wired there by hand, to its column, "Not filtered", or "No
+  matching column". Where no column leads, **Column** says "Several
+  columns".
 - **A filter's choices**, in its settings, come from the values of its
   columns, from a list of its own, or from whatever is typed (any day, any
   period, yes or no, for the kinds that pick rather than type). The

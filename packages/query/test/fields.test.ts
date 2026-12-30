@@ -1,6 +1,6 @@
 import { col, metadataFrom, type RelationInfo, type StructuredQuery } from "@novi/core";
 import { expect, describe as group, it } from "vitest";
-import { describe, filterTargets, sameColumnAcross, sameField } from "../src/index.ts";
+import { columnAcross, describe, filterTargets, sameField } from "../src/index.ts";
 import { column, DATASOURCE } from "./fixtures.ts";
 
 /** Shipments, with two keys to one table: where each is sent, and who pays for it. */
@@ -55,7 +55,8 @@ group("which columns are the same field", () => {
     const [shipTo, billTo] = describe(byCountries, metadata).map((each) => each.field);
     expect(shipTo).toMatchObject({ table: "addresses", column: "country", via: ["ship_to_id"] });
     expect(sameField(shipTo, billTo)).toBe(false);
-    expect(sameColumnAcross(shipTo, SHOP, billTo, SHOP)).toBe(true);
+    if (!shipTo || !billTo) throw new Error("Neither column comes from a field.");
+    expect(columnAcross(shipTo, SHOP)).toBe(columnAcross(billTo, SHOP));
     expect(sameField(shipTo, { ...shipTo, via: ["ship_to_id"] } as typeof shipTo)).toBe(true);
   });
 
@@ -77,7 +78,7 @@ group("which columns are the same field", () => {
   it("tells apart a table of another data source that has the name of one of the question's own", () => {
     const own = { schema: "public", table: "addresses", column: "country" };
     const theirs = { ...own, datasourceId: "0193a000-0000-7000-8000-0000000000c1" };
-    expect(sameColumnAcross(own, SHOP, theirs, SHOP)).toBe(false);
+    expect(columnAcross(own, SHOP)).not.toBe(columnAcross(theirs, SHOP));
     expect(sameField(own, theirs)).toBe(false);
     expect(sameField(theirs, { ...theirs })).toBe(true);
   });
@@ -90,19 +91,16 @@ group("which columns of two questions are the same", () => {
     // A question of Ledger reading `accounts`, and a question of Shop joining Ledger's `accounts`.
     const ofLedger = accounts;
     const joinedFromShop = { ...accounts, datasourceId: LEDGER };
-    expect(sameColumnAcross(ofLedger, LEDGER, joinedFromShop, SHOP)).toBe(true);
-    expect(sameColumnAcross(joinedFromShop, SHOP, ofLedger, LEDGER)).toBe(true);
+    expect(columnAcross(joinedFromShop, SHOP)).toBe(columnAcross(ofLedger, LEDGER));
     // However each reached it.
-    expect(
-      sameColumnAcross({ ...ofLedger, via: ["account_id"] }, LEDGER, joinedFromShop, SHOP),
-    ).toBe(true);
+    expect(columnAcross({ ...ofLedger, via: ["account_id"] }, LEDGER)).toBe(
+      columnAcross(joinedFromShop, SHOP),
+    );
   });
 
   it("tells apart two tables of one name in two data sources", () => {
     const status = { schema: null, table: "orders", column: "status" };
-    expect(sameColumnAcross(status, SHOP, status, COPY)).toBe(false);
-    expect(sameColumnAcross(status, SHOP, { ...status, datasourceId: COPY }, SHOP)).toBe(false);
-    expect(sameColumnAcross(status, SHOP, status, SHOP)).toBe(true);
-    expect(sameColumnAcross(status, SHOP, undefined, SHOP)).toBe(false);
+    expect(columnAcross(status, SHOP)).not.toBe(columnAcross(status, COPY));
+    expect(columnAcross({ ...status, datasourceId: COPY }, SHOP)).toBe(columnAcross(status, COPY));
   });
 });

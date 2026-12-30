@@ -1,0 +1,222 @@
+import type { CardWiring, Parameter, Question, TemplateTag } from "@novi/core";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { useBoxes } from "../visualization/harness.tsx";
+import { columnTarget, dashboard, parameter, questionCard } from "./fixtures.ts";
+import {
+  addFilter,
+  FakeDashboardApi,
+  filterQuestions,
+  openDashboard,
+  QUESTIONS,
+  question,
+  shownOf,
+} from "./harness.tsx";
+
+/** A filter made and changed by choosing a column, on the dashboard's page. */
+
+const status = parameter("Status", "text", {
+  id: "status",
+  multiple: true,
+  values: { source: "targets" },
+});
+const { orders, byStatus, customers } = QUESTIONS;
+const wired = (name: string): CardWiring[] => [
+  { parameterId: status.id, target: columnTarget(name) },
+];
+
+/** A question in SQL whose variable is a filter on a field of the orders. */
+const inSql = (tag: Partial<TemplateTag> = {}): Question =>
+  question("0193b000-0000-7000-8000-00000000a020", "Orders in SQL", {
+    type: "native",
+    version: 1,
+    language: "sql",
+    datasourceId: orders.question.datasourceId,
+    text: "select count(*) from orders where {{state}}",
+    tags: [
+      {
+        name: "state",
+        type: "text",
+        kind: "field-filter",
+        multiple: true,
+        field: { schema: null, table: "orders", column: "status" },
+        ...tag,
+      },
+    ],
+  });
+
+type Shown = { question: Question; wiring?: CardWiring[] };
+
+function board(shown: (Shown | "hidden")[], parameters: Parameter[] = []) {
+  const api = new FakeDashboardApi();
+  api.board = dashboard({
+    parameters,
+    cards: shown.map((each, index) => {
+      const at = { x: 0, y: index * 4, w: 12, h: 4 };
+      if (each === "hidden") return questionCard({ available: false }, at);
+      api.questions.set(each.question.id, each.question);
+      const { question, wiring } = each;
+      return questionCard(shownOf(question), at, {
+        questionId: question.id,
+        ...(wiring && { wiring }),
+      });
+    }),
+  });
+  return api;
+}
+
+async function editing(api: FakeDashboardApi) {
+  openDashboard(api);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  await screen.findByRole("button", { name: "Save" });
+  const settings = async (name = "Status") => {
+    await user.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
+    return screen.findByRole("dialog", { name });
+  };
+  const column = (drawer: HTMLElement) => within(drawer).getByRole("combobox", { name: "Column" });
+  const choose = async (drawer: HTMLElement, name: string) => {
+    await user.click(column(drawer));
+    await user.click(await screen.findByRole("option", { name: new RegExp(`^${name}`) }));
+  };
+  const save = async () => {
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    return api.board;
+  };
+  return { user, settings, column, choose, save };
+}
+
+const wiresOf = (api: FakeDashboardApi) =>
+  api.board.cards.map((card) => (card.kind === "question" ? card.wiring : []));
+
+describe("a filter's column", () => {
+  useBoxes(1200, 800);
+
+  it("is chosen from the questions' columns by keyboard, and is one step of Undo", async () => {
+    const api = board([orders, byStatus, customers]);
+    const { user } = await editing(api);
+    const add = await screen.findByRole("button", { name: "Add a filter" });
+    add.focus();
+    await user.keyboard("{Enter}");
+    const list = await screen.findByRole("listbox", { name: "Columns" });
+    const ofCustomers = await within(list).findByRole("group", { name: "Customers" });
+    expect(within(list).getAllByRole("group")[0]?.textContent).toContain("Orders");
+    expect(within(list).getByRole("option", { name: "Status 2 of 3 questions" })).toBeDefined();
+    expect(
+      within(ofCustomers).getByRole("option", { name: "Country 3 of 3 questions" }),
+    ).toBeDefined();
+    await user.keyboard("country{Enter}");
+    const drawer = await screen.findByRole("dialog", { name: "Country" });
+    expect(within(drawer).getByRole("button", { name: /^Questions/ }).textContent).toContain(
+      "3 of 3",
+    );
+    // Focus is in its settings, and goes back to what adds one.
+    await waitFor(() => expect(drawer.contains(document.activeElement)).toBe(true));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(add));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.queryByRole("button", { name: /^Country/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Undo" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("changes on every card at once, with its name and kind, and keeps its address", async () => {
+    const filter: Parameter = { ...status, default: ["Paid"] };
+    const api = board(
+      [
+        { ...orders, wiring: wired("status") },
+        { ...byStatus, wiring: wired("status") },
+      ],
+      [filter],
+    );
+    const { user, settings, column, choose, save } = await editing(api);
+    const drawer = await settings();
+    await waitFor(() => expect(column(drawer).textContent).toBe("StatusOrders"));
+    await choose(drawer, "Created at");
+    await screen.findByRole("dialog", { name: "Created at" });
+    await waitFor(() => expect(document.activeElement).toBe(column(drawer)));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await screen.findByRole("dialog", { name: "Status" });
+    expect(screen.getByRole("button", { name: "Undo" }).hasAttribute("disabled")).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Redo" }));
+    await save();
+    expect(api.board.parameters).toEqual([
+      { id: status.id, name: "Created at", slug: "status", type: "date-range" },
+    ]);
+    expect(wiresOf(api)).toEqual([wired("created_at"), wired("created_at")]);
+  });
+
+  it("is asked for as a day or a period in its condition, which keeps its wires", async () => {
+    const api = board([orders]);
+    const { user, save } = await editing(api);
+    const drawer = await addFilter(user, "Created at");
+    const condition = () => within(drawer).getByRole("combobox", { name: "Condition" });
+    expect(condition().textContent).toBe("In a period");
+    await user.click(condition());
+    await user.click(await screen.findByRole("option", { name: "Before" }));
+    expect(condition().textContent).toBe("Before");
+    await save();
+    expect(api.board.parameters).toMatchObject([{ type: "date", operator: "less-than" }]);
+    expect(wiresOf(api)[0]).toHaveLength(1);
+  });
+
+  it("opens the questions where one differs, and names what it filters there", async () => {
+    const api = board(
+      [
+        { ...orders, wiring: wired("status") },
+        { ...byStatus, wiring: wired("status") },
+        { ...customers, wiring: wired("name") },
+      ],
+      [status],
+    );
+    const { user, settings, choose } = await editing(api);
+    const drawer = await settings();
+    const toggle = within(drawer).getByRole("button", { name: /^Questions/ });
+    await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
+    expect(within(drawer).getByText("Filtered by Name of Customers")).toBeDefined();
+    // Mending the last one leaves it open under the person's hand.
+    const card = await filterQuestions(user, drawer);
+    await user.click(card("Customers"));
+    await user.click(await screen.findByRole("option", { name: "Not filtered" }));
+    expect(within(drawer).queryByText(/^Filtered by/)).toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await choose(drawer, "Country");
+    expect(toggle.textContent).toContain("3 of 3");
+  });
+
+  it("reaches a question that comes after the choice, in the same step of Undo", async () => {
+    const api = board([{ question: inSql() }, orders]);
+    api.fieldReadsGate.close();
+    const { user, save } = await editing(api);
+    const drawer = await addFilter(user, "Status");
+    const toggle = within(drawer).getByRole("button", { name: /^Questions/ });
+    expect(toggle.textContent).toContain("1 of 2");
+    api.fieldReadsGate.release();
+    await waitFor(() => expect(toggle.textContent).toContain("2 of 2"));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByRole("button", { name: "Undo" }).hasAttribute("disabled")).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Redo" }));
+    await save();
+    const [filter] = api.board.parameters;
+    expect(wiresOf(api)).toEqual([
+      [{ parameterId: filter?.id, target: { type: "tag", name: "state" } }],
+      [{ parameterId: filter?.id, target: columnTarget("status") }],
+    ]);
+  });
+
+  it("stays where a saved filter may be on a card the person cannot see", async () => {
+    const api = board([{ ...orders, wiring: wired("status") }, "hidden"], [status]);
+    const { user, settings, column } = await editing(api);
+    expect(column(await settings()).hasAttribute("disabled")).toBe(true);
+    // One of their own is theirs to change.
+    const mine = await addFilter(user, "Country");
+    expect(column(mine).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("says in a line that there is nothing to filter", async () => {
+    const { user } = await editing(board(["hidden"]));
+    await user.click(await screen.findByRole("button", { name: "Add a filter" }));
+    expect(await screen.findByText("No question here has a column to filter.")).toBeDefined();
+  });
+});

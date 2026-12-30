@@ -5,7 +5,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { statusField } from "../questions/fixtures.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { columnTarget, dashboard, parameter, questionCard } from "./fixtures.ts";
-import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.tsx";
+import {
+  addFilter,
+  FakeDashboardApi,
+  filterQuestions,
+  openDashboard,
+  QUESTIONS,
+  shownOf,
+} from "./harness.tsx";
 
 useBoxes(1200, 800);
 afterEach(() => vi.unstubAllGlobals());
@@ -48,7 +55,7 @@ function openStatus(
     await user.click(filter());
     const drawer = within(await screen.findByRole("dialog", { name: "Status" }));
     await waitFor(() =>
-      expect(drawer.getByRole("combobox", { name: "Orders" }).textContent).toContain("Status"),
+      expect(drawer.getByRole("combobox", { name: "Column" }).textContent).toContain("Status"),
     );
     return drawer;
   };
@@ -138,7 +145,8 @@ it("a changed targets filter asks only its wired field with the editor's own acc
 it("a filter unwired in the draft cannot list the saved column", async () => {
   const { user, edit, requests } = openStatus({ source: "targets" });
   const drawer = await edit();
-  await user.click(drawer.getByRole("combobox", { name: "Orders" }));
+  const card = await filterQuestions(user, screen.getByRole("dialog", { name: "Status" }));
+  await user.click(card("Orders"));
   await user.click(await screen.findByRole("option", { name: "Not filtered" }));
   await user.click(drawer.getByText("None"));
   const defaults = within(await screen.findByRole("dialog", { name: "Default" }));
@@ -150,9 +158,7 @@ it("a new targets filter asks its wired field before it has a saved filter id", 
   const { user, edit, requests } = openStatus(undefined);
   const existing = await edit();
   await user.click(existing.getByRole("button", { name: "Remove filter" }));
-  await user.click(screen.getByRole("button", { name: "Add a filter" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Category or text" }));
-  const drawer = within(await screen.findByRole("dialog", { name: "Status" }));
+  const drawer = within(await addFilter(user, "Status"));
   await user.click(drawer.getByText("None"));
   const defaults = within(await screen.findByRole("dialog", { name: "Default" }));
   await defaults.findByText("Paid");

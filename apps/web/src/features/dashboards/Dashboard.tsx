@@ -155,8 +155,10 @@ import {
   packedDraft,
   restoredEditor,
 } from "./editor.ts";
+import { AddFilter } from "./filterbar/AddFilter.tsx";
 import { FilterBar } from "./filterbar/FilterBar.tsx";
 import { FilterSettings } from "./filterbar/FilterSettings.tsx";
+import { useLateWires } from "./filterbar/useFilterCards.ts";
 import { rangeWords, valueWords } from "./filterbar/words.ts";
 import {
   currentValue,
@@ -222,7 +224,6 @@ import { TrashNotice } from "./TrashNotice.tsx";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
 import {
   clickFilters,
-  startFilter,
   stillFits,
   type TargetChoice,
   targetsFor,
@@ -713,27 +714,6 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
     return () => cancelAnimationFrame(frame);
   }, [focusCard, editing, phone]);
 
-  const targetsByCard = useCallback(
-    (parameter: ParameterKind): Map<string, readonly TargetChoice[]> => {
-      const map = new Map<string, readonly TargetChoice[]>();
-      for (const card of draft.cards) {
-        if (card.kind !== "question" || !card.question.available) continue;
-        const entry = cardQuestions.byId.get(card.questionId);
-        if (entry) map.set(card.id, targetsFor(entry.question, entry.metadata, parameter));
-      }
-      return map;
-    },
-    [draft.cards, cardQuestions.byId],
-  );
-
-  // A card whose question could not be read says so where it would be wired, with Retry.
-  const cardFailures = new Map<string, string>();
-  for (const card of draft.cards) {
-    if (card.kind !== "question" || cardQuestions.byId.has(card.questionId)) continue;
-    const failed = cardQuestions.failures.get(card.questionId);
-    if (failed !== undefined) cardFailures.set(card.id, messageOf(failed));
-  }
-
   const questionCards = useMemo(
     () =>
       readingOrder(
@@ -744,45 +724,7 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   // Dates and times in the filters are the report's, the zone its answers are in.
   const timeZone = useReportZone(useAnswerZone(runner, questionCards));
 
-  const addFilter = (type: Parameter["type"]) => {
-    const taken = new Map(
-      questionCards.map((card) => [
-        card.id,
-        card.wiring
-          .filter((wire) =>
-            draft.parameters.some((each) => each.id === wire.parameterId && each.type === type),
-          )
-          .map((wire) => wire.target),
-      ]),
-    );
-    const started = startFilter(
-      type,
-      (start) => {
-        const targets = targetsByCard(start);
-        return questionCards.flatMap((card) => {
-          const choices = targets.get(card.id);
-          return choices ? [{ cardId: card.id, targets: choices }] : [];
-        });
-      },
-      kindName(type),
-      taken,
-    );
-    const name = uniqueName(
-      started.name,
-      draft.parameters.map((parameter) => parameter.name),
-    );
-    const parameter: Parameter = {
-      id: newId(),
-      name,
-      slug: slugFor(
-        name,
-        draft.parameters.map((each) => each.slug),
-      ),
-      ...started.start,
-    };
-    dispatch({ type: "add-parameter", parameter, wiring: started.wiring });
-    setPanel({ kind: "filter", id: parameter.id });
-  };
+  const wireLate = useLateWires(questionCards, cardQuestions, draft.parameters, dispatch);
 
   /** A saved question as a card shows it. The dashboard's own may be changed by its editors. */
   const shownOf = (question: Question): ShownQuestion => ({
@@ -2464,7 +2406,18 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
               opened={opened}
               editing={editing}
               onEdit={(id) => setPanel({ kind: "filter", id })}
-              onAdd={editing ? addFilter : undefined}
+              add={
+                editing ? (
+                  <AddFilter
+                    cards={questionCards}
+                    questions={cardQuestions}
+                    parameters={draft.parameters}
+                    dispatch={dispatch}
+                    onChosen={wireLate}
+                    onAdded={(id) => setPanel({ kind: "filter", id })}
+                  />
+                ) : undefined
+              }
               errors={saveErrors}
             />
             <DashboardTabs
@@ -2503,12 +2456,11 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
               parameters={draft.parameters}
               saved={savedIds.has(panelFilter.id)}
               cards={questionCards}
-              targets={targetsByCard(panelFilter)}
-              failures={cardFailures}
-              onRetry={() => cardQuestions.retry()}
+              questions={cardQuestions}
               error={saveErrors.get(panelFilter.id)}
               source={sourceFor(panelFilter)}
               dispatch={dispatch}
+              onChosen={wireLate}
               onClose={() => setPanel(null)}
             />
           ) : null}

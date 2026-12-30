@@ -1,12 +1,4 @@
-import type {
-  FieldOrigin,
-  Parameter,
-  ParameterValue,
-  Question,
-  ResultColumn,
-  TemplateTag,
-  TimeUnit,
-} from "@novi/core";
+import type { Parameter, ParameterValue, Question, ResultColumn, TimeUnit } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { parseExactJson } from "../../src/app/search.ts";
 import {
@@ -22,15 +14,7 @@ import {
   withPageValue,
   writeValue,
 } from "../../src/features/dashboards/filters.ts";
-import {
-  autoWire,
-  type CardTargets,
-  clickFilters,
-  columnName,
-  startFilter,
-  targetFor,
-  targetsFor,
-} from "../../src/features/dashboards/wiring.ts";
+import { clickFilters, targetsFor } from "../../src/features/dashboards/wiring.ts";
 import { DATASOURCE, metadata, ordersQuery } from "../questions/fixtures.tsx";
 import { columnTarget, parameter } from "./fixtures.ts";
 
@@ -145,6 +129,8 @@ describe("filters in the address", () => {
     );
     expect(resetValues(search, parameters)).toEqual({ "~tab": "tab" });
     expect(readValues(parameters, search)).toEqual(values);
+    // One of a filter that has been of another kind since is no value of it.
+    expect(readValues([{ ...status, type: "date-range" }], search)).toEqual({});
   });
 
   it("resets every filter and keeps the page's own keys", () => {
@@ -249,7 +235,7 @@ describe("wiring a filter", () => {
         { name: "least", type: "number" },
       ],
     } as Question["query"];
-    expect(targetsFor(question(sql), undefined, { type: "text" })).toEqual([
+    expect(targetsFor(question(sql), undefined, { type: "text" })).toMatchObject([
       {
         target: { type: "tag", name: "status" },
         label: "Status",
@@ -283,254 +269,6 @@ describe("wiring a filter", () => {
     expect(
       targetsFor(question(sql), undefined, { type: "text", operator: "not-equals" }),
     ).toHaveLength(1);
-  });
-
-  it("starts a filter of text with several values, or with one where every card takes one", () => {
-    const taking = (cardId: string, tag: Partial<TemplateTag>) => ({
-      cardId,
-      query: {
-        type: "native",
-        version: 1,
-        language: "sql",
-        datasourceId: DATASOURCE,
-        text: "select * from orders where status in ({{status}})",
-        tags: [{ name: "status", type: "text", kind: "value", ...tag }],
-      } satisfies Question["query"],
-    });
-    const start = (cards: ReturnType<typeof taking>[]) => {
-      const { start, wiring } = startFilter(
-        "text",
-        (asks) =>
-          cards.map(({ cardId, query }) => ({
-            cardId,
-            targets: targetsFor(question(query), undefined, asks),
-          })),
-        "Category",
-      );
-      return { several: start.multiple === true, wired: [...wiring.keys()] };
-    };
-    const [one, many] = [taking("one", {}), taking("many", { multiple: true })];
-    expect(start([many])).toEqual({ several: true, wired: ["many"] });
-    expect(start([one])).toEqual({ several: false, wired: ["one"] });
-    // Never wired to a card that would refuse it.
-    expect(start([one, many])).toEqual({ several: true, wired: ["many"] });
-    expect(start([taking("number", { type: "number" })])).toEqual({ several: true, wired: [] });
-  });
-
-  it("wires a filter on a field to a SQL field filter on that field, as to its column", () => {
-    const created = { schema: null, table: "orders", column: "created_at" };
-    const sql: Question["query"] = {
-      type: "native",
-      version: ordersQuery().version,
-      language: "sql",
-      datasourceId: DATASOURCE,
-      text: "select count(*) from orders where {{when}}",
-      tags: [{ name: "when", kind: "field-filter", type: "date-range", field: created }],
-    };
-    const choices = targetsFor(question(sql), undefined, { type: "date-range" });
-    expect(choices).toEqual([
-      {
-        target: { type: "tag", name: "when" },
-        label: "{{when}}",
-        field: created,
-        datasourceId: DATASOURCE,
-        rank: 1,
-      },
-    ]);
-    const cards: CardTargets[] = [
-      {
-        cardId: "built",
-        targets: [
-          {
-            target: columnTarget("created_at"),
-            label: "Created at",
-            field: created,
-            datasourceId: DATASOURCE,
-            rank: 1,
-          },
-        ],
-      },
-      { cardId: "sql", targets: choices },
-    ];
-    const wired = autoWire(cards, "Date range");
-    expect(wired.name).toBe("Created at");
-    expect([...wired.wiring]).toEqual([
-      ["built", columnTarget("created_at")],
-      ["sql", { type: "tag", name: "when" }],
-    ]);
-  });
-
-  it("wires a new filter to the column most questions have of their own, named after it", () => {
-    const status = { schema: null, table: "orders", column: "status" };
-    const name = { schema: null, table: "customers", column: "name", via: ["customer_id"] };
-    const ownName = { schema: null, table: "customers", column: "name" };
-    const cards: CardTargets[] = [
-      {
-        cardId: "orders",
-        targets: [
-          {
-            target: columnTarget("status"),
-            label: "Status",
-            field: status,
-            datasourceId: DATASOURCE,
-            rank: 0,
-          },
-          {
-            target: columnTarget("name"),
-            label: "Customer → Name",
-            field: name,
-            datasourceId: DATASOURCE,
-            rank: 1,
-          },
-        ],
-      },
-      {
-        cardId: "by-status",
-        targets: [
-          {
-            target: columnTarget("status"),
-            label: "Status",
-            field: status,
-            datasourceId: DATASOURCE,
-            rank: 0,
-          },
-        ],
-      },
-      {
-        cardId: "customers",
-        targets: [
-          {
-            target: columnTarget("name"),
-            label: "Name",
-            field: ownName,
-            datasourceId: DATASOURCE,
-            rank: 1,
-          },
-        ],
-      },
-      {
-        cardId: "sql",
-        targets: [
-          {
-            target: { type: "tag", name: "region" },
-            label: "{{region}}",
-            datasourceId: DATASOURCE,
-            rank: 1,
-          },
-        ],
-      },
-    ];
-    const wired = autoWire(cards, "Category");
-    expect(wired.name).toBe("Status");
-    expect([...wired.wiring.keys()]).toEqual(["orders", "by-status"]);
-
-    // With Status taken by another filter, the next one goes to the customer's name.
-    const next = autoWire(cards, "Category", new Map([["orders", [columnTarget("status")]]]));
-    expect(next.name).toBe("Name");
-    expect(next.wiring.get("orders")).toEqual(columnTarget("name"));
-    expect(next.wiring.get("customers")).toEqual(columnTarget("name"));
-
-    expect(autoWire([], "Date range")).toEqual({ name: "Date range", wiring: new Map() });
-  });
-
-  it("leaves a card alone when two keys reach the field equally, and wires the one that is its own", () => {
-    const country = { schema: null, table: "addresses", column: "country" };
-    const shipTo = { ...country, via: ["ship_to_id"] };
-    const billTo = { ...country, via: ["bill_to_id"] };
-    const cards: CardTargets[] = [
-      {
-        cardId: "addresses",
-        targets: [
-          {
-            target: columnTarget("country"),
-            label: "Country",
-            field: country,
-            datasourceId: DATASOURCE,
-            rank: 0,
-          },
-        ],
-      },
-      {
-        cardId: "shipments",
-        targets: [
-          {
-            target: columnTarget("ship"),
-            label: "Ship to → Country",
-            field: shipTo,
-            datasourceId: DATASOURCE,
-            rank: 0,
-          },
-          {
-            target: columnTarget("bill"),
-            label: "Bill to → Country",
-            field: billTo,
-            datasourceId: DATASOURCE,
-            rank: 0,
-          },
-        ],
-      },
-    ];
-    const wired = autoWire(cards, "Country");
-    expect(wired.name).toBe("Country");
-    expect([...wired.wiring.entries()]).toEqual([["addresses", columnTarget("country")]]);
-    // Its own column is nearer than any reached through a key.
-    const own = {
-      target: columnTarget("own"),
-      label: "Country",
-      field: country,
-      datasourceId: DATASOURCE,
-      rank: 0,
-    };
-    expect(
-      targetFor([...(cards[1]?.targets ?? []), own], { field: country, datasourceId: DATASOURCE }),
-    ).toBe(own);
-  });
-
-  it("wires a field of one data source on questions of two, and never a table of its name of another", () => {
-    const LEDGER = "0193a000-0000-7000-8000-0000000000c1";
-    const COPY = "0193a000-0000-7000-8000-0000000000a2";
-    const tier = { schema: null, table: "accounts", column: "tier" };
-    const choice = (target: string, label: string, field: FieldOrigin, datasourceId: string) => ({
-      target: columnTarget(target),
-      label,
-      field,
-      datasourceId,
-      rank: 0,
-    });
-    const cards: CardTargets[] = [
-      // A question of Ledger reading its `accounts`.
-      { cardId: "ledger", targets: [choice("tier", "Tier", tier, LEDGER)] },
-      // A question of the shop joining Ledger's `accounts`.
-      {
-        cardId: "shop",
-        targets: [
-          choice("accounts_tier", "Accounts → Tier", { ...tier, datasourceId: LEDGER }, DATASOURCE),
-        ],
-      },
-      // A question of the shop's own table of that name.
-      { cardId: "shop-own", targets: [choice("tier", "Tier", tier, DATASOURCE)] },
-    ];
-    const wired = autoWire(cards, "Tier");
-    expect([...wired.wiring.entries()]).toEqual([
-      ["ledger", columnTarget("tier")],
-      ["shop", columnTarget("accounts_tier")],
-    ]);
-    expect(
-      targetFor(cards[2]?.targets ?? [], { field: tier, datasourceId: LEDGER }),
-    ).toBeUndefined();
-
-    // Two tables of one name in two data sources are two fields.
-    const status = { schema: null, table: "orders", column: "status" };
-    const copies: CardTargets[] = [
-      { cardId: "shop", targets: [choice("status", "Status", status, DATASOURCE)] },
-      { cardId: "copy", targets: [choice("status", "Status", status, COPY)] },
-    ];
-    expect([...autoWire(copies, "Status").wiring.keys()]).toEqual(["shop"]);
-  });
-
-  it("names a filter after the column, not the path to it", () => {
-    expect(columnName("Product → Category")).toBe("Category");
-    expect(columnName("{{status}}")).toBe("status");
   });
 });
 

@@ -51,7 +51,8 @@ import {
 } from "@novi/query";
 import type { FixtureRow, FixtureTarget, WindowsFixture } from "@novi/viz/fixtures";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { render } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import type userEvent from "@testing-library/user-event";
 import { onTestFinished, vi } from "vitest";
 import type { z } from "zod";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
@@ -1838,6 +1839,27 @@ export function openDashboard(
   const router = app.router();
   const queryClient = app.queryClient();
   return { ...view, router, queryClient, keep: app.keep(), toaster: app.toaster };
+}
+
+/** Adds a filter on a column of the dashboard's questions; gives the settings that open, by the filter's name. */
+export async function addFilter(
+  user: ReturnType<typeof userEvent.setup>,
+  column: string,
+  name = column,
+): Promise<HTMLElement> {
+  await user.click(await screen.findByRole("button", { name: "Add a filter" }));
+  await user.click(await screen.findByRole("option", { name: new RegExp(`^${column}`) }));
+  return screen.findByRole("dialog", { name });
+}
+
+/** Opens what a filter's settings say card by card, where it is folded; gives a card's choice. */
+export async function filterQuestions(
+  user: ReturnType<typeof userEvent.setup>,
+  settings: HTMLElement,
+): Promise<(card: string) => HTMLElement> {
+  const toggle = within(settings).getByRole("button", { name: /^Questions/ });
+  if (toggle.getAttribute("aria-expanded") === "false") await user.click(toggle);
+  return (card) => within(settings).getByRole("combobox", { name: card });
 }
 
 /** The questions a request reads, alone or together; none for a request that reads none. */

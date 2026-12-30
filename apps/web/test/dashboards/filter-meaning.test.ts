@@ -100,19 +100,14 @@ describe("the settings offer what the filter's kind can do", () => {
   it.each([
     ["text", ["Is", "Is not", "Contains", "Starts with"], true],
     ["number", ["Equal to", "Not equal to", "Between", "More than", "Less than"], true],
-    ["date", ["On", "Not on", "Between", "After", "Before"], true],
+    ["date", ["In a period", "On", "Not on", "Between", "After", "Before"], true],
     ["boolean", ["Is", "Is not"], false],
-    ["date-range", null, false],
+    ["date-range", ["In a period", "On", "Not on", "Between", "After", "Before"], false],
   ] as const)("%s", async (type, conditions, several) => {
     const { user, settings } = await open(parameter("Choice", type));
     const drawer = await settings();
     expect(drawer.queryByRole("switch", { name: "Several values" }) !== null).toBe(several);
-    const condition = drawer.queryByRole("combobox", { name: "Condition" });
-    if (conditions === null) {
-      expect(condition).toBeNull();
-      return;
-    }
-    if (condition) await user.click(condition);
+    await user.click(drawer.getByRole("combobox", { name: "Condition" }));
     const offered = await screen.findAllByRole("option");
     expect(offered.map((option) => option.textContent)).toEqual(conditions);
   });

@@ -55,7 +55,7 @@
   expect=role=region[name="Revenue"]
   # A date filter, wired to the cards that have a date.
   click=role=button[name="Add a filter"]
-  click=role=menuitem[name="Date range"]
+  click=role=option[name=/^Created at/]
   expect=role=dialog[name="Created at"]
   shot=04-date-filter
   click=role=dialog[name="Created at"] >> role=button[name="Close"]

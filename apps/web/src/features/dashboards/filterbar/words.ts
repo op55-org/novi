@@ -1,4 +1,9 @@
-import type { Parameter, ParameterValue } from "@novi/core";
+import {
+  type Parameter,
+  type ParameterValue,
+  parameterComparison,
+  parameterOperator,
+} from "@novi/core";
 import {
   dayWords as day,
   type ParameterSource,
@@ -52,6 +57,41 @@ export function operatorsOf(type: Parameter["type"]): { value: Comparison; label
   const offered = parameterComparisons(type);
   if (offered.length < 2) return [];
   return offered.map((value) => ({ value, label: comparisonLabel(type, value) }));
+}
+
+/** A condition a dashboard's filter may have: what it asks, and its name. */
+export interface Condition {
+  value: string;
+  label: string;
+  asks: Pick<Parameter, "type" | "operator">;
+}
+
+/**
+ * The conditions a filter may have on its column: its kind's comparisons,
+ * and for a date, which is asked for as a period or as a day, those of
+ * both.
+ */
+export function conditionsOf(type: Parameter["type"]): Condition[] {
+  const dates = type === "date" || type === "date-range";
+  const compared = dates ? "date" : type;
+  const conditions = operatorsOf(compared).map(
+    ({ value, label }): Condition => ({
+      value,
+      label,
+      // Its kind's own comparison is asked by naming none.
+      asks: { type: compared, operator: value === "equals" ? undefined : value },
+    }),
+  );
+  if (!dates) return conditions;
+  const period = { type: "date-range" as const, operator: undefined };
+  return [{ value: "period", label: t("In a period"), asks: period }, ...conditions];
+}
+
+/** Whether a filter has this condition: a period's two comparisons are one. */
+export function asksSo(parameter: Parameter, { asks }: Condition): boolean {
+  if (parameter.type !== asks.type) return false;
+  if (parameter.type === "date-range") return parameterComparison(parameter) !== undefined;
+  return parameterOperator(parameter) === parameterOperator(asks);
 }
 
 /** What a filter without a list lets a person give it. */

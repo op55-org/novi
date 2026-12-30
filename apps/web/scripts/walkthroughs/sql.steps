@@ -98,8 +98,8 @@
   click=role=dialog[name="New dashboard"] >> role=button[name="Create dashboard"]
   expect=role=region[name="Orders by status in SQL"]
   click=role=button[name="Add a filter"]
-  click=role=menuitem[name="Date range"]
-  expect=role=dialog[name="Created at"] >> role=combobox[name="Orders by status in SQL"]
+  click=role=option[name=/^Created at/]
+  expect=role=dialog[name="Created at"] >> role=button[name=/^Questions.*1 of 1/]
   shot=10-date-filter-wired
   click=role=dialog[name="Created at"] >> role=button[name="Close"]
   click=role=button[name="Save" s]

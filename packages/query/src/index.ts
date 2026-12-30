@@ -9,7 +9,7 @@ export * from "./diagnostics.ts";
 export * from "./display.ts";
 export * from "./drills.ts";
 export * from "./edits.ts";
-export { sameColumnAcross, sameExpr, sameField } from "./equal.ts";
+export { columnAcross, sameExpr, sameField } from "./equal.ts";
 export * from "./filters.ts";
 export * from "./formula.ts";
 export * from "./functions/define.ts";

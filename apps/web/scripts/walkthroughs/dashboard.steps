@@ -67,21 +67,21 @@
   shot=05-dragging
   drag-end
   settle
-  # Add a filter: what kind, then it is wired at once; its settings show where.
+  # Add a filter: a column of the questions', which wires it at once; its settings show where.
   click=role=button[name="Add a filter"]
-  expect=role=menuitem[name="Date range"]
-  shot=06-filter-kinds
-  click=role=menuitem[name="Date range"]
+  expect=role=option[name=/^Created at/]
+  shot=06-filter-columns
+  click=role=option[name=/^Created at/]
   expect=css=.dash-drawer
   shot=07-filter-wiring
   click=css=.dash-drawer >> role=button[name="Close"]
   click=role=button[name="Add a filter"]
-  click=role=menuitem[name="Category or text"]
+  click=role=option[name=/^Status/]
   expect=css=.dash-drawer
   shot=08-filter-category
   click=css=.dash-drawer >> role=button[name="Close"]
   click=role=button[name="Add a filter"]
-  click=role=menuitem[name="Category or text"]
+  click=role=option[name=/^Channel/]
   expect=css=.dash-drawer
   shot=09-filter-third
   click=css=.dash-drawer >> role=button[name="Close"]

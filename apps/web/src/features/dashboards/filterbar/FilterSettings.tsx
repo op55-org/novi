@@ -1,9 +1,4 @@
-import {
-  type Parameter,
-  type ParameterTarget,
-  parameterIssue,
-  parameterOperator,
-} from "@novi/core";
+import { type Parameter, parameterIssue } from "@novi/core";
 import {
   hasValue,
   outsideColumns,
@@ -17,9 +12,7 @@ import { t } from "../../../i18n/index.ts";
 import {
   Button,
   Field,
-  FieldSet,
   IconButton,
-  LinkButton,
   Notice,
   Popover,
   PopoverContent,
@@ -30,14 +23,17 @@ import {
 } from "../../../ui/index.ts";
 import { useEveryValue, type ValuesSource } from "../../filters/index.ts";
 import { Drawer } from "../Drawer.tsx";
-import { cardTitle, type QuestionCard } from "../document.ts";
-import type { EditorAction } from "../editor.ts";
+import type { QuestionCard } from "../document.ts";
+import type { EditorAction, FilterChange } from "../editor.ts";
 import { slugFor } from "../filters.ts";
-
-import { type TargetChoice, targetKey } from "../wiring.ts";
+import type { CardQuestions } from "../questions.ts";
+import { ColumnField } from "./ColumnField.tsx";
+import { filteredBy } from "./columns.ts";
 import { FilterControl } from "./FilterControl.tsx";
+import { FilterQuestions } from "./FilterQuestions.tsx";
 import { OwnList } from "./OwnList.tsx";
-import { operatorsOf, sourcesOf, valueWords } from "./words.ts";
+import { type ColumnChosen, useFilterCards } from "./useFilterCards.ts";
+import { asksSo, conditionsOf, sourcesOf, valueWords } from "./words.ts";
 
 export interface FilterSettingsProps {
   parameter: Parameter;
@@ -49,23 +45,18 @@ export interface FilterSettingsProps {
   saved: boolean;
   /** The question cards, in reading order. */
   cards: readonly QuestionCard[];
-  /** What it can be wired to on each card, by card id; absent while a card's question loads. */
-  targets: ReadonlyMap<string, readonly TargetChoice[]>;
-  /** Why a card's question could not be read, by card id; it is then not loading. */
-  failures: ReadonlyMap<string, string>;
-  /** Reads again what could not be read. */
-  onRetry: () => void;
+  /** What is read of their questions, for what it can be wired to on each. */
+  questions: CardQuestions;
   /** Why saving refused it, if it did. */
   error: string | undefined;
   source: ValuesSource | null;
   dispatch: (action: EditorAction) => void;
+  /** Told of a column chosen, for the cards whose questions come later (`useLateWires`). */
+  onChosen: (chosen: ColumnChosen) => void;
   onClose: () => void;
   /** The report's zone, the one its answers are in: dates and times are written in it. */
   timeZone: string;
 }
-
-/** The choice of no column; never a target's key. */
-const NOT_FILTERED = "none";
 
 type Values = NonNullable<Parameter["values"]>;
 type OwnValues = Extract<Values, { source: "list" }>;
@@ -83,10 +74,10 @@ function startingList(parameter: Parameter): OwnValues {
 }
 
 /**
- * A filter's settings while editing: its name, how it compares, where its
- * choices come from (with the list, when it is its own), whether it takes
- * several values or must have one, its default, and, card by card, the
- * column it filters there or "Not filtered".
+ * A filter's settings while editing: its name, the column it filters, how
+ * it compares, where its choices come from (with the list, when it is its
+ * own), whether it takes several values or must have one, its default,
+ * and, folded, what it filters card by card.
  */
 export function FilterSettings({
   parameter,
@@ -94,18 +85,19 @@ export function FilterSettings({
   parameters,
   saved,
   cards,
-  targets,
-  failures,
-  onRetry,
+  questions,
   error,
   source,
   dispatch,
+  onChosen,
   onClose,
   timeZone,
 }: FilterSettingsProps) {
   const [defaultOpen, setDefaultOpen] = useState(false);
   const index = parameters.findIndex((each) => each.id === parameter.id);
-  const change = (next: Partial<Omit<Parameter, "id" | "type">>, merge?: string) =>
+  const { cards: read, columns } = useFilterCards(cards, questions);
+  const filtered = filteredBy(parameter, read, columns);
+  const change = (next: FilterChange, merge?: string) =>
     dispatch({
       type: "change-parameter",
       id: parameter.id,
@@ -123,12 +115,12 @@ export function FilterSettings({
     };
     change({ values: values[from] });
   };
-  const operators = operatorsOf(parameter.type);
-  const operator = parameterOperator(parameter);
+  const conditions = conditionsOf(parameter.type);
+  const condition = conditions.find((each) => asksSo(parameter, each));
   // What a save would refuse of it is said at the setting to change, or above them all.
   const issue = parameterIssue(parameter);
   const issueAt = (field: string) => (issue?.path[0] === field ? issue.message : undefined);
-  const wrong = operators.some((each) => each.value === operator) ? undefined : issueAt("operator");
+  const wrong = condition ? undefined : issueAt("operator");
   const defaultError =
     issueAt("default") ??
     (outsideList(parameter, parameter.default)
@@ -203,17 +195,27 @@ export function FilterSettings({
           }}
         />
       </Field>
-      {operators.length > 0 ? (
+      <ColumnField
+        parameter={parameter}
+        parameters={parameters}
+        saved={saved}
+        cards={read}
+        columns={columns}
+        filtered={filtered}
+        onRetry={() => questions.retry()}
+        dispatch={dispatch}
+        onChosen={onChosen}
+      />
+      {conditions.length > 0 ? (
         <Field label={t("Condition")} error={wrong}>
           <Select
-            value={operator}
+            value={condition?.value ?? null}
             onValueChange={(next) => {
-              const chosen = operators.find((each) => each.value === next)?.value;
+              const chosen = conditions.find((each) => each.value === next);
               // A default made for another condition may not fit this one.
-              if (chosen)
-                change({ operator: chosen === "equals" ? undefined : chosen, default: undefined });
+              if (chosen) change({ ...chosen.asks, default: undefined });
             }}
-            options={operators}
+            options={conditions}
           />
         </Field>
       ) : null}
@@ -285,119 +287,15 @@ export function FilterSettings({
           </PopoverContent>
         </Popover>
       </Field>
-      <FieldSet legend={t("Questions")}>
-        <div className="dash-wiring">
-          {cards.map((card) => (
-            <WireRow
-              key={card.id}
-              card={card}
-              parameter={parameter}
-              choices={targets.get(card.id)}
-              failure={failures.get(card.id)}
-              onRetry={onRetry}
-              dispatch={dispatch}
-            />
-          ))}
-          {cards.length === 0 ? (
-            <p className="dash-wiring__none">{t("No questions on this dashboard yet.")}</p>
-          ) : null}
-        </div>
-      </FieldSet>
-    </Drawer>
-  );
-}
-
-/** One card: the column the filter filters there, or "Not filtered". */
-function WireRow({
-  card,
-  parameter,
-  choices,
-  failure,
-  onRetry,
-  dispatch,
-}: {
-  card: QuestionCard;
-  parameter: Parameter;
-  choices: readonly TargetChoice[] | undefined;
-  failure: string | undefined;
-  onRetry: () => void;
-  dispatch: (action: EditorAction) => void;
-}) {
-  const title = cardTitle(card) ?? t("A question you don't have access to");
-  const wire = card.wiring.find((each) => each.parameterId === parameter.id);
-  const current = wire ? targetKey(wire.target) : NOT_FILTERED;
-  if (card.question.available && choices === undefined && failure !== undefined) {
-    return (
-      <Field
-        label={title}
-        error={
-          <>
-            {failure} <LinkButton onClick={onRetry}>{t("Retry")}</LinkButton>
-          </>
-        }
-      >
-        <Select
-          value={NOT_FILTERED}
-          disabled
-          onValueChange={() => {}}
-          options={[{ value: NOT_FILTERED, label: wire ? t("Filtered") : t("Not filtered") }]}
-        />
-      </Field>
-    );
-  }
-  if (!card.question.available || choices === undefined) {
-    return (
-      <Field label={title}>
-        <Select
-          value={NOT_FILTERED}
-          disabled
-          onValueChange={() => {}}
-          options={[
-            {
-              value: NOT_FILTERED,
-              label: !card.question.available
-                ? wire
-                  ? t("Filtered")
-                  : t("Not filtered")
-                : t("Loading…"),
-            },
-          ]}
-        />
-      </Field>
-    );
-  }
-  if (choices.length === 0 && !wire) {
-    return (
-      <Field label={title}>
-        <Select
-          value={NOT_FILTERED}
-          disabled
-          onValueChange={() => {}}
-          options={[{ value: NOT_FILTERED, label: t("No matching column") }]}
-        />
-      </Field>
-    );
-  }
-  const known = choices.some((choice) => targetKey(choice.target) === current);
-  const options = [
-    { value: NOT_FILTERED, label: t("Not filtered") },
-    ...choices.map((choice) => ({ value: targetKey(choice.target), label: choice.label })),
-    ...(wire && !known ? [{ value: current, label: t("No longer matches") }] : []),
-  ];
-  return (
-    <Field label={title}>
-      <Select
-        value={current}
-        onValueChange={(next) => {
-          const target: ParameterTarget | null =
-            next === NOT_FILTERED
-              ? null
-              : (choices.find((choice) => targetKey(choice.target) === next)?.target ?? null);
-          if (next !== NOT_FILTERED && target === null) return;
-          dispatch({ type: "wire", parameterId: parameter.id, cardId: card.id, target });
-        }}
-        options={options}
+      <FilterQuestions
+        key={`questions ${parameter.id}`}
+        parameter={parameter}
+        cards={cards}
+        read={read}
+        filtered={filtered}
+        onRetry={() => questions.retry()}
+        dispatch={dispatch}
       />
-    </Field>
+    </Drawer>
   );
 }

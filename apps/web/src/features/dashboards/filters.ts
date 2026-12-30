@@ -118,8 +118,10 @@ export function readValues(
   const values: ParameterValues = {};
   const report = parameterValuesSchema.safeParse(search["~values"]).data;
   for (const parameter of parameters) {
-    if (report && Object.hasOwn(report, parameter.id))
-      values[parameter.id] = report[parameter.id] ?? null;
+    const sent = report && Object.hasOwn(report, parameter.id) ? report[parameter.id] : undefined;
+    // Kept as it is, unless the filter was changed since to one that takes no such value.
+    if (sent === null || (sent !== undefined && decodeValue(parameter, sent) !== undefined))
+      values[parameter.id] = sent;
     if (!Object.hasOwn(search, parameter.slug)) continue;
     const value = decodeValue(parameter, search[parameter.slug]);
     if (value !== undefined) values[parameter.id] = value;
@@ -166,20 +168,20 @@ export function needsValue(parameter: Parameter, values: ParameterValues): boole
   return parameter.required === true && !hasValue(parameterValue(parameter, values));
 }
 
-/** The kinds of filter "Add a filter" offers, in its order. */
-export function filterKinds(): { type: ParameterType; label: string }[] {
-  return [
-    { type: "text", label: t("Category or text") },
-    { type: "number", label: t("Number") },
-    { type: "date-range", label: t("Date range") },
-    { type: "date", label: t("Single date") },
-    { type: "boolean", label: t("Yes or no") },
-  ];
-}
-
 /** A filter's kind, in words. */
 export function kindName(type: ParameterType): string {
-  return filterKinds().find((kind) => kind.type === type)?.label ?? type;
+  switch (type) {
+    case "text":
+      return t("Category or text");
+    case "number":
+      return t("Number");
+    case "date-range":
+      return t("Date range");
+    case "date":
+      return t("Single date");
+    case "boolean":
+      return t("Yes or no");
+  }
 }
 
 /** A slug for a filter's name: lower case, dashes, unique among the others and an older address's page keys. */

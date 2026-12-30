@@ -356,7 +356,7 @@ describe("what a card's answer offers", () => {
     expect(document.activeElement).toBe(choices[1]);
   });
 
-  it("says where a filter would be wired that the card's question could not be read, with Retry", async () => {
+  it("says of the columns a filter can be on that questions could not be read, with Retry", async () => {
     const api = shop();
     api.refuseQuestionReads = {
       status: 503,
@@ -367,21 +367,14 @@ describe("what a card's answer offers", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Edit" }));
     await user.click(await screen.findByRole("button", { name: "Add a filter" }));
-    await user.click(screen.getByRole("menuitem", { name: "Date range" }));
-    const drawer = await screen.findByRole("dialog");
-    expect(
-      await within(drawer).findByText("Novi's server is restarting. Try again."),
-    ).toBeDefined();
-    expect(within(drawer).queryByText("Loading…")).toBeNull();
+    const list = await screen.findByRole("dialog", { name: "Add a filter" });
+    const failure = "Some questions could not be read.";
+    await within(list).findByText(failure);
     api.refuseQuestionReads = null;
-    await user.click(within(drawer).getByRole("button", { name: "Retry" }));
-    // The message goes as the reading starts again, and the choice opens once it has come.
-    await waitFor(() =>
-      expect(
-        within(drawer).getByRole("combobox", { name: "Orders by status" }).hasAttribute("disabled"),
-      ).toBe(false),
-    );
-    expect(within(drawer).queryByText("Novi's server is restarting. Try again.")).toBeNull();
+    await user.click(within(list).getByRole("button", { name: "Retry" }));
+    // The message goes as the reading starts again, and the columns come once it has.
+    expect(await within(list).findByRole("option", { name: /^Created at/ })).toBeDefined();
+    expect(within(list).queryByText(failure)).toBeNull();
   });
 
   it("offers no download or picture of an answer that is out of date", async () => {

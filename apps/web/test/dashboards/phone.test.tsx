@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useBoxes } from "../visualization/harness.tsx";
 import { dashboard, questionCard } from "./fixtures.ts";
 import {
+  addFilter,
   FakeDashboardApi,
   openDashboard,
   QUESTIONS,
@@ -143,11 +144,9 @@ describe("a dashboard on a phone", () => {
     await user.click(screen.getByRole("button", { name: "Edit" }));
     // Wired once each card's question is read with its fields.
     await waitFor(() => expect(tableReads(api)).toEqual(READ_IN_ROUNDS));
-    await user.click(await screen.findByRole("button", { name: "Add a filter" }));
-    await user.click(screen.getByRole("menuitem", { name: "Date range" }));
-    const drawer = await screen.findByRole("dialog", { name: "Created at" });
-    expect(within(drawer).getByRole("combobox", { name: "Orders" }).textContent).toContain(
-      "Created at",
+    const drawer = await addFilter(user, "Created at");
+    expect(within(drawer).getByRole("button", { name: /^Questions/ }).textContent).toContain(
+      "2 of 2",
     );
     await user.click(within(drawer).getByRole("button", { name: "Close" }));
     await user.click(screen.getByRole("button", { name: "Save" }));

@@ -1843,6 +1843,7 @@ every edit on generated queries broken in each of these ways.
 | `joinSides(query, stage, join, context)`, `joinPairs(on, alias)`, `pairsCondition(pairs)` | For a join added by pairing a column of each side: the columns each side may pair (the stage's input and its joins; the joined table's or question's), and the pairs a condition is made of and back. Whether a row of the input can match several joined rows is the warning below, which `resolve` gives at the join. |
 | `parseFormula(text, columns)`, `printFormula(expr, columns)`, `readFormula(query, target, text, context)`, `formulaOf(query, target, expr, context)`, `formulaCompletions(query, target, text, cursor, context)` | Formulas for a custom column or a summary: `[Column]`, numbers, `"text"`, operators, and functions by name (`coalesce([Discount], 0)`). The reader and the printer round-trip every expression the schema accepts, checked on generated ones. `readFormula` reads a formula in its place in the query and gives its type and each problem as a span of the text, from `resolve`'s diagnostics; completions are the columns at that point and the functions the engine has. Each problem is said in the formula's own terms (`formula-words.ts`): what is wrong, by what was written, and what to write instead ("“-” needs a number on each side, and "x" is text: write a number, such as 10, or a column of numbers."; "There is no function named sume: did you mean sum(…)?"). A summary without an aggregate is said once, of the whole formula, and nothing inside a function that does not exist is judged. The page shows the words as given. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
+| `parameterTypeOf(type)`, `filterRank(column)` | The kind of filter made on a column of a type (a period for dates and times), and its place in a list of them: categories and dates, other columns, keys. |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
 | `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a target, it checks the actions `drills` offers for the clicked values with the current metadata. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported, shows no pointer, and the keyboard's cursor does not say Enter acts on it: the chart declares the items the page takes (Herceg's `interaction.clickable`, asked of each item the pointer or the keyboard comes to), and Herceg shows the pointer and the announcement for those alone. A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
@@ -7391,17 +7392,23 @@ too, for scheduled reports, and titles a chart's items the same way.
   whoever had it could not save it. Every column of the rows a copy is made
   of is decided in `content/copies.ts`, so one added later is not carried
   until it is.
-- **Filters.** Dashboard parameters appear as a filter bar. Adding one
-  asks its kind (category or text, number, date range, single date, yes or
-  no), names it after the column most of the questions have as their own,
-  and wires it at once to every card that has that field or reaches it one
-  foreign key away; a field another filter of the kind already filters
-  comes last. A field is of one data source: a card joining a table of
+- **Filters.** Dashboard parameters appear as a filter bar. One is made on
+  a column of the cards' questions, chosen from a list of them all: its
+  kind is the one the column's type gives (`parameterTypeOf`), and it is
+  wired at once to every card that has that field or reaches it one
+  foreign key away. A field is of one data source: a card joining a table of
   another data source has that data source's field, and a table of the
-  same name in another data source is another field (`sameColumnAcross`
+  same name in another data source is another field (`columnAcross`
   in the query library). A card that reaches the field by two keys
   equally near (a shipping and a billing address) is left for the person
-  to wire. A
+  to wire; where every card does, each way is listed as a column of its
+  own. A SQL field filter is its field, and any other variable is listed
+  by its name. The column a filter is on is not stored: it is the one most
+  of its cards are wired to, so a filter made through the API or wired by
+  hand reads the same way, and putting it on another column is one change
+  of the filter and its wires. A save keeps the wires of a card the person
+  may not see, so the page does not offer that for a stored filter while
+  the dashboard has such a card. A
   question added later, or replacing a card's, is fetched with its
   metadata and wired to each filter the same way before its card is
   placed, in the one step Undo takes back. A click

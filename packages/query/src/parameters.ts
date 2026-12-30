@@ -44,7 +44,9 @@ import { scopeOf } from "./scope.ts";
 export interface FilterTarget {
   stage: number;
   column: ColumnExpr | CustomExpr;
-  /** "Product → Category". */
+  /** Its own name: "Category". */
+  displayName: string;
+  /** Its name with where it comes from: "Product → Category". */
   label: string;
   baseType: BaseType;
   semanticType: string | null;
@@ -72,6 +74,28 @@ export function parameterFits(type: ParameterType, baseType: BaseType): boolean 
   }
 }
 
+/** The kinds of filter a column is offered as, the first that fits: a period for dates and times. */
+const COLUMN_KINDS = ["text", "number", "date-range", "boolean"] as const;
+
+/** The kind of filter made on a column of `baseType`; undefined for a type nothing filters. */
+export function parameterTypeOf(baseType: BaseType): ParameterType | undefined {
+  return COLUMN_KINDS.find((type) => parameterFits(type, baseType));
+}
+
+/** Semantic types of values there are few of, which people choose among. */
+const CATEGORIES = new Set(["category", "country", "region", "city"]);
+
+/**
+ * Where a column stands among those a filter can be made on, least first:
+ * categories, dates and times (0), other columns (1), keys (2).
+ */
+export function filterRank(column: Pick<FilterTarget, "baseType" | "semanticType">): 0 | 1 | 2 {
+  const { baseType, semanticType } = column;
+  if (semanticType === "key" || semanticType === "foreign-key") return 2;
+  if (semanticType !== null && CATEGORIES.has(semanticType)) return 0;
+  return typeFamily(baseType) === "temporal" ? 0 : 1;
+}
+
 /**
  * The columns a parameter can be wired to, stage by stage: the input of each
  * stage, its joins, the tables one foreign key away (first stage), and its
@@ -93,6 +117,7 @@ export function filterTargets(
         targets.push({
           stage,
           column: column.ref,
+          displayName: column.displayName,
           label: column.label,
           baseType: column.baseType,
           semanticType: column.semanticType,

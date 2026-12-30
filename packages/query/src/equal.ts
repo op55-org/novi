@@ -32,30 +32,19 @@ export function sameField(a: FieldOrigin | undefined, b: FieldOrigin | undefined
 }
 
 /**
- * Whether a field of one question and a field of another read the same
- * column of the same table of the same data source, however each was
+ * The column of a table that a field of one question reads, as text equal
+ * for two fields, of one question or of two, exactly where they read the
+ * same column of the same table of the same data source, however each was
  * reached: a path of keys means something only from its own question's
- * source, so it is not compared. Each field is of the data source it names
+ * source, so it is not in it. A field is of the data source it names
  * (`FieldOrigin.datasourceId`: a table a join reads of another data
- * source), or else of its own question's (`aSource`, `bSource`). So a
- * question of Ledger reading `accounts` and a question of Shop joining
- * Ledger's `accounts` read one column, and two tables of one name in two
- * data sources are two tables. Within one question, `sameField` says it.
+ * source), or else of its question's (`source`). So a question of Ledger
+ * reading `accounts` and a question of Shop joining Ledger's `accounts`
+ * read one column, and two tables of one name in two data sources are two
+ * tables. Within one question, `sameField` says it.
  */
-export function sameColumnAcross(
-  a: FieldOrigin | undefined,
-  aSource: string,
-  b: FieldOrigin | undefined,
-  bSource: string,
-): boolean {
-  return (
-    a !== undefined &&
-    b !== undefined &&
-    (a.datasourceId ?? aSource) === (b.datasourceId ?? bSource) &&
-    a.schema === b.schema &&
-    a.table === b.table &&
-    a.column === b.column
-  );
+export function columnAcross(field: FieldOrigin, source: string): string {
+  return JSON.stringify([field.datasourceId ?? source, field.schema, field.table, field.column]);
 }
 
 /**

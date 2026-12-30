@@ -1,0 +1,88 @@
+/*
+ * The columns a filter can be put on, and what a filter filters card by
+ * card, in its settings (docs/design.md, "Dashboards").
+ */
+
+.dash-columns__popover {
+  width: min(340px, calc(100vw - var(--space-4)));
+  padding: var(--space-3);
+}
+
+.dash-columns .ui-item__end,
+.dash-questions__count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-columns__popover > .ui-listbox__empty {
+  margin: 0;
+}
+
+/* The table a filter's column is of, beside its name. */
+.dash-column__table {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-questions {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.dash-questions__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--control-height);
+  margin: 0 calc(var(--space-2) * -1);
+  padding: 0 var(--space-2);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: var(--text-body);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.dash-questions__toggle:hover {
+  background: var(--stone-2);
+}
+
+.dash-questions__toggle:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.dash-questions__toggle svg {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-2);
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.dash-questions__toggle[data-state="open"] svg {
+  transform: rotate(90deg);
+}
+
+.dash-questions__count {
+  margin-left: auto;
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+@media (pointer: coarse) {
+  .dash-columns__popover {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
+
+  .dash-columns .question-choices__search {
+    height: 44px;
+  }
+}
