@@ -93,7 +93,8 @@ const layers = new WeakMap<
 
 /**
  * Report when a shell layer covers or uncovers an element, including
- * a non-modal drawer that leaves the rest of the page accessible.
+ * a non-modal drawer that leaves the rest of the page accessible. What is
+ * inert beside such a layer and still looked at says so (`data-in-view`).
  * All waiting cards share one observation of the page's portals.
  */
 export function watchCoverage(
@@ -119,7 +120,8 @@ export function watchCoverage(
   let previous: boolean | undefined;
   const read: LayerListener = (top) => {
     const covered =
-      !!element.closest('[aria-hidden="true"], [inert]') || !!(top && !top.contains(element));
+      !!element.closest('[aria-hidden="true"], [inert]:not([data-in-view])') ||
+      !!(top && !top.contains(element));
     if (previous !== covered) report(covered);
     previous = covered;
   };

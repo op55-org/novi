@@ -708,6 +708,10 @@
     max-width: calc(100% - var(--space-6));
     box-shadow: var(--shadow-popover);
   }
+
+  .question-result__panel:focus-visible {
+    box-shadow: var(--focus-ring), var(--shadow-popover);
+  }
 }
 
 @media (max-width: 639px) {

@@ -20,9 +20,11 @@ import {
 } from "@novi/query";
 import type { StoredSettings } from "@novi/viz";
 import { Download, RotateCw, SlidersHorizontal, X } from "lucide-react";
-import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { NARROW, useMediaQuery } from "../../../app/media.ts";
 import { dataAsOf, formatRelative, someRowsText } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
+import { useEscape } from "../../../ui/escape.ts";
 import { Button, EmptyState, IconButton, LinkButton, Menu, NoAccess } from "../../../ui/index.ts";
 import { useLatest } from "../../../ui/refs.ts";
 import { DrillMenu, type MenuReturn, menuReturn } from "../../drills/index.ts";
@@ -145,6 +147,7 @@ export function ResultArea({
     picker: useRef<HTMLButtonElement>(null),
     settings: useRef<HTMLButtonElement>(null),
   };
+  const floats = useMediaQuery(NARROW);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const picture = usePictureMenu();
   const result = snapshot.result;
@@ -466,19 +469,23 @@ export function ResultArea({
         ) : null}
       </div>
       <div className="question-result__body" data-panel={open ?? undefined}>
-        <div className="question-result__stage" data-stale={stale && !notice ? "" : undefined}>
+        <div
+          className="question-result__stage"
+          data-stale={stale && !notice ? "" : undefined}
+          inert={open !== null && floats}
+          data-in-view=""
+        >
           {stage}
         </div>
         {open !== null ? (
-          <aside
+          <SidePanel
             key={open}
-            className={`question-result__panel question-result__panel--${open}`}
-            aria-label={open === "picker" ? t("Visualizations") : t("Settings")}
+            floats={floats}
+            kind={open}
+            label={open === "picker" ? t("Visualizations") : t("Settings")}
+            title={open === "picker" ? t("Visualization") : t("Settings")}
+            onClose={closePanel}
           >
-            <PanelHeader
-              title={open === "picker" ? t("Visualization") : t("Settings")}
-              onClose={closePanel}
-            />
             {open === "picker" ? (
               <VisualizationPicker
                 result={result ?? undefined}
@@ -494,7 +501,7 @@ export function ResultArea({
                 onChange={onSettings}
               />
             )}
-          </aside>
+          </SidePanel>
         ) : null}
       </div>
       <DownloadNotices
@@ -527,18 +534,55 @@ export function ResultArea({
   );
 }
 
-function PanelHeader({ title, onClose }: { title: string; onClose: () => void }) {
+/**
+ * What stands beside the answer. Where the window has no room for both it
+ * `floats` over the answer, which takes nothing meanwhile: the keyboard
+ * moves into the panel as it opens, and Escape closes it.
+ */
+function SidePanel({
+  kind,
+  label,
+  title,
+  floats,
+  onClose,
+  children,
+}: {
+  kind: Panel;
+  label: string;
+  title: string;
+  floats: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const panel = useRef<HTMLElement>(null);
+  const onTop = useEscape(onClose, panel);
+  useLayoutEffect(() => {
+    if (floats) panel.current?.focus({ preventScroll: true });
+  }, [floats]);
   return (
-    <div className="question-result__panel-header">
-      <h2>{title}</h2>
-      <IconButton
-        size="compact"
-        variant="quiet"
-        label={t("Close {panel}", { panel: title })}
-        icon={<X />}
-        onClick={onClose}
-      />
-    </div>
+    <aside
+      ref={floats ? onTop : panel}
+      tabIndex={-1}
+      className={`question-result__panel question-result__panel--${kind}`}
+      aria-label={label}
+      onKeyDown={(event) => {
+        // One in a list or a field's edit is theirs.
+        if (!floats || event.key !== "Escape" || event.defaultPrevented) return;
+        if (event.currentTarget.contains(event.target as Node)) onClose();
+      }}
+    >
+      <div className="question-result__panel-header">
+        <h2>{title}</h2>
+        <IconButton
+          size="compact"
+          variant="quiet"
+          label={t("Close {panel}", { panel: title })}
+          icon={<X />}
+          onClick={onClose}
+        />
+      </div>
+      {children}
+    </aside>
   );
 }
 

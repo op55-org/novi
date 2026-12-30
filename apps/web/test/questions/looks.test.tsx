@@ -1,5 +1,5 @@
 import type { StructuredQuery } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { column, resultOf } from "../dashboards/harness.tsx";
@@ -41,6 +41,20 @@ function shop() {
       ],
     );
   return api;
+}
+
+/** Runs `work` in a window of a width, which the page's media queries read. */
+async function atSize(width: number, work: () => Promise<void>) {
+  const { happyDOM } = window as typeof window & {
+    happyDOM?: { setViewport(viewport: { width: number; height: number }): void };
+  };
+  happyDOM?.setViewport({ width, height: 844 });
+  try {
+    await work();
+  } finally {
+    cleanup();
+    happyDOM?.setViewport({ width: 1024, height: 768 });
+  }
 }
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -102,6 +116,42 @@ describe("how an answer looks", () => {
         expect(document.activeElement).toBe(button(name));
       }
     }
+  });
+
+  it("floats a panel over the answer where there is no room beside it, and takes the keyboard there", async () => {
+    await atSize(820, async () => {
+      openQuestion(shop(), `/question/${ID}`);
+      const user = userEvent.setup();
+      const chart = await answerChart();
+      const answer = within(screen.getByRole("region", { name: "Answer" }));
+      const covered = () => chart.closest("[inert]") !== null;
+      for (const [name, panel, close] of [
+        [/^Visualization:/, "Visualizations", () => user.keyboard("{Escape}")],
+        ["Settings", "Settings", () => user.click(button("Close Settings"))],
+      ] as const) {
+        expect(covered()).toBe(false);
+        await user.click(button(name));
+        expect(document.activeElement).toBe(answer.getByRole("complementary", { name: panel }));
+        expect(covered()).toBe(true);
+        await close();
+        expect(answer.queryByRole("complementary")).toBeNull();
+        expect(document.activeElement).toBe(button(name));
+      }
+      expect(covered()).toBe(false);
+    });
+  });
+
+  it("covers nothing with a panel beside the answer, and leaves the keyboard where it is", async () => {
+    await atSize(1200, async () => {
+      openQuestion(shop(), `/question/${ID}`);
+      const user = userEvent.setup();
+      const chart = await answerChart();
+      await user.click(button("Settings"));
+      expect(document.activeElement).toBe(button("Settings"));
+      expect(chart.closest("[inert]")).toBeNull();
+      await user.keyboard("{Escape}");
+      expect(screen.getByRole("complementary", { name: "Settings" })).toBeDefined();
+    });
   });
 
   /** What the bar says while no answer is on screen: the type chosen, or that Novi will choose. */

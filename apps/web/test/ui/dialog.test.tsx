@@ -397,6 +397,26 @@ describe("focus after a confirmation removes what opened it", () => {
   });
 });
 
+it("does not report as covered what is inert beside a panel and still looked at", () => {
+  render(
+    <>
+      <div inert data-in-view="">
+        <p>Beside</p>
+      </div>
+      <div inert>
+        <p>Under</p>
+      </div>
+    </>,
+  );
+  const said: Record<string, boolean> = {};
+  for (const name of ["Beside", "Under"]) {
+    watchCoverage(screen.getByText(name), (covered) => {
+      said[name] = covered;
+    })();
+  }
+  expect(said).toEqual({ Beside: false, Under: true });
+});
+
 it("reports the layer covering the page, leaving the top drawer or dialog visible", async () => {
   const view = (drawer: boolean, dialog: boolean) => (
     <TooltipProvider>
