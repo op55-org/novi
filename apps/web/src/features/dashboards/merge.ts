@@ -228,22 +228,23 @@ function mergeCard(base: DraftCard, mine: DraftCard, theirs: DraftCard, conflict
   );
 }
 
-/** A card's wires, each filter's apart: its target, or none. */
+/** What a filter is wired to on a card, in order: more than one where it has several columns there. */
+const targetsOf = (wiring: readonly CardWiring[], parameterId: string): ParameterTarget[] =>
+  wiring.filter((wire) => wire.parameterId === parameterId).map((wire) => wire.target);
+
+/** A card's wires, each filter's apart: all it is wired to there. */
 function mergeWiring(
   base: readonly CardWiring[],
   mine: readonly CardWiring[],
   theirs: readonly CardWiring[],
   conflict: () => void,
 ): CardWiring[] {
-  const target = (list: readonly CardWiring[], id: string): ParameterTarget | null =>
-    list.find((wire) => wire.parameterId === id)?.target ?? null;
   const ids = [...new Set([...theirs, ...mine, ...base].map((wire) => wire.parameterId))];
-  const wires: CardWiring[] = [];
-  for (const id of ids) {
-    const chosen = three(target(base, id), target(mine, id), target(theirs, id), conflict);
-    if (chosen !== null) wires.push({ parameterId: id, target: chosen });
-  }
-  return wires;
+  return ids.flatMap((id) =>
+    three(targetsOf(base, id), targetsOf(mine, id), targetsOf(theirs, id), conflict).map(
+      (target) => ({ parameterId: id, target }),
+    ),
+  );
 }
 
 /**
@@ -265,9 +266,9 @@ function changedWires(base: DashboardDraft, side: DashboardDraft): Set<string> {
     if (card.kind !== "question") continue;
     const before = base.cards.find((each) => each.id === card.id);
     const wiring = before?.kind === "question" ? before.wiring : [];
-    for (const wire of card.wiring) {
-      const was = wiring.find((each) => each.parameterId === wire.parameterId);
-      if (!was || !sameExpr(was.target, wire.target)) found.add(wire.parameterId);
+    for (const { parameterId } of card.wiring) {
+      if (!sameExpr(targetsOf(wiring, parameterId), targetsOf(card.wiring, parameterId)))
+        found.add(parameterId);
     }
   }
   return found;

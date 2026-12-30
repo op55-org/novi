@@ -104,6 +104,30 @@ function both(mine: EditorAction[], theirs: EditorAction[]) {
 const card = (draft: DashboardDraft, id: string) => draft.cards.find((each) => each.id === id);
 
 describe("keeping my changes on top of theirs", () => {
+  it("keeps every column a filter is wired to on one card", () => {
+    const wires = [columnTarget("status"), columnTarget("channel")].map((target) => ({
+      parameterId: status.id,
+      target,
+    }));
+    const base = board();
+    base.cards = base.cards.map((each) =>
+      each.id === ORDERS && each.kind === "question" ? { ...each, wiring: wires } : each,
+    );
+    const mine = run(initialEditor(base), {
+      type: "wire",
+      parameterId: status.id,
+      cardId: ORDERS,
+      from: columnTarget("channel"),
+      target: columnTarget("region"),
+    });
+    const theirs = run(initialEditor(base), { type: "rename", name: "Theirs" });
+    const { present } = run(mine, { type: "rebase", dashboard: saved(base, theirs.present) });
+    expect(present.name).toBe("Theirs");
+    expect(card(present, ORDERS)).toMatchObject({
+      wiring: [wires[0], { parameterId: status.id, target: columnTarget("region") }],
+    });
+  });
+
   it("keeps my order of the tabs when only I reordered them, and theirs when only they did", () => {
     const mineMoved = both(
       [{ type: "move-tab", id: TAB_C, to: 0 }],
