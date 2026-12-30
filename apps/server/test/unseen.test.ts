@@ -82,6 +82,11 @@ describe("something a person may not see", () => {
         send: (c, id) => call_(c, collectionRoutes.items, { params: { id } }),
       },
       {
+        label: "read it as the tree lists it",
+        kind: "collection",
+        send: (c, id) => call_(c, collectionRoutes.node, { params: { id } }),
+      },
+      {
         label: "list its collections",
         kind: "collection",
         send: (c, id) => call_(c, collectionRoutes.children, { params: { id } }),

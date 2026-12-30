@@ -12,14 +12,17 @@ import { ListFailure } from "./States.tsx";
 import { Told } from "./Told.tsx";
 
 /** A cursor boundary, or a local list already held in full. */
-export type LoadMoreProps = { status?: string; className?: string | undefined } & (
+export type LoadMoreProps = {
+  status?: string;
+  className?: string | undefined;
+  /** For a list with more of the page under it: scrolling past goes there, and only the button asks. */
+  onlyPressed?: boolean;
+} & (
   | { boundary: PartBoundary | null }
   | {
       hasMore: boolean;
       onMore: () => void;
       loading?: boolean;
-      /** For a list with more of the page under it: scrolling past goes there, and only the button asks. */
-      onlyPressed?: boolean;
     }
 );
 /**
@@ -37,7 +40,7 @@ export function LoadMore(props: LoadMoreProps) {
         ? { state: props.loading ? "loading" : "ready", ask: props.onMore }
         : null;
   const hasMore = boundary !== null;
-  const scrolls = hasMore && !("onlyPressed" in props && props.onlyPressed);
+  const scrolls = hasMore && !props.onlyPressed;
   const loading = boundary?.state === "loading";
   const failed = boundary?.state === "failed";
   const onMore = boundary?.ask;

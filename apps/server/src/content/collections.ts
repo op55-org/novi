@@ -340,6 +340,20 @@ async function collectionChildrenOnce(
   });
 }
 
+/** One collection as the tree lists it; one in the trash is not listed, so it is not there. */
+export const collectionNode = (
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  id: string,
+): Promise<CollectionTreeNode> =>
+  onSteadyAccess(checker, async () => {
+    const [row] = await requireSeen(checker, id);
+    if (!row || isTrashed(await collectionTrash(checker, id))) throw unseen("collection");
+    const [node] = await treeNodes(services, checker, [row]);
+    if (!node) throw unseen("collection");
+    return node;
+  });
+
 /**
  * What a collection holds and the subject may see, a part at a time, in
  * the order asked: by name (collections first, either way), by kind

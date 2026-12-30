@@ -47,7 +47,8 @@ export function useCollectionOnScreen() {
     id,
     /** Whether it is the page itself, rather than what holds the thing on it. */
     isPage: page !== false,
-    /** The collections above it, once its page has read it. */
-    path: collection.data?.id === id ? collection.data?.path : undefined,
+    /** The collections above it, once its page has read it; the tree holds none in the trash. */
+    path:
+      collection.data?.id === id && !collection.data?.archived ? collection.data?.path : undefined,
   };
 }

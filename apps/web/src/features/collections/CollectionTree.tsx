@@ -1,7 +1,7 @@
 import { type CollectionNode, collectionRoutes, ROOT_COLLECTION_ID } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { Folder, FolderOpen, UserRound } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { apiQuery, useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { Link, ListFailure, Skeleton } from "../../ui/index.ts";
@@ -12,8 +12,8 @@ import { useCollectionOnScreen } from "./trail.tsx";
 
 /**
  * The collections in the sidebar as a tree that opens to the collection
- * being viewed, or the one that what is viewed is in, and marks it: the root by its name, open to what it holds; then any
- * collection whose parent the person may not see (at the top, without the
+ * being viewed, or the one that what is viewed is in, and marks it: the
+ * root by its name, open to what it holds; then any collection whose parent the person may not see (at the top, without the
  * names of what is above it); then "My items" with what it holds. Each says
  * who can open it, and each in it where that changes. Each level is read
  * when it opens.
@@ -28,6 +28,10 @@ export function CollectionTree() {
   const ids = useId();
 
   const { id: currentId, isPage, path } = current;
+  const way = useMemo(() => {
+    const steps = path && currentId ? [...path.map((step) => step.id), currentId] : [];
+    return new Map(steps.slice(1).map((id, index) => [steps[index] ?? "", id]));
+  }, [path, currentId]);
   useEffect(() => {
     if (!currentId || !path) return;
     // What is in it is shown where it is the page; what holds a question or dashboard is found.
@@ -105,7 +109,14 @@ export function CollectionTree() {
     );
   };
   const branches = (list: readonly CollectionNode[]) => (
-    <Branches nodes={list} expanded={expanded} onToggle={toggle} row={row} nameOf={nameOf} />
+    <Branches
+      nodes={list}
+      expanded={expanded}
+      onToggle={toggle}
+      row={row}
+      nameOf={nameOf}
+      way={way}
+    />
   );
 
   return (

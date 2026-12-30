@@ -49,6 +49,7 @@ export function invalidateContent(queryClient: QueryClient): Promise<void> {
       collectionRoutes.tree,
       collectionRoutes.children,
       collectionRoutes.get,
+      collectionRoutes.node,
       collectionRoutes.items,
       trashRoutes.list,
       searchRoutes.recents,

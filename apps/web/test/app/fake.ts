@@ -1492,6 +1492,16 @@ export class FakeBrowserNovi {
         return part
           ? ok({ collections: part.items, nextCursor: part.nextCursor })
           : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+      if (action === "node") {
+        if (this.inTrash(row.id)) {
+          return refuse(
+            404,
+            "not-found",
+            "There is no such collection, or you do not have access to it.",
+          );
+        }
+        return ok(this.node(who, row));
+      }
       }
       const children = [...this.collections.values()]
         .filter((child) => child.parentId === id && !child.archived)

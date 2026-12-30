@@ -67,6 +67,33 @@ describe("moves made at once", () => {
   });
 });
 
+describe("one collection of the tree", () => {
+  it("is as its level lists it, and not there once in the trash", async () => {
+    const world = await buildWorld();
+    try {
+      const { admin, viewer, ids } = world;
+      const inside = await admin.ok(collectionRoutes.create, {
+        body: { name: "Inside", parentId: ids.shared },
+      });
+      const node = (client: TestClient, id: string) =>
+        client.ok(collectionRoutes.node, { params: { id } });
+      for (const client of [admin, viewer]) {
+        const { collections: level } = await client.ok(collectionRoutes.children, {
+          params: { id: ROOT_COLLECTION_ID },
+        });
+        const listed = level.find((each) => each.id === ids.shared);
+        expect(listed?.hasChildren).toBe(true);
+        expect(await node(client, ids.shared)).toEqual(listed);
+      }
+      await admin.ok(collectionRoutes.trash, { params: { id: ids.shared }, body: { revision: 1 } });
+      for (const id of [ids.shared, inside.id])
+        await admin.fails(collectionRoutes.node, { params: { id } }, "not-found");
+    } finally {
+      await world.server.stop();
+    }
+  });
+});
+
 describe("a path that does not reach the top", () => {
   let world: World;
   let loopA: string;

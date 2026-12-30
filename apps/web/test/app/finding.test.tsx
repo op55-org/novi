@@ -265,6 +265,37 @@ describe("a dashboard", () => {
       nav.getByRole("link", { name: "Our analytics" }).getAttribute("aria-current"),
     ).toBeNull();
   });
+
+  it("is shown in its collection in the sidebar, at each level past the first part, once", async () => {
+    const user = userEvent.setup();
+    const { api } = office();
+    for (let n = 10; n < 70; n++) api.addCollection(`Area ${n}`, ROOT_COLLECTION_ID);
+    const far = api.addCollection("Z reports", ROOT_COLLECTION_ID);
+    for (let n = 10; n < 70; n++) api.addCollection(`Week ${n}`, far);
+    const last = api.addCollection("Z last", far);
+    const board = api.addThing("dashboard", "Shop this year", last);
+    const tab = openTab(api, `/dashboard/${board}`);
+    const nav = within(await tab.page().findByRole("navigation", { name: "Main" }));
+    const mark = await nav.findByRole("link", { name: "Z last" });
+    expect(mark.getAttribute("aria-current")).toBe("true");
+    const order = () =>
+      nav.getAllByRole("link", { name: /^(Area|Week|Z) / }).map((link) => link.textContent);
+    const names = (word: string, to: number) =>
+      Array.from({ length: to - 10 }, (_, n) => `${word} ${n + 10}`);
+    expect(order()).toEqual([...names("Area", 60), "Z reports", ...names("Week", 60), "Z last"]);
+
+    // What is not read yet comes before it, and so does the button that asks for it.
+    const more = nav.getAllByRole("button", { name: "Show more" });
+    expect(more).toHaveLength(2);
+    expect(more[0]?.closest("li")?.nextElementSibling?.contains(mark)).toBe(true);
+    // Its own part, read later, puts it nowhere else and shows it no second time.
+    for (const button of more) await user.click(button);
+    await waitFor(() =>
+      expect(order()).toEqual([...names("Area", 70), "Z reports", ...names("Week", 70), "Z last"]),
+    );
+    expect(nav.queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(nav.getByRole("link", { name: "Z last" })).toBe(mark);
+  });
 });
 
 describe("Admin", () => {

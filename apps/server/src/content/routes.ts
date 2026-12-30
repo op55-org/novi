@@ -21,6 +21,7 @@ import { changeReportZone } from "../subscriptions/schedule.ts";
 import {
   collectionChildren,
   collectionItems,
+  collectionNode,
   collectionTops,
   createCollection,
   getCollection,
@@ -71,6 +72,9 @@ export function registerContentRoutes(router: Router, services: Services): void 
     const part = await collectionChildren(services, accessFor(services, subject), params.id, query);
     return { collections: part.items, nextCursor: part.nextCursor };
   });
+  router.route(collectionRoutes.node, async ({ subject, params }) =>
+    collectionNode(services, accessFor(services, subject), params.id),
+  );
   router.route(collectionRoutes.get, async ({ subject, params }) =>
     getCollection(services, accessFor(services, subject), params.id),
   );

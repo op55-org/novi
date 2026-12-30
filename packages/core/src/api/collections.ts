@@ -295,6 +295,14 @@ export const collectionRoutes = {
     summary:
       "The collections in one that the person may see, not in the trash, by name, a part at a time.",
   }),
+  node: defineRoute({
+    method: "GET",
+    path: "/api/v1/collections/:id/node",
+    params: idParamsSchema,
+    response: collectionNodeSchema,
+    summary:
+      "One collection as the tree lists it, for a tree that shows it before the part of its level it comes in is read.",
+  }),
   get: defineRoute({
     method: "GET",
     path: "/api/v1/collections/:id",

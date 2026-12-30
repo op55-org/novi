@@ -1,7 +1,8 @@
 import { type CollectionNode, collectionRoutes } from "@novi/core";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { type ReactNode, useId } from "react";
-import { useListParts } from "../../api/index.ts";
+import { apiQuery, useListParts } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { ListFailure, LoadMore, Skeleton } from "../../ui/index.ts";
 
@@ -25,6 +26,11 @@ export interface BranchesProps {
   /** The collections above these, nearest last. */
   ancestors?: readonly CollectionNode[];
   depth?: number;
+  /**
+   * The collections on the way to the one on screen, each by the one it is
+   * in: a level shows its own though the part it comes in is not read yet.
+   */
+  way?: ReadonlyMap<string, string>;
 }
 
 /** Collections as rows of a tree; each that is open shows what it holds. */
@@ -47,7 +53,8 @@ function Branch({
   closed,
   ancestors = [],
   depth = 0,
-}: BranchesProps & { node: CollectionNode }) {
+  way,
+}: Omit<BranchesProps, "nodes"> & { node: CollectionNode }) {
   const groupId = useId();
   const opens = node.hasChildren && !closed?.has(node.id) && depth < 30;
   const open = opens && expanded.has(node.id);
@@ -82,13 +89,19 @@ function Branch({
           closed={closed}
           ancestors={[...ancestors, node]}
           depth={depth + 1}
+          way={way}
         />
       ) : null}
     </li>
   );
 }
 
-/** What one collection holds, a part at a time. */
+/**
+ * What one collection holds, a part at a time. The one the page is in, or
+ * is, stands past the end of what is read until its own part comes, which
+ * is where its name puts it. Meanwhile more is read only when asked for:
+ * what a scroll brought would push it away from who scrolled to it.
+ */
 function Children({
   id,
   groupId,
@@ -99,6 +112,13 @@ function Children({
     { params: { id } },
     (answer) => answer.collections,
   );
+  const next = rest.way?.get(id);
+  const further =
+    next !== undefined && parts.boundary !== null && !parts.items.some((node) => node.id === next);
+  const { data: ahead } = useQuery({
+    ...apiQuery(collectionRoutes.node, { params: { id: next ?? "" } }),
+    enabled: further,
+  });
   if (parts.isPending) {
     return (
       <div className="app-tree__loading" aria-hidden>
@@ -113,14 +133,20 @@ function Children({
       </ListFailure>
     );
   }
+  const branch = (node: CollectionNode) => <Branch key={node.id} {...rest} node={node} />;
+  const past = further ? ahead : undefined;
+  // One list by key, so the one past the end stays the same row as its part comes.
   return (
     <ul id={groupId}>
-      <Branches {...rest} nodes={parts.items} />
-      {parts.boundary ? (
-        <li>
-          <LoadMore boundary={parts.boundary} />
-        </li>
-      ) : null}
+      {[
+        ...parts.items.map(branch),
+        parts.boundary ? (
+          <li key="more">
+            <LoadMore boundary={parts.boundary} onlyPressed={past !== undefined} />
+          </li>
+        ) : null,
+        past ? branch(past) : null,
+      ]}
     </ul>
   );
 }
