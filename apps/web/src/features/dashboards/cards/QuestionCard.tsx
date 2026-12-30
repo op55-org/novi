@@ -18,7 +18,7 @@ import { memo, type ReactNode, useCallback, useState, useSyncExternalStore } fro
 import { dataAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import { Button, EmptyState, IconButton, type MenuEntry, NoAccess } from "../../../ui/index.ts";
-import { DownloadNotices, RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
+import { DownloadNotices, RunStatus, useDownloadEntries } from "../../runs/index.ts";
 import {
   expectedType,
   hasTable,
@@ -201,7 +201,7 @@ export const QuestionCard = memo(function QuestionCard({
   const dashboard = useDashboard();
   const { runner, dispatch, actions, downloads, mayEdit } = dashboard;
   const registry = useVisualizationRegistry();
-  const limitLabel = useDownloadLimitLabel();
+  const downloadEntries = useDownloadEntries();
   const navigate = useNavigate();
   const [table, setTable] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -209,7 +209,7 @@ export const QuestionCard = memo(function QuestionCard({
   const { state, onClick, takesClick } = useCardDrawing(card.id);
   const shared = useSyncExternalStore(runner.subscribeShared, () => runner.sharedFailure);
   const onRetry = useCallback(() => runner.retry(card.id), [runner, card.id]);
-  const onDownload = useCallback(() => actions.download(card.id, "csv"), [actions, card.id]);
+  const onDownload = useCallback(() => actions.download(card.id, "xlsx"), [actions, card.id]);
 
   const question = card.question;
   if (!question.available) {
@@ -283,25 +283,12 @@ export const QuestionCard = memo(function QuestionCard({
       onSelect: () => runner.refreshCard(card.id),
     });
     // A download runs the card as the server has it now: offered only while the answer shown is
-    // the answer to the card as the page shows it.
-    if (saved && !outOfDate) {
-      menu.push(
-        { kind: "separator" },
-        ...(limitLabel === null ? [] : [{ kind: "label" as const, label: limitLabel }]),
-        {
-          label: t("CSV"),
-          icon: <Download aria-hidden />,
-          onSelect: () => actions.download(card.id, "csv"),
-        },
-        {
-          label: t("JSON lines"),
-          icon: <Download aria-hidden />,
-          onSelect: () => actions.download(card.id, "jsonl"),
-        },
-      );
-    }
-    // A picture of what the card draws, while that answers the card as the page shows it.
-    menu.push(...picture.entries(!outOfDate));
+    // the answer to the card as the page shows it. So is a picture of what the card draws.
+    const offers = downloadEntries(
+      saved && !outOfDate ? (format) => actions.download(card.id, format) : null,
+      picture.entries(!outOfDate),
+    );
+    if (offers.length > 0) menu.push({ kind: "separator" }, ...offers);
   } else {
     const own = question.ownedByDashboard && question.canEdit;
     menu.push(

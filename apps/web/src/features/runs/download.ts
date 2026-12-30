@@ -60,6 +60,7 @@ export function useDownloadLimitLabel(): string | null {
 export interface EndedDownload {
   /** The file's name. */
   file: string;
+  format: DownloadFormat;
   /** Whether the browser was given it to save: only a file read to its end is. */
   saved: boolean;
   /** How the download ended, as the server says; null where that could not be learned. */
@@ -72,6 +73,13 @@ export interface EndedDownload {
  * seconds.
  */
 const ASK_AGAIN_MS = [1_000, 2_000, 4_000, 8_000];
+
+/** The type of file each format is, as a route is asked for it. */
+const TYPES: Record<DownloadFormat, string> = {
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  csv: "text/csv",
+  jsonl: "application/jsonl",
+};
 
 /**
  * Downloads every row of a run as a file the browser saves: a download
@@ -92,11 +100,12 @@ export async function downloadRun(
 ): Promise<EndedDownload | undefined> {
   const { format } = body;
   try {
-    const answer = await file(url, body, format === "csv" ? "text/csv" : "application/x-ndjson");
-    const name = answer.name ?? `${fallbackName}.${format === "csv" ? "csv" : "jsonl"}`;
+    const answer = await file(url, body, TYPES[format]);
+    const name = answer.name ?? `${fallbackName}.${format}`;
     if (answer.blob !== null) save(answer.blob, name);
     return {
       file: name,
+      format,
       saved: answer.blob !== null,
       outcome: answer.download === null ? null : await outcomeOf(answer.download, answer.signal),
     };

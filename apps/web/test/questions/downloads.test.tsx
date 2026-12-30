@@ -1,4 +1,4 @@
-import { DOWNLOAD_ID_HEADER, type StructuredQuery } from "@novi/core";
+import { DOWNLOAD_ID_HEADER, EXCEL_LIMITS, type StructuredQuery } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,7 +42,9 @@ function shop(answer = resultOf([column("count", "Count", "aggregation", "intege
 /** Every limit that can end a file, as a server on its defaults holds downloads to them. */
 const LIMITS_SAID = "Download up to 1,000,000 rows, 1 GB (64 MB a row), in 30 min";
 
-async function download(user: ReturnType<typeof userEvent.setup>, format: "CSV" | "JSON lines") {
+type Format = "Excel" | "CSV" | "JSON lines";
+
+async function download(user: ReturnType<typeof userEvent.setup>, format: Format) {
   const answer = screen.getByRole("region", { name: "Answer" });
   await user.click(within(answer).getByRole("button", { name: "Download" }));
   const menu = await screen.findByRole("menu");
@@ -100,7 +102,7 @@ describe("downloading a question's rows", () => {
     expect((await screen.findByRole("note")).textContent).toContain("Showing the first 2 rows.");
     await user.click(await screen.findByRole("button", { name: "Download all rows" }));
     await waitFor(() => expect(api.downloads).toHaveLength(1));
-    expect(api.downloads[0]?.body).toEqual({ format: "csv", revision: 1 });
+    expect(api.downloads[0]?.body).toEqual({ format: "xlsx", revision: 1 });
   });
 
   it("says every limit the server holds downloads to", async () => {
@@ -151,7 +153,7 @@ describe("a file a limit cut", () => {
   }
 
   /** Downloads the page's answer. */
-  async function start(user: ReturnType<typeof userEvent.setup>, format: "CSV" | "JSON lines") {
+  async function start(user: ReturnType<typeof userEvent.setup>, format: Format) {
     const answer = screen.getByRole("region", { name: "Answer" });
     await user.click(within(answer).getByRole("button", { name: "Download" }));
     await user.click(await screen.findByRole("menuitem", { name: format }));
@@ -225,6 +227,32 @@ describe("a file a limit cut", () => {
       await start(user, "CSV");
       // What was said of the file before goes when another is started.
       await waitFor(() => expect(said()).toEqual([`${MORE} ${todo}`]));
+    }
+  });
+
+  it("says to take CSV where the limit it met is Excel's own", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByText("42");
+    const user = userEvent.setup();
+    const { rows } = EXCEL_LIMITS;
+    for (const [outcome, words] of [
+      [
+        { state: "cut", rows, cut: "rows" },
+        "has 1,048,575 rows; the answer has more. An Excel file holds no more. Download it as CSV.",
+      ],
+      [
+        { state: "cut", rows: rows - 1, cut: "rows" },
+        "has 1,048,574 rows; the answer has more. Narrow it with a filter, or ask an administrator to raise the limit.",
+      ],
+      [
+        { state: "cut", rows: 7, cut: "value" },
+        "has 7 rows; the answer has more. The next row holds a value too long for an Excel file. Download it as CSV.",
+      ],
+    ] as const) {
+      api.files.ended = outcome;
+      await start(user, "Excel");
+      await waitFor(() => expect(said()).toEqual([`“Order count.xlsx” ${words}`]));
     }
   });
 
@@ -460,6 +488,11 @@ describe("a picture of the question's chart", () => {
       await user.click(within(answer).getByRole("button", { name: "Download" }));
       const menu = await screen.findByRole("menu");
       expect(within(menu).getByText("Picture of the chart")).toBeDefined();
+      expect(
+        within(menu)
+          .getAllByRole("menuitem")
+          .map((item) => item.textContent),
+      ).toEqual(["Excel", "CSV", "PNG", "SVG", "JSON lines"]);
       await user.click(within(menu).getByRole("menuitem", { name: "SVG" }));
       await waitFor(() => expect(saved).toEqual(["Order count.svg"]));
       const file = vi.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0];
@@ -583,14 +616,14 @@ describe("asking how a download ended", () => {
     const outcome = { state: "cut", rows: 1, cut: "rows" };
     const { done, asked } = asking([...restarting, () => Promise.resolve(answered(200, outcome))]);
     await vi.runAllTimersAsync();
-    expect(await done).toEqual({ file: "orders.csv", saved: true, outcome });
+    expect(await done).toMatchObject({ file: "orders.csv", saved: true, outcome });
     expect(asked()).toBe(3);
   });
 
   it("is given up after five times", async () => {
     const { done, asked } = asking(restarting.slice(0, 1));
     await vi.runAllTimersAsync();
-    expect(await done).toEqual({ file: "orders.csv", saved: true, outcome: null });
+    expect(await done).toMatchObject({ file: "orders.csv", saved: true, outcome: null });
     expect(asked()).toBe(5);
   });
 

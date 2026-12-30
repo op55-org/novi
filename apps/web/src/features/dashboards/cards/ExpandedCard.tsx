@@ -3,8 +3,8 @@ import { Download, ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
-import { Button, Dialog, Menu, type MenuEntry, NoAccess } from "../../../ui/index.ts";
-import { DownloadNotices, RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
+import { Button, Dialog, Menu, NoAccess } from "../../../ui/index.ts";
+import { DownloadNotices, RunStatus, useDownloadEntries } from "../../runs/index.ts";
 import {
   ShowAsTable,
   typeNow,
@@ -51,7 +51,7 @@ export function ExpandedCard({
 }: ExpandedCardProps) {
   const { runner, actions, downloads: started } = useDashboard();
   const registry = useVisualizationRegistry();
-  const limitLabel = useDownloadLimitLabel();
+  const downloadEntries = useDownloadEntries();
   const navigate = useNavigate();
   const [table, setTable] = useState(false);
   const picture = usePictureMenu();
@@ -65,19 +65,11 @@ export function ExpandedCard({
   const { title, visualization, run, type, outOfDate, refused, dataAsOf, kept } = answer;
   const downloads = saved && !outOfDate;
   const running = state.startedAt !== null && run.status === "running";
-  const offers: MenuEntry[] = [
-    ...(downloads
-      ? [
-          ...(limitLabel === null ? [] : [{ kind: "label" as const, label: limitLabel }]),
-          { label: t("CSV"), onSelect: () => actions.download(card.id, "csv") },
-          { label: t("JSON lines"), onSelect: () => actions.download(card.id, "jsonl") },
-        ]
-      : []),
+  const offers = downloadEntries(
+    downloads ? (format) => actions.download(card.id, format) : null,
     // A picture of what is drawn, while that answers the card as the page shows it.
-    ...picture.entries(!outOfDate),
-  ];
-  // With no rows to offer, the picture's entries open the menu: nothing to set them apart from.
-  if (offers[0]?.kind === "separator") offers.shift();
+    picture.entries(!outOfDate),
+  );
   return (
     <Dialog
       open
@@ -159,7 +151,7 @@ export function ExpandedCard({
               onClick={outOfDate || !takesClicks(card) ? undefined : onClick}
               takesClick={takesClick}
               onRetry={() => runner.retry(card.id)}
-              onDownload={downloads ? () => actions.download(card.id, "csv") : undefined}
+              onDownload={downloads ? () => actions.download(card.id, "xlsx") : undefined}
               reads={downloads ? actions.reads(card.id) : undefined}
               emptyDescription={filtered || undefined}
               onPicture={picture.onPicture}

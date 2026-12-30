@@ -637,8 +637,7 @@ export class FakeDashboardApi {
         });
       }
       const title = question.overrides.title ?? this.questions.get(question.questionId)?.name;
-      const extension = body?.format === "jsonl" ? "jsonl" : "csv";
-      return this.files.answer(`${title}.${extension}`, this.person, signal);
+      return this.files.answer(`${title}.${body?.format}`, this.person, signal);
     }
     const questionRun = /^POST \/api\/v1\/questions\/([^/]+)\/run$/.exec(route);
     if (questionRun?.[1]) {

@@ -45,7 +45,7 @@ import {
   queryTarget,
   RunStatus,
   tableReads,
-  useDownloadLimitLabel,
+  useDownloadEntries,
 } from "../../runs/index.ts";
 import {
   type ColumnSort,
@@ -155,7 +155,7 @@ export function ResultArea({
   downloads,
   notice,
 }: ResultAreaProps) {
-  const limitLabel = useDownloadLimitLabel();
+  const downloadEntries = useDownloadEntries();
   // A way of looking at the answer, not a change of the question: neither saved nor undone.
   const [asTable, setAsTable] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -234,7 +234,7 @@ export function ResultArea({
     },
     [tableView],
   );
-  const downloadCsv = useCallback(() => downloadAs("csv"), [downloadAs]);
+  const downloadAll = useCallback(() => downloadAs("xlsx"), [downloadAs]);
   const onTypeChange = useCallback((type: string) => {
     const { onVisualizationChange: change, visualization: current } = latest.current;
     change?.(storedVisualization(type, current.settings, current.version));
@@ -399,7 +399,7 @@ export function ResultArea({
         onClick={onDrill && current && answered && canDrill(answered) ? onClick : undefined}
         takesClick={takesClick}
         onRetry={onRetry}
-        onDownload={onDownload && current ? downloadCsv : undefined}
+        onDownload={onDownload && current ? downloadAll : undefined}
         onTypeChange={onVisualizationChange ? onTypeChange : undefined}
         onEditSettings={onVisualizationChange ? () => setPanel("settings") : undefined}
         headerSort={headerSort}
@@ -465,21 +465,8 @@ export function ResultArea({
           <Menu
             align="end"
             trigger={<BarButton icon={<Download />} label={t("Download")} iconAlone={tight} />}
-            entries={[
-              ...(limitLabel === null ? [] : [{ kind: "label" as const, label: limitLabel }]),
-              {
-                label: t("CSV"),
-                icon: <Download aria-hidden />,
-                onSelect: () => downloadAs("csv"),
-              },
-              {
-                label: t("JSON lines"),
-                icon: <Download aria-hidden />,
-                onSelect: () => downloadAs("jsonl"),
-              },
-              // A picture of what is drawn, while it answers the question as it stands.
-              ...picture.entries(current && !notice),
-            ]}
+            // A picture of what is drawn, while it answers the question as it stands.
+            entries={downloadEntries(downloadAs, picture.entries(current && !notice))}
           />
         ) : null}
       </div>

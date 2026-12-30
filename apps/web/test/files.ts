@@ -33,6 +33,8 @@ export class FakeFiles {
    * failed with: null for a server that was killed, which recorded none.
    */
   breaksAt: { rows: number; code: ErrorCode | null } | null = null;
+  /** Set to tell of files what a server says of ones longer than a test writes. */
+  ended: DownloadOutcome | null = null;
   /** The rows of an answer, where the fake keeps none of its own. */
   rows: readonly string[] = ["1"];
   readonly #gate: Held;
@@ -85,7 +87,7 @@ export class FakeFiles {
           controller.error(new TypeError("network error"));
           return;
         }
-        end(outcome);
+        end(this.ended ?? outcome);
         controller.close();
       },
     });

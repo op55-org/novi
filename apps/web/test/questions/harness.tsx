@@ -528,7 +528,7 @@ export class FakeQuestionApi {
       const lines = this.windows
         ?.file(viewSortSchema.array().parse(body?.sort ?? []))
         .split("\r\n");
-      const name = `${current?.name ?? "Query"}.${body?.format === "jsonl" ? "jsonl" : "csv"}`;
+      const name = `${current?.name ?? "Query"}.${body?.format}`;
       return this.files.answer(name, this.person, signal, lines);
     }
     return this.wire.fetch(input, init);
