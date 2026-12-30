@@ -583,25 +583,30 @@ export class FakePeopleNovi {
     return ok({ schemas: part.items, nextCursor: part.nextCursor });
   }
 
-  /** As the server counts them: for each group with members, the groups holding all of them, and some. */
+  /** As the server counts them: for each group that shares someone, those that hold all or some. */
   private overlaps() {
     const members = new Map<string, Set<string>>();
     for (const row of this.memberships) {
       if (row.groupId === ADMIN_GROUP_ID) continue;
       members.set(row.groupId, (members.get(row.groupId) ?? new Set()).add(row.userId));
     }
-    return [...members].flatMap(([groupId, mine]) => {
-      const within: string[] = [];
-      const sharing: string[] = [];
-      for (const [other, theirs] of members) {
+    const listed = [...members]
+      .filter(([id, mine]) =>
+        [...members].some(
+          ([other, theirs]) => other !== id && [...mine].some((userId) => theirs.has(userId)),
+        ),
+      )
+      .sort(([a], [b]) => (a < b ? -1 : 1));
+    return listed.map(([groupId, mine]) => {
+      const within: number[] = [];
+      const sharing: number[] = [];
+      for (const [place, [other, theirs]] of listed.entries()) {
         if (other === groupId) continue;
         const shared = [...mine].filter((userId) => theirs.has(userId)).length;
-        if (shared === mine.size) within.push(other);
-        else if (shared > 0) sharing.push(other);
+        if (shared === mine.size) within.push(place);
+        else if (shared > 0) sharing.push(place);
       }
-      return within.length + sharing.length > 0
-        ? [{ groupId, within: within.sort(), sharing: sharing.sort() }]
-        : [];
+      return { groupId, within, sharing };
     });
   }
 

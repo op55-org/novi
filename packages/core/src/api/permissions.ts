@@ -33,16 +33,18 @@ export const contentPermissionsSchema = z.strictObject({
 });
 export type ContentPermissions = z.infer<typeof contentPermissionsSchema>;
 
+const placeSchema = z.number().int().min(0);
 /**
- * How one group's members are among other groups' (core's `GroupOverlap`):
- * what a change to its grants does to its people depends on them.
+ * How one group's members are among other groups', which are places in the
+ * list this is in (core's `ListedOverlap`, read with `overlapOf`): what a
+ * change to its grants does to its people depends on them.
  */
 export const groupOverlapSchema = z.strictObject({
   groupId: idSchema,
   /** Other groups that hold every one of its members. Everyone always does, and is not listed. */
-  within: z.array(idSchema),
+  within: z.array(placeSchema),
   /** Other groups that hold some of its members, not all. */
-  sharing: z.array(idSchema),
+  sharing: z.array(placeSchema),
 });
 
 /** A schema of a data source, and how many of its tables are there. */
@@ -72,9 +74,10 @@ export const dataPermissionsSchema = z.strictObject({
   tableCount: z.number().int().min(0),
   schemaCount: z.number().int().min(0),
   /**
-   * For each group with members, the groups that hold all of them and those
-   * that hold some (Administrators, who may do everything, left out): for
-   * saying what a change to one group's grants does to its people.
+   * For each group that shares someone with another, the groups that hold
+   * all of its members and those that hold some (Administrators, who may do
+   * everything, left out): for saying what a change to one group's grants
+   * does to its people.
    */
   overlaps: z.array(groupOverlapSchema),
 });

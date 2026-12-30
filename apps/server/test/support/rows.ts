@@ -1,6 +1,24 @@
-import { nameSortKey } from "@novi/core";
+import { DEFAULT_ADMISSION, nameSortKey, newId } from "@novi/core";
 import { sql } from "drizzle-orm";
 import type { Executor } from "../../src/db/database.ts";
+
+/** A sign-in provider's row, as an administrator would configure one. */
+export function providerRow(name: string) {
+  const now = new Date("2026-03-02T09:00:00Z");
+  return {
+    id: newId(),
+    type: "oidc",
+    name,
+    slug: name.toLowerCase().replace(/[^a-z]+/g, "-"),
+    enabled: true,
+    settings: {},
+    admission: { version: 1 as const, rules: DEFAULT_ADMISSION },
+    groupMappings: { version: 1 as const, mappings: [] },
+    attributeMappings: { version: 1 as const, mappings: [] },
+    createdAt: now,
+    updatedAt: now,
+  };
+}
 
 /** A collection to insert as a row. */
 export interface CollectionRowInput {

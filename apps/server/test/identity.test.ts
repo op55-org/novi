@@ -1,7 +1,6 @@
 import {
   ADMIN_GROUP_ID,
   authRoutes,
-  DEFAULT_ADMISSION,
   EVERYONE_GROUP_ID,
   groupRoutes,
   healthRoutes,
@@ -21,6 +20,7 @@ import {
 } from "../src/db/schema.ts";
 import { ensureSetupLink, recoveryLink } from "../src/identity/accounts.ts";
 import { countSessions } from "../src/identity/sessions.ts";
+import { providerRow } from "./support/rows.ts";
 import {
   changePerson,
   createTestServer,
@@ -31,24 +31,6 @@ import {
 import { elapse } from "./support/time.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
-
-/** A sign-in provider's row, as an administrator would configure one. */
-function providerRow(name: string) {
-  const now = new Date("2026-03-02T09:00:00Z");
-  return {
-    id: newId(),
-    type: "oidc",
-    name,
-    slug: name.toLowerCase().replace(/[^a-z]+/g, "-"),
-    enabled: true,
-    settings: {},
-    admission: { version: 1 as const, rules: DEFAULT_ADMISSION },
-    groupMappings: { version: 1 as const, mappings: [] },
-    attributeMappings: { version: 1 as const, mappings: [] },
-    createdAt: now,
-    updatedAt: now,
-  };
-}
 
 async function addProvider(name: string): Promise<string> {
   const [row] = await server.services.db

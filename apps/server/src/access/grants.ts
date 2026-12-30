@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   ADMIN_GROUP_ID,
   type ContentGrant,
@@ -340,39 +341,84 @@ export async function listDataSchemas(
 }
 
 /**
- * For each group with members, the other groups that hold all of them and
- * those that hold some, counted from the memberships in one statement: as
- * many rows as pairs of groups that share someone. Administrators, who may
- * do everything whatever the grants, are left out.
+ * Sets read, and visits made in counting them, before others' requests have
+ * a turn (`groupOverlaps`): a millisecond or two of either.
+ */
+const SETS_AT_ONCE = 500;
+const VISITS_AT_ONCE = 250_000;
+
+/**
+ * For each group that shares someone with another, the other groups that
+ * hold all of its members and those that hold some. The group Administrators
+ * is left out: its people may do everything whatever the grants. Which
+ * people are in which groups matters only by the sets of groups there are: a
+ * group is within another that is in every set it is in. So the database
+ * gives each set once, and each of a set's groups visits all of it: the work
+ * here is each set's size squared, together, and putting in order what each
+ * group met. Groups that share nobody cost nothing for each other. The groups
+ * and the sets, which name them by their places, come from one statement, so
+ * no change of a membership can come between them.
  */
 async function groupOverlaps(executor: Executor): Promise<DataPermissions["overlaps"]> {
   const rows = rowsOf(
     await executor.execute(sql`
-      with m as (
-        select distinct group_id, user_id from memberships
-        where group_id <> ${ADMIN_GROUP_ID}::uuid
+      with held as (
+        select ${memberships.userId} as person, ${memberships.groupId} as id,
+          dense_rank() over (order by ${memberships.groupId}) - 1 as place
+        from ${memberships} where ${memberships.groupId} <> ${ADMIN_GROUP_ID}::uuid
       ),
-      sizes as (select group_id, count(*) as size from m group by group_id)
-      select a.group_id::text as group_id, b.group_id::text as other,
-        count(*) as shared, s.size as size
-      from m a
-      join m b on a.user_id = b.user_id and a.group_id <> b.group_id
-      join sizes s on s.group_id = a.group_id
-      group by a.group_id, b.group_id, s.size`),
+      numbered as (
+        select places, (row_number() over () - 1) / ${SETS_AT_ONCE} as part
+        from (select distinct array_agg(distinct place) as places
+          from held group by person) as each_set
+      )
+      select 'ids' as what, json_agg(id order by place)::text as list
+        from (select distinct id, place from held) as each_group
+      union all
+      select 'sets', json_agg(places)::text from numbered group by part`),
   );
-  const overlaps = new Map<string, { within: string[]; sharing: string[] }>();
-  for (const row of rows) {
-    const id = String(row.group_id);
-    const entry = overlaps.get(id) ?? { within: [], sharing: [] };
-    if (Number(row.shared) === Number(row.size)) entry.within.push(String(row.other));
-    else entry.sharing.push(String(row.other));
-    overlaps.set(id, entry);
+  const ids = JSON.parse(String(rows.find((row) => row.what === "ids")?.list ?? "[]")) as string[];
+  const setsOf = ids.map((): number[][] => []);
+  for (const { what, list } of rows) {
+    if (what !== "sets") continue;
+    for (const set of JSON.parse(String(list)) as number[][]) {
+      for (const place of set) setsOf[place]?.push(set);
+    }
+    await nextTurn();
   }
-  return [...overlaps].map(([groupId, entry]) => ({
-    groupId,
-    within: entry.within.sort(),
-    sharing: entry.sharing.sort(),
-  }));
+  // A group that shares nobody is not listed, so the places told are among those that are.
+  const listed = [...ids.keys()].filter((place) => setsOf[place]?.some((set) => set.length > 1));
+  const told = new Uint32Array(ids.length);
+  for (const [at, place] of listed.entries()) told[place] = at;
+
+  const overlaps: DataPermissions["overlaps"] = [];
+  /** In how many of one group's sets each other is: zero again after each group. */
+  const seen = new Uint32Array(ids.length);
+  let visits = 0;
+  for (const own of listed) {
+    const mine = setsOf[own] ?? [];
+    const met: number[] = [];
+    for (const set of mine) {
+      for (const place of set) {
+        const before = seen[place] ?? 0;
+        if (before === 0) met.push(place);
+        seen[place] = before + 1;
+      }
+      visits += set.length;
+      if (visits > VISITS_AT_ONCE) {
+        visits = 0;
+        await nextTurn();
+      }
+    }
+    const within: number[] = [];
+    const sharing: number[] = [];
+    for (const place of Uint32Array.from(met).sort()) {
+      if (place !== own) (seen[place] === mine.length ? within : sharing).push(told[place] ?? 0);
+      seen[place] = 0;
+    }
+    overlaps.push({ groupId: ids[own] ?? "", within, sharing });
+  }
+  return overlaps;
 }
 
 /** Data grants written by one statement, which takes at most 65,535 parameters: nine a grant. */

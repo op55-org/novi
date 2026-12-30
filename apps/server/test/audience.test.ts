@@ -5,15 +5,27 @@ import {
   dashboardRoutes,
   datasourceRoutes,
   EVERYONE_GROUP_ID,
+  type GroupOverlap,
   newId,
+  overlapOf,
   permissionRoutes,
   questionRoutes,
   ROOT_COLLECTION_ID,
   searchRoutes,
 } from "@novi/core";
+import { ne, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { contentGrants } from "../src/db/schema.ts";
+import { rowsOf } from "../src/db/database.ts";
+import {
+  contentGrants,
+  groups as groupRows,
+  memberships,
+  signInProviders,
+  users,
+} from "../src/db/schema.ts";
 import { documentOf } from "./support/dashboards.ts";
+import { mulberry32 } from "./support/random.ts";
+import { providerRow } from "./support/rows.ts";
 import { createTestServer, makeGroup } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -312,15 +324,118 @@ describe("whose members are in which groups", () => {
         },
       });
       const read = await admin.ok(permissionRoutes.data, { params: { id: source.id } });
-      const of = (groupId: string) => read.overlaps.find((each) => each.groupId === groupId);
+      const of = (groupId: string) => overlapOf(read.overlaps, groupId);
       // Everyone in Team is in Region; One's only member is in both; Region has someone in neither.
       expect(of(team)).toEqual({ groupId: team, within: [region], sharing: [one] });
-      expect(of(one)?.within.sort()).toEqual([team, region].sort());
+      expect(of(one)).toEqual({ groupId: one, within: [team, region].sort(), sharing: [] });
       expect(of(region)).toEqual({ groupId: region, within: [], sharing: [one, team].sort() });
-      // Administrators are not counted: they may do everything.
-      expect(read.overlaps.some((each) => each.within.includes(ADMIN_GROUP_ID))).toBe(false);
     } finally {
       await server.stop();
     }
+  });
+
+  describe("whoever is in them", () => {
+    const GROUPS = 80;
+    /** More than the sets of groups that are read at once. */
+    const PEOPLE = 600;
+    /** Which of the groups, by their number, each person is in. */
+    type Shape = (person: number, random: () => number) => number[];
+    const each = Array.from({ length: GROUPS }, (_, group) => group);
+    const shapes: [string, Shape][] = [
+      ["many groups that share people", (_, random) => each.filter(() => random() < 0.1)],
+      [
+        "few people in nearly every group",
+        (n, random) => (n < 5 ? each.filter(() => random() < 0.9) : []),
+      ],
+      ["groups of people of their own", (n) => [n % GROUPS]],
+      [
+        "many such groups, and some that share people",
+        (n, random) => (n < 60 ? [n] : each.slice(60).filter(() => random() < 0.3)),
+      ],
+      ["each group within the next", (n) => each.slice(n)],
+      ["several people in the same groups", (n) => each.filter((group) => group % 7 === n % 7)],
+    ];
+    let world: World;
+    let groupIds: string[];
+    let userIds: string[];
+    let providerId: string;
+
+    beforeAll(async () => {
+      world = await buildWorld();
+      const { db, clock } = world.server.services;
+      const stamps = { createdAt: clock.now(), updatedAt: clock.now() };
+      groupIds = each.map(() => newId());
+      userIds = Array.from({ length: PEOPLE }, () => newId());
+      await db.insert(groupRows).values(groupIds.map((id) => ({ id, name: id, ...stamps })));
+      await db.insert(users).values(
+        userIds.map((id) => ({
+          id,
+          email: `${id}@example.com`,
+          name: id,
+          sortKey: id,
+          attributes: {},
+          ...stamps,
+        })),
+      );
+      const provider = providerRow("Company sign-in");
+      await db.insert(signInProviders).values(provider);
+      providerId = provider.id;
+    });
+    afterAll(() => world?.server.stop());
+
+    /** The same, by the pairs of groups that each person is in, counted by the database. */
+    const byPairs = async (): Promise<Map<string, GroupOverlap>> => {
+      const rows = rowsOf(
+        await world.server.services.db.execute(sql`
+          with m as (
+            select distinct group_id, user_id from memberships
+            where group_id <> ${ADMIN_GROUP_ID}::uuid
+          )
+          select a.group_id::text as id, b.group_id::text as other,
+            count(*) = (select count(*) from m where group_id = a.group_id) as every
+          from m a join m b on a.user_id = b.user_id and a.group_id <> b.group_id
+          group by a.group_id, b.group_id order by other`),
+      );
+      const found = new Map<string, { groupId: string; within: string[]; sharing: string[] }>();
+      for (const row of rows) {
+        const groupId = String(row.id);
+        const overlap = found.get(groupId) ?? { groupId, within: [], sharing: [] };
+        (row.every === true ? overlap.within : overlap.sharing).push(String(row.other));
+        found.set(groupId, overlap);
+      }
+      return found;
+    };
+
+    it.each(shapes)("says of every pair what counting its people says: %s", async (_, shape) => {
+      const { admin, server, ids } = world;
+      const { db, clock } = server.services;
+      const random = mulberry32(7);
+      const rows = userIds.flatMap((userId, person) =>
+        shape(person, random).map((group) => ({
+          groupId: groupIds[group] ?? "",
+          userId,
+          origin: "manual",
+          createdAt: clock.now(),
+        })),
+      );
+      await db.delete(memberships).where(ne(memberships.groupId, ADMIN_GROUP_ID));
+      await db.insert(memberships).values(rows);
+      // Some are administrators besides, and of some a provider says what an administrator did.
+      const some = <T>(all: readonly T[]) => all.filter(() => random() < 0.2);
+      await db
+        .insert(memberships)
+        .values(some(rows).map((row) => ({ ...row, origin: providerId, providerId })));
+      await db
+        .insert(memberships)
+        .values(some(rows).map((row) => ({ ...row, groupId: ADMIN_GROUP_ID })))
+        .onConflictDoNothing();
+
+      const { overlaps } = await admin.ok(permissionRoutes.data, { params: { id: ids.source } });
+      const pairs = await byPairs();
+      for (const id of [...groupIds, ids.analysts, ADMIN_GROUP_ID]) {
+        expect(overlapOf(overlaps, id)).toEqual(pairs.get(id));
+      }
+      expect(overlaps).toHaveLength(pairs.size);
+    });
   });
 });

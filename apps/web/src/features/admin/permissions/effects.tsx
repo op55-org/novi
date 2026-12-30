@@ -3,9 +3,10 @@ import {
   type DataGrantIndex,
   type DataScope,
   type GrantChangeEffect,
-  type GroupOverlap,
   grantChangeEffect,
   groupGrantAt,
+  type ListedOverlap,
+  overlapOf,
   type PlacedTables,
 } from "@novi/core";
 import { createContext, type ReactNode, useContext } from "react";
@@ -33,7 +34,7 @@ export interface EffectContext {
   datasourceId: string;
   grants: DataGrantIndex;
   tables: PlacedTables;
-  overlaps: readonly GroupOverlap[];
+  overlaps: readonly ListedOverlap[];
   schemaOf: (tableId: string) => string | null;
   groupName: (id: string) => string;
   placeName: (scope: DataScope) => string;
@@ -49,7 +50,7 @@ export function effectOf(
     context.grants,
     { place: { groupId, scope, datasourceId: context.datasourceId }, before },
     context.tables,
-    context.overlaps.find((each) => each.groupId === groupId),
+    overlapOf(context.overlaps, groupId),
   );
 }
 

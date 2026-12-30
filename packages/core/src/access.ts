@@ -492,6 +492,32 @@ export interface GroupOverlap {
 }
 
 /**
+ * A group's overlap in a list of every group's that shares someone, which
+ * says each id once: the others are places in that list. Hundreds of groups
+ * that share people overlap in every pair, and a pair is then a few
+ * characters, not an id.
+ */
+export interface ListedOverlap {
+  groupId: string;
+  /** Where the groups that hold every member of this one are in the list, in its order. */
+  within: readonly number[];
+  /** Where those that hold some of its members, not all, are. */
+  sharing: readonly number[];
+}
+
+/** One group's overlap out of the list of them all; undefined for a group that shares nobody. */
+export function overlapOf(
+  overlaps: readonly ListedOverlap[],
+  groupId: string,
+): GroupOverlap | undefined {
+  const listed = overlaps.find((each) => each.groupId === groupId);
+  if (listed === undefined) return undefined;
+  const ids = (places: readonly number[]) =>
+    places.flatMap((place) => overlaps[place]?.groupId ?? []);
+  return { groupId, within: ids(listed.within), sharing: ids(listed.sharing) };
+}
+
+/**
  * What a change to one group's grants on a data source does to the people
  * in it, worked out with the rules that decide (`resolveTableAccess`,
  * `resolveSourceAccess`) over the grants before and after it:
