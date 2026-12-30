@@ -227,7 +227,10 @@ function Source({ source, tables }: { source: DatasourceSummary; tables: Tables 
               meta={
                 table.rowEstimate === null
                   ? undefined
-                  : t("About {rows} rows", { rows: rowFormat().format(table.rowEstimate) })
+                  : t("About {rows} rows", {
+                      rows: rowFormat().format(table.rowEstimate),
+                      count: table.rowEstimate,
+                    })
               }
             />
           ))}

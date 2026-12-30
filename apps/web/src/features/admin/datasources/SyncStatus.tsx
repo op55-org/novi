@@ -20,20 +20,20 @@ function progressWords(sync: SyncState): string | null {
   // A source Novi copies counts the rows it has written.
   if (progress.rows !== undefined) return t("{count} rows read so far", { count: progress.rows });
   return progress.schemas > 0
-    ? t("{tables} tables and {schemas} schemas read so far", {
-        tables: progress.tables,
-        schemas: progress.schemas,
+    ? t("{tables} and {schemas} read so far", {
+        tables: t("{count} tables", { count: progress.tables }),
+        schemas: t("{count} schemas", { count: progress.schemas }),
       })
-    : t("{tables} tables read so far", { tables: progress.tables });
+    : t("{count} tables read so far", { count: progress.tables });
 }
 
 /** How many tables a source has, and the schemas they come from when only some are read. */
 export function tableWords(tableCount: number, schemas: readonly string[] | null = null): string {
   return schemas === null
     ? t("{count} tables", { count: tableCount })
-    : t("{count} tables from {schemas} chosen schemas", {
-        count: tableCount,
-        schemas: schemas.length,
+    : t("{tables} from {schemas}", {
+        tables: t("{count} tables", { count: tableCount }),
+        schemas: t("{count} chosen schemas", { count: schemas.length }),
       });
 }
 

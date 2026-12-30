@@ -280,13 +280,15 @@ export function ToastProvider({ toaster, children }: { toaster?: Toaster; childr
   const viewport = (
     <Primitive.Viewport
       ref={region}
+      // The primitive writes the key that leads there in place of {hotkey}.
+      label={t("Notifications ({hotkey})")}
       className="ui-toast__viewport"
       style={lift > 0 ? { bottom: lift } : undefined}
     />
   );
   return (
     <ToastContext.Provider value={store}>
-      <Primitive.Provider swipeDirection="right" label={t("Notifications ({hotkey})")}>
+      <Primitive.Provider swipeDirection="right" label={t("Notification")}>
         {children}
         {items.map((item) => {
           const tone = item.tone ?? "info";

@@ -28,6 +28,17 @@ function region(): HTMLElement {
 const nextFrame = () =>
   act(() => new Promise((done) => requestAnimationFrame(() => done(undefined))));
 
+describe("the toasts' region", () => {
+  it("says the key that leads to it, and each toast what it is", async () => {
+    const toaster = createToaster();
+    render(<ToastProvider toaster={toaster}>{null}</ToastProvider>);
+    expect(screen.getByRole("region", { name: "Notifications (F8)" })).toBeDefined();
+    act(() => toaster.show({ title: "Saved", tone: "success" }, 0));
+    const told = await screen.findByText(/^Notification Saved/);
+    expect(told.textContent).not.toContain("hotkey");
+  });
+});
+
 describe("toasts over a page", () => {
   it("rise above the page's primary action low in the window, and not above a dialog's", async () => {
     (window as Happy).happyDOM?.setViewport({ width: 390, height: 844 });

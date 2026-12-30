@@ -160,6 +160,18 @@ export const en: Catalog = {
   },
   "{count} hours": { one: "{count} hour", other: "{count} hours" },
   "{count} minutes": { one: "{count} minute", other: "{count} minutes" },
+  "Every {count} minutes": { one: "Every minute", other: "Every {count} minutes" },
+  "Refreshing every {count} minutes": {
+    one: "Refreshing every minute",
+    other: "Refreshing every {count} minutes",
+  },
+  "About {rows} rows": { one: "About {rows} row", other: "About {rows} rows" },
+  "{count} schemas": { one: "{count} schema", other: "{count} schemas" },
+  "{count} chosen schemas": { one: "{count} chosen schema", other: "{count} chosen schemas" },
+  "{count} tables read so far": {
+    one: "{count} table read so far",
+    other: "{count} tables read so far",
+  },
   "{count} seconds": { one: "{count} second", other: "{count} seconds" },
   "{count} groups": { one: "{count} group", other: "{count} groups" },
   "{count} tables and schemas": {
