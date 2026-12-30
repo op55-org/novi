@@ -22,7 +22,7 @@ import {
   userRoutes,
   widerLevel,
 } from "@novi/core";
-import { type FunctionSupport, functionSupport, tableNames } from "@novi/query";
+import { type FunctionSupport, functionSupport, sameExpr, tableNames } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
@@ -58,6 +58,7 @@ import {
 } from "../../../ui/index.ts";
 import { useReportZone } from "../../filters/index.ts";
 import { ListSkeleton } from "../people/PeoplePage.tsx";
+import type { ClashWords } from "./Clashes.tsx";
 import {
   dataKey,
   type GrantChange,
@@ -82,7 +83,9 @@ import {
   type WantedGrant,
 } from "./effects.tsx";
 import { GrantsEditor, groupNames } from "./GrantsEditor.tsx";
+import { mergeDataGrants } from "./merge.ts";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
+import { ConditionWords, PolicyChange, PolicyWords } from "./PolicyWords.tsx";
 import { policyWords, RowPolicy } from "./RowPolicy.tsx";
 import { shownChoice, sqlLine } from "./sql.ts";
 import { UploadPermissions } from "./UploadPermissions.tsx";
@@ -174,6 +177,22 @@ type ChosenPlace =
 /** How many schemas, and tables, the picker of a new exception reads at a time. */
 const PLACES_PART = 50;
 
+/** What a read of a source's grants names, by a key of its own. */
+type DataName =
+  | { kind: "group"; group: GroupSummary }
+  | { kind: "table"; table: TableSummary }
+  | { kind: "schema"; schema: SourceSchema };
+
+function* namesIn(read: DataPermissions): Generator<readonly [string, DataName]> {
+  for (const group of read.groups) yield [`group:${group.id}`, { kind: "group", group }];
+  for (const table of read.tables) yield [`table:${table.id}`, { kind: "table", table }];
+  for (const schema of read.schemas) yield [`schema:${schema.name}`, { kind: "schema", schema }];
+}
+
+/** The names of one kind. */
+const named = <K extends DataName["kind"]>(names: ReadonlyMap<string, DataName>, kind: K) =>
+  [...names.values()].filter((name): name is Extract<DataName, { kind: K }> => name.kind === kind);
+
 function DataGrantsEditor({
   source,
   sources,
@@ -184,41 +203,46 @@ function DataGrantsEditor({
   initial: DataPermissions;
 }) {
   const navigate = useNavigate();
-  const draft = useGrantDraft<DataGrant, DataPermissions>({
-    initial,
-    queryKey: apiQuery(permissionRoutes.data, { params: { id: source.id } }).queryKey,
-    keyOf: dataKey,
-    read: (signal) => call(permissionRoutes.data, { params: { id: source.id } }, { signal }),
-    replace: (body) => call(permissionRoutes.replaceData, { params: { id: source.id }, body }),
-  });
-  const { shown, reads } = draft;
-  const [announcement, setAnnouncement] = useState("");
-
   // Places chosen for a new exception: the grants as read name them only once it is saved.
   const [chosen, setChosen] = useState<{
     tables: ReadonlyMap<string, TableSummary>;
     schemas: ReadonlyMap<string, number>;
   }>(() => ({ tables: new Map(), schemas: new Map() }));
+  const draft = useGrantDraft<DataGrant, DataPermissions, DataName>({
+    initial,
+    queryKey: apiQuery(permissionRoutes.data, { params: { id: source.id } }).queryKey,
+    keyOf: dataKey,
+    namesIn,
+    merge: (versions, names) => {
+      const schemas = new Map(named(names, "table").map(({ table }) => [table.id, table.schema]));
+      return mergeDataGrants(
+        versions,
+        (id) => schemas.get(id) ?? chosen.tables.get(id)?.schema ?? null,
+      );
+    },
+    read: (signal) => call(permissionRoutes.data, { params: { id: source.id } }, { signal }),
+    replace: (body) => call(permissionRoutes.replaceData, { params: { id: source.id }, body }),
+  });
+  const { shown, names } = draft;
+  const [announcement, setAnnouncement] = useState("");
   const tableById = useMemo(
     () =>
       new Map<string, TableSummary>([
         ...chosen.tables,
-        ...reads.flatMap((read) => read.tables.map((table) => [table.id, table] as const)),
+        ...named(names, "table").map(({ table }) => [table.id, table] as const),
       ]),
-    [chosen.tables, reads],
+    [chosen.tables, names],
   );
   const places = useMemo<GrantedPlaces>(
     () => ({
       tables: new Map([...tableById].map(([id, table]) => [id, table.schema])),
       schemas: new Map([
         ...chosen.schemas,
-        ...reads.flatMap((read) =>
-          read.schemas.map((schema) => [schema.name, schema.tableCount] as const),
-        ),
+        ...named(names, "schema").map(({ schema }) => [schema.name, schema.tableCount] as const),
       ]),
       tableCount: shown.tableCount,
     }),
-    [tableById, chosen.schemas, reads, shown.tableCount],
+    [tableById, chosen.schemas, names, shown.tableCount],
   );
   const know = (place: ChosenPlace) =>
     setChosen((current) =>
@@ -249,7 +273,7 @@ function DataGrantsEditor({
       tables: new PlacedTables(decidingTables([...held, ...replaced], source.id, places)),
       overlaps: shown.overlaps,
       schemaOf: (tableId) => tableById.get(tableId)?.schema ?? null,
-      groupName: groupNames(shown.groups),
+      groupName: groupNames(named(names, "group").map(({ group }) => group)),
       placeName: (scope) => {
         if (scope.kind === "source") return source.name;
         if (scope.kind === "schema") return t("the {schema} schema", { schema: scope.schema });
@@ -257,12 +281,16 @@ function DataGrantsEditor({
         return table ? name(table).label : t("a removed table");
       },
     };
-  }, [draft.held, changes, source.id, source.name, places, tableById, name, shown]);
+  }, [draft.held, changes, source.id, source.name, places, tableById, name, names, shown]);
   const { schemaOf, groupName, placeName } = effects;
+  const tableOf = ({ scope }: DataGrant) =>
+    scope.kind === "table" ? tableById.get(scope.tableId) : undefined;
   const changed = useMemo(() => new Set(changes.map((change) => change.key)), [changes]);
 
   // Listed by group, and within a group from the source down to its tables.
-  const changeWords = [...changes]
+  const gone = new Set(draft.gone);
+  const changeWords = changes
+    .filter((change) => !gone.has(change))
     .sort((a, b) => {
       const one = a.after ?? a.before;
       const two = b.after ?? b.before;
@@ -276,9 +304,43 @@ function DataGrantsEditor({
       const grant = change.after ?? change.before;
       const said = describeChange(change, groupName, placeName);
       if (!grant) return said;
+      const { before, after } = change;
+      const policy =
+        sameExpr(before?.rowPolicy, after?.rowPolicy) || after?.level === "none" ? null : (
+          <PolicyChange
+            before={before && before.level !== "none" ? { policy: before.rowPolicy } : null}
+            after={after ? { policy: after.rowPolicy } : null}
+            table={tableOf(grant)}
+          />
+        );
       // What it does, over the grants as they would be after the save, against them without it.
-      return changeLine(effects, effectOf(effects, grant, change.before), grant, said);
+      return changeLine(effects, effectOf(effects, grant, change.before), grant, said, policy);
     });
+  const what = (group: string, scope: DataScope) =>
+    t("What {group} may do on {place}", { group: groupName(group), place: placeName(scope) });
+  const clashWords: ClashWords<DataGrant> = {
+    what: ({ groupId, scope }) => what(groupId, scope),
+    whole: (groupId) => what(groupId, { kind: "source" }),
+    place: ({ scope }) => placeName(scope),
+    gives: (grant, at) => {
+      if (grant === undefined) {
+        return at.scope.kind === "source" ? dataLevelWords("none") : t("follows the wider grant");
+      }
+      if (grant.rowPolicy === undefined) return grantWords(grant);
+      return tRich("{level}, {rows}", {
+        level: grantWords(grant),
+        rows: <PolicyWords policy={grant.rowPolicy} table={tableOf(grant)} />,
+      });
+    },
+    rows: {
+      of: ({ groupId, scope }) =>
+        t("Rows of {what}", {
+          what: t("{group} on {place}", { group: groupName(groupId), place: placeName(scope) }),
+        }),
+      policy: (policy, at) => <PolicyWords policy={policy} table={tableOf(at)} />,
+      condition: (condition, at) => <ConditionWords policy={condition} table={tableOf(at)} />,
+    },
+  };
 
   const update = (next: Map<string, DataGrant>, said: string) => {
     draft.change(next);
@@ -292,6 +354,11 @@ function DataGrantsEditor({
       label={t("Groups on {source}", { source: source.name })}
       subject={t("the permissions on {source}", { source: source.name })}
       changes={changeWords}
+      goneWords={(change) => {
+        const group = groupName((change.after ?? change.before)?.groupId ?? "");
+        return `${describeChange(change, groupName, placeName)} ${t("{name} was deleted.", { name: group })}`;
+      }}
+      words={clashWords}
       said={announcement}
       source={
         sources.length > 1 ? (

@@ -685,7 +685,10 @@ export interface Conflict {
   /** The choice is put aside unmade: back to what was being saved. */
   onClose: () => void;
   onTakeTheirs: () => Promise<void> | void;
-  onKeepMine: () => Promise<void> | void;
+  /** Gives false where something is still to be chosen: the choice stays open. */
+  onKeepMine: () => Promise<void> | void | boolean;
+  /** What both changed, each for the person to choose, before keeping mine is done. */
+  choices?: ReactNode;
 }
 
 /** The person's choice in a conflict: one at a time, with its own progress and error. */
@@ -699,8 +702,8 @@ function useConflictChoice(conflict: Conflict | null) {
       setBusy(which);
       setError(null);
       try {
-        await (which === "theirs" ? conflict.onTakeTheirs() : conflict.onKeepMine());
-        conflict.onClose();
+        const kept = await (which === "theirs" ? conflict.onTakeTheirs() : conflict.onKeepMine());
+        if (kept !== false) conflict.onClose();
       } catch (caught) {
         if (!isAbort(caught)) setError(caught);
       } finally {
@@ -720,9 +723,11 @@ function unsavedLine(mine: readonly string[] | undefined): string {
 /** What they changed, each with both values where they are short text; why a choice failed; and the two ways on. */
 function ConflictChoice({
   changed,
+  choices,
   choice,
 }: {
   changed: readonly (string | ConflictChange)[] | undefined;
+  choices: ReactNode;
   choice: ReturnType<typeof useConflictChoice>;
 }) {
   return (
@@ -748,6 +753,7 @@ function ConflictChoice({
           })}
         </ul>
       ) : null}
+      {choices}
       <DialogError error={choice.error} />
       <DialogFooter>
         <Button loading={choice.busy === "theirs"} onClick={() => choice.choose("theirs")}>
@@ -781,9 +787,10 @@ export function ConflictDialog({ open, ...conflict }: Conflict & { open: boolean
       onOpenChange={(next) => (next ? undefined : conflict.onClose())}
       title={conflict.title}
       description={unsavedLine(conflict.mine)}
+      size={conflict.choices ? "medium" : "small"}
       held={choice.busy !== null}
     >
-      <ConflictChoice changed={conflict.changed} choice={choice} />
+      <ConflictChoice changed={conflict.changed} choices={conflict.choices} choice={choice} />
     </Dialog>
   );
 }
@@ -809,7 +816,7 @@ export function SavingDialog({
       description={unsavedLine(conflict.mine)}
       held={choice.busy !== null}
     >
-      <ConflictChoice changed={conflict.changed} choice={choice} />
+      <ConflictChoice changed={conflict.changed} choices={conflict.choices} choice={choice} />
     </Dialog>
   );
 }

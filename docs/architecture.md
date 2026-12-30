@@ -9882,6 +9882,16 @@ Every response carries one (`apps/server/src/http/security.ts`).
   has no changes; it is saved with that read's revision, which the server
   checks: permissions, people, settings, and a data source, whose
   connection and other properties each carry a revision of their own.
+  Permissions are put together in three: what both began from, mine, and
+  theirs (`features/admin/permissions/merge.ts`). A part only one changed
+  is as they have it: a grant, a table's level, and each condition of a
+  row policy that is a plain list of them. A part both changed differently
+  is asked, with both versions in words, and so is what they come to
+  together where it gives a group more, on some place or in SQL, than each
+  version does by itself; nothing is saved until all are chosen. The list
+  before a save says what each row policy was and becomes. A change for a
+  group or a collection that is gone is told apart in it, by the groups
+  last read and by what the server refused, and is dropped alone.
   Each takes a save's answer
   through one helper (`app/drafts.ts`), as the question page and the
   dashboard's editor do: what changed since the save was sent, a field

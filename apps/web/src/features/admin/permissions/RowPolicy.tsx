@@ -21,26 +21,13 @@ import { t } from "../../../i18n/index.ts";
 import { Phrase, PhraseAdd } from "../../../ui/index.ts";
 import { useReportZone } from "../../filters/index.ts";
 import { ConditionEditor, readAttributeCondition } from "./ConditionEditor.tsx";
+import { conditionsOf, policyOf } from "./rules.ts";
 
 /**
  * A row policy: a condition over a table's columns, which may compare a
  * column with a person's attribute. It is written as the question page
  * writes filters: each condition a phrase, joined by "and", edited in place.
  */
-
-/** A policy's conditions: the parts of an `and`, or the one condition. */
-function conditionsOf(policy: Expr | undefined): Expr[] {
-  if (policy === undefined) return [];
-  if (policy.type === "call" && policy.fn === "and") return [...policy.args];
-  return [policy];
-}
-
-/** The policy that holds these conditions; none for none. */
-function policyOf(conditions: readonly Expr[]): Expr | undefined {
-  if (conditions.length === 0) return undefined;
-  if (conditions.length === 1) return conditions[0];
-  return { type: "call", fn: "and", args: [...conditions] };
-}
 
 /**
  * A condition in words: "Region is the person's region", "Status is Paid",
@@ -113,6 +100,21 @@ function impliedRelation(policy: Expr): RelationInfo {
 }
 
 /**
+ * What a row policy says, in one line: "Region is the person's region and
+ * Status is Paid". Without the table's fields, as for `policyWords`.
+ */
+export function policyText(
+  policy: Expr,
+  table: TableMetadata | undefined,
+  saying: Pick<PolicySaying, "functions" | "timeZone">,
+): string {
+  const relation = table ? toRelationInfo(table) : impliedRelation(policy);
+  return conditionsOf(policy)
+    .map((condition) => conditionText(condition, relation, saying))
+    .join(` ${t("and")} `);
+}
+
+/**
  * The words a row policy is found by: what `RowPolicy` says of it, and its
  * columns' names in the database. Without the table's fields (`table`),
  * its columns are said by the names they have by default.
@@ -123,17 +125,12 @@ export function policyWords(
   saying: PolicySaying,
 ): string {
   const relation = table ? toRelationInfo(table) : impliedRelation(policy);
-  const { conditions, wrong } = policySays(policy, relation, saying);
+  const { wrong } = policySays(policy, relation, saying);
   const names: string[] = [];
   walkExpr(policy, (expr) => {
     if (expr.type === "column") names.push(expr.name);
   });
-  return [
-    t("only rows where"),
-    conditions.map(({ text }) => text).join(` ${t("and")} `),
-    wrong,
-    ...names,
-  ].join(" ");
+  return [t("only rows where"), policyText(policy, table, saying), wrong, ...names].join(" ");
 }
 
 export interface RowPolicyProps {

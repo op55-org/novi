@@ -10,6 +10,7 @@ import {
   compareSortKeys,
   type DataGrant,
   DataGrantIndex,
+  type DataPermissions,
   type DatasourceSummary,
   DEFAULT_AGENT_SETTINGS,
   DEFAULT_INSTANCE_SETTINGS,
@@ -19,6 +20,7 @@ import {
   type InstanceSettings,
   isNoviError,
   type Me,
+  type MissingPlaces,
   NoviError,
   nameSortKey,
   normalizeEmail,
@@ -535,7 +537,7 @@ export class FakePeopleNovi {
    * fields) and the schemas they name, each with its count, and how many
    * tables the source holds in how many schemas; never every table.
    */
-  private dataPermissions(sourceId: string) {
+  dataPermissions(sourceId: string): DataPermissions {
     const held = this.dataGrants.get(sourceId) ?? { revision: 0, grants: [] };
     const tables = (this.tables.get(sourceId) ?? []).filter((each) => each.active);
     const named = new Set(
@@ -563,6 +565,35 @@ export class FakePeopleNovi {
       schemaCount: new Set(tables.flatMap((each) => (each.schema === null ? [] : [each.schema])))
         .size,
     };
+  }
+
+  /** Deletes a group, as the server does: its grants go, at another revision of what they were on. */
+  removeGroup(id: string): void {
+    this.groups.delete(id);
+    for (const row of this.memberships) if (row.groupId === id) this.raise(row.userId);
+    this.memberships = this.memberships.filter((row) => row.groupId !== id);
+    for (const held of [this.content, ...this.dataGrants.values()]) this.dropGrants(held, id);
+  }
+
+  /** Takes a deleted group's grants out of a set of them, at another revision where it had any. */
+  private dropGrants(held: { revision: number; grants: { groupId: string }[] }, groupId: string) {
+    const left = held.grants.filter((grant) => grant.groupId !== groupId);
+    if (left.length === held.grants.length) return;
+    held.grants = left;
+    held.revision++;
+  }
+
+  /** As the server refuses grants to groups, or on collections, that are gone: by their ids. */
+  private missing(named: MissingPlaces): Answer | null {
+    const groups = [...new Set(named.groups)].filter((id) => !this.groups.has(id));
+    const { collections } = named;
+    if (groups.length + collections.length === 0) return null;
+    return refuse(
+      400,
+      "invalid-request",
+      `A grant names a ${groups.length > 0 ? "group" : "collection"} that does not exist.`,
+      { missing: { groups, collections } },
+    );
   }
 
   /** As the server lists them: a source's schemas by name, a part at a time, for administrators. */
@@ -822,13 +853,7 @@ export class FakePeopleNovi {
             "Everyone and Administrators are built in and cannot be deleted.",
           );
         }
-        this.groups.delete(found.id);
-        for (const row of this.memberships) if (row.groupId === found.id) this.raise(row.userId);
-        this.memberships = this.memberships.filter((row) => row.groupId !== found.id);
-        this.content.grants = this.content.grants.filter((grant) => grant.groupId !== found.id);
-        for (const held of this.dataGrants.values()) {
-          held.grants = held.grants.filter((grant) => grant.groupId !== found.id);
-        }
+        this.removeGroup(found.id);
         return ok({ ok: true });
       }
     }
@@ -910,6 +935,14 @@ export class FakePeopleNovi {
       )
         return refuse(400, "invalid-request", "Check the collection grants.");
       if (body.revision !== this.content.revision) return this.conflict();
+      const there = new Set(this.collections.map((node) => node.id));
+      const refused = this.missing({
+        groups: parsed.data.grants.map((grant) => grant.groupId),
+        collections: parsed.data.grants.flatMap(({ collectionId }) =>
+          there.has(collectionId) ? [] : [collectionId],
+        ),
+      });
+      if (refused) return refused;
       this.content = {
         revision: this.content.revision + 1,
         grants: parsed.data.grants,
@@ -932,17 +965,19 @@ export class FakePeopleNovi {
         const parsed = permissionRoutes.replaceData.body?.safeParse(body);
         if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
         const { grants } = parsed.data;
+        // Before anything else is said of them: what is wrong may be what someone changed.
+        if (body.revision !== held.revision) return this.conflict();
         const scopes = new Set(grants.map((grant) => JSON.stringify([grant.groupId, grant.scope])));
         if (
           scopes.size !== grants.length ||
-          grants.some(
-            (grant) =>
-              grant.datasourceId !== data[1] ||
-              !this.groups.has(grant.groupId) ||
-              grant.groupId === ADMIN_GROUP_ID,
-          )
+          grants.some((grant) => grant.datasourceId !== data[1] || grant.groupId === ADMIN_GROUP_ID)
         )
           return refuse(400, "invalid-request", "Check the groups and scopes of the data grants.");
+        const refused = this.missing({
+          groups: grants.map((grant) => grant.groupId),
+          collections: [],
+        });
+        if (refused) return refused;
         const tables = new Map(this.tables.get(data[1])?.map((table) => [table.id, table]));
         try {
           checkGrantTables(
@@ -960,7 +995,6 @@ export class FakePeopleNovi {
           if (!isNoviError(error)) throw error;
           return refuse(error.status, error.code, error.message);
         }
-        if (body.revision !== held.revision) return this.conflict();
         this.dataGrants.set(data[1], {
           revision: held.revision + 1,
           grants,

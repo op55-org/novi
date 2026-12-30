@@ -3,9 +3,10 @@ import { sameValue } from "../../../app/drafts.ts";
 
 /**
  * Grants being changed on a permissions screen: what was read, what the
- * screen holds now, what differs, and how to put those differences on top
- * of what someone else saved meanwhile. Nothing here decides access; the
- * combining rules are `@novi/core`'s, which the screens use to explain.
+ * screen holds now, and what differs (`merge.ts` puts those differences
+ * together with what someone else saved meanwhile). Nothing here decides
+ * access; the combining rules are `@novi/core`'s, which the screens use to
+ * explain.
  */
 
 /** Whether two grants say the same, whatever order their properties were written in. */
@@ -43,13 +44,12 @@ export function changesBetween<G>(before: GrantMap<G>, after: GrantMap<G>): Gran
   return changes;
 }
 
-/**
- * Someone else's grants with these changes on top: each changed grant is
- * set as it is held here, and each removed one removed, whatever the other
- * save did to it. Grants nobody here touched stay as they saved them.
- */
-export function rebase<G>(theirs: GrantMap<G>, changes: readonly GrantChange<G>[]): Map<string, G> {
-  const next = new Map(theirs);
+/** Grants with these changes made to them, each grant whole. */
+export function withChanges<G>(
+  grants: GrantMap<G>,
+  changes: readonly GrantChange<G>[],
+): Map<string, G> {
+  const next = new Map(grants);
   for (const change of changes) {
     if (change.after) next.set(change.key, change.after);
     else next.delete(change.key);

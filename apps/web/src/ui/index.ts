@@ -57,7 +57,7 @@ export { PageHeader } from "./PageHeader.tsx";
 export { PasswordField } from "./PasswordField.tsx";
 export { Phrase, PhraseAdd, type PhraseEditorApi, Sentence } from "./Phrase.tsx";
 export { Popover, PopoverContent, PopoverTrigger } from "./Popover.tsx";
-export { RadioGroup } from "./RadioGroup.tsx";
+export { RadioGroup, type RadioOption } from "./RadioGroup.tsx";
 export { movedOn, useReturnFocus } from "./returnFocus.ts";
 export { SearchField } from "./SearchField.tsx";
 export { SegmentedControl } from "./SegmentedControl.tsx";

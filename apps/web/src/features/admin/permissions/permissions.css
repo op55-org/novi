@@ -256,6 +256,32 @@
   overflow-y: auto;
 }
 
+.perm-review .app-conflict__values {
+  margin-bottom: 0;
+}
+
+.perm-draft__gone,
+.perm-clashes .ui-choice__description {
+  color: var(--ink-2);
+}
+
+.perm-gone {
+  margin-top: var(--space-3);
+}
+
+.perm-gone__change,
+.perm-clashes__grant {
+  display: block;
+}
+
+.perm-clashes {
+  display: grid;
+  gap: var(--space-4);
+  max-height: min(50vh, 420px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
 /* -- One person ------------------------------------------------------------ */
 
 .perm-chooser,

@@ -182,27 +182,45 @@ export function effectWords(
  * and everyone in Sales is in Everyone.", going to that grant; where the
  * group's own wider grants are why, it says so. Where it changes nothing
  * for some of them, what it does (`said`), then for whom it does not.
- * Otherwise what it does.
+ * Otherwise what it does. What a row policy was and becomes (`policy`)
+ * follows what is said of the group.
  */
 export function changeLine(
   context: EffectContext,
   effect: GrantChangeEffect,
   change: Pick<DataGrant, "groupId" | "scope">,
   said: string,
+  policy: ReactNode,
 ): ReactNode {
   switch (effect.kind) {
     case "changes":
-      return said;
+      return (
+        <>
+          {said}
+          {policy}
+        </>
+      );
     case "own":
-      return t("Changes nothing for {group}: its wider grants give the same.", {
-        group: context.groupName(change.groupId),
-      });
+      return (
+        <>
+          {t("Changes nothing for {group}: its wider grants give the same.", {
+            group: context.groupName(change.groupId),
+          })}
+          {policy}
+        </>
+      );
     case "nothing":
-      return effectLine(context, effect, change);
+      return (
+        <>
+          {effectLine(context, effect, change)}
+          {policy}
+        </>
+      );
     case "some":
       return (
         <>
-          {said} {effectLine(context, effect, change)}
+          {said} {policy}
+          {effectLine(context, effect, change)}
         </>
       );
   }

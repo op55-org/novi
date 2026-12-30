@@ -26,10 +26,12 @@ import {
 } from "../../../ui/index.ts";
 import { CollectionPicker } from "../../collections/CollectionPicker.tsx";
 import { ListSkeleton } from "../people/PeoplePage.tsx";
+import type { ClashWords } from "./Clashes.tsx";
 import { contentKey, type GrantChange, type GrantMap, withContentLevel } from "./draft.ts";
 import { ExceptionList, useAfterRemoval } from "./ExceptionList.tsx";
 import { GoToContext, type WantedGrant } from "./effects.tsx";
 import { GrantsEditor, groupNames } from "./GrantsEditor.tsx";
+import { mergeContentGrants } from "./merge.ts";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { useGrantDraft } from "./useGrantDraft.ts";
 import { contentChoices, contentLevelWords, heldWords } from "./words.ts";
@@ -84,27 +86,54 @@ function placeOf(collection: {
   };
 }
 
+/** What a read of the grants on collections names, by a key of its own. */
+type ContentName =
+  | { kind: "group"; group: GroupSummary }
+  | { kind: "collection"; collection: Place };
+
+function* namesIn(read: ContentPermissions): Generator<readonly [string, ContentName]> {
+  for (const group of read.groups) yield [`group:${group.id}`, { kind: "group", group }];
+  for (const each of read.collections)
+    yield [`collection:${each.id}`, { kind: "collection", collection: placeOf(each) }];
+}
+
+const collectionOf = (grant: ContentGrant) => grant.collectionId;
+
 function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
-  const draft = useGrantDraft<ContentGrant, ContentPermissions>({
+  // The collections picked for a new grant: the grants as read name them only once it is saved.
+  const [picked, setPicked] = useState<ReadonlyMap<string, Place>>(new Map());
+  const draft = useGrantDraft<ContentGrant, ContentPermissions, ContentName>({
     initial,
     queryKey: apiQuery(permissionRoutes.content).queryKey,
     keyOf: contentKey,
+    collectionOf,
+    namesIn,
+    merge: (versions, names) =>
+      mergeContentGrants(versions, (id) => {
+        const name = names.get(`collection:${id}`);
+        const place = name?.kind === "collection" ? name.collection : picked.get(id);
+        return [
+          id,
+          ...(place?.ancestors ?? (id === ROOT_COLLECTION_ID ? [] : [ROOT_COLLECTION_ID])),
+        ];
+      }),
     read: (signal) => call(permissionRoutes.content, undefined, { signal }),
     replace: (body) => call(permissionRoutes.replaceContent, { body }),
   });
-  const { shown, reads } = draft;
+  const { shown, names } = draft;
   const [announcement, setAnnouncement] = useState("");
   // The collections grants are on, as the server names them, and those picked since.
-  const [picked, setPicked] = useState<ReadonlyMap<string, Place>>(new Map());
   const placeById = useMemo(() => {
     const known = new Map(picked);
-    for (const read of reads)
-      for (const collection of read.collections) known.set(collection.id, placeOf(collection));
+    for (const name of names.values())
+      if (name.kind === "collection") known.set(name.collection.id, name.collection);
     return known;
-  }, [reads, picked]);
+  }, [names, picked]);
   const root = placeById.get(ROOT_COLLECTION_ID);
   const rootName = root?.name ?? t("The top collection");
-  const groupName = groupNames(shown.groups);
+  const groupName = groupNames(
+    [...names.values()].flatMap((name) => (name.kind === "group" ? [name.group] : [])),
+  );
   // The same until what names the collections changes: each group's list is kept with it.
   const placeName = useCallback(
     (id: string) =>
@@ -116,7 +145,24 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
 
   const changes = draft.changes;
   const changed = useMemo(() => new Set(changes.map((change) => change.key)), [changes]);
-  const changeWords = changes.map((change) => describeChange(change, groupName, placeName));
+  const changeWords = changes
+    .filter((change) => !draft.gone.includes(change))
+    .map((change) => describeChange(change, groupName, placeName));
+  const words: ClashWords<ContentGrant> = {
+    what: ({ groupId, collectionId }) =>
+      t("What {group} may do in {place}", {
+        group: groupName(groupId),
+        place: placeName(collectionId),
+      }),
+    whole: (groupId) => t("What {group} may do in collections", { group: groupName(groupId) }),
+    place: ({ collectionId }) => placeName(collectionId),
+    gives: (grant, at) =>
+      grant
+        ? contentLevelWords(grant.level)
+        : at.collectionId === ROOT_COLLECTION_ID
+          ? contentLevelWords("none")
+          : t("follows the wider grant"),
+  };
   const update = (next: Map<string, ContentGrant>, said: string) => {
     draft.change(next);
     setAnnouncement(said);
@@ -129,6 +175,13 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
       label={t("Groups on collections")}
       subject={t("the permissions on collections")}
       changes={changeWords}
+      goneWords={(change) => {
+        const { groupId = "", collectionId = "" } = change.after ?? change.before ?? {};
+        const isThere = shown.groups.some((group) => group.id === groupId);
+        const name = isThere ? placeName(collectionId) : groupName(groupId);
+        return `${describeChange(change, groupName, placeName)} ${t("{name} was deleted.", { name })}`;
+      }}
+      words={words}
       said={announcement}
     >
       {(group, wanted) => (

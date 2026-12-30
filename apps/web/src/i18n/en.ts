@@ -260,6 +260,11 @@ export const en: Catalog = {
     one: "{count} change not saved",
     other: "{count} changes not saved",
   },
+  "{count} of them cannot be saved": {
+    one: "{count} cannot be saved",
+    other: "{count} cannot be saved",
+  },
+  "Drop {count} changes": { one: "Drop {count} change", other: "Drop {count} changes" },
   "Save {count} changes?": { one: "Save {count} change?", other: "Save {count} changes?" },
   "{count} rows selected": { one: "{count} row selected", other: "{count} rows selected" },
   "Copied {count} rows": { one: "Copied {count} row", other: "Copied {count} rows" },

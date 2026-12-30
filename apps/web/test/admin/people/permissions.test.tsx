@@ -827,6 +827,7 @@ describe("data permissions", () => {
     expect(saved()).toContainEqual(theirs);
 
     // The change is still the person's to make, now that they were asked.
+    await user.click(screen.getByRole("radio", { name: "Yours can build questions" }));
     await user.click(keep);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await save();

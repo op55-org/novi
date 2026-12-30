@@ -134,12 +134,18 @@ line says, such as "cannot see".
 ## Save, and check
 
 Changes under **Data** and **Collections** wait until **Save changes**,
-which lists them. The two are saved apart: save one before you go to the
-other. Novi asks before you leave with changes, and leaving drops them.
+which lists them, with what limited rows were and become. The two are saved
+apart: save one before you go to the other. Novi asks before you leave with changes, and leaving drops them.
 
 - **Discard** drops them too, with **Undo** for a moment.
 - If someone else saved first, choose **Keep my changes on top of theirs** or
-  **Discard my changes**.
+  **Discard my changes**. Kept, what only one of you changed stands: your
+  condition on a table's rows, and the one they added beside it. Where you
+  both changed the same thing, or your changes together would give a group
+  more than either of you did, Novi asks which to take: **Yours**,
+  **Theirs**, or **Both together**. Then save again.
+- If a group or a collection you changed something for was deleted meanwhile,
+  the list says so. Drop those changes there, and save the rest.
 
 ### Check one person
 

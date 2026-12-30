@@ -5,7 +5,9 @@ import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import { LoadMore, matches, useShownPart, useToast } from "../../../ui/index.ts";
 import { SearchField } from "../people/PeoplePage.tsx";
+import type { ClashWords } from "./Clashes.tsx";
 import { DraftBar } from "./DraftBar.tsx";
+import type { GrantChange } from "./draft.ts";
 import { GoToContext, type GoToGrant, type WantedGrant, whenDrawn } from "./effects.tsx";
 import { DraftHoldContext, type GrantDraft } from "./useGrantDraft.ts";
 
@@ -18,25 +20,31 @@ export const groupNames = (groups: readonly GroupSummary[]) => (id: string) =>
  * where they are many; and the changes not saved yet, saved or discarded
  * together.
  */
-export function GrantsEditor<G, R>({
+export function GrantsEditor<G extends { groupId: string }, R, N>({
   draft,
   groups,
   label,
   subject,
   changes,
+  goneWords,
+  words,
   said,
   source,
   children,
 }: {
-  draft: GrantDraft<G, R>;
+  draft: GrantDraft<G, R, N>;
   /** Every group; administrators, who may do everything, come last and hold no grants. */
   groups: readonly GroupSummary[];
   /** The list's name. */
   label: string;
   /** What is changed, for the words of leaving and of a conflict. */
   subject: string;
-  /** The changes not saved yet, each a sentence. */
+  /** The changes that can be saved, each a sentence. */
   changes: ReactNode[];
+  /** A change for something that is gone, as a sentence, with what is gone. */
+  goneWords: (change: GrantChange<G>) => string;
+  /** How what both this person and another changed is said. */
+  words: ClashWords<G>;
   /** The last change made, for whoever hears the page. */
   said: string;
   /** The choice of what the grants are on, before the search. */
@@ -104,6 +112,8 @@ export function GrantsEditor<G, R>({
       </p>
       <DraftBar
         changes={changes}
+        gone={draft.gone.map(goneWords)}
+        onDropGone={draft.dropGone}
         subject={subject}
         onSave={draft.save}
         onDiscard={() => {
@@ -113,8 +123,9 @@ export function GrantsEditor<G, R>({
             action: { label: t("Undo"), onAction: undo, until: leaving() },
           });
         }}
-        onTakeTheirs={draft.takeTheirs}
-        onKeepMine={draft.keepMine}
+        onConflict={draft.meet}
+        conflict={draft.conflict}
+        words={words}
       />
     </GoToContext.Provider>
   );

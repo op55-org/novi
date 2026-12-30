@@ -94,6 +94,8 @@ describe("a condition open while someone else", () => {
           name: "Someone else saved these permissions",
         });
         expect(savedRule()).toEqual(before);
+        // Both changed the one condition, or the grant: whose stands is asked.
+        await user.click(within(conflict).getByRole("radio", { name: /^Yours/ }));
         await user.click(
           within(conflict).getByRole("button", { name: "Keep my changes on top of theirs" }),
         );
