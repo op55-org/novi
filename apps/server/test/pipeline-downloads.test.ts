@@ -524,6 +524,14 @@ describe("a download's file name", () => {
     );
     expect(attachment("   ", "jsonl")).toContain('filename="Download.jsonl"');
   });
+
+  it("is cut at a character, not within one", () => {
+    const most = "a".repeat(118);
+    expect(attachment(`${most}😀😀`, "xlsx")).toContain(
+      `filename*=UTF-8''${most}${encodeURIComponent("😀")}.xlsx`,
+    );
+    expect(attachment(`${most}a😀`, "xlsx")).toContain(`filename*=UTF-8''${most}a.xlsx`);
+  });
 });
 
 describe("a card a filter no longer fits", () => {

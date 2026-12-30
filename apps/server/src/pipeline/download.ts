@@ -149,7 +149,9 @@ export function attachment(name: string, extension: string): string {
       .replace(/[\p{Cc}\\/:*?"<>|]+/gu, " ")
       .replace(/\s+/g, " ")
       .trim()
-      .slice(0, MAX_NAME) || "Download";
+      .slice(0, MAX_NAME)
+      // Half a character, such as an emoji the length cut in two, has no address.
+      .replace(/\p{Surrogate}/gu, "") || "Download";
   const full = `${cleaned}.${extension}`;
   const ascii = full.replace(/[^\x20-\x7e]/g, "_").replaceAll("%", "_");
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(full)}`;
@@ -205,7 +207,7 @@ function fileResponse(
   download: OpenDownload,
   format: FileFormat,
   writer: FileWriter,
-  name: string,
+  disposition: string,
 ): Response {
   const { batches } = download;
   const formatRows = format.maxRows ?? Number.POSITIVE_INFINITY;
@@ -382,7 +384,7 @@ function fileResponse(
     status: 200,
     headers: {
       "content-type": format.contentType,
-      "content-disposition": attachment(name, format.extension),
+      "content-disposition": disposition,
       [DOWNLOAD_ID_HEADER]: download.id,
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
@@ -402,8 +404,10 @@ async function respond(
   name: string,
   file = name,
 ): Promise<Response> {
+  let disposition: string;
   let writer: FileWriter;
   try {
+    disposition = attachment(file, format.extension);
     writer = format.open(download, name);
   } catch (error) {
     download.stop();
@@ -411,7 +415,7 @@ async function respond(
     await download.finish(0, error);
     throw error;
   }
-  return fileResponse(env, download, format, writer, file);
+  return fileResponse(env, download, format, writer, disposition);
 }
 
 /**
