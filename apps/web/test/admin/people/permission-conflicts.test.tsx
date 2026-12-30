@@ -256,6 +256,37 @@ it("says before saving, once, that a change on a table opens or closes writing S
   expect(within(shown).getAllByText("Support can write SQL on Warehouse.")).toHaveLength(1);
 });
 
+it("says the same of a grant where it changes and where it is why another changes nothing", async () => {
+  const { user, review } = onPage();
+  const { api, support, source, customers, orders } = warehouse();
+  const held = api.dataGrants.get(source.id);
+  if (!held) throw new Error("No grants");
+  const grant = (groupId: string, scope: DataGrant["scope"]): DataGrant => ({
+    groupId,
+    datasourceId: source.id,
+    scope,
+    level: "view",
+  });
+  held.grants = [
+    grant(EVERYONE_GROUP_ID, { kind: "source" }),
+    grant(EVERYONE_GROUP_ID, { kind: "table", tableId: orders }),
+    grant(support.id, { kind: "table", tableId: customers }),
+  ];
+  openApp("/admin/permissions", api);
+  await screen.findByRole("list", { name: "Groups on Warehouse" });
+  await choose(user, "What Everyone may do on Warehouse", "can build questions and write SQL");
+  await choose(user, "What Support may do on Customers", "can build questions");
+  const shown = await review("Save 2 changes?");
+  const changes = within(shown).getAllByRole("listitem");
+  // Orders keeps writing SQL from everyone, whichever line says what they get.
+  expect(changes[0]?.textContent).toBe(
+    "Everyone can build questions on the rest of Warehouse.Everyone cannot write SQL on Warehouse.",
+  );
+  expect(changes[1]?.textContent).toContain(
+    "Changes nothing for Support: Everyone can build questions on the rest of Warehouse, and everyone in Support is in Everyone.",
+  );
+});
+
 it("says of a table closed only that it is, whatever rows were seen", async () => {
   const { user, review } = onPage();
   await limited(country("=", "Spain"));

@@ -82,6 +82,7 @@ import {
   effectOf,
   effectWords,
   GoToContext,
+  grantParts,
   grantTarget,
   type WantedGrant,
 } from "./effects.tsx";
@@ -336,7 +337,7 @@ function DataGrantsEditor({
     })
     .map((change, at, sorted) => {
       const grant = change.after ?? change.before;
-      const said = describeChange(change, groupName, placeName, effects);
+      const said = describeChange(change, effects);
       if (!grant) return said;
       const { before, after } = change;
       const policy =
@@ -442,7 +443,7 @@ function DataGrantsEditor({
       changes={changeWords}
       goneWords={(change) => {
         const group = groupName((change.after ?? change.before)?.groupId ?? "");
-        return `${describeChange(change, groupName, placeName)} ${t("{name} was deleted.", { name: group })}`;
+        return `${describeChange(change, effects)} ${t("{name} was deleted.", { name: group })}`;
       }}
       words={clashWords}
       said={announcement}
@@ -481,50 +482,18 @@ function DataGrantsEditor({
   );
 }
 
-/** Whether a group has a grant on something inside the place of one of its grants. */
-const hasGrantInside = (
-  { grants, schemaOf }: Pick<EffectContext, "grants" | "schemaOf">,
-  { groupId, datasourceId, scope: place }: DataGrant,
-): boolean =>
-  grants
-    .ofGroup(groupId, datasourceId)
-    .some(({ scope }) =>
-      place.kind === "source"
-        ? scope.kind !== "source"
-        : place.kind === "schema" &&
-          scope.kind === "table" &&
-          schemaOf(scope.tableId) === place.schema,
-    );
-
 /** Whose grant a change is of. */
 const groupOf = ({ before, after }: GrantChange<DataGrant>) => (after ?? before)?.groupId;
 
-/**
- * A change as a sentence for the list before saving. Where the group has
- * grants inside the place among `proposed`, the grants after the save, the
- * change is of the rest of it, and gives writing SQL only if they all do.
- */
-function describeChange(
-  change: GrantChange<DataGrant>,
-  groupName: (id: string) => string,
-  placeName: (scope: DataScope) => string,
-  proposed?: Pick<EffectContext, "grants" | "schemaOf">,
-): string {
+/** A change as a sentence for the list before saving, over the grants as they would be. */
+function describeChange(change: GrantChange<DataGrant>, effects: EffectContext): string {
   const grant = change.after ?? change.before;
   if (!grant) return "";
-  const group = groupName(grant.groupId);
-  const named = placeName(grant.scope);
-  const place =
-    proposed && hasGrantInside(proposed, grant)
-      ? t("the rest of {place}", { place: named })
-      : named;
+  const group = effects.groupName(grant.groupId);
+  const { level, place } = grantParts(effects, grant);
   if (!change.after) {
     return grant.scope.kind === "source"
-      ? t("{group} {level} on {place}.", {
-          group,
-          level: dataLevelWords("none"),
-          place,
-        })
+      ? t("{group} {level} on {place}.", { group, level: dataLevelWords("none"), place })
       : t("{group} follows the wider grant on {place}.", { group, place });
   }
   const levelChanged =
@@ -535,10 +504,6 @@ function describeChange(
   const policyAfter = change.after.rowPolicy !== undefined;
   const parts: string[] = [];
   if (levelChanged) {
-    const { groupId, datasourceId } = grant;
-    const writes =
-      !proposed || resolveGroupSourceAccess(proposed.grants, groupId, datasourceId).native;
-    const level = grantWords(writes ? change.after : { ...change.after, native: false });
     parts.push(t("{group} {level} on {place}.", { group, level, place }));
   }
   if (!policyBefore && policyAfter) {

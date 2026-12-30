@@ -8,6 +8,7 @@ import {
   type ListedOverlap,
   overlapOf,
   type PlacedTables,
+  resolveGroupSourceAccess,
 } from "@novi/core";
 import { createContext, type ReactNode, useContext } from "react";
 import { joinNames } from "../../../i18n/format.ts";
@@ -52,6 +53,31 @@ export function effectOf(
     context.tables,
     overlapOf(context.overlaps, groupId),
   );
+}
+
+/**
+ * A grant in words, for "{group} {level} on {place}". Where its group has
+ * grants inside the place too, it is said of the rest of it, and gives
+ * writing SQL only while none of them takes that away.
+ */
+export function grantParts(
+  { grants, schemaOf, placeName }: EffectContext,
+  grant: DataGrant,
+): { level: string; place: string } {
+  const { groupId, datasourceId, scope: on } = grant;
+  const isNarrowed = grants
+    .ofGroup(groupId, datasourceId)
+    .some(({ scope }) =>
+      on.kind === "source"
+        ? scope.kind !== "source"
+        : on.kind === "schema" && scope.kind === "table" && schemaOf(scope.tableId) === on.schema,
+    );
+  const { loweredBy } = resolveGroupSourceAccess(grants, groupId, datasourceId);
+  const place = placeName(on);
+  return {
+    level: grantWords(loweredBy.length > 0 ? { ...grant, native: false } : grant),
+    place: isNarrowed ? t("the rest of {place}", { place }) : place,
+  };
 }
 
 /** Closes the list of changes before saving, when a line in it goes to a grant on the page. */
@@ -154,11 +180,7 @@ export function effectWords(
   const deciding = groupGrantAt(context.grants, wider, context.datasourceId, change.scope, schema);
   const widerName = context.groupName(wider);
   const grantSentence = deciding
-    ? t("{group} {level} on {place}", {
-        group: widerName,
-        level: grantWords(deciding),
-        place: context.placeName(deciding.scope),
-      })
+    ? t("{group} {level} on {place}", { group: widerName, ...grantParts(context, deciding) })
     : widerName;
   const text =
     effect.kind === "nothing"
