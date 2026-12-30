@@ -159,7 +159,7 @@ describe("a build's web app", () => {
       await import("./own-build/main.tsx");
     });
     expect(await firstDot(document.body)).toContain("Sum of cube of Total: 3 at Paid");
-    expect(screen.getByRole("button", { name: "Chart type: Dot plot" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Visualization: Dot plot" })).toBeDefined();
     expect(screen.queryByText(/There is no function/)).toBeNull();
   });
 

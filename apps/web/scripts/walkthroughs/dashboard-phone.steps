@@ -27,7 +27,6 @@
   click=role=menuitem[name="Expand"]
   expect=css=.dash-expanded__bar
   targets=44::.dash-expanded__bar
-  eval=(() => { for (const option of document.querySelectorAll(".dash-expanded__bar .ui-segmented__option")) if (option.getBoundingClientRect().height < 44) throw new Error(`${option.textContent} is ${option.getBoundingClientRect().height}px tall`); })()
   press=Escape
   expect-none=css=.dash-expanded__bar
   click=role=button[name=/^Filters/]

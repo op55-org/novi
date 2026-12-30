@@ -1,41 +1,36 @@
-import type { ResultSet } from "@novi/core";
 import { Sparkles } from "lucide-react";
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, Ref } from "react";
 import { t } from "../../i18n/index.ts";
 import { Button } from "../../ui/index.ts";
 import { VisualizationIcon } from "./icons.tsx";
-import { statsOf } from "./loading.ts";
 import { useVisualizationRegistry } from "./registry.tsx";
-import { automaticType } from "./state.ts";
 
 export interface VisualizationPickerButtonProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "type"> {
   /** The stored type: a registered id, or "auto". */
   value: string;
-  /** The result drawn, which says what "auto" draws; none while the first run goes. */
-  result: ResultSet | undefined;
+  /** The type it draws as now (`typeNow`), which is what "auto" stands for; null while that is not known. */
+  drawn: string | null;
   /** Shows that the picker it opens is open. */
   pressed?: boolean;
+  ref?: Ref<HTMLButtonElement>;
 }
 
 /**
- * The button that opens the visualization picker: the type's own icon and
- * name ("Bar"), which a toggle of chart and table beside it does not
- * repeat; its accessible name says what it is ("Chart type: Bar").
- * "Automatic" shows the name of what it draws now, after its own mark.
+ * The button that opens the visualization picker: the icon and name of what
+ * the question draws now ("Bar", "Table"), "Automatic" included, whose own
+ * mark and name show only while nothing is known of the answer. Its
+ * accessible name says what it is of ("Visualization: Bar").
  */
 export function VisualizationPickerButton({
   value,
-  result,
+  drawn: type,
   pressed = false,
   ...rest
 }: VisualizationPickerButtonProps) {
   const registry = useVisualizationRegistry();
   const automatic = value === "auto";
-  const drawn =
-    automatic && result !== undefined
-      ? registry.get(automaticType(registry, result, statsOf(result)))
-      : registry.get(value);
+  const drawn = type === null ? undefined : registry.get(type);
   const name = drawn === undefined ? (automatic ? t("Automatic") : value) : t(drawn.name);
   return (
     <Button
@@ -46,14 +41,14 @@ export function VisualizationPickerButton({
       aria-expanded={pressed}
       aria-label={
         automatic && drawn !== undefined
-          ? t("Chart type: Automatic, {name}", { name })
-          : t("Chart type: {name}", { name })
+          ? t("Visualization: Automatic, {name}", { name })
+          : t("Visualization: {name}", { name })
       }
       icon={
-        automatic ? (
-          <Sparkles aria-hidden />
-        ) : drawn !== undefined ? (
+        drawn !== undefined ? (
           <VisualizationIcon icon={drawn.icon} />
+        ) : automatic ? (
+          <Sparkles aria-hidden />
         ) : undefined
       }
     >

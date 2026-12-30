@@ -96,7 +96,7 @@ describe("downloading a question's rows", () => {
     const api = shop(answer);
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("radio", { name: "Table" }));
+    await user.click(await screen.findByRole("button", { name: "Show as table" }));
     expect((await screen.findByRole("note")).textContent).toContain("Showing the first 2 rows.");
     await user.click(await screen.findByRole("button", { name: "Download all rows" }));
     await waitFor(() => expect(api.downloads).toHaveLength(1));
@@ -474,7 +474,7 @@ describe("a picture of the question's chart", () => {
       expect(saved).toEqual(["Order count.svg"]);
 
       // A table is not a picture: its rows are downloaded instead.
-      await user.click(screen.getByRole("radio", { name: "Table" }));
+      await user.click(screen.getByRole("button", { name: "Show as table" }));
       await user.click(within(answer).getByRole("button", { name: "Download" }));
       await screen.findByRole("menuitem", { name: "CSV" });
       expect(screen.queryByRole("menuitem", { name: "SVG" })).toBeNull();

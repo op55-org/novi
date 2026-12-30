@@ -1,7 +1,7 @@
 import type { QueryColumn } from "@novi/core";
 import { builtinVisualizations, createVisualizationRegistry } from "@novi/viz";
 import { describe, expect, it } from "vitest";
-import { likelyType } from "../../src/features/dashboards/shape.ts";
+import { likelyType } from "../../src/features/visualization/index.ts";
 
 /**
  * What a card is expected to show before its answer arrives, from its
@@ -48,5 +48,10 @@ describe("the visualization a card will most likely be drawn as", () => {
       shape([column("status", "string", "breakout"), column("count", "integer", "aggregation")]),
     ).toBe("chart");
     expect(shape([column("id", "integer", "raw"), column("status", "string", "raw")])).toBe("rows");
+    // A query written by hand says no more of its columns than their types.
+    const written = { reportedName: "written" };
+    const count = column("count", "integer", "raw", { ...written, role: "measure" });
+    expect(shape([count])).toBe("number");
+    expect(shape([column("month", "date", "raw", written), count])).toBe("chart");
   });
 });

@@ -87,7 +87,7 @@ describe("expanding a card", () => {
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 
     // Its table, and its download.
-    await user.click(within(dialog).getByRole("radio", { name: "Table" }));
+    await user.click(within(dialog).getByRole("button", { name: "Show as table" }));
     expect(await within(dialog).findByRole("grid")).toBeDefined();
     await user.click(within(dialog).getByRole("button", { name: "Download" }));
     expect(await screen.findByRole("menuitem", { name: "CSV" })).toBeDefined();
@@ -122,7 +122,7 @@ describe("expanding a card", () => {
       await waitFor(() => expect(saved).toEqual(["Orders by status.svg"]));
 
       // A table is not a picture: its rows are downloaded instead.
-      await user.click(within(dialog).getByRole("radio", { name: "Table" }));
+      await user.click(within(dialog).getByRole("button", { name: "Show as table" }));
       await within(dialog).findByRole("grid");
       await user.click(within(dialog).getByRole("button", { name: "Download" }));
       await screen.findByRole("menuitem", { name: "CSV" });
@@ -130,6 +130,23 @@ describe("expanding a card", () => {
     } finally {
       clicked.mockRestore();
     }
+  });
+
+  it("offers no table of a card drawn as one, in its menu or expanded", async () => {
+    const api = shop();
+    const [card] = api.board.cards;
+    if (card?.kind !== "question") throw new Error("No question's card.");
+    card.overrides = { visualization: { type: "table", settings: {} } };
+    openDashboard(api);
+    const user = userEvent.setup();
+    const region = await screen.findByRole("region", { name: "Orders by status" });
+    await within(region).findByRole("grid");
+    await user.click(within(region).getByRole("button", { name: "Options for Orders by status" }));
+    expect(screen.queryByRole("menuitem", { name: /^Show as/ })).toBeNull();
+    await user.click(await screen.findByRole("menuitem", { name: "Expand" }));
+    const dialog = await screen.findByRole("dialog", { name: "Orders by status" });
+    await within(dialog).findByRole("grid");
+    expect(within(dialog).queryByRole("button", { name: "Show as table" })).toBeNull();
   });
 
   it("is closed by Back, and opened again by Forward", async () => {

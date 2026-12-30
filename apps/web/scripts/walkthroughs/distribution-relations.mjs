@@ -328,7 +328,7 @@ async function download(page, format, question) {
 async function onQuestion(page, type, id) {
   console.log(type.name);
   await page.goto(`/question/${id}`);
-  const picker = page.getByRole("button", { name: /^Chart type:/ });
+  const picker = page.getByRole("button", { name: /^Visualization:/ });
   await picker.waitFor();
   await page.locator(".viz-grid, .viz-chart").first().waitFor();
   assert.match(
@@ -363,16 +363,11 @@ async function onQuestion(page, type, id) {
   await shot(page, `${type.name}-4-setting`);
   await page.getByRole("button", { name: "Close Settings" }).click();
 
-  await page
-    .locator("label")
-    .filter({ hasText: /^Table$/ })
-    .click();
+  const rows = page.getByRole("button", { name: "Show as table" });
+  await rows.click();
   await page.locator(".viz-grid [role=gridcell]").first().waitFor();
   await shot(page, `${type.name}-5-table`);
-  await page
-    .locator("label")
-    .filter({ hasText: /^Chart$/ })
-    .click();
+  await rows.click();
   await described(figure, type.changed ?? type.drawn, `${type.name}, back from the table`);
   for (const format of ["SVG", "PNG"]) await download(page, format, type.question);
 }

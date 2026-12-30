@@ -33,7 +33,7 @@
   expect=role=checkbox[name="Completed"]
   crop=sentence::css=.question-sentence::role=dialog
   press=Escape
-  click=role=button[name=/^Chart type:/]
+  click=role=button[name=/^Visualization:/]
   expect=css=.question-result__panel--picker
   crop=charts::css=.question-result__bar::css=.question-result__stage::css=.question-result__panel--picker
 

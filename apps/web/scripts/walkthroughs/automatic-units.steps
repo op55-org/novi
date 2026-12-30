@@ -33,9 +33,9 @@
   expect=css=.viz-chart
   shot=02-by-month
   # The answer's own column says it too.
-  click=role=radio[name="Table"]
+  click=role=button[name="Show as table"]
   expect=role=columnheader[name=/Created at: Month/]
-  click=role=radio[name="Chart"]
+  click=role=button[name="Show as table"]
   expect=css=.viz-chart [role=figure]
   # A month clicked is offered by day, and stays automatic.
   focus=css=.viz-chart [role=figure]

@@ -246,7 +246,7 @@ async function asks(page) {
   await page.getByRole("button", { name: "Add a grouping" }).first().click();
   await page.getByRole("option", { name: /^Region/ }).click();
   await page
-    .getByRole("button", { name: /^Chart type:/ })
+    .getByRole("button", { name: /^Visualization:/ })
     .first()
     .click();
   const picker = page.getByRole("complementary", { name: "Visualizations" });

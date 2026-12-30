@@ -304,8 +304,18 @@ A question is shown, and edited, as a sentence of parts:
   take, by name: from a minute for a time, a day for a date. One a person
   names stays whatever period is shown.
 - The result is drawn under the sentence and updates as the sentence
-  changes. A visualization is suggested from the result; a picker beside
-  it offers the others, best fit first.
+  changes. A visualization is suggested from the result, one written in SQL
+  included.
+- **One control says how the answer looks**: first in the bar over it, a
+  button with the icon and the name of what is drawn now ("Line", "Table"),
+  whether a person chose it or Novi did. It opens the others, best fit
+  first; **Settings**, beside it, opens the settings of the one drawn. The
+  two panels open in one place, at the right of the answer, one at a time,
+  and closing one gives its button the keyboard back.
+- **Show as table**, beside them while a table is not what is drawn, shows
+  the answer's rows, and is pressed for as long as it does. It is a way of
+  looking, not a change: nothing is saved or undone, and choosing a
+  visualization ends it.
 - **Add**, at the end, offers every kind of part in one list: filter,
   summary, grouping, sort, row limit, data from another table, a column
   of your own, which columns to show, and, once the question is
@@ -386,7 +396,8 @@ A question is shown, and edited, as a sentence of parts:
   and a screen reader always reads it whole.
 - **Expand**, first in a card's menu, shows the answer on screen at the
   window's size inside the dashboard: with the dashboard's filters (said
-  under its title), as a chart or a table, with its download (its rows,
+  under its title), its rows by **Show as table** as on the question's
+  page (the card's menu has the same), with its download (its rows,
   and the chart as a picture) and the drills a click offers, from the same
   reading and answer as the card. A table that reads on opens as the card
   shows it (its sort, its groups open), and the card shows it as it was

@@ -2,6 +2,7 @@ import type {
   ClickedValue,
   DownloadFormat,
   Query,
+  QueryColumn,
   ResultSet,
   Visualization as StoredVisualization,
   StructuredQuery,
@@ -19,19 +20,11 @@ import {
   sortByColumns,
 } from "@novi/query";
 import type { StoredSettings } from "@novi/viz";
-import { ChartColumnBig, Download, RotateCw, SlidersHorizontal, Table2, X } from "lucide-react";
-import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { Download, RotateCw, SlidersHorizontal, X } from "lucide-react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { dataAsOf, formatRelative, someRowsText } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
-import {
-  Button,
-  EmptyState,
-  IconButton,
-  LinkButton,
-  Menu,
-  NoAccess,
-  SegmentedControl,
-} from "../../../ui/index.ts";
+import { Button, EmptyState, IconButton, LinkButton, Menu, NoAccess } from "../../../ui/index.ts";
 import { useLatest } from "../../../ui/refs.ts";
 import { DrillMenu, type MenuReturn, menuReturn } from "../../drills/index.ts";
 import {
@@ -49,9 +42,12 @@ import {
   type ColumnSort,
   type HeaderSort,
   keptView,
+  ShowAsTable,
   storedVisualization,
   type TableReads,
+  typeNow,
   usePictureMenu,
+  useVisualizationRegistry,
   Visualization,
   type VisualizationClickEvent,
   VisualizationPicker,
@@ -81,11 +77,8 @@ export interface ResultAreaProps {
    * to know which field a column came from.
    */
   metadata?: QuestionMetadata | undefined;
-  /**
-   * The table first, until a visualization is chosen: an answer to SQL,
-   * whose columns are what the query wrote.
-   */
-  tableFirst?: boolean | undefined;
+  /** The columns the question returns, as far as they are known before its answer. */
+  columns?: readonly QueryColumn[] | undefined;
   /** The stored visualization. */
   visualization: StoredVisualization;
   /** Stores a visualization; absent when the person may not change it. `merge` joins a run of settings changes into one step. */
@@ -116,6 +109,9 @@ export interface ResultAreaProps {
   notice?: ReactNode;
 }
 
+/** What stands beside the answer, one at a time: the visualizations, or the settings of the one drawn. */
+type Panel = "picker" | "settings";
+
 interface MenuState {
   drills: Drill[];
   anchor: VisualizationClickEvent["anchor"];
@@ -124,7 +120,8 @@ interface MenuState {
 
 /**
  * The answer: the result drawn as the visualization that fits (or the one
- * chosen), a picker beside it, settings in a panel, a switch to its table,
+ * chosen), a bar over it that names what it is drawn as and opens the list
+ * of the others and their settings beside it, a look at its rows as a table,
  * what the run came to under it, and a menu where a click lands. A run
  * under way says what it waits on, for how long, and can be cancelled.
  */
@@ -134,6 +131,7 @@ export function ResultArea({
   request,
   query,
   metadata,
+  columns,
   visualization,
   onVisualizationChange,
   label,
@@ -142,15 +140,19 @@ export function ResultArea({
   onDownload,
   downloads,
   notice,
-  tableFirst = false,
 }: ResultAreaProps) {
   const limitLabel = useDownloadLimitLabel();
-  const [chosenView, setView] = useState<"chart" | "table" | null>(null);
-  const view = chosenView ?? (tableFirst && visualization.type === "auto" ? "table" : "chart");
-  const [panel, setPanel] = useState<"picker" | "settings" | null>(null);
+  // A way of looking at the answer, not a change of the question: neither saved nor undone.
+  const [asTable, setAsTable] = useState(false);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const buttons = {
+    picker: useRef<HTMLButtonElement>(null),
+    settings: useRef<HTMLButtonElement>(null),
+  };
   const [menu, setMenu] = useState<MenuState | null>(null);
   const picture = usePictureMenu();
   const result = snapshot.result;
+  const drawnAs = typeNow(useVisualizationRegistry(), visualization, result, columns);
   // How a person left the answer's table as it reads on: its sort, its groups. Kept through a run
   // again, and followed by its download.
   const [tableView] = useState(keptView);
@@ -215,6 +217,8 @@ export function ResultArea({
   const onTypeChange = useCallback((type: string) => {
     const { onVisualizationChange: change, visualization: current } = latest.current;
     change?.(storedVisualization(type, current.settings, current.version));
+    // The one chosen is what is looked at.
+    setAsTable(false);
   }, []);
   // Settings come back at the version they are stored at, which is kept with them.
   const onSettings = useCallback((settings: StoredSettings, version: number | undefined) => {
@@ -370,7 +374,7 @@ export function ResultArea({
         type={visualization.type}
         settings={visualization.settings}
         version={visualization.version}
-        showTable={view === "table"}
+        showTable={asTable}
         label={label}
         onClick={onDrill && current && answered && canDrill(answered) ? onClick : undefined}
         takesClick={takesClick}
@@ -389,41 +393,53 @@ export function ResultArea({
     );
   }
 
-  const picker = panel === "picker" && onVisualizationChange;
-  const settings = panel === "settings" && onVisualizationChange;
+  const open = onVisualizationChange ? panel : null;
+  const toggle = (which: Panel) => setPanel(panel === which ? null : which);
+  // Closed from within, a panel hands the keyboard back to the button that opened it.
+  const closePanel = () => {
+    if (open) buttons[open].current?.focus();
+    setPanel(null);
+  };
   return (
     <section className="question-result" aria-label={t("Answer")}>
       <div className="question-result__bar">
-        <SegmentedControl
-          label={t("Show as")}
-          size="compact"
-          value={view}
-          onValueChange={(value) => setView(value === "table" ? "table" : "chart")}
-          options={[
-            { value: "chart", label: t("Chart"), icon: <ChartColumnBig aria-hidden /> },
-            { value: "table", label: t("Table"), icon: <Table2 aria-hidden /> },
-          ]}
-        />
         {onVisualizationChange ? (
           <>
             <VisualizationPickerButton
+              ref={buttons.picker}
               value={visualization.type}
-              result={result ?? undefined}
-              pressed={panel === "picker"}
-              onClick={() => setPanel(panel === "picker" ? null : "picker")}
+              drawn={drawnAs}
+              pressed={open === "picker"}
+              onClick={() => toggle("picker")}
             />
             <Button
+              ref={buttons.settings}
               size="compact"
-              variant={panel === "settings" ? "secondary" : "quiet"}
+              variant={open === "settings" ? "secondary" : "quiet"}
               icon={<SlidersHorizontal />}
-              aria-pressed={panel === "settings"}
-              aria-expanded={panel === "settings"}
-              onClick={() => setPanel(panel === "settings" ? null : "settings")}
+              aria-pressed={open === "settings"}
+              aria-expanded={open === "settings"}
+              onClick={() => toggle("settings")}
             >
               {t("Settings")}
             </Button>
           </>
         ) : null}
+        <ShowAsTable
+          drawn={drawnAs}
+          result={result}
+          pressed={asTable}
+          onPressedChange={setAsTable}
+        />
+        <div className="question-result__status">
+          {snapshot.busy && snapshot.startedAt !== null ? (
+            <RunStatus
+              startedAt={snapshot.startedAt}
+              phase={snapshot.phase}
+              onCancel={() => runner.cancel()}
+            />
+          ) : null}
+        </div>
         {onDownload ? (
           <Menu
             align="end"
@@ -449,46 +465,36 @@ export function ResultArea({
             ]}
           />
         ) : null}
-        <div className="question-result__status">
-          {snapshot.busy && snapshot.startedAt !== null ? (
-            <RunStatus
-              startedAt={snapshot.startedAt}
-              phase={snapshot.phase}
-              onCancel={() => runner.cancel()}
-            />
-          ) : null}
-        </div>
       </div>
-      <div className="question-result__body" data-panel={panel ?? undefined}>
-        {picker ? (
-          <aside
-            className="question-result__panel question-result__panel--picker"
-            aria-label={t("Visualizations")}
-          >
-            <PanelHeader title={t("Visualization")} onClose={() => setPanel(null)} />
-            <VisualizationPicker
-              result={result ?? undefined}
-              value={visualization.type}
-              onValueChange={onTypeChange}
-            />
-          </aside>
-        ) : null}
+      <div className="question-result__body" data-panel={open ?? undefined}>
         <div className="question-result__stage" data-stale={stale && !notice ? "" : undefined}>
           {stage}
         </div>
-        {settings ? (
+        {open !== null ? (
           <aside
-            className="question-result__panel question-result__panel--settings"
-            aria-label={t("Settings")}
+            key={open}
+            className={`question-result__panel question-result__panel--${open}`}
+            aria-label={open === "picker" ? t("Visualizations") : t("Settings")}
           >
-            <PanelHeader title={t("Settings")} onClose={() => setPanel(null)} />
-            <VisualizationSettings
-              result={result ?? undefined}
-              type={visualization.type}
-              settings={visualization.settings}
-              version={visualization.version}
-              onChange={onSettings}
+            <PanelHeader
+              title={open === "picker" ? t("Visualization") : t("Settings")}
+              onClose={closePanel}
             />
+            {open === "picker" ? (
+              <VisualizationPicker
+                result={result ?? undefined}
+                value={visualization.type}
+                onValueChange={onTypeChange}
+              />
+            ) : (
+              <VisualizationSettings
+                result={result ?? undefined}
+                type={visualization.type}
+                settings={visualization.settings}
+                version={visualization.version}
+                onChange={onSettings}
+              />
+            )}
           </aside>
         ) : null}
       </div>

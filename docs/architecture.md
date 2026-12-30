@@ -10056,7 +10056,9 @@ those.
 - **Saving** opens the question as saved, which runs it with no values:
   the run the server keeps a SQL question's columns from, so it is
   offered as data and to join at once.
-- **The answer** is the question page's result area, a table first.
+- **The answer** is the question page's result area, drawn as the same
+  columns of a built question are
+  ([The automatic choice](extending.md#the-definition)).
   Nothing on it needs a column's field: no drills or sorting by header.
   A failure shows Novi's words and, to someone who may write SQL, the
   database's own, with a link to the place in the text it names.

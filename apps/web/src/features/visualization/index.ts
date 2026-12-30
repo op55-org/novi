@@ -6,6 +6,8 @@
  * registry the app provides at its root (`VisualizationRegistryProvider`);
  * pages keep the stored type and sparse settings, and pass a run.
  */
+
+export { hasTable, ShowAsTable } from "./AsTable.tsx";
 export type {
   ColumnSort,
   HeaderSort,
@@ -40,5 +42,13 @@ export {
   storedAt,
   storedVisualization,
 } from "./sparse.ts";
-export { automaticType, drawnType, type VisualizationState, visualizationState } from "./state.ts";
+export {
+  automaticType,
+  drawnType,
+  expectedType,
+  likelyType,
+  typeNow,
+  type VisualizationState,
+  visualizationState,
+} from "./state.ts";
 export { Visualization, type VisualizationProps } from "./Visualization.tsx";

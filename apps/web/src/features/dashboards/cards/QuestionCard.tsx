@@ -20,6 +20,9 @@ import { t } from "../../../i18n/index.ts";
 import { Button, EmptyState, IconButton, type MenuEntry, NoAccess } from "../../../ui/index.ts";
 import { DownloadNotices, RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
 import {
+  expectedType,
+  hasTable,
+  typeNow,
   usePictureMenu,
   useVisualizationRegistry,
   Visualization,
@@ -29,7 +32,6 @@ import {
 import { type MayEdit, useDashboard } from "../context.ts";
 import { cardTitle, type QuestionCard as QuestionCardData, takesClicks } from "../document.ts";
 import type { CardRunState } from "../runs.ts";
-import { expectedType } from "../shape.ts";
 import { CardFrame, type CardFrameProps, cardEntries, removeEntry } from "./CardFrame.tsx";
 import { TitleDialog } from "./TitleDialog.tsx";
 
@@ -268,11 +270,13 @@ export const QuestionCard = memo(function QuestionCard({
           search: { q: undefined },
         }),
     });
-    menu.push({
-      label: table ? t("Show as chart") : t("Show as table"),
-      icon: table ? <ChartColumnBig aria-hidden /> : <Table2 aria-hidden />,
-      onSelect: () => setTable(!table),
-    });
+    if (hasTable(typeNow(registry, { type }, answer.result), answer.result)) {
+      menu.push({
+        label: table ? t("Show as chart") : t("Show as table"),
+        icon: table ? <ChartColumnBig aria-hidden /> : <Table2 aria-hidden />,
+        onSelect: () => setTable(!table),
+      });
+    }
     menu.push({
       label: t("Refresh"),
       icon: <RotateCw aria-hidden />,

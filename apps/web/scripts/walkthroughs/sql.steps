@@ -36,6 +36,10 @@
   expect=text=Date range filter on orders.created_at
   shot=04-field-filter
   click=role=button[name="Run" s]
+  # A summary is drawn as the builder draws the same columns; its rows are a press away.
+  expect=role=button[name="Visualization: Automatic, Bar"]
+  expect=css=.viz-chart
+  click=role=button[name="Show as table"]
   expect=role=grid
   expect=text=Ran now
   scroll=role=grid
@@ -65,8 +69,7 @@
   expect=role=grid
   expect-none=role=alert
   # A chart of it, and a status to see alone.
-  click=role=radio[name="Chart"]
-  click=role=button[name=/^Chart type:/]
+  click=role=button[name=/^Visualization:/]
   click=role=complementary[name="Visualizations"] >> role=button[name="Bar" s]
   click=role=button[name="Close Visualization"]
   expect=css=.viz-chart
@@ -125,7 +128,7 @@
 
 # An amount the database answers as an infinity arrives as missing, and the answer says so.
 /question/${NOT_FINITE_QUESTION}
-  expect=css=.viz-grid
+  expect=css=.viz-chart
   expect=css=.viz__footer >> text=/values are infinite or cannot be shown, and appear as missing\./
   scroll=css=.viz__footer
   shot=11f-not-finite

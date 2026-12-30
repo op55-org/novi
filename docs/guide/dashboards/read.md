@@ -24,7 +24,7 @@ Each card's menu has:
 | --- | --- |
 | **Expand** | Shows the card as large as the window. Escape closes it. |
 | **Open saved question** | Opens the question on its own page. |
-| **Show as table**, **Show as chart** | Switches, for you, for now. |
+| **Show as table**, **Show as chart** | Switches, for you, for now. Not offered for a card that is a table. |
 | **Refresh** | Asks the database again, for this card. |
 | **CSV**, **JSON lines** | [Downloads](../questions/download.md) the rows, as the page is filtered. Offered once the card's answer is up to date. |
 | **SVG**, **PNG** | Downloads a picture of the chart. |

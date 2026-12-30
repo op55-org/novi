@@ -1,5 +1,11 @@
 import { EditorSelection } from "@codemirror/state";
-import { datasourceRoutes, type NativeQuery, type Question, querySchema } from "@novi/core";
+import {
+  datasourceRoutes,
+  type NativeQuery,
+  type Question,
+  querySchema,
+  type ResultColumn,
+} from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -62,14 +68,18 @@ function byStatus(): NativeQuery {
   };
 }
 
+/** A column as the server describes one of SQL's: by its name and type, and nothing of what made it. */
+const written = (name: string, baseType: ResultColumn["baseType"]): ResultColumn => ({
+  ...column(name, name, baseType === "string" ? "breakout" : "aggregation", baseType),
+  kind: "raw",
+  reportedName: name,
+});
+
 function shop() {
   const api = new FakeQuestionApi();
   api.answer = () =>
     resultOf(
-      [
-        column("id", "id", "breakout", "integer"),
-        column("total", "total", "aggregation", "decimal"),
-      ],
+      [written("id", "integer"), written("total", "decimal")],
       [
         [1, 120],
         [2, 80],
@@ -148,8 +158,30 @@ describe("a new SQL query", () => {
     // Whoever changed a row a moment ago sees it: the data source is asked, not the cache.
     expect(lastRun(api)?.fresh).toBe(true);
     expect(await within(await answer()).findByText("120")).toBeDefined();
-    // The answer is a table first.
+    // Things with a key are rows, whose table this is.
     expect(within(await answer()).getByRole("grid")).toBeDefined();
+    expect(within(await answer()).queryByRole("button", { name: "Show as table" })).toBeNull();
+  });
+
+  it("draws a summary written in SQL as the builder draws the same columns", async () => {
+    const api = shop();
+    api.answer = () =>
+      resultOf(
+        [written("status", "string"), written("orders", "integer")],
+        [
+          ["Paid", 40],
+          ["Shipped", 25],
+        ],
+      );
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    type(await sqlEditor(), "SELECT status, count(*) AS orders FROM orders GROUP BY status");
+    await user.click(await screen.findByRole("button", { name: "Run" }));
+    const region = within(await answer());
+    expect(await region.findByRole("figure")).toBeDefined();
+    expect(region.getByRole("button", { name: "Visualization: Automatic, Bar" })).toBeDefined();
+    await user.click(region.getByRole("button", { name: "Show as table" }));
+    expect(await region.findByRole("grid")).toBeDefined();
   });
 
   it("withdraws a manual answer when SQL access ends and reads only the same draft when it returns", async () => {
@@ -179,10 +211,7 @@ describe("a new SQL query", () => {
 
   it("reads on a table the row limit cut, with the columns its run described", async () => {
     const api = shop();
-    const columns = [
-      column("id", "id", "breakout", "integer"),
-      column("total", "total", "aggregation", "decimal"),
-    ];
+    const columns = [written("id", "integer"), written("total", "decimal")];
     const rows = Array.from({ length: 3_000 }, (_, index) => ({ id: index + 1, total: index }));
     api.answer = () => ({
       ...resultOf(
@@ -236,10 +265,7 @@ describe("a new SQL query", () => {
 
   it("says why in the server's words, with no rows, once the person may no longer write the SQL its table reads", async () => {
     const api = shop();
-    const columns = [
-      column("id", "id", "breakout", "integer"),
-      column("total", "total", "aggregation", "decimal"),
-    ];
+    const columns = [written("id", "integer"), written("total", "decimal")];
     const rows = Array.from({ length: 3_000 }, (_, index) => ({ id: index + 1, total: index }));
     api.answer = () => ({
       ...resultOf(

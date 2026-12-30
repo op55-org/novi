@@ -541,7 +541,7 @@
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  height: clamp(320px, calc(100vh - 340px), 760px);
+  height: clamp(320px, calc(100vh - 300px), 760px);
   padding: var(--space-3);
   background: var(--stone-1);
   border: 1px solid var(--line);
@@ -553,16 +553,12 @@
   flex: none;
   flex-direction: column;
   width: 300px;
-  height: clamp(320px, calc(100vh - 340px), 760px);
+  height: clamp(320px, calc(100vh - 300px), 760px);
   padding: var(--space-3);
   overflow-y: auto;
   background: var(--stone-1);
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
-}
-
-.question-result__panel--picker {
-  width: 248px;
 }
 
 .question-result__panel-header {
@@ -707,17 +703,10 @@
   .question-result__panel {
     position: absolute;
     top: 0;
+    right: 0;
     z-index: 2;
     max-width: calc(100% - var(--space-6));
     box-shadow: var(--shadow-popover);
-  }
-
-  .question-result__panel--picker {
-    left: 0;
-  }
-
-  .question-result__panel--settings {
-    right: 0;
   }
 }
 
@@ -740,9 +729,9 @@
     text-align: start;
   }
 
+  /* After Download, on the line that takes what the first has no room for. */
   .question-result__status {
-    flex-basis: 100%;
-    margin-left: 0;
+    order: 1;
   }
 }
 
@@ -771,9 +760,5 @@ fieldset.question-filter__presets {
   .question-result__panel-header {
     --control-height: 44px;
     --control-height-compact: 44px;
-  }
-
-  .question-result__bar .ui-segmented__option {
-    min-height: 44px;
   }
 }

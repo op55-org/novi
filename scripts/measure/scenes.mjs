@@ -388,7 +388,7 @@ export const SCENES = [
       await page.getByRole("option", { name: "Account ID" }).first().click();
       await page.locator(".viz-chart svg").first().waitFor();
     },
-    act: ({ page }) => page.getByRole("radio", { name: "Table" }).click(),
+    act: ({ page }) => page.getByRole("button", { name: "Show as table" }).click(),
     marks: {
       answer: () => document.querySelector(".hg-body [role=row]:not([data-state])") !== null,
     },

@@ -1,18 +1,13 @@
 import { useNavigate } from "@tanstack/react-router";
-import { ChartColumnBig, Download, ExternalLink, Table2 } from "lucide-react";
+import { Download, ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
-import {
-  Button,
-  Dialog,
-  Menu,
-  type MenuEntry,
-  NoAccess,
-  SegmentedControl,
-} from "../../../ui/index.ts";
+import { Button, Dialog, Menu, type MenuEntry, NoAccess } from "../../../ui/index.ts";
 import { DownloadNotices, RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
 import {
+  ShowAsTable,
+  typeNow,
   usePictureMenu,
   useVisualizationRegistry,
   Visualization,
@@ -93,16 +88,14 @@ export function ExpandedCard({
     >
       <div className="dash-expanded" ref={onContainer}>
         <div className="dash-expanded__bar">
-          <SegmentedControl
-            label={t("Show as")}
-            size="compact"
-            value={table ? "table" : "chart"}
-            onValueChange={(value) => setTable(value === "table")}
-            options={[
-              { value: "chart", label: t("Chart"), icon: <ChartColumnBig aria-hidden /> },
-              { value: "table", label: t("Table"), icon: <Table2 aria-hidden /> },
-            ]}
-          />
+          {refused ? null : (
+            <ShowAsTable
+              drawn={typeNow(registry, { type }, answer.result)}
+              result={answer.result}
+              pressed={table}
+              onPressedChange={setTable}
+            />
+          )}
           {offers.length > 0 ? (
             <Menu
               trigger={

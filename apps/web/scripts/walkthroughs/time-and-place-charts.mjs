@@ -559,7 +559,7 @@ async function drawQuestion(page, chart) {
   await page.getByRole("grid").first().waitFor();
 
   const area = page.locator(".question-result").first();
-  await page.getByRole("button", { name: /^Chart type:/ }).click();
+  await page.getByRole("button", { name: /^Visualization:/ }).click();
   const picker = page.getByRole("complementary", { name: "Visualizations" });
   await picker.getByRole("button", { name: type, exact: true }).click();
   await page.getByRole("button", { name: "Close Visualization" }).click();
@@ -601,11 +601,11 @@ async function drawQuestion(page, chart) {
   await shot(page, `${name}-4-keys`);
   await page.keyboard.press("Escape");
 
-  await area.getByRole("radio", { name: "Table" }).click();
+  await area.getByRole("button", { name: "Show as table" }).click();
   const grid = area.getByRole("grid").first();
   await grid.waitFor();
   holds(`${title}, as a table`, (await grid.textContent()) ?? "", chart.table);
-  await area.getByRole("radio", { name: "Chart" }).click();
+  await area.getByRole("button", { name: "Show as table" }).click();
   check(`${title}, back from its table`, await until(area, after), after);
 
   const svg = (await download(page, name, "SVG")).toString("utf8");

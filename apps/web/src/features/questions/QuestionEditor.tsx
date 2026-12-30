@@ -595,6 +595,7 @@ export function QuestionEditor({
       : t("New query")
     : t("New question");
   const name = question?.name ?? owned?.name ?? (suggestedName || newName);
+  const columns = useMemo(() => draftColumns(present, metadata), [present, metadata]);
   const downloads = useDownloads();
   // Every row of what a request runs: the saved question by its route, a draft as a query, with
   // the values of a SQL question's tags, in the order its table on screen reads on in.
@@ -1205,16 +1206,16 @@ export function QuestionEditor({
     );
   }
 
-  const sentenceView = native ? null : metadata && structured && timeZone ? (
   // A question with a name has it as the page's title, and its sentence under it. One of a
   // dashboard's own keeps it through a drill or other data: it is the one Apply changes.
   const named = question !== null || owned !== undefined;
+  const sentenceView = native ? null : metadata && structured && timeZone ? (
     <QuestionSentence
       query={structured}
       metadata={metadata}
       asOpened={present.asOpened}
-      timeZone={timeZone}
       named={named}
+      timeZone={timeZone}
       weekStart={weekStart}
       answer={answer}
       problemId={broken ? problemId : undefined}
@@ -1271,6 +1272,7 @@ export function QuestionEditor({
         draftOf={question?.id ?? owned?.id}
         values={values}
         onValues={changeValues}
+        columns={question?.resultColumns}
         visualization={present.visualization}
         onVisualizationChange={canChangeChart ? onVisualizationChange : undefined}
         label={name}
@@ -1375,6 +1377,7 @@ export function QuestionEditor({
             request={request}
             query={query}
             metadata={metadata}
+            columns={columns}
             visualization={present.visualization}
             onVisualizationChange={canChangeChart ? onVisualizationChange : undefined}
             label={name}

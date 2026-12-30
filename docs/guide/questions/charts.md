@@ -2,10 +2,13 @@
 
 Novi draws each answer as the chart that suits it: a line for months, bars
 for categories, a map for places. To choose another, open the list with the
-button that names the chart, above the answer. A chart that cannot show
-this answer stays in the list and says what it needs. **Automatic** gives
-the choice back to Novi. **Table** and **Chart**, beside it, switch between
-the two.
+button that names the chart, first above the answer. A chart that cannot
+show this answer stays in the list and says what it needs. **Automatic**
+gives the choice back to Novi.
+
+**Show as table** shows the rows behind the chart, for you, for now. Choose
+it again for the chart. To have the question itself draw a table, choose
+**Table** from the list.
 
 ![The list of charts beside an answer, by what each is for](../pictures/charts.png)
 

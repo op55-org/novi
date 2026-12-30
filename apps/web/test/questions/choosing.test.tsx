@@ -88,7 +88,7 @@ const MINE = {
   visualization: {
     words: "how it is drawn",
     make: async (user: User) => {
-      await user.click(await screen.findByRole("button", { name: /^Chart type: / }));
+      await user.click(await screen.findByRole("button", { name: /^Visualization: / }));
       const picker = await screen.findByRole("complementary", { name: "Visualizations" });
       await user.click(within(picker).getByRole("button", { name: /^Number/ }));
       await screen.findByRole("button", { name: "Save changes" });

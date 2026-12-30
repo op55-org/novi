@@ -44,18 +44,18 @@
   click=role=button[name="Add filter"]
   expect=role=button[name="Filter: Status is Completed"]
   shot=09-the-question
-  # See the answer change: the picker beside it, settings in a panel, the table.
-  click=role=button[name=/^Chart type:/]
+  # See the answer change: the picker beside it, its settings in the same place, its rows.
+  click=role=button[name=/^Visualization:/]
   expect=css=.question-result__panel--picker
   shot=10-picker
   click=role=button[name="Settings"]
   expect=css=.question-result__panel--settings
   shot=11-settings
   click=role=button[name="Close Settings"]
-  click=role=radio[name="Table"]
+  click=role=button[name="Show as table"]
   expect=css=.viz-grid
   shot=12-as-table
-  click=role=radio[name="Chart"]
+  click=role=button[name="Show as table"]
   expect=css=.viz-chart
   # A click on the chart leads somewhere: a pointer shows over its points.
   pointer=css=.viz-chart::shows
@@ -105,7 +105,7 @@
   click=role=button[name="Add a grouping"]
   click=role=option[name=/^Created at/]
   click=role=option[name=/^Day/]
-  expect=role=button[name="Chart type: Automatic, Line"]
+  expect=role=button[name="Visualization: Automatic, Line"]
   expect=css=.viz-chart svg, .viz-chart canvas
   eval=(() => { const said = document.querySelector(".question-result__footer").textContent; const days = Number((/([\d,]+) rows/.exec(said)?.[1] ?? "").replace(",", "")); if (!(days > 1000)) throw new Error(`Expected more than 1,000 days: ${said}`); })()
   shot=22-three-years-by-day

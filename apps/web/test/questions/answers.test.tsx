@@ -149,7 +149,7 @@ describe("an answer and the question that produced it", () => {
       const tab = openQuestion(api, `/question/${ID}`);
       const user = userEvent.setup();
       await answerChart();
-      await user.click(screen.getByRole("radio", { name: "Table" }));
+      await user.click(screen.getByRole("button", { name: "Show as table" }));
       const region = screen.getByRole("region", { name: "Answer" });
       const header = (name: string) =>
         waitFor(() => {

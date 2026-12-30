@@ -14,10 +14,9 @@
   fill=css=.cm-content::SELECT 'Revenue' AS step, 48210 AS amount UNION ALL SELECT 'Cost of goods', -21640 UNION ALL SELECT 'Shipping', -4380 UNION ALL SELECT 'Refunds', -2150 UNION ALL SELECT 'Marketing', -6900 UNION ALL SELECT 'Other income', 1260
   press=Escape
   click=role=button[name="Run" s]
-  expect=role=grid
+  expect=css=.viz-chart
   expect-none=role=alert
-  click=role=radio[name="Chart"]
-  click=role=button[name=/^Chart type:/]
+  click=role=button[name=/^Visualization:/]
   click=role=complementary[name="Visualizations"] >> role=button[name="Waterfall" s]
   click=role=button[name="Close Visualization"]
   expect=css=.viz-chart

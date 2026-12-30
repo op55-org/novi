@@ -79,7 +79,7 @@
   expect=role=group[name="Filters"] >> role=button[name=/^Order status/]
   expect=text=Run the query to see its answer.
   click=role=button[name="Run" s]
-  expect=role=grid
+  expect=css=.viz-chart
   shot=10c-sql-draft
   click=role=button[name="Save" s]
   expect=role=dialog[name="Save question"]
