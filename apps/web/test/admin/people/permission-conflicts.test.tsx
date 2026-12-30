@@ -187,17 +187,17 @@ it("asks where a group gets more by its grant and Everyone's, and says so again 
   expect(said).toEqual([
     [
       "Support can build questions on Customers, only rows where Country is Spain",
-      "Customers: can build questions, only rows where Country is Spain",
+      "Support on Customers: can build questions, only rows where Country is Spain",
       "Everyone on Customers: cannot see anything",
     ],
     [
       "Support can see saved questions on every row of Customers",
-      "Customers: can see saved questions, only rows where Country is Spain",
+      "Support on Customers: can see saved questions, only rows where Country is Spain",
       "Everyone on Customers: follows the wider grant",
     ],
     [
       "Support can build questions on every row of Customers",
-      "Customers: can build questions, only rows where Country is Spain",
+      "Support on Customers: can build questions, only rows where Country is Spain",
       "Everyone on Customers: follows the wider grant",
     ],
   ]);

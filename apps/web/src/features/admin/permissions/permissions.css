@@ -274,6 +274,11 @@
   display: block;
 }
 
+/* What people get, above the grants it comes of. */
+.perm-clashes__line--gets {
+  color: var(--ink);
+}
+
 .perm-clashes {
   display: grid;
   gap: var(--space-4);

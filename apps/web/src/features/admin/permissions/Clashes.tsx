@@ -124,12 +124,12 @@ function Together<G extends { groupId: string }>({
   side: Side;
   words: ClashWords<G>;
 }) {
-  // One group's own grants need no name beside them.
-  const only = groupIds.length === 1 ? groupIds[0] : undefined;
+  // One group's own grants need no name, unless they stand beside Everyone's.
+  const only = groupIds.length === 1 && reach.length === 0 ? groupIds[0] : undefined;
   return (
     <>
       {reach.map((each, at) => (
-        <span key={at} className="perm-clashes__line">
+        <span key={at} className="perm-clashes__line perm-clashes__line--gets">
           {words.reach?.(each, side)}
         </span>
       ))}
