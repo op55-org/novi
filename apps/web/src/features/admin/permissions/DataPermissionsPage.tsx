@@ -86,7 +86,7 @@ import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { policyWords, RowPolicy } from "./RowPolicy.tsx";
 import { shownChoice, sqlLine } from "./sql.ts";
 import { UploadPermissions } from "./UploadPermissions.tsx";
-import { useGrantDraft } from "./useGrantDraft.ts";
+import { useGrantDraft, useWhileHeld } from "./useGrantDraft.ts";
 import {
   dataLevelWords,
   grantWords,
@@ -102,7 +102,11 @@ export function DataPermissionsPage() {
   const sources = useQuery(apiQuery(datasourceRoutes.list));
   const kept = keptRead(sources);
   const list = sources.data?.datasources ?? [];
-  const chosen = list.find((source) => source.id === search.source) ?? list[0];
+  // Without a source in the address it is the first, and stays that one whatever is added before it.
+  const [first, setFirst] = useState<string | null>(null);
+  const named = list.find((source) => source.id === search.source);
+  const chosen = named ?? list.find((source) => source.id === first) ?? list[0];
+  if (named === undefined && chosen !== undefined && chosen.id !== first) setFirst(chosen.id);
   return (
     <PermissionsScreen view="data" actions={<UploadPermissions />} unread={kept.unread}>
       {kept.state === "pending" ? (
@@ -187,6 +191,7 @@ function DataGrantsEditor({
     read: (signal) => call(permissionRoutes.data, { params: { id: source.id } }, { signal }),
     replace: (body) => call(permissionRoutes.replaceData, { params: { id: source.id }, body }),
   });
+  const { shown, reads } = draft;
   const [announcement, setAnnouncement] = useState("");
 
   // Places chosen for a new exception: the grants as read name them only once it is saved.
@@ -198,20 +203,22 @@ function DataGrantsEditor({
     () =>
       new Map<string, TableSummary>([
         ...chosen.tables,
-        ...initial.tables.map((table) => [table.id, table] as const),
+        ...reads.flatMap((read) => read.tables.map((table) => [table.id, table] as const)),
       ]),
-    [chosen.tables, initial.tables],
+    [chosen.tables, reads],
   );
   const places = useMemo<GrantedPlaces>(
     () => ({
       tables: new Map([...tableById].map(([id, table]) => [id, table.schema])),
       schemas: new Map([
         ...chosen.schemas,
-        ...initial.schemas.map((schema) => [schema.name, schema.tableCount] as const),
+        ...reads.flatMap((read) =>
+          read.schemas.map((schema) => [schema.name, schema.tableCount] as const),
+        ),
       ]),
-      tableCount: initial.tableCount,
+      tableCount: shown.tableCount,
     }),
-    [tableById, chosen.schemas, initial.schemas, initial.tableCount],
+    [tableById, chosen.schemas, reads, shown.tableCount],
   );
   const know = (place: ChosenPlace) =>
     setChosen((current) =>
@@ -224,8 +231,8 @@ function DataGrantsEditor({
     );
   /** A table as the page names it: with its schema where the source has several. */
   const name = useMemo(
-    () => tableNames([...tableById.values()], { showSchema: initial.schemaCount > 1 }),
-    [tableById, initial.schemaCount],
+    () => tableNames([...tableById.values()], { showSchema: shown.schemaCount > 1 }),
+    [tableById, shown.schemaCount],
   );
   const tableWords = (table: TableSummary) => name(table).label;
   const people = useQuery(apiQuery(userRoutes.attributes));
@@ -240,9 +247,9 @@ function DataGrantsEditor({
       datasourceId: source.id,
       grants: new DataGrantIndex(held),
       tables: new PlacedTables(decidingTables([...held, ...replaced], source.id, places)),
-      overlaps: initial.overlaps,
+      overlaps: shown.overlaps,
       schemaOf: (tableId) => tableById.get(tableId)?.schema ?? null,
-      groupName: groupNames(initial.groups),
+      groupName: groupNames(shown.groups),
       placeName: (scope) => {
         if (scope.kind === "source") return source.name;
         if (scope.kind === "schema") return t("the {schema} schema", { schema: scope.schema });
@@ -250,7 +257,7 @@ function DataGrantsEditor({
         return table ? name(table).label : t("a removed table");
       },
     };
-  }, [draft.held, changes, source.id, source.name, places, tableById, name, initial]);
+  }, [draft.held, changes, source.id, source.name, places, tableById, name, shown]);
   const { schemaOf, groupName, placeName } = effects;
   const changed = useMemo(() => new Set(changes.map((change) => change.key)), [changes]);
 
@@ -281,7 +288,7 @@ function DataGrantsEditor({
   return (
     <GrantsEditor
       draft={draft}
-      groups={initial.groups}
+      groups={shown.groups}
       label={t("Groups on {source}", { source: source.name })}
       subject={t("the permissions on {source}", { source: source.name })}
       changes={changeWords}
@@ -629,7 +636,9 @@ function ExceptionRow({
   const [entry] = useTables(
     limits ? [{ datasourceId: table.datasourceId, schema: table.schema, table: table.name }] : [],
   );
-  const read = entry?.data ?? undefined;
+  const fields = entry && keptRead(entry);
+  useUnread(fields?.state === "shown" ? fields.unread : undefined);
+  const read = useWhileHeld(fields?.state === "shown" ? (fields.data ?? undefined) : undefined);
   const relation = useMemo(() => (read ? toRelationInfo(read) : undefined), [read]);
   // What it does while it stands: the grants as held, against them without it.
   const effect = effectOf(effects, grant, undefined);
@@ -678,16 +687,7 @@ function ExceptionRow({
           }
         />
       </div>
-      {!limits ? null : entry === undefined || entry.isPending ? (
-        <Skeleton className="perm-policy" width={160} height={20} />
-      ) : entry.isError ? (
-        <p className="perm-policy" role="status">
-          {t("Novi could not read {table}.", { table: place })}{" "}
-          <Button size="compact" variant="quiet" onClick={() => void entry.refetch()}>
-            {t("Retry")}
-          </Button>
-        </p>
-      ) : read && relation ? (
+      {!limits ? null : read && relation ? (
         <RowPolicy
           label={t("{group} on {place}", { group: group.name, place })}
           policy={grant.rowPolicy}
@@ -710,6 +710,15 @@ function ExceptionRow({
             )
           }
         />
+      ) : fields === undefined || fields.state === "pending" ? (
+        <Skeleton className="perm-policy" width={160} height={20} />
+      ) : fields.state === "lost" ? (
+        <p className="perm-policy" role="status">
+          {t("Novi could not read {table}.", { table: place })}{" "}
+          <Button size="compact" variant="quiet" onClick={fields.retry}>
+            {t("Retry")}
+          </Button>
+        </p>
       ) : null}
       {line ? (
         <Notice className="perm-lifted" role="note">

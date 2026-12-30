@@ -239,12 +239,10 @@ describe("a group with different access to many tables", () => {
     await theirs("t116");
     await waitFor(async () => expect(rows(await listOf("Everyone"))).toEqual(["T115", "T117"]));
 
-    // With its policy's editor open, a row stays until the keyboard goes elsewhere.
-    await user.click(await screen.findByRole("button", { name: /^Rows of Everyone on T117: / }));
-    await screen.findByRole("dialog", { name: "Row condition" });
+    // With the keyboard on one of its controls, a row stays until it goes elsewhere.
+    act(() => screen.getByRole("combobox", { name: level("T117") }).focus());
     await theirs("t115", "t117");
     await waitFor(async () => expect(rows(await listOf("Everyone"))).toEqual(["T117"]));
-    await user.keyboard("{Escape}");
     // A press on the empty page is elsewhere too, though it gives nothing the keyboard.
     await user.click(document.body);
     expect(screen.getByText("No table or schema matches “croatia”")).toBeTruthy();
@@ -259,16 +257,13 @@ describe("a group with different access to many tables", () => {
     await listOf("Everyone");
     await user.type(search(), "build");
     expect(rows(await listOf("Everyone"))).toHaveLength(50);
-    await user.click(
-      await screen.findByRole("button", { name: "Limit the rows of Everyone on T050" }),
-    );
-    const editor = await screen.findByRole("dialog", { name: "Limit rows" });
+    const inUse = screen.getByRole("combobox", { name: level("T050") });
+    act(() => inUse.focus());
     held.grants = [first, ...others];
     held.revision += 1;
     await act(() => queryClient.invalidateQueries({ queryKey: apiKey(permissionRoutes.data) }));
     await waitFor(async () => expect(rows(await listOf("Everyone"))).toHaveLength(51));
-    expect(editor.isConnected).toBe(true);
-    await user.keyboard("{Escape}");
+    expect(document.activeElement).toBe(inUse);
     await user.click(search());
     expect(rows(await listOf("Everyone"))).toHaveLength(50);
   });

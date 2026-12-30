@@ -1,6 +1,6 @@
 import type { Field, FieldDisplay, Json } from "@novi/core";
 import { typeFamily } from "@novi/core";
-import { useId, useState } from "react";
+import { type FocusEvent, type KeyboardEvent, useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { InlineTextField, NumberField, Select } from "../../../ui/index.ts";
 
@@ -49,18 +49,46 @@ export interface FieldDisplayEditorProps {
   disabled?: boolean;
 }
 
+/**
+ * What an editor works on while something is typed in it: what it had when
+ * the typing began, however the field is read again meanwhile, so what is
+ * typed stays, and saving it meets the server's conflict. It ends when the
+ * page is given a display, on Escape, and on leaving the control, but for
+ * an entry that stays there to be mended.
+ */
+function useStarted(latest: FieldDisplayEditorProps) {
+  const [began, setBegan] = useState<FieldDisplayEditorProps | null>(null);
+  const end = () => setBegan(null);
+  const { onChange, ...rest } = began ?? latest;
+  return {
+    started: {
+      ...rest,
+      onChange: (display: FieldDisplay | null) => {
+        end();
+        onChange(display);
+      },
+    },
+    typing: {
+      onInput: () => setBegan((now) => now ?? latest),
+      onKeyDownCapture: (event: KeyboardEvent) => {
+        if (event.key === "Escape") end();
+      },
+      onBlur: (event: FocusEvent<HTMLElement>) => {
+        if (!event.target.hasAttribute("data-unread")) end();
+      },
+    },
+  };
+}
+
 /** Whether a field's values have a way of being written to choose: numbers and times. */
 export function hasDisplayChoices(field: Field): boolean {
   const family = typeFamily(field.baseType);
   return family === "number" || family === "temporal" || field.temporalStorage !== null;
 }
 
-export function FieldDisplayEditor({
-  field,
-  display,
-  onChange,
-  disabled,
-}: FieldDisplayEditorProps) {
+export function FieldDisplayEditor(props: FieldDisplayEditorProps) {
+  const { started, typing } = useStarted(props);
+  const { field, display, onChange, disabled } = started;
   const id = useId();
   const current: Display = display ?? {};
   const format = current.format;
@@ -141,49 +169,51 @@ export function FieldDisplayEditor({
           { value: "compact", label: t("Short"), description: "1.2K" },
         ]}
       />
-      {style === "number" || style === "currency" || style === "percent" ? (
-        <>
-          <label className="dm-label" htmlFor={`${id}-decimals`}>
-            {t("Decimal places")}
-          </label>
-          <NumberField
-            id={`${id}-decimals`}
-            size="compact"
-            integer
-            // Each change is saved, for everyone.
-            finished
-            min={0}
-            max={10}
-            value={decimals}
-            disabled={disabled}
-            placeholder={t("Automatic")}
-            onValueChange={(value) => {
-              const next: Display = { ...options };
-              if (value === null) {
-                delete next.minimumFractionDigits;
-                delete next.maximumFractionDigits;
-              } else {
-                next.minimumFractionDigits = value;
-                next.maximumFractionDigits = value;
-              }
-              setFormat(next);
-            }}
-          />
-        </>
-      ) : null}
-      {style === "currency" ? (
-        <>
-          <label className="dm-label" htmlFor={`${id}-currency`}>
-            {t("Currency code")}
-          </label>
-          <CurrencyCode
-            id={`${id}-currency`}
-            code={typeof options.currency === "string" ? options.currency : "USD"}
-            disabled={disabled}
-            onSave={(code) => setFormat({ ...options, currency: code })}
-          />
-        </>
-      ) : null}
+      <div className="dm-display__typed" {...typing}>
+        {style === "number" || style === "currency" || style === "percent" ? (
+          <>
+            <label className="dm-label" htmlFor={`${id}-decimals`}>
+              {t("Decimal places")}
+            </label>
+            <NumberField
+              id={`${id}-decimals`}
+              size="compact"
+              integer
+              // Each change is saved, for everyone.
+              finished
+              min={0}
+              max={10}
+              value={decimals}
+              disabled={disabled}
+              placeholder={t("Automatic")}
+              onValueChange={(value) => {
+                const next: Display = { ...options };
+                if (value === null) {
+                  delete next.minimumFractionDigits;
+                  delete next.maximumFractionDigits;
+                } else {
+                  next.minimumFractionDigits = value;
+                  next.maximumFractionDigits = value;
+                }
+                setFormat(next);
+              }}
+            />
+          </>
+        ) : null}
+        {style === "currency" ? (
+          <>
+            <label className="dm-label" htmlFor={`${id}-currency`}>
+              {t("Currency code")}
+            </label>
+            <CurrencyCode
+              id={`${id}-currency`}
+              code={typeof options.currency === "string" ? options.currency : "USD"}
+              disabled={disabled}
+              onSave={(code) => setFormat({ ...options, currency: code })}
+            />
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }

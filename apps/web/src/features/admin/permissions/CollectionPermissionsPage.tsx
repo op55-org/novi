@@ -92,17 +92,19 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
     read: (signal) => call(permissionRoutes.content, undefined, { signal }),
     replace: (body) => call(permissionRoutes.replaceContent, { body }),
   });
+  const { shown, reads } = draft;
   const [announcement, setAnnouncement] = useState("");
   // The collections grants are on, as the server names them, and those picked since.
   const [picked, setPicked] = useState<ReadonlyMap<string, Place>>(new Map());
   const placeById = useMemo(() => {
     const known = new Map(picked);
-    for (const collection of initial.collections) known.set(collection.id, placeOf(collection));
+    for (const read of reads)
+      for (const collection of read.collections) known.set(collection.id, placeOf(collection));
     return known;
-  }, [initial.collections, picked]);
+  }, [reads, picked]);
   const root = placeById.get(ROOT_COLLECTION_ID);
   const rootName = root?.name ?? t("The top collection");
-  const groupName = groupNames(initial.groups);
+  const groupName = groupNames(shown.groups);
   // The same until what names the collections changes: each group's list is kept with it.
   const placeName = useCallback(
     (id: string) =>
@@ -123,7 +125,7 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
   return (
     <GrantsEditor
       draft={draft}
-      groups={initial.groups}
+      groups={shown.groups}
       label={t("Groups on collections")}
       subject={t("the permissions on collections")}
       changes={changeWords}

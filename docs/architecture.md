@@ -9737,8 +9737,15 @@ Every response carries one (`apps/server/src/http/security.ts`).
   since (`useEditBase`); only the page's own saves and the person's
   choice move it. Changes to permissions that were discarded and put back
   with **Undo** are saved from the revision they were made on
-  (`useGrantDraft`). A reading in the background that fails leaves the page
-  and the edit as they are, and a refusal closes both (`keptRead`).
+  (`useGrantDraft`). An editor with something in it that is not in the
+  draft yet, as a row condition is until **Update**, holds that draft
+  while it is open (`useHoldsDraft`): the page goes on showing what it did
+  when the editor opened, whatever it reads, and saving what was written
+  meets the conflict. Closed with nothing changed, the draft follows the
+  reads again. In the data model, how a field is written is held so from
+  the first key typed in one of its fields (`useStarted`). A reading in
+  the background that fails leaves the page and the edit as they are, and
+  a refusal closes both (`keptRead`).
   Once submitted and until it is saved or given up, it is
   kept in the tab with that revision (`question-rename.…`), and a reload
   sends it again from there. A save waiting for the person's choice is
